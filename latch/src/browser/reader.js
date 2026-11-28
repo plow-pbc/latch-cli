@@ -284,7 +284,7 @@
       disabled: isDisabled(el),
       kind: el.localName === 'select' ? 'select'
         : (el.localName === 'input' && el.type === 'file') ? 'file'
-        : (role(el) === 'textbox' || role(el) === 'searchbox' || role(el) === 'spinbutton') ? 'text' : 'other',
+        : textLike(el) ? 'text' : 'other',
       options: el.localName === 'select' ? [...el.options].map((o) => o.label) : undefined,
     };
   };
