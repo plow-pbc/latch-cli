@@ -33,6 +33,8 @@ enum Confirmation: Equatable {
     case removeAgent(AgentsList.Agent)
     case removeVaultItem(VaultList.Item, on: HostEntry)
     case removeDevice(DeviceList.Device)
+    /// A build that changes how the owner's rules are read.
+    case installUpdate(UpdateCheck)
 
     var question: String {
         switch self {
@@ -41,6 +43,7 @@ enum Confirmation: Equatable {
         case let .removeAgent(agent): "Remove \(agent.displayName)?"
         case let .removeVaultItem(item, host): "Remove “\(item.title)” from \(host.name)?"
         case let .removeDevice(device): "Remove “\(device.name)” from your account?"
+        case let .installUpdate(check): "Install build \(check.latest?.build.map(String.init) ?? "?")?"
         }
     }
 
@@ -53,6 +56,8 @@ enum Confirmation: Equatable {
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
+        case let .installUpdate(check):
+            "It changes how your rules are read:\n\n" + check.rules.map { "• \($0)" }.joined(separator: "\n")
         }
     }
 
@@ -61,10 +66,16 @@ enum Confirmation: Equatable {
         case .startHosting: "Start Hosting"
         case .stopHost: "Stop"
         case .removeAgent, .removeVaultItem, .removeDevice: "Remove"
+        case .installUpdate: "Install"
         }
     }
 
-    var destructive: Bool { self != .startHosting }
+    var destructive: Bool {
+        switch self {
+        case .startHosting, .installUpdate: false
+        case .stopHost, .removeAgent, .removeVaultItem, .removeDevice: true
+        }
+    }
 }
 
 /// How the window puts a sheet over itself and takes it away: AppKit's

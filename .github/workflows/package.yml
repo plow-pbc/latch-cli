@@ -109,9 +109,9 @@ jobs:
           merge-multiple: true
           path: dist
       - run: |
-          cp install.sh dist/
+          cp install.sh latch/RULE-CHANGES.md dist/
           cd dist
-          sha256sum *.tar.gz install.sh > SHA256SUMS
+          sha256sum *.tar.gz install.sh RULE-CHANGES.md > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: release-downloads

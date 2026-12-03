@@ -4,7 +4,8 @@ import Testing
 @testable import PlowLatchUI
 
 /// A latch whose `update --check` says a newer build is published, and
-/// whose `update` answers as scripted; it counts both.
+/// whose `update` answers as scripted; it counts both. A build that
+/// installs is no longer offered.
 final class UpdatingClient: LatchClient, @unchecked Sendable {
     private let counted = Mutex<[String]>([])
     var calls: [String] { counted.withLock { $0 } }
@@ -15,9 +16,11 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
         counted.withLock { $0.append("update --check") }
         return try Fixtures.decode(check)
     }
-    func update() async throws -> UpdateResult {
-        counted.withLock { $0.append("update") }
-        return try installs.get()
+    func update(tag: String) async throws -> UpdateResult {
+        counted.withLock { $0.append("update \(tag) --yes") }
+        let result = try installs.get()
+        if result.updated { check = Fixtures.updateCheck }
+        return result
     }
 }
 
@@ -66,12 +69,32 @@ struct UpdateTests {
         #expect(app.updateAvailable && !app.installingUpdate && !app.updateInstalled)
 
         client.installs = .success(UpdateResult(updated: true))
-        client.check = Fixtures.updateCheck
         await app.installUpdate()
         #expect(app.installUpdateError == nil)
         // Installed, with this window not quit for it: no longer offered,
         // and it says to open Latch again.
         #expect(app.updateInstalled && !app.updateAvailable)
-        #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
+        let install = ["update --check", "update v0.1.0-155 --yes", "update --check"]
+        #expect(client.calls == ["update --check"] + install + install)
+    }
+
+    /// A build that changes how rules are read is asked about, naming the
+    /// changes, and installs only on a yes: the build the check offered,
+    /// even if a newer one is out by then.
+    @Test func aBuildThatChangesRulesIsAskedAboutFirst() async throws {
+        let client = UpdatingClient()
+        client.check = Fixtures.updateChangingRules
+        let app = app(client)
+        await app.installUpdate()
+        let offered: UpdateCheck = try Fixtures.decode(Fixtures.updateChangingRules)
+        #expect(app.sheet == .confirm(.installUpdate(offered)))
+        #expect(Confirmation.installUpdate(offered).detail.contains(try #require(offered.rules.first)))
+        #expect(client.calls == ["update --check"])
+        #expect(!app.installingUpdate && !app.updateInstalled)
+
+        client.check = Fixtures.updateChangingRules.replacingOccurrences(of: "155", with: "156")
+        await app.confirmed(.installUpdate(offered))
+        #expect(client.calls == ["update --check", "update v0.1.0-155 --yes", "update --check"])
+        #expect(app.updateInstalled)
     }
 }

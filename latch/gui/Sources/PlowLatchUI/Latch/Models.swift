@@ -330,6 +330,9 @@ nonisolated struct UpdateCheck: Decodable, Equatable {
     /// This latch's build number; nil for a local build.
     var current: Int?
     var latest: Release?
+    /// What `latest` changes in how the owner's rules are read; empty when
+    /// nothing, or when it isn't newer.
+    var rules: [String]
 }
 
 /// `latch update`: whether it installed a build; false when this one was

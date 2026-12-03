@@ -24,7 +24,7 @@ package enum StreamHolder {
                         switch stream {
                         case "status": for try await _ in client.statusFollow() {}
                         case "audit": for try await _ in client.auditFollow(host: nil, after: nil, last: nil) {}
-                        case "update": _ = try await client.update()
+                        case "update": _ = try await client.update(tag: "v0.1.0-155")
                         default: break
                         }
                     } catch {}

@@ -18,6 +18,7 @@ struct DetachedUpdateTests {
         #!/bin/sh
         set -e
         seen='\(folder.path)'
+        echo "$*" > "$seen/args"
         if [ -p /dev/stdout ]; then echo pipe > "$seen/stdout"; else echo file > "$seen/stdout"; fi
         [ "$(ps -o pgid= -p $$ | tr -d ' ')" = "$$" ] && echo own > "$seen/group" || echo app > "$seen/group"
         app=$PPID
@@ -35,6 +36,7 @@ struct DetachedUpdateTests {
         let read = { (name: String) in (try? String(contentsOf: folder.appending(path: name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) }
         #expect(!app.holder.isRunning)
         #expect(read("finished") == "done")
+        #expect(read("args") == "--state-dir \(state.path) update v0.1.0-155 --yes")
         #expect(read("stdout") == "file")
         #expect(read("group") == "own")
         #expect(read("state/app-update/out.json") == #"{"updated":true}"#)
@@ -61,12 +63,12 @@ struct DetachedUpdateTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: latch.path)
         let client = LiveLatchClient(executable: latch, stateDir: state.path, updateWithin: .seconds(2))
 
-        await #expect(throws: LatchError.self) { _ = try await client.update() }
+        await #expect(throws: LatchError.self) { _ = try await client.update(tag: "v0.1.0-155") }
         let pid = { (name: String) in pid_t((try? String(contentsOf: folder.appending(path: name), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "") }
         let hung = try #require(pid("hung")), child = try #require(pid("child"))
         #expect(kill(hung, 0) == 0 && kill(child, 0) == 0)
 
-        #expect(try await client.update() == UpdateResult(updated: true))
+        #expect(try await client.update(tag: "v0.1.0-155") == UpdateResult(updated: true))
         // Both killed: the first wait reaps the run, launchd its child.
         await waitUntil(within: .seconds(10)) { kill(hung, 0) != 0 && kill(child, 0) != 0 }
     }
@@ -111,7 +113,7 @@ struct DetachedUpdateTests {
         """.write(to: latch, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: latch.path)
 
-        _ = try await LiveLatchClient(executable: latch, stateDir: state.path).update()
+        _ = try await LiveLatchClient(executable: latch, stateDir: state.path).update(tag: "v0.1.0-155")
         #expect(try String(contentsOf: folder.appending(path: "blocked"), encoding: .utf8) == "")
     }
 
@@ -139,7 +141,7 @@ struct DetachedUpdateTests {
         let client = LiveLatchClient(executable: latch, stateDir: state.path)
         for text in ["\(pid) 1.0", "\(pid)", "\(pid) 1.0 extra", "not a record", ""] {
             try text.write(to: record, atomically: true, encoding: .utf8)
-            #expect(try await client.update() == UpdateResult(updated: true))
+            #expect(try await client.update(tag: "v0.1.0-155") == UpdateResult(updated: true))
             #expect(other.isRunning, "signalled for \(text)")
         }
     }

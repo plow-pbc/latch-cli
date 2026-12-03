@@ -10,6 +10,11 @@
 //! own `install-binary.sh`, which replaces latch and restarts a host just as
 //! running `install.sh` again would.
 //!
+//! A release also carries `RULE-CHANGES.md`, listed in its `SHA256SUMS`:
+//! what each change to latch does to how the owner's rules are read. An
+//! update says which of its entries the running latch doesn't have, and at
+//! a terminal asks before it installs a build that has any.
+//!
 //! Nothing installs unless the owner runs `latch update`, or an agent runs
 //! it on its own computer, where latch is installed alone. A host only
 //! looks, once a day, and the newer build shows up in
@@ -50,6 +55,10 @@ const APP_SIGNER: Signer = Signer {
     team: "3559PD337Z",
     identifier: "co.plow.latch.cli",
 };
+
+/// The rule changes this latch was built with, so an update shows only the
+/// ones a newer build adds.
+const RULE_CHANGES: &str = include_str!("../RULE-CHANGES.md");
 
 /// How often a host looks for a newer build, whether the last look worked
 /// or not.
@@ -214,13 +223,34 @@ pub fn current() -> Option<u64> {
     crate::cli::BUILD_NUMBER.and_then(|number| number.parse().ok())
 }
 
-/// `latch update [--check] [TAG]`.
+/// `latch update [--check] [--yes] [TAG]`.
 pub async fn run(state: &StateDir, args: UpdateArgs) -> Result<Value, Failure> {
     may_update(state, &installations())?;
     let source = Source::releases();
     let bin = bin_dir();
     let tag = args.tag.as_deref();
-    update(state, &source, current(), bin.as_deref(), tag, args.check).await
+    // Only a person at a terminal is asked; anyone else gets the rule
+    // changes in the answer, and the update installs as it always has.
+    let ask: Option<&Ask> = (!args.yes && crate::term::interactive()).then_some(&ask_at_terminal);
+    update(
+        state,
+        &source,
+        current(),
+        bin.as_deref(),
+        tag,
+        args.check,
+        ask,
+    )
+    .await
+}
+
+/// Shows the owner a note and asks them a yes-or-no question about it.
+type Ask<'a> = dyn Fn(&str, &str) -> bool + 'a;
+
+/// Shows the owner `note` and asks `question`, at the terminal.
+fn ask_at_terminal(note: &str, question: &str) -> bool {
+    eprint!("{note}");
+    crate::term::confirm(question)
 }
 
 /// Where the installer puts latch. On Linux, the folder this latch runs
@@ -236,7 +266,9 @@ fn bin_dir() -> Option<PathBuf> {
 
 /// Installs the release `tag` names, or the newest one if it is newer than
 /// build `current`, into `bin` if given; with `check`, only says whether
-/// there is a newer one.
+/// there is a newer one. Either way it says what the release changes in how
+/// rules are read; given `ask`, it installs one that changes them only if
+/// the owner agrees.
 async fn update(
     state: &StateDir,
     source: &Source,
@@ -244,6 +276,7 @@ async fn update(
     bin: Option<&Path>,
     tag: Option<&str>,
     check: bool,
+    ask: Option<&Ask<'_>>,
 ) -> Result<Value, Failure> {
     // A local build has no number to update from: refused before anything
     // is downloaded.
@@ -258,7 +291,13 @@ async fn update(
     };
     if check {
         let available = newer(Some(release.build), current);
-        return Ok(json!({"current": current, "latest": release, "available": available}));
+        let rules = match available {
+            true => rule_changes_in(source, &release).await?,
+            false => Vec::new(),
+        };
+        return Ok(
+            json!({"current": current, "latest": release, "available": available, "rules": rules}),
+        );
     }
     let current = current.expect("a local build was refused above");
     // Only a named tag goes back to an older build. This build installs
@@ -270,9 +309,21 @@ async fn update(
     if tag.is_none() && release.build <= current && repair.is_empty() {
         return Ok(json!({"updated": false, "current": current, "latest": release}));
     }
+    let rules = rule_changes_in(source, &release).await?;
+    if let Some(ask) = ask
+        && !rules.is_empty()
+    {
+        let note = rules_note(&release, &rules);
+        if !ask(&note, &format!("Install build {}?", release.build)) {
+            return Ok(json!({
+                "updated": false, "declined": true, "current": current, "latest": release,
+                "rules": rules,
+            }));
+        }
+    }
     let before = crate::status::local(state)?.this_machine.hosting;
     install(state, source, &release, bin).await?;
-    let mut answer = json!({"updated": true, "from": current, "to": release});
+    let mut answer = json!({"updated": true, "from": current, "to": release, "rules": rules});
     if !repair.is_empty() {
         answer["repaired"] = json!(repair);
     }
@@ -442,16 +493,10 @@ async fn install(
     let folder = format!("releases/{}", release.tag);
     let sums = source.signed(&format!("{folder}/SHA256SUMS")).await?;
     let archive = source.get(&format!("{folder}/{name}.tar.gz")).await?;
-    let listed = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once("  ")?;
-            (file == format!("{name}.tar.gz")).then(|| hash.to_string())
-        })
-        .ok_or_else(|| {
-            let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
-            Failure::new(code::bad_release, message)
-        })?;
+    let listed = listed(&sums, &format!("{name}.tar.gz")).ok_or_else(|| {
+        let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
+        Failure::new(code::bad_release, message)
+    })?;
     if to_hex(&Sha256::digest(&archive)) != listed {
         let message = format!(
             "the downloaded {name}.tar.gz is not the one {}'s SHA256SUMS lists; nothing was installed",
@@ -518,6 +563,72 @@ async fn install(
         return Err(Failure::new(code::install_failed, message));
     }
     Ok(())
+}
+
+/// The hash `sums`, a SHA256SUMS file, lists for `file`.
+fn listed(sums: &[u8], file: &str) -> Option<String> {
+    String::from_utf8_lossy(sums).lines().find_map(|line| {
+        let (hash, name) = line.split_once("  ")?;
+        (name == file).then(|| hash.to_string())
+    })
+}
+
+/// What `release` changes in how rules are read that this latch doesn't
+/// have yet: the entries of the release's `RULE-CHANGES.md`, checked
+/// against its signed SHA256SUMS, missing from this latch's own. None for a
+/// release that has no such file.
+async fn rule_changes_in(source: &Source, release: &Release) -> Result<Vec<String>, Failure> {
+    let folder = format!("releases/{}", release.tag);
+    let sums = source.signed(&format!("{folder}/SHA256SUMS")).await?;
+    let Some(hash) = listed(&sums, "RULE-CHANGES.md") else {
+        return Ok(Vec::new());
+    };
+    let theirs = source.get(&format!("{folder}/RULE-CHANGES.md")).await?;
+    if to_hex(&Sha256::digest(&theirs)) != hash {
+        let message = format!(
+            "the downloaded RULE-CHANGES.md is not the one {}'s SHA256SUMS lists; nothing was installed",
+            release.tag
+        );
+        return Err(Failure::new(code::bad_download, message));
+    }
+    Ok(new_rule_changes(
+        RULE_CHANGES,
+        &String::from_utf8_lossy(&theirs),
+    ))
+}
+
+/// The entries of `theirs` that `ours` lacks, in `theirs`'s order. Both are
+/// RULE-CHANGES.md: each entry a `## #<number>` heading and the lines under
+/// it, read as one paragraph.
+fn new_rule_changes(ours: &str, theirs: &str) -> Vec<String> {
+    let entries = |text: &str| {
+        let mut entries: Vec<(String, Vec<String>)> = Vec::new();
+        for line in text.lines() {
+            if let Some(id) = line.strip_prefix("## #") {
+                entries.push((id.trim().to_string(), Vec::new()));
+            } else if let Some((_, lines)) = entries.last_mut()
+                && !line.trim().is_empty()
+            {
+                lines.push(line.trim().to_string());
+            }
+        }
+        entries
+    };
+    let known: Vec<String> = entries(ours).into_iter().map(|(id, _)| id).collect();
+    entries(theirs)
+        .into_iter()
+        .filter(|(id, _)| !known.contains(id))
+        .map(|(_, lines)| lines.join(" "))
+        .collect()
+}
+
+/// What the owner reads before a build that changes how rules are read.
+fn rules_note(release: &Release, rules: &[String]) -> String {
+    let mut note = format!("Build {} changes how your rules are read:\n", release.build);
+    for rule in rules {
+        note.push_str(&format!("  - {rule}\n"));
+    }
+    note
 }
 
 /// The release target this latch runs on.

@@ -137,6 +137,7 @@ final class AppModel {
         case let .removeAgent(agent): await removeAgent(agent)
         case let .removeVaultItem(item, host): await removeVaultItem(item, on: host)
         case let .removeDevice(device): await removeDevice(device.name)
+        case let .installUpdate(check): if let tag = check.latest?.tag { await installUpdate(tag) }
         }
     }
 
@@ -642,16 +643,32 @@ final class AppModel {
         await checkForUpdate()
     }
 
-    /// Installs the newest build with `latch update`, which checks its
+    /// Update's click: checks again for the newest build and what it
+    /// changes in how rules are read. One that changes them is asked about
+    /// over the main window first; any other installs at once.
+    func installUpdate() async {
+        guard !installingUpdate else { return }
+        installUpdateError = nil
+        await checkForUpdate()
+        switch update {
+        case let .success(check)? where check.available:
+            guard let tag = check.latest?.tag else { return }
+            if check.rules.isEmpty { await installUpdate(tag) } else { ask(.installUpdate(check)) }
+        case let .failure(error)?: installUpdateError = error
+        default: return
+        }
+    }
+
+    /// Installs the build `tag` names with `latch update`, which checks its
     /// signatures first. The installer quits this window and opens it again
     /// on the new version; a window it didn't quit (one run from elsewhere)
     /// says the update is installed.
-    func installUpdate() async {
+    private func installUpdate(_ tag: String) async {
         guard !installingUpdate else { return }
         installingUpdate = true
         installUpdateError = nil
         defer { installingUpdate = false }
-        switch await Self.result({ try await self.client.update() }) {
+        switch await Self.result({ try await self.client.update(tag: tag) }) {
         case let .success(result)?: updateInstalled = result.updated
         case let .failure(error)?: installUpdateError = error
         case nil: return
