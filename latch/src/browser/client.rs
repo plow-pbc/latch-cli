@@ -135,7 +135,9 @@ pub async fn run(state: &StateDir, args: BrowserArgs) -> Result<Value, Failure> 
             answer_within += Duration::from_secs_f64(within.unwrap_or(10.0)) + ANSWER_MARGIN;
             None
         }
-        BrowserCommand::Handoff { within, .. } => {
+        BrowserCommand::Handoff {
+            within, ask: false, ..
+        } => {
             answer_within =
                 Duration::from_secs(within.unwrap_or(super::handoff::WITHIN)) + ANSWER_MARGIN;
             None
@@ -161,7 +163,9 @@ pub async fn run(state: &StateDir, args: BrowserArgs) -> Result<Value, Failure> 
     let id = request.args["request"].clone();
     match transfer {
         None => {
-            let answer = dial::call(state, &host, &request, answer_within).await;
+            let answer = dial::call(state, &host, &request, answer_within)
+                .await
+                .map_err(|failure| older_host(&request.args, failure));
             // `do --output F`: the page as the plan ended or stopped, which
             // the host kept as the request's `final` shot, fetched into F.
             let Some(path) = output else {
@@ -199,6 +203,24 @@ pub async fn run(state: &StateDir, args: BrowserArgs) -> Result<Value, Failure> 
             result.map_err(dial::naming(&host))
         }
     }
+}
+
+/// A host older than `handoff --ask` refuses it as an unknown command,
+/// having handed nothing off: the agent tells the owner itself.
+pub(super) fn older_host(args: &Value, failure: Failure) -> Failure {
+    if args["command"] != "handoff_ask" || failure.code != "bad_command" {
+        return failure;
+    }
+    let reason = args["reason"].as_str().unwrap_or_default();
+    let mut outdated = Failure::new(
+        code::host_outdated,
+        "that host's latch can't answer `handoff --ask`; nothing was handed off".into(),
+    );
+    outdated.next = Some(format!(
+        "if you know that host has a screen (a handoff there worked before), tell the owner which host and what the page needs, and that `latch browser handoff done` in Terminal there hands it back, then `handoff --reason {reason}`; otherwise run `handoff --reason {reason}` first (a host with no screen answers `no_screen` at once) and only then tell the owner. Ask them to update latch on that host"
+    )
+    .into());
+    outdated
 }
 
 enum Transfer {
@@ -442,7 +464,12 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
                 "`fill-code` is folded into `fill`: `latch browser fill --item vN --field otp=eN --press eN`".into(),
             ));
         }
-        BrowserCommand::Handoff { reason, within, .. } => {
+        BrowserCommand::Handoff {
+            reason,
+            within,
+            ask,
+            ..
+        } => {
             let reason = reason.ok_or_else(|| {
                 Failure::new(
                     code::bad_arguments,
@@ -450,8 +477,14 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
                 )
             })?;
             set(request, "reason", json!(reason.name()));
-            set(request, "within", json!(within));
-            "handoff"
+            // A command of its own, so a host older than it refuses it as
+            // unknown rather than starting a handoff.
+            if ask {
+                "handoff_ask"
+            } else {
+                set(request, "within", json!(within));
+                "handoff"
+            }
         }
         BrowserCommand::Sessions => "sessions",
         BrowserCommand::Close => "close",
@@ -898,6 +931,24 @@ mod tests {
         );
         assert!(Cli::try_parse_from(["latch", "browser", "handoff", "--reason", "lunch"]).is_err());
         assert!(Cli::try_parse_from(["latch", "browser", "handoff", "--reason", "2fa"]).is_ok());
+        // `--ask` is a command of its own, which a host older than it
+        // refuses, never a field an older `handoff` would ignore.
+        let mut request = json!({"session": "s1"});
+        let asked = parse(&["handoff", "--reason", "captcha", "--ask"]);
+        fill(&mut request, asked.command).unwrap();
+        assert_eq!(request["command"], "handoff_ask");
+        assert_eq!(request["reason"], "captcha");
+        assert!(request["ask"].is_null() && request["within"].is_null());
+        let unknown = Failure::new(
+            code::bad_command,
+            "unknown browser command \"handoff_ask\"".into(),
+        );
+        assert_eq!(older_host(&request, unknown).code, "host_outdated");
+        let other = Failure::new(code::bad_command, "x".into());
+        assert_eq!(
+            older_host(&json!({"command": "handoff"}), other).code,
+            "bad_command"
+        );
     }
 
     #[test]

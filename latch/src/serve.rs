@@ -606,7 +606,8 @@ async fn run_host(
         workers.state_dir.clone(),
         vault.clone(),
         headless_browsers,
-    );
+    )
+    .named(&config.peer.name);
     browsers.show_on(dashboard.clone());
     let host = Arc::new(Host {
         plow,

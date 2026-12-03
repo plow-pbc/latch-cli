@@ -479,6 +479,10 @@ pub enum BrowserCommand {
         /// Seconds to wait for the owner (default 600)
         #[arg(long, value_name = "S")]
         within: Option<u64>,
+        /// Answer the line to tell the owner first (`tell_owner`), and hand
+        /// nothing off; a host with no screen answers `no_screen`
+        #[arg(long)]
+        ask: bool,
     },
     /// Candidate refs by role and exact name; never acts
     Find {
