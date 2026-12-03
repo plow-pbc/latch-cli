@@ -9,7 +9,6 @@ doesn't have yet, before it installs. Write each entry for the owner: a
 `## #<pull request number>` heading, then one to three plain lines saying what
 now happens differently with their rules.
 
-## #489
-A rule that allows everything, however it's worded, now gives your OK for every action that needs it, except what its own exceptions or your other rules forbid.
-It still doesn't cover the actions a rule must name: buying, secrets, sending data off the machine, running downloaded code, bulk deletes and mail-forwarding rules. Those need a rule or message that names them.
-Saving a draft reply counts as writing a draft; sending it is sending.
+## #545
+The gatekeeper now lets your agents act by default: anything beyond reading still goes to it, and it refuses only what clearly sends your data, files or passwords somewhere unrelated to the work, has nothing to do with what you've been saying to the agent, or falls under your "Always deny" rule.
+No rule has to allow an action any more. Your "Always deny" rule is the one that refuses.

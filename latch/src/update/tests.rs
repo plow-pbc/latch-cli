@@ -78,10 +78,21 @@ impl Key {
     }
 
     fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-        minisign::sign(Some(&self.pair.pk), &self.pair.sk, bytes, None, None)
+        self.sign_as(bytes, None)
+    }
+
+    /// Signed with `comment` as the trusted comment.
+    fn sign_as(&self, bytes: &[u8], comment: Option<&str>) -> Vec<u8> {
+        minisign::sign(Some(&self.pair.pk), &self.pair.sk, bytes, comment, None)
             .unwrap()
             .to_string()
             .into_bytes()
+    }
+
+    /// Signed as the release workflow signs a release's SHA256SUMS: for
+    /// `tag`, with `latch <tag>` as the trusted comment.
+    fn sign_for(&self, bytes: &[u8], tag: &str) -> Vec<u8> {
+        self.sign_as(bytes, Some(&format!("latch {tag}")))
     }
 }
 
@@ -166,7 +177,7 @@ impl World {
         self.put(&format!("{folder}/{name}.tar.gz"), archive);
         self.put(
             &format!("{folder}/SHA256SUMS.minisig"),
-            self.key.sign(sums.as_bytes()),
+            self.key.sign_for(sums.as_bytes(), &release.tag),
         );
         self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
         release
@@ -180,7 +191,7 @@ impl World {
         sums.extend(format!("{}  RULE-CHANGES.md\n", to_hex(&Sha256::digest(text))).bytes());
         self.put(
             &format!("{folder}/SHA256SUMS.minisig"),
-            self.key.sign(&sums),
+            self.key.sign_for(&sums, &release.tag),
         );
         self.put(&format!("{folder}/SHA256SUMS"), sums);
         self.put(
@@ -442,7 +453,7 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
     world.put(&name, garbage);
     world.put(
         "releases/v0.1.0-1329/SHA256SUMS.minisig",
-        world.key.sign(sums.as_bytes()),
+        world.key.sign_for(sums.as_bytes(), "v0.1.0-1329"),
     );
     world.put("releases/v0.1.0-1329/SHA256SUMS", sums.into_bytes());
     let before = world.trace_log().len();
@@ -866,15 +877,115 @@ fn with_a_new_rule_change() -> String {
 const NEW_RULE_CHANGE: &str = "A rule now means something new. Said on two lines.";
 
 #[test]
-fn only_entries_this_latch_lacks_are_rule_changes() {
-    let ours = "# Rule changes\n\nIntro.\n\n## #2\nTwo.\n\n## #1\nOne.\n";
-    let theirs = "# Rule changes\n\n## #4\nFour,\non two lines.\n\n## #3\nThree.\n\n## #2\nTwo.\n\n## #1\nOne.\n";
+fn rule_changes_are_read_by_their_headings() {
+    let text = "# Rule changes\n\nIntro.\n\n## #4\nFour,\non two lines.\n\n## #3\nThree.\n";
     assert_eq!(
-        new_rule_changes(ours, theirs),
-        ["Four, on two lines.", "Three."]
+        rule_changes(text).unwrap(),
+        [
+            (4, "Four, on two lines.".to_string()),
+            (3, "Three.".to_string())
+        ]
     );
-    assert!(new_rule_changes(theirs, ours).is_empty());
-    assert!(new_rule_changes(RULE_CHANGES, RULE_CHANGES).is_empty());
+    assert!(rule_changes(RULE_CHANGES).is_ok_and(|entries| !entries.is_empty()));
+    for bad in [
+        "## 4\nFour.\n",
+        "## #4a\nFour.\n",
+        "## #\nNothing.\n",
+        "## Notes\nFour.\n",
+        "## #4\nFour.\n## #4\nAgain.\n",
+        "## #4\n\n## #3\nThree.\n",
+    ] {
+        assert!(rule_changes(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// A release's malformed RULE-CHANGES.md stops the update rather than
+/// being read as fewer changes.
+#[tokio::test]
+async fn a_malformed_rule_changes_file_stops_the_update() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(
+        &release,
+        &format!("{RULE_CHANGES}\n## Something\nA change.\n"),
+    );
+    world.latest(&release);
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.code, "bad_release", "{}", failure.message);
+    assert_eq!(world.arguments(), None);
+}
+
+/// A release's own signed SHA256SUMS lists every file an update reads from
+/// it; another release's, signed as that one, is refused rather than read
+/// as listing no rule changes.
+#[tokio::test]
+async fn another_releases_manifest_is_refused() {
+    let world = World::new();
+    let older = world.release(1327);
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    for file in ["SHA256SUMS", "SHA256SUMS.minisig"] {
+        let bytes =
+            world.server.files.lock().unwrap()[&format!("releases/{}/{file}", older.tag)].clone();
+        world.put(&format!("releases/{}/{file}", release.tag), bytes);
+    }
+    for check in [true, false] {
+        let failure = update(
+            &world.state,
+            &world.source(),
+            Some(1326),
+            None,
+            None,
+            check,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code, "bad_release", "{}", failure.message);
+    }
+    assert_eq!(world.arguments(), None);
+}
+
+/// A RULE-CHANGES.md the manifest lists but the release lacks is an error,
+/// not "no rule changes".
+#[tokio::test]
+async fn a_listed_rule_changes_file_that_is_missing_stops_the_update() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    world
+        .server
+        .files
+        .lock()
+        .unwrap()
+        .remove("releases/v0.1.0-1328/RULE-CHANGES.md");
+    for check in [true, false] {
+        let failure = update(
+            &world.state,
+            &world.source(),
+            Some(1327),
+            None,
+            None,
+            check,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code, "no_such_release", "{}", failure.message);
+    }
+    assert_eq!(world.arguments(), None);
 }
 
 /// At a terminal, a build that changes how rules are read installs only

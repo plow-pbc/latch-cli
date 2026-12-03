@@ -12,9 +12,14 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
     var check = Fixtures.updateAvailable
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
 
+    /// Holds each check's answer until opened.
+    var checkGate: Gate?
+
     func updateCheck() async throws -> UpdateCheck {
         counted.withLock { $0.append("update --check") }
-        return try Fixtures.decode(check)
+        let answer = check
+        await checkGate?.wait()
+        return try Fixtures.decode(answer)
     }
     func update(tag: String) async throws -> UpdateResult {
         counted.withLock { $0.append("update \(tag) --yes") }
@@ -76,6 +81,27 @@ struct UpdateTests {
         #expect(app.updateInstalled && !app.updateAvailable)
         let install = ["update --check", "update v0.1.0-155 --yes", "update --check"]
         #expect(client.calls == ["update --check"] + install + install)
+    }
+
+    /// An Update click while a check runs waits for that check's answer,
+    /// rather than installing on the answer before it.
+    @Test func anUpdateClickWaitsForTheCheckRunning() async throws {
+        let client = UpdatingClient()
+        let app = app(client)
+        await app.checkForUpdate()
+        client.check = Fixtures.updateChangingRules
+        let gate = Gate()
+        client.checkGate = gate
+        let checking = Task { await app.checkForUpdate() }
+        await waitUntil { client.calls.count == 2 }
+        let click = Task { await app.installUpdate() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(client.calls == ["update --check", "update --check"])
+        gate.open()
+        await checking.value
+        await click.value
+        #expect(app.sheet == .confirm(.installUpdate(try Fixtures.decode(Fixtures.updateChangingRules))))
+        #expect(client.calls == ["update --check", "update --check"])
     }
 
     /// A build that changes how rules are read is asked about, naming the

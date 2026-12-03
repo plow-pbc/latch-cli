@@ -604,6 +604,8 @@ final class AppModel {
     private(set) var installingUpdate = false
     private(set) var installUpdateError: LatchError?
     private(set) var updateInstalled = false
+    /// Those waiting for the check running to answer.
+    private var updateCheckWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// "Check for updates automatically", in the app's preferences: on
     /// unless turned off. Nothing installs without a click.
@@ -627,12 +629,17 @@ final class AppModel {
         return status?.update?.build
     }
 
+    /// Asks latch whether there's a newer build. A check already running
+    /// isn't repeated: this waits for its answer.
     func checkForUpdate() async {
-        guard !checkingUpdate else { return }
+        if checkingUpdate { return await withCheckedContinuation { updateCheckWaiters.append($0) } }
         checkingUpdate = true
         updateCheckedAt = .now
-        defer { checkingUpdate = false }
         if let update = await Self.result({ try await self.client.updateCheck() }) { self.update = update }
+        checkingUpdate = false
+        let waiters = updateCheckWaiters
+        updateCheckWaiters = []
+        for waiter in waiters { waiter.resume() }
     }
 
     /// Checks, when automatic checks are on, if the last check is older
@@ -644,7 +651,8 @@ final class AppModel {
     }
 
     /// Update's click: checks again for the newest build and what it
-    /// changes in how rules are read. One that changes them is asked about
+    /// changes in how rules are read, or waits for the check already
+    /// running. One that changes them is asked about
     /// over the main window first; any other installs at once.
     func installUpdate() async {
         guard !installingUpdate else { return }
