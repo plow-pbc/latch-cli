@@ -69,12 +69,28 @@ pub fn no_screen(reason: &str) -> Failure {
     failure
 }
 
+/// What a handoff asks of the owner, in one line they can act on: the
+/// dashboard shows it, and the agent tells them it before it hands off.
+pub fn ask(reason: &str) -> String {
+    let what = match reason {
+        "captcha" => "A CAPTCHA needs you: solve it",
+        "2fa" => "A sign-in code needs you: enter it",
+        _ => "A sign-in needs you: finish it",
+    };
+    format!(
+        "{what} in the browser window latch brings forward, then run `latch browser handoff done` on the host"
+    )
+}
+
 /// The way on to the owner, for an agent told only the owner can go on: a
 /// handoff on a host with a `screen`, else the owner asked, as no one can
 /// act in this host's windows.
 pub fn to_owner(screen: bool, reason: &str) -> String {
     match (screen, reason) {
-        (true, _) => format!("hand off to the owner (`handoff --reason {reason}`)"),
+        (true, _) => format!(
+            "tell the owner \"{}; I'll continue after.\", then hand off (`handoff --reason {reason}`), which waits until they hand the session back",
+            ask(reason)
+        ),
         (false, "2fa") => "this host has no screen for a handoff, so ask the owner for the code and type it as a literal step".into(),
         (false, _) => "this host has no screen for a handoff, so stop and tell the owner what the page needs".into(),
     }
@@ -227,9 +243,9 @@ pub fn pending(state_dir: &Path) -> Vec<Value> {
 /// One dashboard line for a pending handoff.
 pub fn line(pending: &Value) -> String {
     format!(
-        "handoff pending: session {} ({}) for {} · `latch browser handoff done`",
+        "{} (session {}, for {})",
+        ask(pending["reason"].as_str().unwrap_or_default()),
         pending["session"].as_str().unwrap_or_default(),
-        pending["reason"].as_str().unwrap_or_default(),
         pending["caller"].as_str().unwrap_or_default(),
     )
 }
@@ -294,7 +310,7 @@ mod tests {
         }
         assert_eq!(
             line(&pending(dir.path())[0]),
-            "handoff pending: session aaaa (captcha) for k1 · `latch browser handoff done`"
+            "A CAPTCHA needs you: solve it in the browser window latch brings forward, then run `latch browser handoff done` on the host (session aaaa, for k1)"
         );
         let which = done(dir.path(), None).unwrap_err();
         assert_eq!(which.code, "which_handoff");
@@ -337,5 +353,12 @@ mod tests {
         assert!(!failure.message.contains("`handoff"), "{}", failure.message);
         assert!(to_owner(false, "2fa").contains("ask the owner for the code"));
         assert!(to_owner(true, "2fa").contains("`handoff --reason 2fa`"));
+        assert!(
+            to_owner(true, "captcha").starts_with(
+                "tell the owner \"A CAPTCHA needs you: solve it in the browser window latch brings forward, then run `latch browser handoff done` on the host; I'll continue after.\""
+            ),
+            "{}",
+            to_owner(true, "captcha")
+        );
     }
 }

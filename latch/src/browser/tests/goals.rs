@@ -1379,9 +1379,22 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     h.open(&format!("{site}/cart.html")).await;
     told.tell(|_| choose("click", Some("Proceed to checkout")));
     let steps = ["proceed to checkout -> path: checkout.html"];
-    let (code, details) = stop(h.send(plan(&steps, &site, &[], &[])).await);
-    println!("captcha: {code} {}", details["stop"]);
-    assert_eq!(code, "needs_owner");
+    let stopped = h
+        .send(plan(&steps, &site, &[], &[]))
+        .await
+        .expect_err("the plan should stop");
+    println!("captcha: {} {}", stopped.code, stopped.message);
+    assert_eq!(stopped.code, "needs_owner");
+    // The stop gives the agent the line to tell the owner before it hands
+    // off, as the owner may not be watching the host's dashboard.
+    let ask = handoff::ask("captcha");
+    assert!(
+        stopped
+            .message
+            .contains(&format!("tell the owner \"{ask}; I'll continue after.\"")),
+        "{}",
+        stopped.message
+    );
 
     // The agent hands the session to the owner, who acts in its window and
     // hands it back on the host.
@@ -1405,10 +1418,17 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     while handoff::pending(&state).is_empty() && started.elapsed().as_secs() < 20 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(handoff::pending(&state).len(), 1);
-    handoff::done(&state, None).unwrap();
+    let pending = handoff::pending(&state);
+    assert_eq!(pending.len(), 1);
+    let shown = handoff::line(&pending[0]);
+    println!("the owner sees: {shown}");
+    assert!(shown.starts_with(&ask), "{shown}");
+    println!("done: {}", handoff::done(&state, None).unwrap());
     let (handed, _) = waiting.await.unwrap().unwrap();
-    println!("handed back: {}", handed["handed_back"]);
+    println!(
+        "handed back: {} {} page: {}",
+        handed["handed_back"], handed["reason"], handed["page"]["url"]
+    );
     assert_eq!(handed["handed_back"], true);
 
     // What the owner did (the challenge passed), stood in for here; then a

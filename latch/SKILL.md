@@ -303,8 +303,17 @@ fixes it.
   retry it: `open` a new session and carry on from the first page you need.
 - A site that blocks you outright ("Access denied", nothing to click or
   type) will not let a retry or a wait through: stop and tell the owner.
-  A challenge you can't do yourself is `handoff`'s; on a host with no
-  screen (`no_screen`), stop and tell the owner what the page needs.
+- A CAPTCHA or "confirm you are human" check is the owner's to solve:
+  never solve or get around one yourself, and don't just stop. Tell the
+  owner in one line, "A CAPTCHA needs you: solve it in the browser window
+  latch brings forward, then run `latch browser handoff done` on the host;
+  I'll continue after.", then `latch browser --session ID handoff --reason
+  captcha`. It waits until they hand the session back (600 s by default,
+  `--within S`), then answers `handed_back` with a fresh `page`: refs from
+  before are refused, so `observe` and carry on. On `timeout`, ask the
+  owner whether to try again. On a host with no screen (`no_screen`), stop
+  and tell the owner what the page needs. Any other challenge you can't
+  do yourself is `handoff`'s the same way.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,

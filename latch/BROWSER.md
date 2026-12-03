@@ -720,8 +720,13 @@ until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still
 works), other sessions go on, and its window is the one
 thing latch ever brings to the front. The host's dashboard shows the
-pending handoff with the session's id hash, the reason and the start of
-the caller's key (without a dashboard, the log says so). The owner hands
+pending handoff as one line saying what the owner should do, such as "A
+CAPTCHA needs you: solve it in the browser window latch brings forward,
+then run `latch browser handoff done` on the host", with the session's id
+hash and the start of the caller's key (without a dashboard, the log says
+so). The owner may not be watching the dashboard, so the agent tells them
+that line first, then hands off; a stop that names the owner as the way
+on quotes it. The owner hands
 it back on the host with `latch browser handoff done`, naming the hash
 when several are pending: it runs against the host's own state directory
 (`browser/handoff/`), which file and exec workers can never reach. The
