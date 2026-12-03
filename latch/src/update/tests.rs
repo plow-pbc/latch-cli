@@ -886,12 +886,19 @@ fn rule_changes_are_read_by_their_headings() {
             (3, "Three.".to_string())
         ]
     );
+    assert_eq!(
+        rule_changes("## #4\nFour.\n##\t#5\nFive.\n").unwrap(),
+        [(4, "Four.".to_string()), (5, "Five.".to_string())]
+    );
     assert!(rule_changes(RULE_CHANGES).is_ok_and(|entries| !entries.is_empty()));
     for bad in [
         "## 4\nFour.\n",
         "## #4a\nFour.\n",
         "## #\nNothing.\n",
         "## Notes\nFour.\n",
+        "## #4\nFour.\n##\tNotes\nMore.\n",
+        "## #4\nFour.\n##\n",
+        "## #4\nFour.\n##\t#4\nAgain.\n",
         "## #4\nFour.\n## #4\nAgain.\n",
         "## #4\n\n## #3\nThree.\n",
     ] {

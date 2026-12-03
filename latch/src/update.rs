@@ -638,13 +638,17 @@ async fn rule_changes_in(
 
 /// The entries of a RULE-CHANGES.md, in its order: each a `## #<pull
 /// request number>` heading and the lines under it, read as one paragraph.
-/// Any other second-level heading, a number twice or an entry with no text
-/// is refused.
+/// Any other second-level heading (`##` and whitespace, a tab included), a
+/// number twice or an entry with no text is refused.
 fn rule_changes(text: &str) -> Result<Vec<(u64, String)>, String> {
     let mut entries: Vec<(u64, Vec<&str>)> = Vec::new();
     for line in text.lines().map(str::trim) {
-        if let Some(heading) = line.strip_prefix("## ") {
+        let heading = line
+            .strip_prefix("##")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+        if let Some(heading) = heading {
             let id = heading
+                .trim()
                 .strip_prefix('#')
                 .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|id| id.parse().ok())

@@ -605,7 +605,7 @@ final class AppModel {
     private(set) var installUpdateError: LatchError?
     private(set) var updateInstalled = false
     /// Those waiting for the check running to answer.
-    private var updateCheckWaiters: [CheckedContinuation<Void, Never>] = []
+    private var updateCheckWaiters: [CheckedContinuation<Bool, Never>] = []
 
     /// "Check for updates automatically", in the app's preferences: on
     /// unless turned off. Nothing installs without a click.
@@ -629,17 +629,24 @@ final class AppModel {
         return status?.update?.build
     }
 
-    /// Asks latch whether there's a newer build. A check already running
-    /// isn't repeated: this waits for its answer.
-    func checkForUpdate() async {
-        if checkingUpdate { return await withCheckedContinuation { updateCheckWaiters.append($0) } }
+    /// Asks latch whether there's a newer build, and says whether `update`
+    /// now holds its answer. A check already running isn't repeated: this
+    /// waits for its answer, and checks again itself if that one was
+    /// cancelled before it had one.
+    @discardableResult func checkForUpdate() async -> Bool {
+        if checkingUpdate {
+            if await withCheckedContinuation({ updateCheckWaiters.append($0) }) { return true }
+            return await checkForUpdate()
+        }
         checkingUpdate = true
         updateCheckedAt = .now
-        if let update = await Self.result({ try await self.client.updateCheck() }) { self.update = update }
+        let answer = await Self.result({ try await self.client.updateCheck() })
+        if let answer { update = answer }
         checkingUpdate = false
         let waiters = updateCheckWaiters
         updateCheckWaiters = []
-        for waiter in waiters { waiter.resume() }
+        for waiter in waiters { waiter.resume(returning: answer != nil) }
+        return answer != nil
     }
 
     /// Checks, when automatic checks are on, if the last check is older
@@ -657,7 +664,9 @@ final class AppModel {
     func installUpdate() async {
         guard !installingUpdate else { return }
         installUpdateError = nil
-        await checkForUpdate()
+        // Never on an earlier answer: a click cancelled before a check
+        // answered installs nothing.
+        guard await checkForUpdate() else { return }
         switch update {
         case let .success(check)? where check.available:
             guard let tag = check.latest?.tag else { return }

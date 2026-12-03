@@ -104,6 +104,27 @@ struct UpdateTests {
         #expect(client.calls == ["update --check", "update --check"])
     }
 
+    /// A click waiting on a check that's cancelled (its window closed)
+    /// checks again itself, rather than installing on the answer before it.
+    @Test func anUpdateClickChecksAgainWhenTheCheckItWaitedOnIsCancelled() async throws {
+        let client = UpdatingClient()
+        let app = app(client)
+        await app.checkForUpdate()
+        client.check = Fixtures.updateChangingRules
+        let gate = Gate()
+        client.checkGate = gate
+        let checking = Task { await app.checkForUpdate() }
+        await waitUntil { client.calls.count == 2 }
+        let click = Task { await app.installUpdate() }
+        try await Task.sleep(for: .milliseconds(100))
+        checking.cancel()
+        gate.open()
+        #expect(await checking.value == false)
+        await click.value
+        #expect(app.sheet == .confirm(.installUpdate(try Fixtures.decode(Fixtures.updateChangingRules))))
+        #expect(client.calls == ["update --check", "update --check", "update --check"])
+    }
+
     /// A build that changes how rules are read is asked about, naming the
     /// changes, and installs only on a yes: the build the check offered,
     /// even if a newer one is out by then.
