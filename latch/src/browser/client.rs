@@ -217,7 +217,7 @@ pub(super) fn older_host(args: &Value, failure: Failure) -> Failure {
         "that host's latch can't answer `handoff --ask`; nothing was handed off".into(),
     );
     outdated.next = Some(format!(
-        "tell the owner yourself which host and what the page needs, and that they hand the session back with `latch browser handoff done` in Terminal there; then `handoff --reason {reason}`. Ask them to update latch on that host"
+        "if you know that host has a screen (a handoff there worked before), tell the owner which host and what the page needs, and that `latch browser handoff done` in Terminal there hands it back, then `handoff --reason {reason}`; otherwise run `handoff --reason {reason}` first (a host with no screen answers `no_screen` at once) and only then tell the owner. Ask them to update latch on that host"
     )
     .into());
     outdated

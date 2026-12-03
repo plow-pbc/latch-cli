@@ -448,9 +448,12 @@ async fn ask_is_a_command_an_older_host_refuses_without_handing_off(engine: &str
         told.next.as_deref().unwrap_or_default()
     );
     assert_eq!(told.code, "host_outdated");
+    let next = told.next.unwrap();
+    // Hand-back instructions only for a host known to have a screen;
+    // otherwise the plain handoff first, which a screenless host refuses.
     assert!(
-        told.next
-            .unwrap()
-            .contains("then `handoff --reason captcha`")
+        next.starts_with("if you know that host has a screen")
+            && next.contains("otherwise run `handoff --reason captcha` first"),
+        "{next}"
     );
 }

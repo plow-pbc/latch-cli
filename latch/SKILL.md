@@ -314,9 +314,12 @@ fixes it.
      latch brings forward there, then open Terminal on studio and run
      `latch browser handoff done kqdmrbaxefjo`; I'll continue after."
      A host whose latch predates `--ask` answers `host_outdated`, with
-     nothing handed off: tell the owner yourself which host, what the
+     nothing handed off. If you know that host has a screen (a handoff
+     there worked before), tell the owner yourself which host, what the
      page needs, and that `latch browser handoff done` in Terminal there
-     hands it back, then go on to step 3.
+     hands it back, then go on to step 3. Otherwise run step 3 first (a
+     host with no screen answers `no_screen` at once), and only then tell
+     the owner.
   2. Send the owner that line as it is.
   3. `latch browser --session ID handoff --reason captcha` waits until
      they hand the session back (600 s by default, `--within S`), then
