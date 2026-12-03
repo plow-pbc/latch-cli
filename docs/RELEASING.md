@@ -26,10 +26,18 @@ Write the notes from the pull requests merged since the previous release
 (`git log --first-parent --merges <previous tag>..<tag>`), reading each one's
 title and description.
 
-- **Four groups, always these, in this order:** New (something people can
-  do that they couldn't before), Better (something they already did that
-  works better), Fixes (something that was broken), Behind the scenes. Leave
-  out a group with nothing in it.
+- **Five groups, always these, in this order:** Your rules (what changes in
+  how the gatekeeper reads an owner's rules), New (something people can do
+  that they couldn't before), Better (something they already did that works
+  better), Fixes (something that was broken), Behind the scenes. Leave out a
+  group with nothing in it.
+- **Your rules**: one line for each `latch/RULE-CHANGES.md` entry whose
+  pull request is in the release's range, saying the same thing; that pull
+  request is listed there and nowhere else. An entry for a pull request an
+  earlier release shipped (#545, which v0.1.0-183 shipped, came in with the
+  file) is not repeated. `latch update` shows owners these entries before it
+  installs, except when updating from a build without the file: there the
+  notes are all they get.
 - **One or two short lines per pull request**, saying what changes for
   owners and agents, and why it matters to them. Several pull requests that
   make one change can share a line.

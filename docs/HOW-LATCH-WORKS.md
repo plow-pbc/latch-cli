@@ -357,6 +357,9 @@ For how to report a vulnerability, see [SECURITY.md](../SECURITY.md).
   runs from that latch; elsewhere an agent gets `owner_only`.
   - It checks the release's `SHA256SUMS` against Latch's release signing
     key, and on a Mac that Plow signed the app.
+  - It lists what the release changes in how your rules are read, from the
+    release's `RULE-CHANGES.md`, and at a terminal asks before installing a
+    build that changes them (`--yes` doesn't ask).
   - The state folder stays as it is, and the browser engines are brought up
     to date. If an earlier update stopped before a helper was installed, it
     installs it again.

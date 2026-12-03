@@ -78,10 +78,21 @@ impl Key {
     }
 
     fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-        minisign::sign(Some(&self.pair.pk), &self.pair.sk, bytes, None, None)
+        self.sign_as(bytes, None)
+    }
+
+    /// Signed with `comment` as the trusted comment.
+    fn sign_as(&self, bytes: &[u8], comment: Option<&str>) -> Vec<u8> {
+        minisign::sign(Some(&self.pair.pk), &self.pair.sk, bytes, comment, None)
             .unwrap()
             .to_string()
             .into_bytes()
+    }
+
+    /// Signed as the release workflow signs a release's SHA256SUMS: for
+    /// `tag`, with `latch <tag>` as the trusted comment.
+    fn sign_for(&self, bytes: &[u8], tag: &str) -> Vec<u8> {
+        self.sign_as(bytes, Some(&format!("latch {tag}")))
     }
 }
 
@@ -166,10 +177,27 @@ impl World {
         self.put(&format!("{folder}/{name}.tar.gz"), archive);
         self.put(
             &format!("{folder}/SHA256SUMS.minisig"),
-            self.key.sign(sums.as_bytes()),
+            self.key.sign_for(sums.as_bytes(), &release.tag),
         );
         self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
         release
+    }
+
+    /// Gives `release` a RULE-CHANGES.md of `text`, listed in its signed
+    /// SHA256SUMS.
+    fn rule_changes(&self, release: &Release, text: &str) {
+        let folder = format!("releases/{}", release.tag);
+        let mut sums = self.server.files.lock().unwrap()[&format!("{folder}/SHA256SUMS")].clone();
+        sums.extend(format!("{}  RULE-CHANGES.md\n", to_hex(&Sha256::digest(text))).bytes());
+        self.put(
+            &format!("{folder}/SHA256SUMS.minisig"),
+            self.key.sign_for(&sums, &release.tag),
+        );
+        self.put(&format!("{folder}/SHA256SUMS"), sums);
+        self.put(
+            &format!("{folder}/RULE-CHANGES.md"),
+            text.as_bytes().to_vec(),
+        );
     }
 
     /// `latest.json`, signed, naming `release`.
@@ -209,12 +237,13 @@ async fn a_newer_build_is_installed_by_its_own_installer_where_latch_runs() {
         Some(&bin),
         None,
         false,
+        None,
     )
     .await
     .unwrap();
     assert_eq!(
         answer,
-        json!({"updated": true, "from": 1327, "to": {"tag": "v0.1.0-1328", "build": 1328}})
+        json!({"updated": true, "from": 1327, "to": {"tag": "v0.1.0-1328", "build": 1328}, "rules": []})
     );
     let state = world.state.path.canonicalize().unwrap();
     let arguments = world.arguments().expect("install-binary.sh ran");
@@ -271,16 +300,32 @@ async fn check_says_what_is_newer_and_installs_nothing() {
     let world = World::new();
     let release = world.release(1328);
     world.latest(&release);
-    let answer = update(&world.state, &world.source(), Some(1327), None, None, true)
-        .await
-        .unwrap();
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         answer,
-        json!({"current": 1327, "latest": {"tag": "v0.1.0-1328", "build": 1328}, "available": true})
+        json!({"current": 1327, "latest": {"tag": "v0.1.0-1328", "build": 1328}, "available": true, "rules": []})
     );
-    let answer = update(&world.state, &world.source(), Some(1328), None, None, true)
-        .await
-        .unwrap();
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1328),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(answer["available"], false);
     assert_eq!(world.arguments(), None);
 }
@@ -290,9 +335,17 @@ async fn an_older_build_is_installed_only_when_its_tag_is_named() {
     let world = World::new();
     let older = world.release(1326);
     world.latest(&older);
-    let answer = update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap();
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(answer["updated"], false);
     assert_eq!(world.arguments(), None);
 
@@ -303,6 +356,7 @@ async fn an_older_build_is_installed_only_when_its_tag_is_named() {
         None,
         Some("v0.1.0-1326"),
         false,
+        None,
     )
     .await
     .unwrap();
@@ -323,9 +377,17 @@ async fn a_corrupted_archive_fails_before_anything_is_replaced() {
     let last = archive.len() - 1;
     archive[last] ^= 1;
     world.put(&name, archive);
-    let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(failure.code, "bad_download", "{}", failure.message);
     assert_eq!(world.arguments(), None);
 }
@@ -338,9 +400,17 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
     let release = world.release(1328);
     world.latest(&release);
     std::fs::write(world.failing(), "").unwrap();
-    let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(failure.code, "install_failed", "{}", failure.message);
     assert!(failure.message.contains("trace.log"), "{}", failure.message);
     let traced = world.trace_log();
@@ -350,9 +420,17 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
     );
 
     std::fs::remove_file(world.failing()).unwrap();
-    update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap();
+    update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert!(
         world.trace_log().ends_with("installing\n"),
         "{}",
@@ -375,13 +453,21 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
     world.put(&name, garbage);
     world.put(
         "releases/v0.1.0-1329/SHA256SUMS.minisig",
-        world.key.sign(sums.as_bytes()),
+        world.key.sign_for(sums.as_bytes(), "v0.1.0-1329"),
     );
     world.put("releases/v0.1.0-1329/SHA256SUMS", sums.into_bytes());
     let before = world.trace_log().len();
-    let failure = update(&world.state, &world.source(), Some(1328), None, None, false)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1328),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(failure.code, "bad_download", "{}", failure.message);
     assert!(world.trace_log().len() > before, "tar said nothing");
 }
@@ -395,9 +481,17 @@ async fn an_unsigned_or_wrongly_signed_release_is_refused() {
     let other = Key::new();
     let sums = world.server.files.lock().unwrap()["releases/v0.1.0-1328/SHA256SUMS"].clone();
     world.put("releases/v0.1.0-1328/SHA256SUMS.minisig", other.sign(&sums));
-    let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(
         (failure.code.as_str(), failure.exit),
         ("bad_signature", Exit::Denied)
@@ -409,9 +503,17 @@ async fn an_unsigned_or_wrongly_signed_release_is_refused() {
         .lock()
         .unwrap()
         .remove("releases/v0.1.0-1328/SHA256SUMS.minisig");
-    let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(failure.code, "bad_signature");
     assert!(
         failure.message.contains("is not signed"),
@@ -420,9 +522,17 @@ async fn an_unsigned_or_wrongly_signed_release_is_refused() {
     );
     // A latest.json someone else signed names nothing.
     world.put("latest.json.minisig", other.sign(b"{}"));
-    let failure = update(&world.state, &world.source(), Some(1327), None, None, true)
-        .await
-        .unwrap_err();
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await
+    .unwrap_err();
     assert_eq!(failure.code, "bad_signature");
     assert_eq!(world.arguments(), None);
 }
@@ -432,12 +542,12 @@ async fn a_local_build_never_updates_itself() {
     let world = World::new();
     let release = world.release(1328);
     world.latest(&release);
-    let failure = update(&world.state, &world.source(), None, None, None, false)
+    let failure = update(&world.state, &world.source(), None, None, None, false, None)
         .await
         .unwrap_err();
     assert_eq!(failure.code, "local_build");
     assert_eq!(*world.server.requests.lock().unwrap(), 0);
-    let answer = update(&world.state, &world.source(), None, None, None, true)
+    let answer = update(&world.state, &world.source(), None, None, None, true, None)
         .await
         .unwrap();
     assert_eq!(answer["available"], false);
@@ -493,9 +603,17 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
     // An older Camoufox and gog, from the latch the cut-off update replaced.
     std::fs::create_dir_all(state.join("plugins/camoufox/0.0.1")).unwrap();
     std::fs::create_dir_all(state.join("plugins/gog/0.0.1")).unwrap();
-    let answer = update(&world.state, &world.source(), Some(1328), None, None, false)
-        .await
-        .unwrap();
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1328),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(answer["updated"], true, "{answer}");
     assert_eq!(answer["to"]["build"], 1328);
     assert_eq!(answer["repaired"], json!(["gog", "camoufox"]));
@@ -521,6 +639,7 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
         None,
         None,
         false,
+        None,
     )
     .await
     .unwrap();
@@ -552,9 +671,17 @@ async fn a_client_only_install_is_updated_client_only() {
     let state = &world.state.path;
     std::fs::create_dir_all(state.join("plugins/cft")).unwrap();
     std::fs::write(state.join("plugins/client-only"), "").unwrap();
-    update(&world.state, &world.source(), Some(1327), None, None, false)
-        .await
-        .unwrap();
+    update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     let arguments = world.arguments().expect("install-binary.sh ran");
     assert_eq!(arguments[2..4], ["--non-interactive", "--client-only"]);
     assert_eq!(arguments.len(), 5, "{arguments:?}");
@@ -597,9 +724,17 @@ async fn an_agent_updates_only_its_own_client_only_computer() {
     login(&own, "agent");
     client_only(&own);
     may_update(&own.state, &[]).unwrap();
-    let answer = update(&own.state, &own.source(), Some(1327), None, None, false)
-        .await
-        .unwrap();
+    let answer = update(
+        &own.state,
+        &own.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(answer["updated"], true, "{answer}");
     let arguments = own.arguments().expect("install-binary.sh ran");
     assert_eq!(arguments[2..4], ["--non-interactive", "--client-only"]);
@@ -732,4 +867,276 @@ async fn a_check_that_never_answers_times_out() {
         .unwrap_err();
     assert_eq!(failure.code, "timed_out", "{}", failure.message);
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// This latch's RULE-CHANGES.md with one entry it doesn't have.
+fn with_a_new_rule_change() -> String {
+    format!("{RULE_CHANGES}\n## #9999\nA rule now means something new.\nSaid on two lines.\n")
+}
+
+const NEW_RULE_CHANGE: &str = "A rule now means something new. Said on two lines.";
+
+#[test]
+fn rule_changes_are_read_by_their_headings() {
+    let text = "# Rule changes\n\nIntro.\n\n## #4\nFour,\non two lines.\n\n## #3\nThree.\n";
+    assert_eq!(
+        rule_changes(text).unwrap(),
+        [
+            (4, "Four, on two lines.".to_string()),
+            (3, "Three.".to_string())
+        ]
+    );
+    assert_eq!(
+        rule_changes("## #4\nFour.\n##\t#5\nFive.\n").unwrap(),
+        [(4, "Four.".to_string()), (5, "Five.".to_string())]
+    );
+    assert!(rule_changes(RULE_CHANGES).is_ok_and(|entries| !entries.is_empty()));
+    for bad in [
+        "## 4\nFour.\n",
+        "## #4a\nFour.\n",
+        "## #\nNothing.\n",
+        "## Notes\nFour.\n",
+        "## #4\nFour.\n##\tNotes\nMore.\n",
+        "## #4\nFour.\n##\n",
+        "## #4\nFour.\n##\t#4\nAgain.\n",
+        "## #4\nFour.\n## #4\nAgain.\n",
+        "## #4\n\n## #3\nThree.\n",
+    ] {
+        assert!(rule_changes(bad).is_err(), "{bad:?}");
+    }
+}
+
+/// A release's malformed RULE-CHANGES.md stops the update rather than
+/// being read as fewer changes.
+#[tokio::test]
+async fn a_malformed_rule_changes_file_stops_the_update() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(
+        &release,
+        &format!("{RULE_CHANGES}\n## Something\nA change.\n"),
+    );
+    world.latest(&release);
+    let failure = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(failure.code, "bad_release", "{}", failure.message);
+    assert_eq!(world.arguments(), None);
+}
+
+/// A release's own signed SHA256SUMS lists every file an update reads from
+/// it; another release's, signed as that one, is refused rather than read
+/// as listing no rule changes.
+#[tokio::test]
+async fn another_releases_manifest_is_refused() {
+    let world = World::new();
+    let older = world.release(1327);
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    for file in ["SHA256SUMS", "SHA256SUMS.minisig"] {
+        let bytes =
+            world.server.files.lock().unwrap()[&format!("releases/{}/{file}", older.tag)].clone();
+        world.put(&format!("releases/{}/{file}", release.tag), bytes);
+    }
+    for check in [true, false] {
+        let failure = update(
+            &world.state,
+            &world.source(),
+            Some(1326),
+            None,
+            None,
+            check,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code, "bad_release", "{}", failure.message);
+    }
+    assert_eq!(world.arguments(), None);
+}
+
+/// A RULE-CHANGES.md the manifest lists but the release lacks is an error,
+/// not "no rule changes".
+#[tokio::test]
+async fn a_listed_rule_changes_file_that_is_missing_stops_the_update() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    world
+        .server
+        .files
+        .lock()
+        .unwrap()
+        .remove("releases/v0.1.0-1328/RULE-CHANGES.md");
+    for check in [true, false] {
+        let failure = update(
+            &world.state,
+            &world.source(),
+            Some(1327),
+            None,
+            None,
+            check,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code, "no_such_release", "{}", failure.message);
+    }
+    assert_eq!(world.arguments(), None);
+}
+
+/// At a terminal, a build that changes how rules are read installs only
+/// once the owner, shown what changes, says yes.
+#[tokio::test]
+async fn the_owner_is_asked_before_a_build_that_changes_rules() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    let asked = Mutex::new(Vec::new());
+    let no = |note: &str, question: &str| {
+        asked.lock().unwrap().push(format!("{note}{question}"));
+        false
+    };
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        Some(&no),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        answer,
+        json!({"updated": false, "declined": true, "current": 1327,
+               "latest": {"tag": "v0.1.0-1328", "build": 1328}, "rules": [NEW_RULE_CHANGE]})
+    );
+    assert_eq!(
+        asked.lock().unwrap()[..],
+        [format!(
+            "Build 1328 changes how your rules are read:\n  - {NEW_RULE_CHANGE}\nInstall build 1328?"
+        )]
+    );
+    assert_eq!(world.arguments(), None);
+
+    let yes = |_: &str, _: &str| true;
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        Some(&yes),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["updated"], true, "{answer}");
+    assert_eq!(answer["rules"], json!([NEW_RULE_CHANGE]));
+    assert!(world.arguments().is_some());
+}
+
+/// With no one to ask (a script, an agent, the app's --yes), the update
+/// installs as it always has and its answer says what changes.
+#[tokio::test]
+async fn with_no_one_to_ask_it_installs_and_says_what_changes() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        true,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["rules"], json!([NEW_RULE_CHANGE]));
+    assert_eq!(world.arguments(), None);
+    let answer = update(
+        &world.state,
+        &world.source(),
+        Some(1327),
+        None,
+        None,
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["updated"], true, "{answer}");
+    assert_eq!(answer["rules"], json!([NEW_RULE_CHANGE]));
+    assert!(world.arguments().is_some());
+}
+
+/// A build with nothing new for rules, or with no RULE-CHANGES.md at all
+/// (one from before there was one), installs without asking.
+#[tokio::test]
+async fn a_build_that_changes_no_rules_installs_without_asking() {
+    let never = |_: &str, _: &str| -> bool { panic!("asked with no rule changes") };
+    for build in [1328, 1329] {
+        let world = World::new();
+        let release = world.release(build);
+        if build == 1329 {
+            world.rule_changes(&release, RULE_CHANGES);
+        }
+        world.latest(&release);
+        let answer = update(
+            &world.state,
+            &world.source(),
+            Some(1327),
+            None,
+            None,
+            false,
+            Some(&never),
+        )
+        .await
+        .unwrap();
+        assert_eq!(answer["updated"], true, "{answer}");
+        assert_eq!(answer["rules"], json!([]));
+    }
+}
+
+#[tokio::test]
+async fn a_rule_changes_file_its_release_did_not_sign_is_refused() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.rule_changes(&release, &with_a_new_rule_change());
+    world.latest(&release);
+    world.put(
+        "releases/v0.1.0-1328/RULE-CHANGES.md",
+        RULE_CHANGES.as_bytes().to_vec(),
+    );
+    for check in [true, false] {
+        let failure = update(
+            &world.state,
+            &world.source(),
+            Some(1327),
+            None,
+            None,
+            check,
+            None,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(failure.code, "bad_download", "{}", failure.message);
+    }
+    assert_eq!(world.arguments(), None);
 }

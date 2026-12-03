@@ -258,7 +258,9 @@ pub enum Command {
     /// Install the newest latch, or the build TAG names
     ///
     /// Also how to go back. A host `serve -d` started restarts on the new
-    /// build; `--check` only says whether a newer build is available. Run by
+    /// build; `--check` only says whether a newer build is available. At a
+    /// terminal it first lists what the build changes in how rules are read,
+    /// if anything, and asks; `--yes` doesn't ask. Run by
     /// the owner, or by an agent on its own computer, where latch is installed
     /// alone
     Update(UpdateArgs),
@@ -317,6 +319,9 @@ pub struct UpdateArgs {
     /// Only say whether a newer build is available; changes nothing
     #[arg(long)]
     pub check: bool,
+    /// Install without asking, even a build that changes how rules are read
+    #[arg(long, conflicts_with = "check")]
+    pub yes: bool,
 }
 
 #[derive(Args, Debug)]

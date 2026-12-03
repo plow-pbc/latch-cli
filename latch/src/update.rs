@@ -10,6 +10,11 @@
 //! own `install-binary.sh`, which replaces latch and restarts a host just as
 //! running `install.sh` again would.
 //!
+//! A release also carries `RULE-CHANGES.md`, listed in its `SHA256SUMS`:
+//! what each change to latch does to how the owner's rules are read. An
+//! update says which of its entries the running latch doesn't have, and at
+//! a terminal asks before it installs a build that has any.
+//!
 //! Nothing installs unless the owner runs `latch update`, or an agent runs
 //! it on its own computer, where latch is installed alone. A host only
 //! looks, once a day, and the newer build shows up in
@@ -50,6 +55,10 @@ const APP_SIGNER: Signer = Signer {
     team: "3559PD337Z",
     identifier: "co.plow.latch.cli",
 };
+
+/// The rule changes this latch was built with, so an update shows only the
+/// ones a newer build adds.
+const RULE_CHANGES: &str = include_str!("../RULE-CHANGES.md");
 
 /// How often a host looks for a newer build, whether the last look worked
 /// or not.
@@ -134,8 +143,9 @@ impl Source {
         }
     }
 
-    /// `path`, once its minisign signature (`path.minisig`) checks out.
-    async fn signed(&self, path: &str) -> Result<Vec<u8>, Failure> {
+    /// `path`, once its minisign signature (`path.minisig`) checks out,
+    /// and the signature's trusted comment.
+    async fn signed(&self, path: &str) -> Result<(Vec<u8>, String), Failure> {
         let bytes = self.get(path).await?;
         let refused = |why: &str| {
             let message = format!("{}/{path} {why}; nothing was installed", self.url);
@@ -147,13 +157,30 @@ impl Source {
             }
             signature => signature?,
         };
-        check_signature(&self.key, &bytes, &signature).map_err(refused)?;
-        Ok(bytes)
+        let comment = check_signature(&self.key, &bytes, &signature).map_err(refused)?;
+        Ok((bytes, comment))
+    }
+
+    /// `release`'s SHA256SUMS: signed, and signed for `release` (its
+    /// trusted comment, `latch <tag>`, names it), so another release's
+    /// can't stand in for it. Everything an update reads from the release
+    /// is checked against this one copy.
+    async fn manifest(&self, release: &Release) -> Result<Vec<u8>, Failure> {
+        let path = format!("releases/{}/SHA256SUMS", release.tag);
+        let (sums, comment) = self.signed(&path).await?;
+        if comment != format!("latch {}", release.tag) {
+            let message = format!(
+                "{}/{path} is signed as {comment:?}, not for {}; nothing was installed",
+                self.url, release.tag
+            );
+            return Err(Failure::new(code::bad_release, message));
+        }
+        Ok(sums)
     }
 
     /// The newest release, as the signed `latest.json` names it.
     async fn latest(&self) -> Result<Release, Failure> {
-        let bytes = self.signed("latest.json").await?;
+        let (bytes, _) = self.signed("latest.json").await?;
         let latest: Release = serde_json::from_slice(&bytes).map_err(|err| {
             Failure::new(
                 code::bad_release,
@@ -171,14 +198,20 @@ impl Source {
     }
 }
 
-/// Why `signature`, a `.minisig` file, does not sign `bytes` with `key`.
-fn check_signature(key: &PublicKey, bytes: &[u8], signature: &[u8]) -> Result<(), &'static str> {
+/// The trusted comment of `signature`, a `.minisig` file, if it signs
+/// `bytes` with `key`; else why not.
+fn check_signature(
+    key: &PublicKey,
+    bytes: &[u8],
+    signature: &[u8],
+) -> Result<String, &'static str> {
     let signature = std::str::from_utf8(signature)
         .ok()
         .and_then(|text| Signature::decode(text).ok())
         .ok_or("has a signature that cannot be read")?;
     key.verify(bytes, &signature, false)
-        .map_err(|_| "is not signed with latch's release key")
+        .map_err(|_| "is not signed with latch's release key")?;
+    Ok(signature.trusted_comment().to_string())
 }
 
 /// `install.sh`'s check, on a Mac, that `file` is signed with `key` (a
@@ -214,13 +247,34 @@ pub fn current() -> Option<u64> {
     crate::cli::BUILD_NUMBER.and_then(|number| number.parse().ok())
 }
 
-/// `latch update [--check] [TAG]`.
+/// `latch update [--check] [--yes] [TAG]`.
 pub async fn run(state: &StateDir, args: UpdateArgs) -> Result<Value, Failure> {
     may_update(state, &installations())?;
     let source = Source::releases();
     let bin = bin_dir();
     let tag = args.tag.as_deref();
-    update(state, &source, current(), bin.as_deref(), tag, args.check).await
+    // Only a person at a terminal is asked; anyone else gets the rule
+    // changes in the answer, and the update installs as it always has.
+    let ask: Option<&Ask> = (!args.yes && crate::term::interactive()).then_some(&ask_at_terminal);
+    update(
+        state,
+        &source,
+        current(),
+        bin.as_deref(),
+        tag,
+        args.check,
+        ask,
+    )
+    .await
+}
+
+/// Shows the owner a note and asks them a yes-or-no question about it.
+type Ask<'a> = dyn Fn(&str, &str) -> bool + 'a;
+
+/// Shows the owner `note` and asks `question`, at the terminal.
+fn ask_at_terminal(note: &str, question: &str) -> bool {
+    eprint!("{note}");
+    crate::term::confirm(question)
 }
 
 /// Where the installer puts latch. On Linux, the folder this latch runs
@@ -236,7 +290,9 @@ fn bin_dir() -> Option<PathBuf> {
 
 /// Installs the release `tag` names, or the newest one if it is newer than
 /// build `current`, into `bin` if given; with `check`, only says whether
-/// there is a newer one.
+/// there is a newer one. Either way it says what the release changes in how
+/// rules are read; given `ask`, it installs one that changes them only if
+/// the owner agrees.
 async fn update(
     state: &StateDir,
     source: &Source,
@@ -244,6 +300,7 @@ async fn update(
     bin: Option<&Path>,
     tag: Option<&str>,
     check: bool,
+    ask: Option<&Ask<'_>>,
 ) -> Result<Value, Failure> {
     // A local build has no number to update from: refused before anything
     // is downloaded.
@@ -258,7 +315,13 @@ async fn update(
     };
     if check {
         let available = newer(Some(release.build), current);
-        return Ok(json!({"current": current, "latest": release, "available": available}));
+        let rules = match available {
+            true => rule_changes_in(source, &release, &source.manifest(&release).await?).await?,
+            false => Vec::new(),
+        };
+        return Ok(
+            json!({"current": current, "latest": release, "available": available, "rules": rules}),
+        );
     }
     let current = current.expect("a local build was refused above");
     // Only a named tag goes back to an older build. This build installs
@@ -268,11 +331,24 @@ async fn update(
         false => Vec::new(),
     };
     if tag.is_none() && release.build <= current && repair.is_empty() {
-        return Ok(json!({"updated": false, "current": current, "latest": release}));
+        return Ok(json!({"updated": false, "current": current, "latest": release, "rules": []}));
+    }
+    let sums = source.manifest(&release).await?;
+    let rules = rule_changes_in(source, &release, &sums).await?;
+    if let Some(ask) = ask
+        && !rules.is_empty()
+    {
+        let note = rules_note(&release, &rules);
+        if !ask(&note, &format!("Install build {}?", release.build)) {
+            return Ok(json!({
+                "updated": false, "declined": true, "current": current, "latest": release,
+                "rules": rules,
+            }));
+        }
     }
     let before = crate::status::local(state)?.this_machine.hosting;
-    install(state, source, &release, bin).await?;
-    let mut answer = json!({"updated": true, "from": current, "to": release});
+    install(state, source, &release, &sums, bin).await?;
+    let mut answer = json!({"updated": true, "from": current, "to": release, "rules": rules});
     if !repair.is_empty() {
         answer["repaired"] = json!(repair);
     }
@@ -430,28 +506,23 @@ fn host_after(was_running: bool, attached: bool, running: bool) -> Option<Value>
     Some(json!({"running": false, "next": start}))
 }
 
-/// Downloads `release`'s archive for this platform, checks it, and runs its
-/// `install-binary.sh` on this state folder, into `bin` if given.
+/// Downloads `release`'s archive for this platform, checks it against
+/// `sums`, the release's manifest, and runs its `install-binary.sh` on this
+/// state folder, into `bin` if given.
 async fn install(
     state: &StateDir,
     source: &Source,
     release: &Release,
+    sums: &[u8],
     bin: Option<&Path>,
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
-    let sums = source.signed(&format!("{folder}/SHA256SUMS")).await?;
     let archive = source.get(&format!("{folder}/{name}.tar.gz")).await?;
-    let listed = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once("  ")?;
-            (file == format!("{name}.tar.gz")).then(|| hash.to_string())
-        })
-        .ok_or_else(|| {
-            let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
-            Failure::new(code::bad_release, message)
-        })?;
+    let listed = listed(sums, &format!("{name}.tar.gz")).ok_or_else(|| {
+        let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
+        Failure::new(code::bad_release, message)
+    })?;
     if to_hex(&Sha256::digest(&archive)) != listed {
         let message = format!(
             "the downloaded {name}.tar.gz is not the one {}'s SHA256SUMS lists; nothing was installed",
@@ -518,6 +589,96 @@ async fn install(
         return Err(Failure::new(code::install_failed, message));
     }
     Ok(())
+}
+
+/// The hash `sums`, a SHA256SUMS file, lists for `file`.
+fn listed(sums: &[u8], file: &str) -> Option<String> {
+    String::from_utf8_lossy(sums).lines().find_map(|line| {
+        let (hash, name) = line.split_once("  ")?;
+        (name == file).then(|| hash.to_string())
+    })
+}
+
+/// What `release` changes in how rules are read that this latch doesn't
+/// have yet: the entries of the release's `RULE-CHANGES.md`, checked
+/// against `sums`, its manifest, missing from this latch's own. None for a
+/// release whose manifest lists no such file (one from before there was
+/// one).
+async fn rule_changes_in(
+    source: &Source,
+    release: &Release,
+    sums: &[u8],
+) -> Result<Vec<String>, Failure> {
+    let Some(hash) = listed(sums, "RULE-CHANGES.md") else {
+        return Ok(Vec::new());
+    };
+    let theirs = source
+        .get(&format!("releases/{}/RULE-CHANGES.md", release.tag))
+        .await?;
+    if to_hex(&Sha256::digest(&theirs)) != hash {
+        let message = format!(
+            "the downloaded RULE-CHANGES.md is not the one {}'s SHA256SUMS lists; nothing was installed",
+            release.tag
+        );
+        return Err(Failure::new(code::bad_download, message));
+    }
+    let malformed = |file: &str, why: String| {
+        let message = format!("{file}'s RULE-CHANGES.md {why}; nothing was installed");
+        Failure::new(code::bad_release, message)
+    };
+    let ours = rule_changes(RULE_CHANGES).map_err(|why| malformed("this latch", why))?;
+    let theirs = rule_changes(&String::from_utf8_lossy(&theirs))
+        .map_err(|why| malformed(&release.tag, why))?;
+    Ok(theirs
+        .into_iter()
+        .filter(|(id, _)| !ours.iter().any(|(known, _)| known == id))
+        .map(|(_, text)| text)
+        .collect())
+}
+
+/// The entries of a RULE-CHANGES.md, in its order: each a `## #<pull
+/// request number>` heading and the lines under it, read as one paragraph.
+/// Any other second-level heading (`##` and whitespace, a tab included), a
+/// number twice or an entry with no text is refused.
+fn rule_changes(text: &str) -> Result<Vec<(u64, String)>, String> {
+    let mut entries: Vec<(u64, Vec<&str>)> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        let heading = line
+            .strip_prefix("##")
+            .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+        if let Some(heading) = heading {
+            let id = heading
+                .trim()
+                .strip_prefix('#')
+                .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|id| id.parse().ok())
+                .ok_or_else(|| format!("has a heading {line:?}, not `## #<number>`"))?;
+            if entries.iter().any(|(seen, _)| *seen == id) {
+                return Err(format!("has #{id} twice"));
+            }
+            entries.push((id, Vec::new()));
+        } else if let Some((_, lines)) = entries.last_mut()
+            && !line.is_empty()
+        {
+            lines.push(line);
+        }
+    }
+    entries
+        .into_iter()
+        .map(|(id, lines)| match lines.is_empty() {
+            true => Err(format!("has nothing under #{id}")),
+            false => Ok((id, lines.join(" "))),
+        })
+        .collect()
+}
+
+/// What the owner reads before a build that changes how rules are read.
+fn rules_note(release: &Release, rules: &[String]) -> String {
+    let mut note = format!("Build {} changes how your rules are read:\n", release.build);
+    for rule in rules {
+        note.push_str(&format!("  - {rule}\n"));
+    }
+    note
 }
 
 /// The release target this latch runs on.

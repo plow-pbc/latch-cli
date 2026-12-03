@@ -207,7 +207,7 @@ struct HostSettingsTests {
 
     /// A released latch's `update --check` gives its build as a number.
     @Test func aReleasedBuildsUpdateCheckDecodes() throws {
-        let check: UpdateCheck = try Fixtures.decode(#"{"available":true,"current":137,"latest":{"build":138,"tag":"v0.1.0-138"}}"#)
+        let check: UpdateCheck = try Fixtures.decode(#"{"available":true,"current":137,"latest":{"build":138,"tag":"v0.1.0-138"},"rules":[]}"#)
         #expect(check.available && check.current == 137 && check.latest?.build == 138)
     }
 }

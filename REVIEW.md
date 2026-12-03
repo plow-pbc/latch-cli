@@ -160,6 +160,7 @@ owner set, or does it manage a resource nobody has run out of?
 | An integration test that needs a live Plow stack or a real model to be the remedy; say "verify by hand and report what you saw". | A sandbox policy that newly lets a worker write outside its areas, see the state folder, or reach the network it should not. |
 | A new abstraction, registry or manager to hold state an existing owner already holds. | Message text or page content reaching anything but the judge's input: the device rule, a sandbox policy, a launch flag. |
 | Cloning a test to vary one input. | A change to the wire protocol or a state file's shape without the version bump that makes an old peer refuse it. |
+| — | A change to how the gatekeeper reads the owner's rules (its rules question, the built-in policy, starter rules, what a rule may say) without a `latch/RULE-CHANGES.md` entry telling owners what changes. `latch update` shows them those entries before it installs. |
 | — | A change that Plow owns: the peer directory, auth, `POST /v1/decisions`, chats and agents routes live in `plow-pbc/plow`. The test is who else would have to change if the fact changed. |
 
 **Update cadence:** edit this file when the operating point moves (outside

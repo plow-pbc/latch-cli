@@ -58,6 +58,10 @@ final class ChangesClient: LatchClient, @unchecked Sendable {
     func removeAgent(_ uid: String) async throws { try change("agents remove \(uid) --yes") }
     func removeDevice(_ name: String) async throws { try change("devices remove \(name) --yes") }
     func stop() async throws { try change("stop") }
+    func update(tag: String) async throws -> UpdateResult {
+        try change("update \(tag) --yes")
+        return UpdateResult(updated: true)
+    }
     func perform(_ args: [String]) async throws { try change(args.joined(separator: " ")) }
     func signInGoogle(addAccount: Bool) -> AsyncThrowingStream<GoogleSignInEvent, Error> {
         do {
@@ -200,15 +204,18 @@ struct SheetTests {
             await waitUntil { app.loggedInDevices?.isEmpty == false }
             return .removeDevice(try #require(app.loggedInDevices?.first { $0.name == "laptop" }))
         }, "devices remove laptop --yes", { $0.deviceRemoveError }),
+        (.host(.settings), { _ in .installUpdate(try Fixtures.decode(Fixtures.updateChangingRules)) },
+         "update v0.1.0-155 --yes", { $0.installUpdateError }),
     ]
 
     enum Answer: CaseIterable { case yes, cancel, refused }
 
-    // Remove…, Stop… and Start Hosting… ask over the window, in an alert
+    // Remove…, Stop…, Start Hosting… and Update (for a build that changes
+    // how rules are read) ask over the window, in an alert
     // that names what it acts on. Its action runs on that, and only that;
     // Cancel (or Escape) asks nothing of latch; latch's refusal of a yes is
     // kept where the question's screen says it. Either way the question goes.
-    @Test(arguments: 0..<5, Answer.allCases) func aQuestionIsAnswered(_ index: Int, answer: Answer) async throws {
+    @Test(arguments: 0..<6, Answer.allCases) func aQuestionIsAnswered(_ index: Int, answer: Answer) async throws {
         let question = Self.questions[index]
         let opened = try await open(question.place, host: question.place == .host(.vault) ? "pi-kitchen" : "studio")
         defer { opened.close() }
