@@ -438,6 +438,7 @@ async fn ask_is_a_command_an_older_host_refuses_without_handing_off(engine: &str
     assert!(handoff::pending(&state).is_empty(), "nothing handed off");
     let (going, _) = super::run_as(&browsers, OWNER_AGENT.into(), "observe", &id, json!({})).await;
     assert!(going.is_ok(), "the session was never paused");
+    browsers.close_all().await;
 
     let told = crate::browser::client::older_host(&request, refused);
     println!(
