@@ -244,6 +244,7 @@ latch browser --host my-mac fill --item v1 --field username=e4 --field password=
 latch browser --host my-mac fill --field username=e4 --field password=e5 --press e6   # the login saved for this page's site
 latch browser --host my-mac fill --item v1 --field otp=e7 --press e8   # the current authenticator code
 latch browser --host my-mac fill --item v2 --field number=e4 --field expiry=e5 --field cvv=e6   # a card: no --press; then click Pay yourself
+latch browser --host my-mac handoff --reason captcha --ask   # the line to tell the owner first; hands nothing off
 latch browser --host my-mac handoff --reason captcha      # the owner takes over; waits until handed back
 latch browser handoff done [HASH]                          # on the host: hand the session back
 latch browser --host my-mac sessions | close
@@ -715,22 +716,25 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 ## Handoff and screenless hosts
 
 `handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
-session to the owner, for what only a person can do there. The call waits
+session to the owner, for what only a person can do there. The same with
+`--ask` hands nothing off: it answers `tell_owner`, the line the agent
+sends the owner first, naming the host and the session's id hash, such as
+"A CAPTCHA needs you on studio: solve it in the browser window latch
+brings forward there, then open Terminal on studio and run `latch browser
+handoff done kqdmrbaxefjo`; I'll continue after.", or, on a host with no
+screen, `no_screen` as below. Without `--ask`, the call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still
 works), other sessions go on, and its window is the one
 thing latch ever brings to the front. The host's dashboard shows the
-pending handoff as one line saying what the owner should do, such as "A
-CAPTCHA needs you: solve it in the browser window latch brings forward,
-then run `latch browser handoff done` on the host", with the session's id
-hash and the start of the caller's key (without a dashboard, the log says
-so). The owner may not be watching the dashboard, so the agent tells them
-that line first, then hands off; a stop that names the owner as the way
-on quotes it. The owner hands
+pending handoff as that line, with the start of the caller's key
+(without a dashboard, the log says so). A stop that names the owner as
+the way on says to `--ask` first. The owner hands
 it back on the host with `latch browser handoff done`, naming the hash
 when several are pending: it runs against the host's own state directory
 (`browser/handoff/`), which file and exec workers can never reach. The
-answer is `handed_back` with a fresh look at the page; every ref from
+answer is `handed_back` with a fresh look at the page (`page_unread`
+when the page can't be read yet, such as while a fill holds the browser); every ref from
 before the handoff is refused with `stale_snapshot`. At the deadline the
 session is the agent's again (`timeout`), its old refs refused the same.
 

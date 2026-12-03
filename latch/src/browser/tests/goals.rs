@@ -1385,16 +1385,30 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
         .expect_err("the plan should stop");
     println!("captcha: {} {}", stopped.code, stopped.message);
     assert_eq!(stopped.code, "needs_owner");
-    // The stop gives the agent the line to tell the owner before it hands
-    // off, as the owner may not be watching the host's dashboard.
-    let ask = handoff::ask("captcha");
     assert!(
-        stopped
-            .message
-            .contains(&format!("tell the owner \"{ask}; I'll continue after.\"")),
+        stopped.message.contains("`handoff --reason captcha --ask`"),
         "{}",
         stopped.message
     );
+
+    // The agent asks what to tell the owner, who may not be watching the
+    // host's dashboard: a line naming the host and the session, with
+    // nothing handed off yet.
+    let mut audit = serde_json::Map::new();
+    let (asked, _) = super::host_call(
+        &h.browsers,
+        super::CALLER.into(),
+        "handoff",
+        &h.id,
+        &json!({"reason": "captcha", "ask": true}),
+        None,
+        &mut audit,
+    )
+    .await
+    .unwrap();
+    println!("tell the owner: {}", asked["tell_owner"]);
+    assert_eq!(asked["handed_off"], false);
+    assert!(handoff::pending(&state).is_empty());
 
     // The agent hands the session to the owner, who acts in its window and
     // hands it back on the host.
@@ -1422,7 +1436,10 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     assert_eq!(pending.len(), 1);
     let shown = handoff::line(&pending[0]);
     println!("the owner sees: {shown}");
+    let hash = pending[0]["session"].as_str().unwrap();
+    let ask = handoff::ask("captcha", "studio", hash);
     assert!(shown.starts_with(&ask), "{shown}");
+    assert_eq!(asked["tell_owner"], format!("{ask}; I'll continue after."));
     println!("done: {}", handoff::done(&state, None).unwrap());
     let (handed, _) = waiting.await.unwrap().unwrap();
     println!(

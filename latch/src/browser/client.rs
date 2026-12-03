@@ -442,7 +442,12 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
                 "`fill-code` is folded into `fill`: `latch browser fill --item vN --field otp=eN --press eN`".into(),
             ));
         }
-        BrowserCommand::Handoff { reason, within, .. } => {
+        BrowserCommand::Handoff {
+            reason,
+            within,
+            ask,
+            ..
+        } => {
             let reason = reason.ok_or_else(|| {
                 Failure::new(
                     code::bad_arguments,
@@ -451,6 +456,9 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
             })?;
             set(request, "reason", json!(reason.name()));
             set(request, "within", json!(within));
+            if ask {
+                set(request, "ask", json!(true));
+            }
             "handoff"
         }
         BrowserCommand::Sessions => "sessions",

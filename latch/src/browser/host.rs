@@ -85,6 +85,8 @@ pub struct Browsers {
     headless: bool,
     /// The host's live view, which shows pending handoffs.
     dashboard: std::sync::Mutex<Option<crate::dashboard::Dashboard>>,
+    /// The host's name, as a handoff tells the owner where to act.
+    name: String,
     /// Tests only: whether the host has a screen, in place of the check.
     #[cfg(test)]
     pub(super) screen: Option<bool>,
@@ -255,6 +257,7 @@ impl Browsers {
             started: jiff::Timestamp::now(),
             headless,
             dashboard: Default::default(),
+            name: String::new(),
             #[cfg(test)]
             screen: None,
             #[cfg(test)]
@@ -286,6 +289,21 @@ impl Browsers {
 
     pub(super) fn is_running(&self, request: &str) -> bool {
         self.running.lock().expect("running lock").contains(request)
+    }
+
+    /// These browsers, on the host called `name`.
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
+    }
+
+    /// The host's name, or a stand-in when it has none.
+    pub(super) fn name(&self) -> &str {
+        if self.name.is_empty() {
+            "the host"
+        } else {
+            &self.name
+        }
     }
 
     /// Shows pending handoffs on `dashboard` from now on.

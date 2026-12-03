@@ -69,16 +69,22 @@ pub fn no_screen(reason: &str) -> Failure {
     failure
 }
 
-/// What a handoff asks of the owner, in one line they can act on: the
-/// dashboard shows it, and the agent tells them it before it hands off.
-pub fn ask(reason: &str) -> String {
+/// What a handoff of session `hash` on `host` asks of the owner, in one
+/// line they can act on from wherever they read it: the agent sends it
+/// before it hands off, and the dashboard shows it.
+pub fn ask(reason: &str, host: &str, hash: &str) -> String {
     let what = match reason {
-        "captcha" => "A CAPTCHA needs you: solve it",
-        "2fa" => "A sign-in code needs you: enter it",
-        _ => "A sign-in needs you: finish it",
+        "captcha" => "A CAPTCHA needs you",
+        "2fa" => "A sign-in code needs you",
+        _ => "A sign-in needs you",
+    };
+    let act = match reason {
+        "captcha" => "solve it",
+        "2fa" => "enter it",
+        _ => "finish it",
     };
     format!(
-        "{what} in the browser window latch brings forward, then run `latch browser handoff done` on the host"
+        "{what} on {host}: {act} in the browser window latch brings forward there, then open Terminal on {host} and run `latch browser handoff done {hash}`"
     )
 }
 
@@ -88,8 +94,7 @@ pub fn ask(reason: &str) -> String {
 pub fn to_owner(screen: bool, reason: &str) -> String {
     match (screen, reason) {
         (true, _) => format!(
-            "tell the owner \"{}; I'll continue after.\", then hand off (`handoff --reason {reason}`), which waits until they hand the session back",
-            ask(reason)
+            "hand off to the owner: `handoff --reason {reason} --ask` answers the line to tell them (`tell_owner`); send it, then `handoff --reason {reason}`, which waits until they hand the session back"
         ),
         (false, "2fa") => "this host has no screen for a handoff, so ask the owner for the code and type it as a literal step".into(),
         (false, _) => "this host has no screen for a handoff, so stop and tell the owner what the page needs".into(),
@@ -121,6 +126,15 @@ pub(super) async fn run(
     if !browsers.screen() {
         return Err(no_screen(reason));
     }
+    // `--ask`: what to tell the owner first, with nothing handed off.
+    if args["ask"] == true {
+        let line = ask(reason, browsers.name(), &entry.hash);
+        return Ok(json!({
+            "handed_off": false,
+            "reason": reason,
+            "tell_owner": format!("{line}; I'll continue after."),
+        }));
+    }
     if entry
         .runtime
         .filling
@@ -134,6 +148,7 @@ pub(super) async fn run(
     let file = folder(&browsers.state_dir()).join(format!("{}.json", entry.hash));
     let pending = json!({
         "session": entry.hash,
+        "host": browsers.name(),
         "caller": entry.owner_hint(),
         "reason": reason,
         "since": jiff::Timestamp::now().to_string(),
@@ -243,9 +258,12 @@ pub fn pending(state_dir: &Path) -> Vec<Value> {
 /// One dashboard line for a pending handoff.
 pub fn line(pending: &Value) -> String {
     format!(
-        "{} (session {}, for {})",
-        ask(pending["reason"].as_str().unwrap_or_default()),
-        pending["session"].as_str().unwrap_or_default(),
+        "{} (for {})",
+        ask(
+            pending["reason"].as_str().unwrap_or_default(),
+            pending["host"].as_str().unwrap_or("the host"),
+            pending["session"].as_str().unwrap_or_default(),
+        ),
         pending["caller"].as_str().unwrap_or_default(),
     )
 }
@@ -300,8 +318,7 @@ mod tests {
             ("aaaa", "2026-10-19T10:00:00Z"),
             ("bbbb", "2026-10-19T10:05:00Z"),
         ] {
-            let pending =
-                json!({"session": hash, "caller": "k1", "reason": "captcha", "since": since});
+            let pending = json!({"session": hash, "host": "studio", "caller": "k1", "reason": "captcha", "since": since});
             fs::write(
                 folder(dir.path()).join(format!("{hash}.json")),
                 pending.to_string(),
@@ -310,7 +327,7 @@ mod tests {
         }
         assert_eq!(
             line(&pending(dir.path())[0]),
-            "A CAPTCHA needs you: solve it in the browser window latch brings forward, then run `latch browser handoff done` on the host (session aaaa, for k1)"
+            "A CAPTCHA needs you on studio: solve it in the browser window latch brings forward there, then open Terminal on studio and run `latch browser handoff done aaaa` (for k1)"
         );
         let which = done(dir.path(), None).unwrap_err();
         assert_eq!(which.code, "which_handoff");
@@ -353,9 +370,12 @@ mod tests {
         assert!(!failure.message.contains("`handoff"), "{}", failure.message);
         assert!(to_owner(false, "2fa").contains("ask the owner for the code"));
         assert!(to_owner(true, "2fa").contains("`handoff --reason 2fa`"));
+        // With a screen, the agent asks for the owner's line first: a host
+        // with no screen answers that `ask` with `no_screen` before any
+        // window is promised.
         assert!(
             to_owner(true, "captcha").starts_with(
-                "tell the owner \"A CAPTCHA needs you: solve it in the browser window latch brings forward, then run `latch browser handoff done` on the host; I'll continue after.\""
+                "hand off to the owner: `handoff --reason captcha --ask` answers the line to tell them"
             ),
             "{}",
             to_owner(true, "captcha")

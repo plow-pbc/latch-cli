@@ -157,8 +157,8 @@ When the site then asks for a one-time code (`observe`'s
    ID do 'type eN "CODE"'`, then submit as the page asks.
 
 Use the code for that sign-in only. Ask the owner only when none of these
-finds it: hand them the session, `latch browser --session ID handoff
---reason 2fa`. A host with no screen (a Linux host) refuses a handoff
+finds it: hand them the session as for a CAPTCHA (see Browsing), with
+`--reason 2fa`. A host with no screen (a Linux host) refuses a handoff
 (`needs_owner`, reason `no_screen`): ask the owner for the code in your
 1:1 room with them instead, and type it as in step 3.
 
@@ -303,22 +303,30 @@ fixes it.
   retry it: `open` a new session and carry on from the first page you need.
 - A site that blocks you outright ("Access denied", nothing to click or
   type) will not let a retry or a wait through: stop and tell the owner.
-- A CAPTCHA or "confirm you are human" check is the owner's to solve:
-  never solve or get around one yourself, and don't just stop. Tell the
-  owner in one line, "A CAPTCHA needs you: solve it in the browser window
-  latch brings forward, then run `latch browser handoff done` on the host;
-  I'll continue after.", then `latch browser --session ID handoff --reason
-  captcha`. It waits until they hand the session back (600 s by default,
-  `--within S`), then answers `handed_back` with a fresh `page`: refs from
-  before are refused, so `observe` and carry on. On `timeout`, ask the
-  owner whether to try again. On a host with no screen (`no_screen`), stop
-  and tell the owner what the page needs. Any other challenge you can't
-  do yourself is `handoff`'s the same way.
+- A CAPTCHA or "confirm you are human" check is always the owner's to
+  solve, never a reason to retry or switch engines: never solve or get
+  around one yourself, and don't just stop. Hand it off:
+  1. `latch browser --session ID handoff --reason captcha --ask` hands
+     nothing off. On a host with no screen it answers `needs_owner` with
+     `no_screen`: stop and tell the owner what the page needs. Otherwise
+     its `tell_owner` is one line naming the host and the session, for
+     example "A CAPTCHA needs you on studio: solve it in the browser window
+     latch brings forward there, then open Terminal on studio and run
+     `latch browser handoff done kqdmrbaxefjo`; I'll continue after."
+  2. Send the owner that line as it is.
+  3. `latch browser --session ID handoff --reason captcha` waits until
+     they hand the session back (600 s by default, `--within S`), then
+     answers `handed_back`, usually with the page as it is now (`page`;
+     `page_unread` when it could not be read yet). Refs from before are
+     refused: `observe` and carry on. On `timeout`, ask the owner whether
+     to try again.
+
+  Any other challenge you can't do yourself is `handoff`'s the same way.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
   empty, with no error, and its `next` says when the page kept its
-  fields), or an obvious bot check:
+  fields), with no CAPTCHA or other challenge on it:
   `close` the session and retry it once on the other engine, then tell the
   owner which engine worked. If that fails too, stop and tell the owner.
   More attempts can get the account rate-limited or locked.

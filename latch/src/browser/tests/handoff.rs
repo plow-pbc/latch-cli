@@ -191,6 +191,21 @@ async fn a_host_with_no_screen_answers_needs_owner_at_once(engine: &str) {
     let (id, _) = host
         .open(OWNER_AGENT, engine, json!({"url": local_page()}))
         .await;
+    // Asked first what to tell the owner, it answers `no_screen` too: no
+    // browser window is ever promised.
+    let asked = host
+        .call(
+            OWNER_AGENT,
+            "handoff",
+            &id,
+            json!({"reason": "captcha", "ask": true}),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        (asked.code.as_str(), &asked.details["reason"]),
+        ("needs_owner", &json!("no_screen"))
+    );
     let started = Instant::now();
     let failure = host
         .call(OWNER_AGENT, "handoff", &id, json!({"reason": "captcha"}))

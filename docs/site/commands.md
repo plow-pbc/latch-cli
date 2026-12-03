@@ -94,7 +94,7 @@ latch browser open --host my-mac https://example.com
 | `latch browser screenshot` | Agent | A PNG of the page, written to a file on this machine.<br>Capture the page: `latch browser --host mac screenshot page.png` |
 | `latch browser do` | Agent | Run a plan of up to 10 browser steps, in order.<br>Type, then click and check where it led: `latch browser --host mac do 'type e3 "Ada Lovelace"' 'click e7 -> path: /cart'` |
 | `latch browser act` | Agent | Run one browser step on a ref from the last page.<br>Click and check the result: `latch browser --host mac act click e7 --check 'text: Added to cart'` |
-| `latch browser handoff` | Agent | Hand this session to the owner, and wait until they hand it back.<br>Ask the owner to solve a CAPTCHA: `latch browser --host mac handoff --reason captcha` |
+| `latch browser handoff` | Agent | Hand this session to the owner, and wait until they hand it back.<br>First, the line to tell the owner: `latch browser --host mac handoff --reason captcha --ask`<br>Ask the owner to solve a CAPTCHA: `latch browser --host mac handoff --reason captcha` |
 | `latch browser find` | Agent | Candidate refs by role and exact name; never acts.<br>Find the download button: `latch browser --host mac find --role button --name Download` |
 | `latch browser wait` | Agent | Wait for an element's state, text or a path, with a deadline.<br>Wait for a confirmation: `latch browser --host mac wait --text Saved` |
 | `latch browser goto` | Agent | Load URL in the session's active tab.<br>Load the next page: `latch browser --host mac goto https://shop.example/cart` |
