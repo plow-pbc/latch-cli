@@ -894,6 +894,9 @@ async fn answer(
         "handoff" => super::handoff::run(browsers, &entry, args, audit)
             .await
             .map(|result| (result, None)),
+        "handoff_ask" => {
+            super::handoff::ask_run(browsers, &entry, args, audit).map(|result| (result, None))
+        }
         "find" => super::steps::find(&entry, args, audit)
             .await
             .map(|result| (result, None)),

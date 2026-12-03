@@ -23,6 +23,7 @@ conformance!(
     a_plan_running_when_the_handoff_starts_sends_nothing_more,
     refs_are_forgotten_even_while_another_session_holds_the_browser,
     a_handoff_longer_than_the_idle_timeout_keeps_its_browser,
+    ask_is_a_command_an_older_host_refuses_without_handing_off,
     ;
     mac:
     a_host_with_no_screen_answers_needs_owner_at_once,
@@ -196,9 +197,9 @@ async fn a_host_with_no_screen_answers_needs_owner_at_once(engine: &str) {
     let asked = host
         .call(
             OWNER_AGENT,
-            "handoff",
+            "handoff_ask",
             &id,
-            json!({"reason": "captcha", "ask": true}),
+            json!({"reason": "captcha"}),
         )
         .await
         .unwrap_err();
@@ -386,4 +387,69 @@ async fn refs_are_forgotten_even_while_another_session_holds_the_browser(engine:
         refused.message
     );
     browsers.close_all().await;
+}
+
+/// `handoff --ask` is the `handoff_ask` command, not a field on `handoff`
+/// an older host would ignore before pausing the session for the owner. A
+/// host that doesn't know a command (an older host and `handoff_ask`,
+/// stood in for here by one it has never had) refuses it with nothing
+/// handed off, and the client says the host needs updating.
+async fn ask_is_a_command_an_older_host_refuses_without_handing_off(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let browsers = browsers(&state, true);
+    let (opened, _) = super::run_as(
+        &browsers,
+        OWNER_AGENT.into(),
+        "open",
+        named(engine),
+        json!({"url": local_page()}),
+    )
+    .await;
+    let id = opened.unwrap()["session"].as_str().unwrap().to_string();
+
+    // This host knows `handoff_ask`: the line, and nothing handed off.
+    let (asked, _) = super::run_as(
+        &browsers,
+        OWNER_AGENT.into(),
+        "handoff_ask",
+        &id,
+        json!({"reason": "captcha"}),
+    )
+    .await;
+    let asked = asked.unwrap();
+    println!("asked: {asked}");
+    assert_eq!(asked["handed_off"], false);
+    assert!(handoff::pending(&state).is_empty());
+
+    // An older host, sent a command it doesn't know.
+    let started = Instant::now();
+    let request = json!({"command": "handoff_ask", "reason": "captcha"});
+    let (refused, _) = super::run_as(
+        &browsers,
+        OWNER_AGENT.into(),
+        "handoff_ask_from_a_newer_client",
+        &id,
+        request.clone(),
+    )
+    .await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.code, "bad_command", "{}", refused.message);
+    assert!(started.elapsed() < Duration::from_secs(2), "at once");
+    assert!(handoff::pending(&state).is_empty(), "nothing handed off");
+    let (going, _) = super::run_as(&browsers, OWNER_AGENT.into(), "observe", &id, json!({})).await;
+    assert!(going.is_ok(), "the session was never paused");
+
+    let told = crate::browser::client::older_host(&request, refused);
+    println!(
+        "older host: {} {} · {}",
+        told.code,
+        told.message,
+        told.next.as_deref().unwrap_or_default()
+    );
+    assert_eq!(told.code, "host_outdated");
+    assert!(
+        told.next
+            .unwrap()
+            .contains("then `handoff --reason captcha`")
+    );
 }

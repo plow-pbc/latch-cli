@@ -313,6 +313,10 @@ fixes it.
      example "A CAPTCHA needs you on studio: solve it in the browser window
      latch brings forward there, then open Terminal on studio and run
      `latch browser handoff done kqdmrbaxefjo`; I'll continue after."
+     A host whose latch predates `--ask` answers `host_outdated`, with
+     nothing handed off: tell the owner yourself which host, what the
+     page needs, and that `latch browser handoff done` in Terminal there
+     hands it back, then go on to step 3.
   2. Send the owner that line as it is.
   3. `latch browser --session ID handoff --reason captcha` waits until
      they hand the session back (600 s by default, `--within S`), then

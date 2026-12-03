@@ -101,13 +101,8 @@ pub fn to_owner(screen: bool, reason: &str) -> String {
     }
 }
 
-/// `handoff --reason R [--within S]`: waits for the owner's `done`.
-pub(super) async fn run(
-    browsers: &Browsers,
-    entry: &Entry,
-    args: &Value,
-    audit: &mut Map<String, Value>,
-) -> Result<Value, Failure> {
+/// The `--reason` a handoff names, if it is one.
+fn reason_of(args: &Value) -> Result<&str, Failure> {
     let reason = args["reason"].as_str().unwrap_or_default();
     if !REASONS.contains(&reason) {
         return Err(Failure::new(
@@ -115,6 +110,39 @@ pub(super) async fn run(
             format!("--reason is one of {}", REASONS.join(", ")),
         ));
     }
+    Ok(reason)
+}
+
+/// `handoff --reason R --ask` (the `handoff_ask` command, which a host
+/// older than it refuses as unknown): the line to tell the owner before a
+/// handoff, with nothing handed off; `no_screen` on a host with no screen.
+pub(super) fn ask_run(
+    browsers: &Browsers,
+    entry: &Entry,
+    args: &Value,
+    audit: &mut Map<String, Value>,
+) -> Result<Value, Failure> {
+    let reason = reason_of(args)?;
+    audit.insert("reason".into(), json!(reason));
+    if !browsers.screen() {
+        return Err(no_screen(reason));
+    }
+    let line = ask(reason, browsers.name(), &entry.hash);
+    Ok(json!({
+        "handed_off": false,
+        "reason": reason,
+        "tell_owner": format!("{line}; I'll continue after."),
+    }))
+}
+
+/// `handoff --reason R [--within S]`: waits for the owner's `done`.
+pub(super) async fn run(
+    browsers: &Browsers,
+    entry: &Entry,
+    args: &Value,
+    audit: &mut Map<String, Value>,
+) -> Result<Value, Failure> {
+    let reason = reason_of(args)?;
     let within = args["within"].as_u64().unwrap_or(WITHIN);
     if !(1..=MAX_WITHIN).contains(&within) {
         return Err(Failure::new(
@@ -125,15 +153,6 @@ pub(super) async fn run(
     audit.insert("reason".into(), json!(reason));
     if !browsers.screen() {
         return Err(no_screen(reason));
-    }
-    // `--ask`: what to tell the owner first, with nothing handed off.
-    if args["ask"] == true {
-        let line = ask(reason, browsers.name(), &entry.hash);
-        return Ok(json!({
-            "handed_off": false,
-            "reason": reason,
-            "tell_owner": format!("{line}; I'll continue after."),
-        }));
     }
     if entry
         .runtime

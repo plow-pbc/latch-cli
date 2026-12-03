@@ -1398,9 +1398,9 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     let (asked, _) = super::host_call(
         &h.browsers,
         super::CALLER.into(),
-        "handoff",
+        "handoff_ask",
         &h.id,
-        &json!({"reason": "captcha", "ask": true}),
+        &json!({"reason": "captcha"}),
         None,
         &mut audit,
     )

@@ -722,7 +722,9 @@ sends the owner first, naming the host and the session's id hash, such as
 "A CAPTCHA needs you on studio: solve it in the browser window latch
 brings forward there, then open Terminal on studio and run `latch browser
 handoff done kqdmrbaxefjo`; I'll continue after.", or, on a host with no
-screen, `no_screen` as below. Without `--ask`, the call waits
+screen, `no_screen` as below. It is a command of its own on the wire
+(`handoff_ask`), so a host whose latch predates it refuses it as unknown
+rather than starting a handoff, and the client answers `host_outdated`. Without `--ask`, the call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still
 works), other sessions go on, and its window is the one
