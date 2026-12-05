@@ -107,7 +107,7 @@ impl StateDir {
         }
         if let Some(var) = AGENT_SESSION_ENV
             .into_iter()
-            .find(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()))
+            .find(|var| std::env::var_os(var).is_some())
         {
             let message = format!(
                 "{var} is set, so this is an agent session, but no --state-dir or \
