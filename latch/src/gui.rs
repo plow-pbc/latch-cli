@@ -76,7 +76,7 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
         .map(PathBuf::from)
         .map_or_else(StateDir::home, Ok)?;
     let launched = launched_on(state_dir.as_deref(), &default);
-    let state = StateDir::new(state_dir.or(Some(default)))?;
+    let state = StateDir::new(state_dir.or(crate::cli::BUILD_STATE_DIR.map(PathBuf::from)))?;
     let latch = std::env::current_exe().map_err(|err| missing(err.to_string()))?;
     let library = bundle
         .private_frameworks_url()
