@@ -86,7 +86,12 @@ fn latch_bin() -> PathBuf {
 /// the router, so no test makes macOS ask to let latch find local devices.
 fn latch_process() -> Command {
     let mut command = Command::new(latch_bin());
-    command.env("LATCH_TEST_LOOPBACK", "1");
+    // An agent session's markers, when the tests run in one, would refuse
+    // the home default the tests rely on.
+    command
+        .env("LATCH_TEST_LOOPBACK", "1")
+        .env_remove("KITCHEN_NAME")
+        .env_remove("AGENT_KITCHEN");
     command
 }
 
@@ -488,6 +493,57 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     assert_eq!(flagged["login"], Value::Null, "{flagged}");
     let unset = status(None, None);
     assert_eq!(unset["login"], Value::Null, "{unset}");
+}
+
+/// An agent session (its launcher sets `KITCHEN_NAME` or `AGENT_KITCHEN`)
+/// with no state folder named refuses rather than use the home folder's
+/// `~/.latch`, the owner's own login; a named folder still wins, and a plain
+/// shell keeps the home default.
+#[test]
+fn an_agent_session_with_no_state_folder_refuses_the_owners_login() {
+    let dir = test_dir();
+    let state = dir.path().join("agent-state");
+    let status = |session: Option<(&str, &str)>, state_dir: Option<&Path>| {
+        let mut command = latch_process();
+        command
+            .env("HOME", dir.path())
+            .env_remove("LATCH_STATE_DIR");
+        if let Some((name, value)) = session {
+            command.env(name, value);
+        }
+        if let Some(state_dir) = state_dir {
+            command.env("LATCH_STATE_DIR", state_dir);
+        }
+        command.args(["status", "--local"]).output().unwrap()
+    };
+    for var in ["KITCHEN_NAME", "AGENT_KITCHEN"] {
+        let refused = status(Some((var, "some-agent")), None);
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        let failure: Value = serde_json::from_slice(&refused.stderr).unwrap();
+        assert_eq!(failure["error"]["code"], "no_state_dir", "{failure}");
+        assert!(
+            !dir.path().join(".latch").exists(),
+            "{var} reached ~/.latch"
+        );
+
+        let named = status(Some((var, "some-agent")), Some(&state));
+        assert_eq!(named.status.code(), Some(0), "{named:?}");
+        let found: Value = serde_json::from_slice(&named.stdout).unwrap();
+        assert!(
+            found["state_dir"]
+                .as_str()
+                .unwrap()
+                .ends_with("agent-state"),
+            "{found}"
+        );
+    }
+    let plain = status(None, None);
+    assert_eq!(plain.status.code(), Some(0), "{plain:?}");
+    let found: Value = serde_json::from_slice(&plain.stdout).unwrap();
+    assert!(
+        found["state_dir"].as_str().unwrap().ends_with(".latch"),
+        "{found}"
+    );
 }
 
 #[test]
