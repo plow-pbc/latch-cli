@@ -43,6 +43,8 @@ as `latch status` lists it. Branch on
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
+  In an agent session (`KITCHEN_NAME` or `AGENT_KITCHEN` set) latch refuses
+  `~/.latch`, the owner's login, with `no_state_dir`: name your own folder.
 - Never copy or borrow a device login (a machine's state folder or its
   token) onto another machine to act from there: hosts would take that
   for the owner's own request instead of judging it as yours.
