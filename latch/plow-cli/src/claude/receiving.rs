@@ -20,18 +20,12 @@ use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
-
-/// How often a server tries a taken lock before it is refused: `plow
-/// status` holds it for an instant while it looks.
-const TRIES: u32 = 5;
-const BETWEEN_TRIES: Duration = Duration::from_millis(50);
 
 type Cursors = BTreeMap<String, Option<String>>;
 
@@ -64,18 +58,14 @@ impl Receiving {
         }
     }
 
-    /// Take the lock on the agent `agent`, reached at `base`, in `folder`.
-    /// Refused, for good, while another live server holds it.
-    pub async fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
-        let mut tries = 0;
-        let taken = loop {
-            tries += 1;
-            match self.try_take(folder, base, agent) {
-                Ok(false) if tries < TRIES => tokio::time::sleep(BETWEEN_TRIES).await,
-                Ok(false) => break Err(in_use()),
-                Ok(true) => break Ok(()),
-                Err(failure) => break Err(failure),
-            }
+    /// Take the lock on the agent `agent`, reached at `base`, in `folder`,
+    /// once: refused for this server's whole life when another live server
+    /// holds it.
+    pub fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
+        let taken = match self.try_take(folder, base, agent) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(in_use()),
+            Err(failure) => Err(failure),
         };
         if let Err(failure) = &taken {
             *self.refused.lock().unwrap() = Some(failure.clone());
@@ -231,76 +221,61 @@ mod tests {
 
     const BASE: &str = "https://api.plow.example/v1";
 
-    #[tokio::test(start_paused = true)]
-    async fn one_live_server_a_folder_receives_and_the_next_keeps_its_cursors() {
+    #[test]
+    fn one_live_server_a_folder_receives_and_the_next_keeps_its_cursors() {
         let home = tempfile::tempdir().unwrap();
         let folder = Path::new("/work/agent");
         let first = Receiving::new(home.path());
-        first.take(folder, BASE, "agt_1").await.unwrap();
+        first.take(folder, BASE, "agt_1").unwrap();
         first.advance("c1", Some("m3")).unwrap();
 
         let second = Receiving::new(home.path());
-        let refused = second.take(folder, BASE, "agt_1").await.unwrap_err();
+        let refused = second.take(folder, BASE, "agt_1").unwrap_err();
         assert_eq!(refused.code.name, "folder_in_use");
         assert_eq!(second.refused().unwrap().code.name, "folder_in_use");
         // Another folder, or another agent, is apart.
         let elsewhere = Receiving::new(home.path());
         elsewhere
             .take(Path::new("/work/other"), BASE, "agt_9")
-            .await
             .unwrap();
         Receiving::new(home.path())
             .take(folder, BASE, "agt_2")
-            .await
             .unwrap();
 
         // Its process ends, and the OS lets the lock go.
         drop(first);
         let next = Receiving::new(home.path());
-        next.take(folder, BASE, "agt_1").await.unwrap();
+        next.take(folder, BASE, "agt_1").unwrap();
         assert_eq!(next.cursors()["c1"], Some("m3".to_owned()));
 
         // Folders whose names only differ where a file name can't are apart.
         let dotted = Receiving::new(home.path());
-        dotted
-            .take(Path::new("/work/a.b"), BASE, "agt_1")
-            .await
-            .unwrap();
+        dotted.take(Path::new("/work/a.b"), BASE, "agt_1").unwrap();
         let underscored = Receiving::new(home.path());
         underscored
             .take(Path::new("/work/a_b"), BASE, "agt_1")
-            .await
             .unwrap();
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn each_folder_keeps_its_own_cursors() {
+    #[test]
+    fn each_folder_keeps_its_own_cursors() {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
-        here.take(Path::new("/work/a"), BASE, "agt_1")
-            .await
-            .unwrap();
+        here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
         here.advance("c1", Some("m1")).unwrap();
         let there = Receiving::new(home.path());
-        there
-            .take(Path::new("/work/b"), BASE, "agt_1")
-            .await
-            .unwrap();
+        there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
         assert_eq!(there.cursors(), Cursors::new());
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn status_lists_the_live_holders_only() {
+    #[test]
+    fn status_lists_the_live_holders_only() {
         let home = tempfile::tempdir().unwrap();
         assert_eq!(holders(home.path()).unwrap(), Vec::<Value>::new());
         let live = Receiving::new(home.path());
-        live.take(Path::new("/work/a"), BASE, "agt_1")
-            .await
-            .unwrap();
+        live.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
         let dead = Receiving::new(home.path());
-        dead.take(Path::new("/work/b"), BASE, "agt_2")
-            .await
-            .unwrap();
+        dead.take(Path::new("/work/b"), BASE, "agt_2").unwrap();
         drop(dead);
 
         let listed = holders(home.path()).unwrap();
@@ -310,21 +285,16 @@ mod tests {
         assert_eq!(listed[0]["api_base"], BASE);
         assert_eq!(listed[0]["pid"], std::process::id());
         // Looking didn't take the live holder's lock.
-        let refused = Receiving::new(home.path())
-            .take(Path::new("/work/a"), BASE, "agt_1")
-            .await;
+        let refused = Receiving::new(home.path()).take(Path::new("/work/a"), BASE, "agt_1");
         assert_eq!(refused.unwrap_err().code.name, "folder_in_use");
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_cursor_that_cant_be_kept_is_not_moved() {
+    #[test]
+    fn a_cursor_that_cant_be_kept_is_not_moved() {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let receiving = Receiving::new(home.path());
-        receiving
-            .take(Path::new("/work/a"), BASE, "agt_1")
-            .await
-            .unwrap();
+        receiving.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
         let agents = home.path().join("claude/receive");
         let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
         mode(0o555);

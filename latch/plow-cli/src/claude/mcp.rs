@@ -588,6 +588,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_refused_session_stays_refused_after_the_lock_frees() {
+        let (home, chats) = folders();
+        let first = Session::start(home.path(), chats.path());
+        settle().await;
+        let mut refused = Session::start(home.path(), chats.path());
+        settle().await;
+        first.end().await;
+        settle().await;
+        say(chats.path(), "c1", "m1", "inbound", "hello");
+        let (answer, failed) = refused.plugin(json!({"op": "next", "wait": 20})).await;
+        assert!(failed);
+        assert_eq!(answer["error"]["code"], json!("folder_in_use"));
+        // Only a server started now takes it.
+        let mut next = Session::start(home.path(), chats.path());
+        settle().await;
+        say(chats.path(), "c1", "m2", "inbound", "again");
+        assert!(next.take().await.unwrap().contains(">again<"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_message_whose_cursor_cant_be_kept_is_offered_again_before_any_later_one() {
         use std::os::unix::fs::PermissionsExt;
         let (home, chats) = folders();
