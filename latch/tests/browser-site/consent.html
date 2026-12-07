@@ -18,6 +18,6 @@
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = '<p>We use cookies</p><button>Reject all</button>';
     root.querySelector('button').addEventListener('click', () => host.remove());
-    document.getElementById('seen').value = host.shadowRoot === null ? 'closed' : 'open';
+    document.getElementById('seen').value = host.shadowRoot === null && root.mode === 'closed' ? 'closed' : 'open';
   }
 </script>
