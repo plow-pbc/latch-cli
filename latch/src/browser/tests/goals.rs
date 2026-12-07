@@ -1426,9 +1426,9 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
 }
 
 /// A message box drawn in an open shadow root, as some sites draw a
-/// pop-up, takes a step's text like any field; where the box is in a
-/// closed root, and only a search box shows, the step stops saying no
-/// field takes its text, rather than asking for text it was given.
+/// pop-up, takes a step's text like any field; where there is no box,
+/// and only a search box shows, the step stops saying no field takes its
+/// text, rather than asking for text it was given.
 #[tokio::test]
 async fn a_step_types_into_an_open_shadow_root_and_stops_where_no_field_shows() {
     let (_dir, state, _area) = test_state("cft");
@@ -1461,7 +1461,7 @@ async fn a_step_types_into_an_open_shadow_root_and_stops_where_no_field_shows() 
         .unwrap();
     assert_eq!(typed["status"], "reached", "{typed:#}");
 
-    h.open(&format!("{site}/shadow.html?closed")).await;
+    h.open(&format!("{site}/shadow.html?bare")).await;
     told.tell(|_| choose("type", None));
     let (code, details) = stop(
         h.send(plan(
@@ -1474,6 +1474,5 @@ async fn a_step_types_into_an_open_shadow_root_and_stops_where_no_field_shows() 
     );
     assert_eq!(code, "no_text_field", "{details:#}");
     assert_eq!(details["stop"]["fields"][0]["name"], "Search");
-    assert!(!details.to_string().contains("Closed field"));
     assert_eq!(sent(&details), 0);
 }

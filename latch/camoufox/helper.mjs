@@ -400,6 +400,9 @@ async function launch(params) {
     handleSIGTERM: false,
     handleSIGHUP: false,
   });
+  // Every frame's documents open their closed shadow roots in the page's
+  // own world (`mw:`), before its scripts run.
+  await context.addInitScript(`mw:${params.openShadows}`);
   context.on("request", (request) => {
     if (!request.isNavigationRequest()) return;
     try {

@@ -385,6 +385,7 @@ conformance!(
     typing_that_opens_a_dialog_returns_without_waiting_on_the_page,
     a_dialog_in_one_session_does_not_hold_another_sessions_download,
     open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_not,
+    a_closed_shadow_banner_over_a_form_is_read_and_answered,
     ;
     mac:
     the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing,
@@ -1719,10 +1720,49 @@ async fn an_element_keeps_its_ref_when_the_page_adds_one_before_it(engine: &str)
     session.close().await.unwrap();
 }
 
+/// A cookie banner drawn in a closed shadow root over a card form, in a
+/// frame from another site: its button is listed and takes the click, the
+/// form it covered then takes typing, and the page's own script still
+/// finds its root closed.
+async fn a_closed_shadow_banner_over_a_form_is_read_and_answered(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let mut session =
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
+            .await
+            .unwrap();
+    let url = test_site().replace("frames.html", "consent.html");
+    let page = session
+        .call(json!({"op": "open", "url": url}))
+        .await
+        .unwrap()
+        .result;
+    let name = find(&page, "textbox", "Name on card");
+    let covered = session
+        .call(json!({"op": "act", "action": "type", "target": name, "text": "Ada Lovelace"}))
+        .await
+        .err()
+        .expect("the banner covers the field");
+    assert_eq!(covered.code, "covered_target", "{covered:?}");
+    let reject = find(&page, "button", "Reject all");
+    session
+        .call(json!({"op": "act", "action": "click", "target": reject}))
+        .await
+        .unwrap();
+    let typed = session
+        .call(json!({"op": "act", "action": "type", "target": name, "text": "Ada Lovelace"}))
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(element(&typed, &name)["value"], "Ada Lovelace");
+    let seen = find(&typed, "textbox", "Page sees its root");
+    assert_eq!(element(&typed, &seen)["value"], "closed");
+    session.close().await.unwrap();
+}
+
 /// A page drawn partly in shadow roots: what an open root holds is listed,
 /// typed into and clicked like the rest of the page, and its text is the
-/// page's; a closed root's is never read, and a frame from another site
-/// inside the open root stays a frame of its own, with its own origin.
+/// page's; what it hides is not, and a frame from another site inside the
+/// open root stays a frame of its own, with its own origin.
 async fn open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_not(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let mut session =
@@ -1770,14 +1810,13 @@ async fn open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_
             .contains("marked read, trusted true")
     );
 
-    // The closed root, in neither the elements nor the text.
+    // Hidden text, in neither the elements nor the text.
     let all = session
         .call(json!({"op": "observe", "all": true}))
         .await
         .unwrap()
         .result;
     for shown in [all.to_string(), text.to_string()] {
-        assert!(!shown.contains("closed-root-text") && !shown.contains("Closed field"));
         for hidden in [
             "hidden-shadow-text",
             "hidden-boxless-text",

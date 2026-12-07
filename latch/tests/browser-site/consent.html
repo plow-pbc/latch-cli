@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>latch consent test</title>
+<!-- A card form under a cookie banner drawn in a closed shadow root, as a
+     hosted payment page draws one: the banner covers the page until it is
+     answered, and the page's own script still finds its root closed.
+     ?cross=PORT holds the same page, from another site, in a frame. -->
+<form>
+  <p><label>Name on card <input autocomplete="cc-name"></label></p>
+  <p><label>Card number <input autocomplete="cc-number"></label></p>
+  <p><label>CVC <input autocomplete="cc-csc"></label></p>
+  <p><label>Page sees its root <input id="seen" readonly></label></p>
+</form>
+<div id="consent" style="position:fixed;inset:0;background:#fff"></div>
+<script>
+  const port = new URLSearchParams(location.search).get('cross');
+  if (port) {
+    document.body.innerHTML = `<iframe src="http://localhost:${port}/consent.html" width="600" height="300"></iframe>`;
+  } else {
+    const host = document.getElementById('consent');
+    const root = host.attachShadow({ mode: 'closed' });
+    root.innerHTML = '<p>We use cookies</p><button>Reject all</button>';
+    root.querySelector('button').addEventListener('click', () => host.remove());
+    document.getElementById('seen').value = host.shadowRoot === null && root.mode === 'closed' ? 'closed' : 'open';
+  }
+</script>

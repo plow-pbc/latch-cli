@@ -36,6 +36,10 @@ const NO_PASSKEYS: &str = "for (const name of ['get', 'create']) {
   };
 }";
 
+/// Run in each of a page's documents, every frame's included, before its
+/// own scripts: a shadow root drawn closed reads as an open one does.
+pub const OPEN_SHADOWS: &str = include_str!("open-shadows.js");
+
 /// Whether `url` has a query parameter that holds one of `values` as a
 /// fill takes a field to hold it (`keeps`). Line breaks count alike
 /// however they are written: a form sends a field's as CRLF.
@@ -289,15 +293,36 @@ impl Cdp {
             // WebAuthn environment, which holds no authenticator, and its
             // documents refuse them first (`NO_PASSKEYS`): an authenticator
             // would enroll a passkey the site keeps and this browser loses.
-            "Target.attachedToTarget" if params["targetInfo"]["type"] == "page" => {
-                let page = params["sessionId"].as_str();
-                let _ = self.send("WebAuthn.enable", json!({}), page);
-                let script = json!({"source": NO_PASSKEYS, "runImmediately": true});
-                let _ = self.send("Page.addScriptToEvaluateOnNewDocument", script, page);
-                let _ = self.send("Runtime.runIfWaitingForDebugger", json!({}), page);
-                false
+            // A frame in another process waits the same way (`Cft::auto_attach`)
+            // so that its documents, too, open their closed shadow roots
+            // (`OPEN_SHADOWS`) before any of its scripts runs; a waiting
+            // frame runs a script only from a session with `Page` enabled.
+            // Before it goes on, its own requests are watched as its page's
+            // are, and the frames in its own process are attached the same
+            // way.
+            "Target.attachedToTarget" => {
+                let kind = &params["targetInfo"]["type"];
+                let target = params["sessionId"].as_str();
+                let mut scripts = vec![OPEN_SHADOWS];
+                if kind == "page" {
+                    let _ = self.send("WebAuthn.enable", json!({}), target);
+                    scripts.push(NO_PASSKEYS);
+                }
+                if kind == "iframe" {
+                    let _ = self.send("Page.enable", json!({}), target);
+                    let _ = self.send("Network.enable", json!({}), target);
+                    let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
+                    let _ = self.send("Target.setAutoAttach", attach, target);
+                }
+                if kind == "page" || kind == "iframe" {
+                    for source in scripts {
+                        let script = json!({"source": source, "runImmediately": true});
+                        let _ = self.send("Page.addScriptToEvaluateOnNewDocument", script, target);
+                    }
+                }
+                let _ = self.send("Runtime.runIfWaitingForDebugger", json!({}), target);
+                kind == "iframe"
             }
-            "Target.attachedToTarget" => params["targetInfo"]["type"] == "iframe",
             "Target.detachedFromTarget" => {
                 let session = text("sessionId");
                 let attached = self.events.iter().position(|queued| {
