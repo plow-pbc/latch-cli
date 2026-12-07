@@ -472,6 +472,31 @@ async fn a_release_signed_for_another_program_or_tag_is_refused() {
     assert_eq!(world.arguments(), None);
 }
 
+/// install.sh's check on a Mac: the file signed as `latch <tag>` of the
+/// release it installs passes; one signed for another program or release
+/// does not.
+#[test]
+fn verify_signature_takes_only_the_release_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Key::new();
+    let file = dir.path().join("SHA256SUMS");
+    std::fs::write(&file, b"sums\n").unwrap();
+    let public = key.pair.pk.to_base64();
+    for (comment, passes) in [
+        ("latch v0.1.0-1328", true),
+        ("plow v0.1.0-1328", false),
+        ("latch v0.1.0-1327", false),
+    ] {
+        std::fs::write(
+            dir.path().join("SHA256SUMS.minisig"),
+            key.sign(b"sums\n", comment),
+        )
+        .unwrap();
+        let checked = verify_file(&public, "v0.1.0-1328", &file);
+        assert_eq!(checked.is_ok(), passes, "{comment}: {checked:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_local_build_never_updates_itself() {
     let world = World::new();

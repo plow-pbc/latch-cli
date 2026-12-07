@@ -134,10 +134,8 @@ impl Source {
         }
     }
 
-    /// `path`, once its minisign signature (`path.minisig`) checks out and
-    /// its trusted comment, which the signature covers, is `latch <tag>`
-    /// for `tag(path's bytes)`. The key also signs Plow's other programs'
-    /// releases, as `<program> <tag>`: none of them can pass for latch's.
+    /// `path`, once its minisign signature (`path.minisig`) checks out for
+    /// release `tag(path's bytes)` (see `check_signature`).
     async fn signed(
         &self,
         path: &str,
@@ -154,10 +152,8 @@ impl Source {
             }
             signature => signature?,
         };
-        let comment = check_signature(&self.key, &bytes, &signature).map_err(refused)?;
-        if comment != format!("latch {}", tag(&bytes)?) {
-            return Err(refused(&format!("is signed for {comment:?}")));
-        }
+        let tag = tag(&bytes)?;
+        check_signature(&self.key, &bytes, &signature, &tag).map_err(|why| refused(&why))?;
         Ok(bytes)
     }
 
@@ -186,26 +182,35 @@ impl Source {
     }
 }
 
-/// The trusted comment of `signature`, a `.minisig` file, once it checks
-/// out with `key` for `bytes` and for that comment.
+/// Why `signature`, a `.minisig` file, does not sign `bytes` with `key` as
+/// release `tag` of latch. Its trusted comment, which the signature covers,
+/// must be exactly `latch <tag>`: the key also signs other programs'
+/// releases, and none of them, nor another latch release, may pass for this
+/// one.
 fn check_signature(
     key: &PublicKey,
     bytes: &[u8],
     signature: &[u8],
-) -> Result<String, &'static str> {
+    tag: &str,
+) -> Result<(), String> {
     let signature = std::str::from_utf8(signature)
         .ok()
         .and_then(|text| Signature::decode(text).ok())
         .ok_or("has a signature that cannot be read")?;
     key.verify(bytes, &signature, false)
         .map_err(|_| "is not signed with latch's release key")?;
-    Ok(signature.trusted_comment().to_string())
+    let comment = signature.trusted_comment();
+    if comment != format!("latch {tag}") {
+        return Err(format!("is signed for {comment:?}, not latch {tag}"));
+    }
+    Ok(())
 }
 
 /// `install.sh`'s check, on a Mac, that `file` is signed with `key` (a
-/// minisign public key's base64 line) by `file.minisig` beside it. The
-/// installer runs it only once it has checked who signed this app.
-pub fn verify_file(key: &str, file: &Path) -> Result<Value, Failure> {
+/// minisign public key's base64 line) as release `tag` by `file.minisig`
+/// beside it. The installer runs it only once it has checked who signed
+/// this app.
+pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> {
     let key = PublicKey::from_base64(key).map_err(|_| {
         Failure::new(
             code::bad_signature,
@@ -217,7 +222,7 @@ pub fn verify_file(key: &str, file: &Path) -> Result<Value, Failure> {
     };
     let mut signature = file.as_os_str().to_owned();
     signature.push(".minisig");
-    check_signature(&key, &read(file)?, &read(Path::new(&signature))?)
+    check_signature(&key, &read(file)?, &read(Path::new(&signature))?, tag)
         .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
     Ok(json!({ "verified": file }))
 }
