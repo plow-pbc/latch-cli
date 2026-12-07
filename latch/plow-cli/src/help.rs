@@ -81,6 +81,28 @@ const ENTRIES: &[Entry] = &[
             args: &["chat", "send", "cht_x", "-"],
         }],
     },
+    Entry {
+        id: "chat.create",
+        output: "`chat` (its `uid`, `display_name` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
+        side_effects: Some(
+            "Texts every member; the receiving session gets the new chat like any other.",
+        ),
+        retry: "After `outcome_unknown`, resend with the same --idempotency-key: Plow cannot text twice for one key.",
+        examples: &[Example {
+            what: "A group with two people",
+            args: &[
+                "chat",
+                "create",
+                "Hello both",
+                "--member",
+                "+15550100",
+                "--member",
+                "sam@example.com",
+                "--idempotency-key",
+                "intro-1",
+            ],
+        }],
+    },
 ];
 
 pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {

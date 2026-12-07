@@ -56,12 +56,15 @@ fn help_json_describes_every_command_and_every_error() {
     assert!(codes.contains(&serde_json::json!({"code": "outcome_unknown", "exit": 5})));
     let actions = help["actions"].as_array().unwrap();
     let ids: Vec<&str> = actions.iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["help", "chat.list", "chat.read", "chat.send"]);
+    assert_eq!(
+        ids,
+        ["help", "chat.list", "chat.read", "chat.send", "chat.create"]
+    );
     assert_eq!(actions[0]["examples"][0]["command"], "plow help --json");
     let one = answer(&["help", "help", "--json"]);
     assert_eq!(one["actions"][0], help["actions"][0]);
     let chat = answer(&["help", "chat", "--json"]);
-    assert_eq!(chat["actions"].as_array().unwrap().len(), 3);
+    assert_eq!(chat["actions"].as_array().unwrap().len(), 4);
 }
 
 #[test]

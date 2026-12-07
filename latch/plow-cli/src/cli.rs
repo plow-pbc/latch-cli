@@ -52,6 +52,8 @@ pub enum ChatCommand {
     Read(ReadArgs),
     /// Send one message to a chat as the agent, with one attempt
     Send(SendArgs),
+    /// Start a chat on the agent's line by texting its members; Plow adds the owner
+    Create(CreateArgs),
 }
 
 #[derive(Args, Debug)]
@@ -89,4 +91,23 @@ pub struct HelpArgs {
     /// Describe the command and every command under it as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CreateArgs {
+    /// The first message; `-` reads it from stdin
+    #[arg(value_name = "TEXT")]
+    pub text: String,
+
+    /// Someone to text: an E.164 number or an iMessage email; once per person
+    #[arg(long = "member", value_name = "HANDLE", required = true)]
+    pub members: Vec<String>,
+
+    /// Names this start: resent with the same key, it reaches the same chat without a second text
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: String,
+
+    /// Give every member the agent's full trust in this chat
+    #[arg(long)]
+    pub trusted: bool,
 }

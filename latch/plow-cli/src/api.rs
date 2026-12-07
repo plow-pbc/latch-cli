@@ -222,7 +222,14 @@ impl Client {
             "trusted": trusted,
             "idempotency_key": idempotency_key,
         }));
-        let created: Created = call(request, Kind::Send, code::failed).await?;
+        let created: Created =
+            (call(request, Kind::Send, code::failed).await).map_err(|mut failure| {
+                if failure.code == code::outcome_unknown {
+                    failure.message +=
+                        "; resend with the same idempotency key, which cannot text twice";
+                }
+                failure
+            })?;
         Ok(NewChat {
             chat: created.chat,
             created: created.created,

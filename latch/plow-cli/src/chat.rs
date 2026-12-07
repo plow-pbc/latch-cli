@@ -1,4 +1,4 @@
-//! `plow chat list|read|send`: the chat client's calls as commands.
+//! `plow chat list|read|send|create`: the chat client's calls as commands.
 
 use std::io::Read;
 
@@ -31,6 +31,15 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
             };
             let message = client.send(&args.chat, &text).await?;
             print_json(&json!({ "message": message }), pretty);
+        }
+        ChatCommand::Create(args) => {
+            let text = match args.text.as_str() {
+                "-" => stdin()?,
+                _ => args.text,
+            };
+            let key = &args.idempotency_key;
+            let started = (client.create_chat(&args.members, &text, args.trusted, key)).await?;
+            print_json(&started, pretty);
         }
     }
     Ok(())

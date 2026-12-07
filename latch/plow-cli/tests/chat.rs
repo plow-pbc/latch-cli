@@ -272,6 +272,56 @@ async fn a_new_chat_is_sent_from_the_agents_line_with_the_callers_key() {
     assert_eq!(unknown.err().unwrap().code.name, "outcome_unknown");
 }
 
+#[test]
+fn chat_create_texts_the_members_from_the_agents_line_and_prints_the_chat() {
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let args = [
+        "chat",
+        "create",
+        "-",
+        "--member",
+        "+15550100",
+        "--member",
+        "a@example.com",
+        "--idempotency-key",
+        "intro-1",
+    ];
+    let started = answer(plow(&token, &args, "Hello both"));
+    assert_eq!(started["chat"]["uid"], "cht_new");
+    assert_eq!(started["created"], true);
+    let request = stub.requests().pop().unwrap();
+    let expected = json!({
+        "line_uid": LINE, "members": ["+15550100", "a@example.com"], "body": "Hello both",
+        "trusted": false, "idempotency_key": "intro-1",
+    });
+    assert_eq!(request.body, expected);
+
+    let no_key = error(plow(
+        &token,
+        &["chat", "create", "Hi", "--member", "+15550100"],
+        "",
+    ));
+    assert_eq!(no_key["code"], "usage");
+    stub.answer(
+        "POST",
+        "/v1/chats",
+        424,
+        json!({"error": {"message": "unconfirmed"}}),
+    );
+    let unknown = error(plow(&token, &args, "Hello both"));
+    assert_eq!(unknown["code"], "outcome_unknown");
+    assert!(
+        unknown["message"]
+            .as_str()
+            .unwrap()
+            .contains("same idempotency key")
+    );
+}
+
 /// Waits for `events` to hold `n` events.
 async fn wait_for(events: &Mutex<Vec<Event>>, n: usize) -> Vec<Event> {
     for _ in 0..200 {
