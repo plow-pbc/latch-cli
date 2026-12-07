@@ -1761,8 +1761,8 @@ async fn a_closed_shadow_banner_over_a_form_is_read_and_answered(engine: &str) {
 
 /// A page drawn partly in shadow roots: what an open root holds is listed,
 /// typed into and clicked like the rest of the page, and its text is the
-/// page's; a closed root's is never read, and a frame from another site
-/// inside the open root stays a frame of its own, with its own origin.
+/// page's; what it hides is not, and a frame from another site inside the
+/// open root stays a frame of its own, with its own origin.
 async fn open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_not(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let mut session =
@@ -1810,14 +1810,13 @@ async fn open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_
             .contains("marked read, trusted true")
     );
 
-    // The closed root, in neither the elements nor the text.
+    // Hidden text, in neither the elements nor the text.
     let all = session
         .call(json!({"op": "observe", "all": true}))
         .await
         .unwrap()
         .result;
     for shown in [all.to_string(), text.to_string()] {
-        assert!(!shown.contains("closed-root-text") && !shown.contains("Closed field"));
         for hidden in [
             "hidden-shadow-text",
             "hidden-boxless-text",

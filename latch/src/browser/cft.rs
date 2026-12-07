@@ -442,11 +442,12 @@ impl Cft {
     }
 
     /// Has Chrome attach the frames that `session`'s page runs in other
-    /// processes. False when the session went away first.
+    /// processes, each waiting, before any of its scripts runs, for `cdp`
+    /// to set it up (`Cdp::queue`). False when the session went away first.
     fn auto_attach(&mut self, session: &str) -> Result<bool, Failure> {
         let reply = self.session_call(
             "Target.setAutoAttach",
-            json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true}),
+            json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}),
             session,
             self.by(COMMAND),
             |_| false,

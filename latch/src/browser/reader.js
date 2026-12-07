@@ -23,9 +23,9 @@
 
   // Open shadow roots are part of the page a person sees, so every lookup
   // goes through them: `deepAll` is `querySelectorAll` that also searches
-  // each open shadow root below `root`, in document order. A closed root
-  // stays out of reach (its `shadowRoot` is null), and a frame's document
-  // is its own frame's to read, as before.
+  // each open shadow root below `root`, in document order. A root the page
+  // drew closed reads as open here (`open-shadows.js`), and a frame's
+  // document is its own frame's to read, as before.
   const deepAll = (root, selector) => {
     const found = [];
     const visit = (scope) => {

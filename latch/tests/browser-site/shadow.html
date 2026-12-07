@@ -2,19 +2,18 @@
 <!-- Parts of a page drawn inside shadow roots, as some sites draw a
      message pop-up: an open root, read like the page around it, holding a
      frame from another site (served at ?cross=PORT), which stays a frame
-     of its own, and text it hides; an open root in a hidden element; and
-     a closed root, which no reader reaches. The page's own search box is
-     beside them; ?closed draws only the closed root. -->
+     of its own, and text it hides; and an open root in a hidden element.
+     The page's own search box is beside them; ?bare draws no message
+     pop-up. -->
 <h1>Messages</h1>
 <p><label>Search <input type="search" id="search"></label></p>
 <p id="out">nothing sent</p>
 <div id="overlay"></div>
-<div id="closed"></div>
 <div id="hidden-host" hidden></div>
 <div id="chip" role="button" tabindex="0" aria-label="Mark read" style="display:inline-block"></div>
 <script>
   const params = new URLSearchParams(location.search);
-  if (!params.has('closed')) {
+  if (!params.has('bare')) {
     const open = document.getElementById('overlay').attachShadow({ mode: 'open' });
     open.innerHTML = `<section role="dialog" aria-labelledby="who">
       <h2 id="who">Conversation with Ada Lovelace</h2>
@@ -43,6 +42,4 @@
   const chip = document.getElementById('chip');
   chip.attachShadow({ mode: 'open' }).innerHTML = '<span style="display:inline-block;padding:8px;border:1px solid #888">Mark read</span>';
   chip.addEventListener('click', (e) => { document.getElementById('out').textContent = 'marked read, trusted ' + e.isTrusted; });
-  const closed = document.getElementById('closed').attachShadow({ mode: 'closed' });
-  closed.innerHTML = '<p>closed-root-text</p><label>Closed field <input></label>';
 </script>

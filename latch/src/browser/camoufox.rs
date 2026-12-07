@@ -174,6 +174,7 @@ impl Camoufox {
                 "headless": headless,
                 "os": CAMOUFOX.fingerprint_os,
                 "reader": READER,
+                "openShadows": cdp::OPEN_SHADOWS,
                 "env": env,
                 "proxy": proxy,
             }),
