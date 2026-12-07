@@ -297,6 +297,9 @@ impl Cdp {
             // so that its documents, too, open their closed shadow roots
             // (`OPEN_SHADOWS`) before any of its scripts runs; a waiting
             // frame runs a script only from a session with `Page` enabled.
+            // Before it goes on, its own requests are watched as its page's
+            // are, and the frames in its own process are attached the same
+            // way.
             "Target.attachedToTarget" => {
                 let kind = &params["targetInfo"]["type"];
                 let target = params["sessionId"].as_str();
@@ -307,6 +310,9 @@ impl Cdp {
                 }
                 if kind == "iframe" {
                     let _ = self.send("Page.enable", json!({}), target);
+                    let _ = self.send("Network.enable", json!({}), target);
+                    let attach = json!({"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true});
+                    let _ = self.send("Target.setAutoAttach", attach, target);
                 }
                 if kind == "page" || kind == "iframe" {
                     for source in scripts {

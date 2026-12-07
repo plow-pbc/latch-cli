@@ -537,7 +537,6 @@ impl Cft {
     /// for the session whose page it is. Returns them.
     fn absorb(&mut self) -> Result<Vec<Value>, Failure> {
         let events = self.cdp.take_events();
-        let mut attach = Vec::new();
         // Pages that opened a dialog anywhere in this batch: a download
         // heard before it must not wait on that page either.
         let dialogs: Vec<&str> = events
@@ -556,13 +555,12 @@ impl Cft {
                         .unwrap_or_default()
                         .to_string();
                     self.remotes.insert(
-                        child.clone(),
+                        child,
                         Remote {
                             parent: session.to_string(),
                             frame,
                         },
                     );
-                    attach.push(child);
                 }
                 "Target.detachedFromTarget" => {
                     if let Some(session) = params["sessionId"].as_str() {
@@ -662,31 +660,6 @@ impl Cft {
                     }
                 }
                 _ => {}
-            }
-        }
-        for session in attach {
-            // Frames inside that frame's process are attached the same way.
-            // The frame may be gone again by the time latch asks: then it is
-            // simply no longer there.
-            if !self.remotes.contains_key(&session) {
-                continue;
-            }
-            // Its own requests are watched as its page's are; one the frame
-            // no longer answers simply goes unwatched.
-            let deadline = self.by(COMMAND);
-            let _ = self.session_call("Network.enable", json!({}), &session, deadline, |_| false);
-            match self.auto_attach(&session) {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.remotes.remove(&session);
-                }
-                Err(failure) if failure.code == "engine_error" => {
-                    self.remotes.remove(&session);
-                }
-                // Out of the call's time: the frame stays, read as it is,
-                // without the frames in its own process attached.
-                Err(failure) if failure.code == "timeout" => {}
-                Err(failure) => return Err(failure),
             }
         }
         // A page one of the session's tabs opened is the session's tab.
