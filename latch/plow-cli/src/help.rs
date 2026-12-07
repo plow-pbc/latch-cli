@@ -104,6 +104,24 @@ const ENTRIES: &[Entry] = &[
         }],
     },
     Entry {
+        id: "claude",
+        output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
+        side_effects: Some(
+            "Makes DIR (default ~/plow) if missing. Runs plow install claude for every folder unless Claude Code already has plow's plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
+        ),
+        retry: "Safe to run again: each step is skipped once done.",
+        examples: &[
+            Example {
+                what: "Start the agent in ~/plow",
+                args: &["claude"],
+            },
+            Example {
+                what: "Continue its last conversation",
+                args: &["claude", "--", "--continue"],
+            },
+        ],
+    },
+    Entry {
         id: "status",
         output: "`version`, and `receiving`: each Claude Code session's server that holds a folder's lock on this machine, as `folder`, `agent`, `api_base`, `pid` and `since`. That session receives every chat of the agent.",
         side_effects: None,
