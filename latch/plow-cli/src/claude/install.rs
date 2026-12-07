@@ -219,15 +219,32 @@ fn failed(args: &[&str], ran: &Output) -> Failure {
         .detail("said", String::from_utf8_lossy(said).trim())
 }
 
+/// The plugins Claude Code has installed, as `claude plugin list --json`
+/// lists them.
+pub(super) fn list_plugins(claude: &Path) -> Result<Vec<Value>, Failure> {
+    let args = ["plugin", "list", "--json"];
+    let ran = start(claude, &args)?;
+    let plugins = ran
+        .status
+        .success()
+        .then(|| serde_json::from_slice(&ran.stdout).ok());
+    plugins.flatten().ok_or_else(|| failed(&args, &ran))
+}
+
 fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
-    Command::new(claude).args(args).output().map_err(|e| {
-        Failure::new(
-            CLAUDE_NOT_FOUND,
-            "Can't run Claude Code's `claude` command.".into(),
-        )
-        .next("Install Claude Code, then retry the command.")
-        .detail("cause", e.to_string())
-    })
+    Command::new(claude)
+        .args(args)
+        .output()
+        .map_err(claude_not_found)
+}
+
+pub(super) fn claude_not_found(e: std::io::Error) -> Failure {
+    Failure::new(
+        CLAUDE_NOT_FOUND,
+        "Can't run Claude Code's `claude` command.".into(),
+    )
+    .next("Install Claude Code, then retry the command.")
+    .detail("cause", e.to_string())
 }
 
 #[cfg(test)]

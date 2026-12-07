@@ -21,12 +21,14 @@ mod receive;
 mod receiving;
 mod render;
 pub mod source;
+mod start;
 #[cfg(test)]
 #[path = "../../tests/support/mod.rs"]
 mod stub;
 
 pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
+pub use start::start;
 
 /// Who receives each agent's chats on this machine: each live lock.
 pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
