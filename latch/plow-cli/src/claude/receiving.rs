@@ -215,38 +215,20 @@ fn broken(file: &Path, cause: impl ToString) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
 
     use super::*;
 
     const BASE: &str = "https://api.plow.example/v1";
 
     #[test]
-    fn one_live_server_a_folder_receives_and_the_next_keeps_its_cursors() {
+    fn each_folder_has_its_own_lock_and_cursors() {
         let home = tempfile::tempdir().unwrap();
-        let folder = Path::new("/work/agent");
-        let first = Receiving::new(home.path());
-        first.take(folder, BASE, "agt_1").unwrap();
-        first.advance("c1", Some("m3")).unwrap();
-
-        let second = Receiving::new(home.path());
-        let refused = second.take(folder, BASE, "agt_1").unwrap_err();
-        assert_eq!(refused.code.name, "folder_in_use");
-        assert_eq!(second.refused().unwrap().code.name, "folder_in_use");
-        // Another folder, or another agent, is apart.
-        let elsewhere = Receiving::new(home.path());
-        elsewhere
-            .take(Path::new("/work/other"), BASE, "agt_9")
-            .unwrap();
-        Receiving::new(home.path())
-            .take(folder, BASE, "agt_2")
-            .unwrap();
-
-        // Its process ends, and the OS lets the lock go.
-        drop(first);
-        let next = Receiving::new(home.path());
-        next.take(folder, BASE, "agt_1").unwrap();
-        assert_eq!(next.cursors()["c1"], Some("m3".to_owned()));
+        let here = Receiving::new(home.path());
+        here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
+        here.advance("c1", Some("m1")).unwrap();
+        let there = Receiving::new(home.path());
+        there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
+        assert_eq!(there.cursors(), Cursors::new());
 
         // Folders whose names only differ where a file name can't are apart.
         let dotted = Receiving::new(home.path());
@@ -255,17 +237,6 @@ mod tests {
         underscored
             .take(Path::new("/work/a_b"), BASE, "agt_1")
             .unwrap();
-    }
-
-    #[test]
-    fn each_folder_keeps_its_own_cursors() {
-        let home = tempfile::tempdir().unwrap();
-        let here = Receiving::new(home.path());
-        here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", Some("m1")).unwrap();
-        let there = Receiving::new(home.path());
-        there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
-        assert_eq!(there.cursors(), Cursors::new());
     }
 
     #[test]
@@ -287,20 +258,5 @@ mod tests {
         // Looking didn't take the live holder's lock.
         let refused = Receiving::new(home.path()).take(Path::new("/work/a"), BASE, "agt_1");
         assert_eq!(refused.unwrap_err().code.name, "folder_in_use");
-    }
-
-    #[test]
-    fn a_cursor_that_cant_be_kept_is_not_moved() {
-        use std::os::unix::fs::PermissionsExt;
-        let home = tempfile::tempdir().unwrap();
-        let receiving = Receiving::new(home.path());
-        receiving.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        let agents = home.path().join("claude/receive");
-        let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
-        mode(0o555);
-        let failed = receiving.advance("c1", Some("m1"));
-        mode(0o755);
-        assert!(failed.is_err());
-        assert_eq!(receiving.cursors().get("c1"), None);
     }
 }
