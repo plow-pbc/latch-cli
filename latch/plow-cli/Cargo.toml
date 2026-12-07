@@ -14,6 +14,8 @@ path = "src/main.rs"
 clap = { version = "4.6.7", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+# When a session started receiving (RFC 3339).
+jiff = "0.2.38"
 # Names a receiver's files by its folder, API base and agent.
 sha2 = "0.11.1"
 # `plow mcp claude` serves MCP on stdio from one thread.

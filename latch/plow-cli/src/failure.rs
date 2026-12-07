@@ -28,6 +28,16 @@ pub const FAILED: Code = Code {
     name: "failed",
     exit: 1,
 };
+/// Claude Code's `claude` command can't be run.
+pub const CLAUDE_NOT_FOUND: Code = Code {
+    name: "claude_not_found",
+    exit: 1,
+};
+/// A debug build, which every Claude Code session would start, won't install.
+pub const DEBUG_BUILD: Code = Code {
+    name: "debug_build",
+    exit: 2,
+};
 /// plow's plugin isn't running in the session, or speaks another version.
 pub const NEEDS_SETUP: Code = Code {
     name: "needs_setup",
@@ -53,6 +63,8 @@ pub const NOT_CONFIGURED: Code = Code {
 pub const CODES: &[Code] = &[
     USAGE,
     FAILED,
+    CLAUDE_NOT_FOUND,
+    DEBUG_BUILD,
     NEEDS_SETUP,
     FOLDER_IN_USE,
     RECEIVING_OFF,
