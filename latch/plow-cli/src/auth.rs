@@ -7,7 +7,9 @@
 //! puts the agent's token on every request, and plow sends a placeholder.
 //!
 //! The base, in order: `$PLOW_API_BASE`; `PLOW_API_BASE` in `agent.env`;
-//! `$PLOW_API_URL`; Plow's own API.
+//! `$PLOW_API_URL`; Plow's own API. A token and its base stay paired:
+//! `agent.env`'s base goes only with its own token, or alone as the proxied
+//! form, so no other source's token is sent to it.
 //!
 //! Everything is read again on every resolve, so a rotated file just works.
 
@@ -125,6 +127,7 @@ pub fn resolve(sources: &Sources) -> Result<Credential, Failure> {
             }
             (Some(token), Source::Home)
         } else if sources.secrets_file.exists() {
+            home_base = None;
             (Some(read_token(&sources.secrets_file)?), Source::Secrets)
         } else {
             (None, Source::Proxied)
@@ -327,6 +330,29 @@ mod tests {
         let token = token.var("PLOW_API_BASE", "https://base.example");
         let token = token.var("PLOW_API_URL", "https://direct.example");
         assert_eq!(token.found().1, "https://base.example");
+    }
+
+    #[test]
+    fn the_home_files_base_goes_only_with_its_own_token() {
+        let home = ".plow/agent.env";
+        let env = Machine::new()
+            .file(home, HOME_FILE)
+            .var("PLOW_AGENT_TOKEN", "t");
+        assert_eq!(env.found(), (Source::Env, PLOW_API.into(), "t".into()));
+
+        let file = Machine::new().file(home, HOME_FILE).file("raw", "t");
+        let raw = file.path("raw");
+        let file = file
+            .var("PLOW_TOKEN_FILE", &raw)
+            .var("PLOW_API_URL", "https://direct.example");
+        assert_eq!(file.found().1, "https://direct.example");
+
+        let secrets = Machine::new().file(home, "PLOW_API_BASE=https://home.example\n");
+        let secrets = secrets.file("secret", "secret-token");
+        assert_eq!(
+            secrets.found(),
+            (Source::Secrets, PLOW_API.into(), "secret-token".into())
+        );
     }
 
     #[test]
