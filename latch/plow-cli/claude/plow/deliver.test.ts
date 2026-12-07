@@ -8,10 +8,8 @@ const start = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Hooks) =>
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
-// A connected server, in the session `s-1` as the hook's environment names it.
 const connected = (on: Hooks) => {
   on('mcp.connect', (_, e) => ({ value: { isConnected: true, server: e.server } }))
-  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: 's-1' } }))
 }
 
 const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ protocol: 1, ...value }) }] } })
@@ -24,8 +22,8 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('ui.status', () => ({ value: undefined }))
   on('state.set', (_, e, next) => (seen.order.push('record'), next(e)))
   on('mcp.call', (_, e) => {
-    const args = e.args as { op: string; id?: string; protocol: number; session: string }
-    expect([e.server, e.tool, args.protocol, args.session]).toEqual(['plow', 'inbox', 1, 's-1'])
+    const args = e.args as { op: string; id?: string; protocol: number }
+    expect([e.server, e.tool, args.protocol]).toEqual(['plow', 'inbox', 1])
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
@@ -100,12 +98,12 @@ test('a server that fails is told once, and the warning clears when it answers',
   on('prompt.submit', (_, e) => (shown.notices.push(e.text), { text: e.text, origin: e.origin }))
   await start($, on)
   await clock.advance(60_000)
-  expect(shown.status).toEqual(['Plow: not connected'])
+  expect(shown.status).toEqual(['not connected'])
   expect(shown.toasts.length).toBe(1)
   expect(shown.notices).toEqual([expect.stringContaining('Run `plow install claude`')])
   up = true
   await clock.advance(6_000)
-  expect(shown.status).toEqual(['Plow: not connected', undefined])
+  expect(shown.status).toEqual(['not connected', undefined])
 })
 
 test('a protocol the server does not speak is told with the fix', async ($, on) => {
@@ -122,6 +120,28 @@ test('a protocol the server does not speak is told with the fix', async ($, on) 
   expect(notices).toEqual([expect.stringContaining('its server speaks 2')])
   expect(notices[0]).toContain('Run `plow install claude`')
 })
+
+for (const [code, status] of [
+  ['folder_in_use', ['another session here receives']],
+  ['receiving_off', []],
+] as const) {
+  test(`a session refused with ${code} stops asking, and isn't sent a prompt`, async ($, on) => {
+    const clock = mock.clock(on)
+    connected(on)
+    const shown = { calls: 0, status: [] as (string | undefined)[], toasts: [] as string[], notices: [] as string[] }
+    const error = { code, message: 'Not here.', next: 'Do this.' }
+    on('mcp.call', () => (shown.calls++, { value: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error }) }] } }))
+    on('ui.status', (_, e) => (shown.status.push(e.text), { value: undefined }))
+    on('ui.toast', (_, e) => (shown.toasts.push(e.text), { value: undefined }))
+    on('prompt.submit', (_, e) => (shown.notices.push(e.text), { text: e.text, origin: e.origin }))
+    await start($, on)
+    await clock.advance(60_000)
+    expect(shown.calls).toBe(1)
+    expect(shown.status).toEqual(status)
+    expect(shown.toasts).toEqual(status.length ? ['Not here. Do this.'] : [])
+    expect(shown.notices).toEqual([])
+  })
+}
 
 for (const reason of ['unlisted', 'disabled', 'unapproved', 'policy'] as const) {
   test(`a server Claude marks ${reason} gets no calls and no warnings`, async ($, on) => {

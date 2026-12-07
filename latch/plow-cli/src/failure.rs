@@ -43,12 +43,12 @@ pub const NEEDS_SETUP: Code = Code {
     name: "needs_setup",
     exit: 1,
 };
-/// Another live Claude Code session receives the agent's chats.
-pub const RECEIVING_ELSEWHERE: Code = Code {
-    name: "receiving_elsewhere",
+/// Another Claude Code session in this folder receives the agent's chats.
+pub const FOLDER_IN_USE: Code = Code {
+    name: "folder_in_use",
     exit: 1,
 };
-/// `PLOW_RECEIVE=off`: this plow hands no session the agent's chats.
+/// `PLOW_RECEIVE=off`: this session's plow hands it no chat messages.
 pub const RECEIVING_OFF: Code = Code {
     name: "receiving_off",
     exit: 1,
@@ -66,12 +66,12 @@ pub const CODES: &[Code] = &[
     CLAUDE_NOT_FOUND,
     DEBUG_BUILD,
     NEEDS_SETUP,
-    RECEIVING_ELSEWHERE,
+    FOLDER_IN_USE,
     RECEIVING_OFF,
     NOT_CONFIGURED,
 ];
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Failure {
     pub code: Code,
     message: String,

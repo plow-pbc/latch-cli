@@ -1,236 +1,215 @@
-//! Which session receives an agent's chats, and how far each chat was
-//! handed over. One record per (API base, agent):
-//! `<home>/claude/agents/<key>.json`, with `<key>.lock` beside it.
+//! Which Claude Code session receives an agent's chats, and how far each
+//! chat was handed over.
 //!
-//! The session holding the claim holds the lock file's lock for as long as
-//! its server runs, so a dead holder's claim can be taken, and only the
-//! holder writes the record. Each chat's cursor (the last message handed
-//! over, acknowledged) belongs to the agent, not the session, so a new
-//! holder carries on where the last one stopped.
+//! The folder a session runs in is the agent's identity there. The first
+//! `plow mcp claude` to start in a folder takes an exclusive OS lock on
+//! `<home>/claude/locks/<folder>--<agent>.lock` and holds it for as long as
+//! its process runs; the OS lets it go when the process ends, however it
+//! ends. That session receives every chat of the agent; a server that finds
+//! the lock taken never receives.
+//!
+//! Each chat's cursor (the last message handed over, acknowledged) belongs
+//! to the agent, in `<home>/claude/agents/<agent>.json`, written only by the
+//! lock's holder: the next session to take the lock carries on where the
+//! last one stopped.
 
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
-use crate::failure::{FAILED, Failure, RECEIVING_ELSEWHERE};
+use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// How often a server tries a taken lock before it is refused: `plow
+/// status` holds it for an instant while it looks.
+const TRIES: u32 = 5;
+const BETWEEN_TRIES: Duration = Duration::from_millis(50);
+
+type Cursors = BTreeMap<String, Option<String>>;
+
+#[derive(Default, Serialize, Deserialize)]
 struct Record {
-    /// The API base and the agent's uid the record is kept for.
-    #[serde(default)]
-    base: String,
-    #[serde(default)]
-    agent: String,
-    /// Who receives: one claim, on every chat, for now.
-    claims: Vec<Claim>,
-    /// Each chat's cursor; none while the chat had no message.
-    cursors: BTreeMap<String, Option<String>>,
+    /// Each chat's cursor; none for a chat to deliver from its first message.
+    cursors: Cursors,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Claim {
-    pub chats: String,
-    pub holder: Holder,
-    pub since: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Holder {
-    pub session: String,
-}
-
-/// This server's claim, while it holds one.
+/// The lock this server holds, and the agent's cursors.
 struct Held {
-    file: PathBuf,
     _lock: File,
-    record: Record,
+    file: PathBuf,
+    cursors: Cursors,
 }
 
 pub struct Receiving {
     home: PathBuf,
     held: Mutex<Option<Held>>,
+    /// Why this server doesn't receive, once it knows it won't.
+    refused: Mutex<Option<Failure>>,
 }
 
 impl Receiving {
     pub fn new(home: &Path) -> Receiving {
         Receiving {
-            home: home.join("claude").join("agents"),
+            home: home.join("claude"),
             held: Mutex::new(None),
+            refused: Mutex::new(None),
         }
     }
 
-    /// Take the claim on the agent `agent` reached at `base` for the session
-    /// `session`: refused while another live session holds it. Kept when
-    /// this server already holds it for that session.
-    pub fn take(&self, base: &str, agent: &str, session: &str) -> Result<Claim, Failure> {
-        self.claim(base, agent, session, false)
-            .map(|claim| claim.expect("a claim taken"))
-    }
-
-    /// Take the claim back for the session `session` when the record says
-    /// that session held it last and no live session holds it now, as after
-    /// `claude --resume`. None when it isn't that session's to take back.
-    pub fn take_back(&self, base: &str, agent: &str, session: &str) -> Option<Claim> {
-        self.claim(base, agent, session, true).ok().flatten()
-    }
-
-    fn claim(
-        &self,
-        base: &str,
-        agent: &str,
-        session: &str,
-        back: bool,
-    ) -> Result<Option<Claim>, Failure> {
-        let mut held = self.held.lock().unwrap();
-        if let Some(held) = held.as_ref() {
-            let claim = held.record.claims.first();
-            return Ok(claim
-                .filter(|claim| claim.holder.session == session)
-                .cloned());
+    /// Take the lock on the agent `agent`, reached at `base`, in `folder`.
+    /// Refused, for good, while another live server holds it.
+    pub async fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
+        let mut tries = 0;
+        let taken = loop {
+            tries += 1;
+            match self.try_take(folder, base, agent) {
+                Ok(false) if tries < TRIES => tokio::time::sleep(BETWEEN_TRIES).await,
+                Ok(false) => break Err(in_use()),
+                Ok(true) => break Ok(()),
+                Err(failure) => break Err(failure),
+            }
+        };
+        if let Err(failure) = &taken {
+            *self.refused.lock().unwrap() = Some(failure.clone());
         }
-        let key = key(base, agent);
-        let file = self.home.join(format!("{key}.json"));
-        let lock = std::fs::create_dir_all(&self.home)
+        taken
+    }
+
+    /// Whether it took the lock; false when another server holds it.
+    fn try_take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
+        let locks = self.home.join("locks");
+        let path = locks.join(format!(
+            "{}--{}.lock",
+            clean(&folder.to_string_lossy()),
+            key(base, agent)
+        ));
+        let mut lock = std::fs::create_dir_all(&locks)
             .and_then(|()| {
                 File::options()
                     .create(true)
-                    .append(true)
-                    .open(file.with_extension("lock"))
+                    .truncate(false)
+                    .write(true)
+                    .open(&path)
             })
-            .map_err(|e| broken(&file, e))?;
+            .map_err(|e| broken(&path, e))?;
         match lock.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                let holder = read(&file)?
-                    .claims
-                    .into_iter()
-                    .next()
-                    .map(|claim| claim.holder);
-                let failure = Failure::new(
-                    RECEIVING_ELSEWHERE,
-                    "Another Claude Code session receives this agent's chats.",
-                )
-                .next("Call stop_receiving in that session, or end it, then try again.");
-                return Err(match holder {
-                    Some(holder) => failure.detail("holder", serde_json::json!(holder)),
-                    None => failure,
-                });
-            }
-            Err(TryLockError::Error(e)) => return Err(broken(&file, e)),
+            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::Error(e)) => return Err(broken(&path, e)),
         }
-        let mut record = read(&file)?;
-        let last = record
-            .claims
-            .first()
-            .map(|claim| claim.holder.session.as_str());
-        if back && last != Some(session) {
-            return Ok(None);
-        }
-        let claim = Claim {
-            chats: "*".into(),
-            holder: Holder {
-                session: session.into(),
-            },
-            since: jiff::Timestamp::now().to_string(),
-        };
-        record.base = base.into();
-        record.agent = agent.into();
-        record.claims = vec![claim.clone()];
-        write(&file, &record)?;
-        *held = Some(Held {
-            file,
-            _lock: lock,
-            record,
+        // Who holds it, for `plow status`.
+        let holder = json!({
+            "folder": folder,
+            "agent": {"uid": agent},
+            "api_base": base,
+            "pid": std::process::id(),
+            "since": jiff::Timestamp::now().to_string(),
         });
-        Ok(Some(claim))
+        (lock.set_len(0))
+            .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
+            .map_err(|e| broken(&path, e))?;
+        let file = self
+            .home
+            .join("agents")
+            .join(format!("{}.json", key(base, agent)));
+        std::fs::create_dir_all(file.parent().expect("in a folder"))
+            .map_err(|e| broken(&file, e))?;
+        let cursors = read(&file)?.cursors;
+        *self.held.lock().unwrap() = Some(Held {
+            _lock: lock,
+            file,
+            cursors,
+        });
+        Ok(true)
     }
 
-    /// Give the claim up, if this server holds it.
-    pub fn release(&self) -> Result<(), Failure> {
-        let Some(mut held) = self.held.lock().unwrap().take() else {
-            return Ok(());
-        };
-        held.record.claims.clear();
-        write(&held.file, &held.record)
+    /// Why this server doesn't receive, once it knows.
+    pub fn refused(&self) -> Option<Failure> {
+        self.refused.lock().unwrap().clone()
     }
 
-    /// The chats' cursors, while this server holds the claim.
-    pub fn cursors(&self) -> Option<BTreeMap<String, Option<String>>> {
+    /// The chats' cursors, while this server holds the lock.
+    pub fn cursors(&self) -> Option<Cursors> {
         let held = self.held.lock().unwrap();
-        held.as_ref().map(|held| held.record.cursors.clone())
+        held.as_ref().map(|held| held.cursors.clone())
     }
 
-    pub fn holding(&self) -> bool {
-        self.held.lock().unwrap().is_some()
-    }
-
-    /// Move `chat`'s cursor to `id`, while this server holds the claim. A
-    /// cursor that can't be written stays where it was.
+    /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
+    /// where it was.
     pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let Some(held) = held.as_mut() else {
             return Ok(());
         };
-        let mut record = held.record.clone();
-        record.cursors.insert(chat.into(), id.map(str::to_owned));
+        let mut cursors = held.cursors.clone();
+        cursors.insert(chat.into(), id.map(str::to_owned));
+        let record = Record { cursors };
         write(&held.file, &record)?;
-        held.record = record;
+        held.cursors = record.cursors;
         Ok(())
     }
 }
 
-/// Each claim kept under `home`, for `plow status`: the agent, the API base,
-/// who holds it and whether that session's server still runs.
-pub fn claims(home: &Path) -> Result<Vec<serde_json::Value>, Failure> {
-    let folder = home.join("claude").join("agents");
-    let listed = match std::fs::read_dir(&folder) {
-        Ok(listed) => listed,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(broken(&folder, e)),
-    };
-    let mut files: Vec<PathBuf> = (listed.flatten())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
-        .collect();
-    files.sort();
-    let mut claims = Vec::new();
-    for file in files {
-        let record = read(&file)?;
-        // A lock this process can take has no live holder; it goes again
-        // at once.
-        let live = File::open(file.with_extension("lock"))
-            .is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
-        for claim in record.claims {
-            claims.push(serde_json::json!({
-                "agent": {"uid": record.agent},
-                "api_base": record.base,
-                "chats": claim.chats,
-                "holder": claim.holder,
-                "since": claim.since,
-                "live": live,
-            }));
-        }
-    }
-    Ok(claims)
+fn in_use() -> Failure {
+    Failure::new(
+        FOLDER_IN_USE,
+        "Another Claude Code session in this folder receives this agent's chats, so this one doesn't.",
+    )
+    .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
 }
 
-/// The record's name for an agent at a base: both, with anything but
-/// letters, digits, `-` and `_` made `_`.
-fn key(base: &str, agent: &str) -> String {
-    let clean = |text: &str| -> String {
-        (text.chars())
-            .map(
-                |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                    true => c,
-                    false => '_',
-                },
-            )
-            .collect()
+/// Who receives on this machine, for `plow status`: each lock a live
+/// server holds, as its holder wrote it.
+pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
+    let locks = home.join("claude").join("locks");
+    let listed = match std::fs::read_dir(&locks) {
+        Ok(listed) => listed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(broken(&locks, e)),
     };
+    let mut paths: Vec<PathBuf> = (listed.flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "lock"))
+        .collect();
+    paths.sort();
+    let mut holders = Vec::new();
+    for path in paths {
+        let Ok(lock) = File::open(&path) else {
+            continue;
+        };
+        // A lock this process can take has no live holder; it goes again at
+        // once, when `lock` closes.
+        if !matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
+            continue;
+        }
+        let holder = std::fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        holders.extend(holder);
+    }
+    Ok(holders)
+}
+
+/// The record's name for an agent at a base.
+fn key(base: &str, agent: &str) -> String {
     format!("{}--{}", clean(base), clean(agent))
+}
+
+/// `text` with anything but letters, digits, `-` and `_` made `_`.
+fn clean(text: &str) -> String {
+    (text.chars())
+        .map(
+            |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                true => c,
+                false => '_',
+            },
+        )
+        .collect()
 }
 
 fn read(file: &Path) -> Result<Record, Failure> {
@@ -266,71 +245,73 @@ mod tests {
 
     const BASE: &str = "https://api.plow.example/v1";
 
-    #[test]
-    fn one_live_session_holds_the_claim_and_a_new_holder_keeps_the_cursors() {
+    #[tokio::test(start_paused = true)]
+    async fn one_live_server_a_folder_receives_and_the_next_keeps_its_cursors() {
         let home = tempfile::tempdir().unwrap();
+        let folder = Path::new("/work/agent");
         let first = Receiving::new(home.path());
-        let second = Receiving::new(home.path());
-        first.take(BASE, "agt_1", "s-a").unwrap();
+        first.take(folder, BASE, "agt_1").await.unwrap();
         first.advance("c1", Some("m3")).unwrap();
 
-        let refused = second.take(BASE, "agt_1", "s-b").unwrap_err();
-        assert_eq!(refused.code.name, "receiving_elsewhere");
-        assert_eq!(
-            refused.details["holder"],
-            serde_json::json!({"session": "s-a"})
-        );
-        // Another agent, or the same agent through another base, is apart.
-        second.take(BASE, "agt_2", "s-b").unwrap();
+        let second = Receiving::new(home.path());
+        let refused = second.take(folder, BASE, "agt_1").await.unwrap_err();
+        assert_eq!(refused.code.name, "folder_in_use");
+        assert_eq!(second.refused().unwrap().code.name, "folder_in_use");
+        assert_eq!(second.cursors(), None);
+        // Another folder, or another agent, is apart.
+        let elsewhere = Receiving::new(home.path());
+        elsewhere
+            .take(Path::new("/work/other"), BASE, "agt_9")
+            .await
+            .unwrap();
         Receiving::new(home.path())
-            .take("https://other.example", "agt_1", "s-c")
+            .take(folder, BASE, "agt_2")
+            .await
             .unwrap();
 
-        first.release().unwrap();
-        assert!(!first.holding());
-        let taken = Receiving::new(home.path());
-        taken.take(BASE, "agt_1", "s-b").unwrap();
-        assert_eq!(taken.cursors().unwrap()["c1"], Some("m3".to_owned()));
+        // Its process ends, and the OS lets the lock go.
+        drop(first);
+        let next = Receiving::new(home.path());
+        next.take(folder, BASE, "agt_1").await.unwrap();
+        assert_eq!(next.cursors().unwrap()["c1"], Some("m3".to_owned()));
     }
 
-    #[test]
-    fn status_lists_each_claim_and_whether_its_holder_lives() {
+    #[tokio::test(start_paused = true)]
+    async fn status_lists_the_live_holders_only() {
         let home = tempfile::tempdir().unwrap();
-        assert_eq!(
-            claims(home.path()).unwrap(),
-            Vec::<serde_json::Value>::new()
-        );
+        assert_eq!(holders(home.path()).unwrap(), Vec::<Value>::new());
         let live = Receiving::new(home.path());
-        live.take(BASE, "agt_1", "s-a").unwrap();
+        live.take(Path::new("/work/a"), BASE, "agt_1")
+            .await
+            .unwrap();
         let dead = Receiving::new(home.path());
-        dead.take(BASE, "agt_2", "s-b").unwrap();
+        dead.take(Path::new("/work/b"), BASE, "agt_2")
+            .await
+            .unwrap();
         drop(dead);
 
-        let listed = claims(home.path()).unwrap();
-        assert_eq!(listed.len(), 2);
+        let listed = holders(home.path()).unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["folder"], "/work/a");
         assert_eq!(listed[0]["agent"]["uid"], "agt_1");
         assert_eq!(listed[0]["api_base"], BASE);
-        assert_eq!(listed[0]["holder"]["session"], "s-a");
-        assert_eq!(listed[0]["live"], true);
-        assert_eq!(listed[1]["agent"]["uid"], "agt_2");
-        assert_eq!(listed[1]["live"], false);
+        assert_eq!(listed[0]["pid"], std::process::id());
         // Looking didn't take the live holder's lock.
-        assert_eq!(
-            Receiving::new(home.path())
-                .take(BASE, "agt_1", "s-c")
-                .unwrap_err()
-                .code
-                .name,
-            "receiving_elsewhere"
-        );
+        let refused = Receiving::new(home.path())
+            .take(Path::new("/work/a"), BASE, "agt_1")
+            .await;
+        assert_eq!(refused.unwrap_err().code.name, "folder_in_use");
     }
 
-    #[test]
-    fn a_cursor_that_cant_be_kept_is_not_moved() {
+    #[tokio::test(start_paused = true)]
+    async fn a_cursor_that_cant_be_kept_is_not_moved() {
         use std::os::unix::fs::PermissionsExt;
         let home = tempfile::tempdir().unwrap();
         let receiving = Receiving::new(home.path());
-        receiving.take(BASE, "agt_1", "s-a").unwrap();
+        receiving
+            .take(Path::new("/work/a"), BASE, "agt_1")
+            .await
+            .unwrap();
         let agents = home.path().join("claude/agents");
         let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
         mode(0o555);
@@ -338,21 +319,5 @@ mod tests {
         mode(0o755);
         assert!(failed.is_err());
         assert_eq!(receiving.cursors().unwrap().get("c1"), None);
-    }
-
-    #[test]
-    fn a_dead_holders_claim_comes_back_only_to_its_own_session() {
-        let home = tempfile::tempdir().unwrap();
-        let first = Receiving::new(home.path());
-        first.take(BASE, "agt_1", "s-a").unwrap();
-        // The server ends without releasing: its lock goes with it.
-        drop(first);
-
-        let fork = Receiving::new(home.path());
-        assert_eq!(fork.take_back(BASE, "agt_1", "s-fork"), None);
-        assert!(!fork.holding());
-        let resumed = Receiving::new(home.path());
-        let claim = resumed.take_back(BASE, "agt_1", "s-a").unwrap();
-        assert_eq!(claim.holder.session, "s-a");
     }
 }

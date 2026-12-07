@@ -47,7 +47,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "status",
-        output: "`version`, and `receiving`: each agent's claim on this machine, as `agent`, `api_base`, `chats`, `holder` (the Claude Code session), `since` and `live` (whether that session's server runs; a claim whose holder isn't live can be taken).",
+        output: "`version`, and `receiving`: each Claude Code session's server that holds a folder's lock on this machine, as `folder`, `agent`, `api_base`, `pid` and `since`. That session receives every chat of the agent.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[Example {
@@ -87,9 +87,9 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `start_receiving` and `stop_receiving`; `inbox`, internal to plow's plugin. One session receives the agent's chats, the one that called start_receiving; every inbound message arrives there as a prompt, and claude --resume keeps receiving. With PLOW_RECEIVE=off, the session never receives.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Its one tool, `inbox`, is internal to plow's plugin. The first session's server in a folder takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt; a later session in the folder receives nothing, and plow's plugin tells it folder_in_use. With PLOW_RECEIVE=off, the session never receives.",
         side_effects: Some(
-            "Keeps which session receives the agent's chats, and how far each chat was handed over, under $PLOW_HOME/claude/agents.",
+            "Holds a lock under $PLOW_HOME/claude/locks while it receives, and keeps how far each chat was handed over under $PLOW_HOME/claude/agents.",
         ),
         retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],

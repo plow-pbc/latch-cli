@@ -1,13 +1,16 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-// Hands this session its Plow chat messages while it receives them. `plow
-// mcp claude`, this session's own MCP server, offers one turn at a time through
+// Hands this session its Plow chat messages when it is the one in its folder
+// that receives them. `plow mcp claude`, this session's own MCP server,
+// offers one turn at a time through
 // its `inbox` tool, again on every ask until it is acknowledged. This module
 // asks for it, submits it as this plugin's prompt (never as the user's
 // words), and acknowledges it once that prompt's turn starts. A turn handed
 // out again that it already took is acknowledged, not submitted twice. When
-// the server can't be reached, the session is told once.
+// the server can't be reached, the session is told once; when another
+// session in the folder receives, its status line says so, and it stops
+// asking.
 
 // The inbox exchange's version; the server's must be the same.
 const PROTOCOL = 1
@@ -27,6 +30,17 @@ const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | nul
 
 type Turn = { id: string; text: string }
 
+// An answer saying this session won't receive, for as long as it runs.
+class Refused extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message)
+  }
+}
+const REFUSALS = ['folder_in_use', 'receiving_off']
+
 export const register: Register = on => {
   on('tool.offer', { tool: `mcp__${SERVER}__${INBOX}` }, () => ({ isOffered: false }))
 
@@ -42,10 +56,7 @@ export const register: Register = on => {
     } catch {}
 
     const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      // The session this hook runs in: the server's own environment can be
-      // stale after a resume, and it is who receives.
-      const session = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID
-      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, session, ...args })
+      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, ...args })
       const block = result.content[0]
       const text = (block?.type === 'text' ? block.text : undefined) ?? ''
       let answer: Record<string, unknown>
@@ -54,7 +65,10 @@ export const register: Register = on => {
       } catch {
         throw new Error(`an answer that isn't the inbox's: ${text.slice(0, 200)}`)
       }
-      const error = answer.error as { message?: string } | undefined
+      const error = answer.error as { code?: string; message?: string; next?: string } | undefined
+      if (error?.code && REFUSALS.includes(error.code)) {
+        throw new Refused(error.code, [error.message, error.next].filter(Boolean).join(' '))
+      }
       if (result.isError || error) throw new Error(error?.message ?? text.slice(0, 200))
       if (answer.protocol !== PROTOCOL) {
         throw new Error(`plow's server speaks protocol ${String(answer.protocol)}, and its plugin ${PROTOCOL}.`)
@@ -70,7 +84,7 @@ export const register: Register = on => {
       if (failures !== FAILED) return
       shown = true
       const reason = error instanceof Error ? error.message : String(error)
-      $.ui.status('Plow: not connected')
+      $.ui.status('not connected')
       $.ui.toast(`Plow can't hand this session its messages: ${reason}`)
       void $.prompt
         .submit({ text: `Plow can't hand this session its messages: ${reason}\n${FIX}\nTell your user.` })
@@ -106,11 +120,20 @@ export const register: Register = on => {
     // One ask at a time; a failure waits before the next. What fails once
     // this module is unloaded (a reload) has no one to tell.
     let taking = false
+    let refused = false
     $.clock.every(500, () => {
-      if (taking) return
+      if (taking || refused) return
       taking = true
       void take()
         .catch(async error => {
+          if (error instanceof Refused) {
+            refused = true
+            if (error.code === 'folder_in_use') {
+              $.ui.status('another session here receives')
+              $.ui.toast(error.message)
+            }
+            return
+          }
           failed(error)
           await $.clock.sleep(RETRY)
         })
