@@ -1,17 +1,19 @@
 //! Which Claude Code session receives an agent's chats, and how far each
 //! chat was handed over.
 //!
-//! The folder a session runs in is the agent's identity there. The first
-//! `plow mcp claude` to start in a folder takes an exclusive OS lock on
-//! `<home>/claude/locks/<folder>--<agent>.lock` and holds it for as long as
-//! its process runs; the OS lets it go when the process ends, however it
-//! ends. That session receives every chat of the agent; a server that finds
-//! the lock taken never receives.
+//! The folder a session runs in is the agent's identity there. Each
+//! (folder, API base, agent) has two files in `<home>/claude/receive/`,
+//! named by a digest of the three: `<key>.lock` and `<key>.json`.
 //!
-//! Each chat's cursor (the last message handed over, acknowledged) belongs
-//! to the agent, in `<home>/claude/agents/<agent>.json`, written only by the
-//! lock's holder: the next session to take the lock carries on where the
-//! last one stopped.
+//! The first `plow mcp claude` to start in a folder takes an exclusive OS
+//! lock on `<key>.lock` and holds it for as long as its process runs; the OS
+//! lets it go when the process ends, however it ends. That session receives
+//! every chat of the agent; a server that finds the lock taken never
+//! receives.
+//!
+//! `<key>.json` keeps each chat's cursor (the last message handed over,
+//! acknowledged), written only by the lock's holder: the next session to
+//! take the lock carries on where the last one stopped.
 
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
@@ -22,6 +24,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
@@ -55,7 +58,7 @@ pub struct Receiving {
 impl Receiving {
     pub fn new(home: &Path) -> Receiving {
         Receiving {
-            home: home.join("claude"),
+            home: home.join("claude").join("receive"),
             held: Mutex::new(None),
             refused: Mutex::new(None),
         }
@@ -82,13 +85,9 @@ impl Receiving {
 
     /// Whether it took the lock; false when another server holds it.
     fn try_take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
-        let locks = self.home.join("locks");
-        let path = locks.join(format!(
-            "{}--{}.lock",
-            clean(&folder.to_string_lossy()),
-            key(base, agent)
-        ));
-        let mut lock = std::fs::create_dir_all(&locks)
+        let key = key(folder, base, agent);
+        let path = self.home.join(format!("{key}.lock"));
+        let mut lock = std::fs::create_dir_all(&self.home)
             .and_then(|()| {
                 File::options()
                     .create(true)
@@ -113,12 +112,7 @@ impl Receiving {
         (lock.set_len(0))
             .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
             .map_err(|e| broken(&path, e))?;
-        let file = self
-            .home
-            .join("agents")
-            .join(format!("{}.json", key(base, agent)));
-        std::fs::create_dir_all(file.parent().expect("in a folder"))
-            .map_err(|e| broken(&file, e))?;
+        let file = self.home.join(format!("{key}.json"));
         let cursors = read(&file)?.cursors;
         *self.held.lock().unwrap() = Some(Held {
             _lock: lock,
@@ -133,19 +127,17 @@ impl Receiving {
         self.refused.lock().unwrap().clone()
     }
 
-    /// The chats' cursors, while this server holds the lock.
-    pub fn cursors(&self) -> Option<Cursors> {
+    /// The chats' cursors; only once this server took the lock.
+    pub fn cursors(&self) -> Cursors {
         let held = self.held.lock().unwrap();
-        held.as_ref().map(|held| held.cursors.clone())
+        held.as_ref().expect("the lock taken").cursors.clone()
     }
 
     /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
     /// where it was.
     pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
-        let Some(held) = held.as_mut() else {
-            return Ok(());
-        };
+        let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
         cursors.insert(chat.into(), id.map(str::to_owned));
         let record = Record { cursors };
@@ -166,7 +158,7 @@ fn in_use() -> Failure {
 /// Who receives on this machine, for `plow status`: each lock a live
 /// server holds, as its holder wrote it.
 pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
-    let locks = home.join("claude").join("locks");
+    let locks = home.join("claude").join("receive");
     let listed = match std::fs::read_dir(&locks) {
         Ok(listed) => listed,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -195,20 +187,14 @@ pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
     Ok(holders)
 }
 
-/// The record's name for an agent at a base.
-fn key(base: &str, agent: &str) -> String {
-    format!("{}--{}", clean(base), clean(agent))
-}
-
-/// `text` with anything but letters, digits, `-` and `_` made `_`.
-fn clean(text: &str) -> String {
-    (text.chars())
-        .map(
-            |c| match c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                true => c,
-                false => '_',
-            },
-        )
+/// The name of the files for `agent` at `base` in `folder`: distinct
+/// folders, bases and agents never share one.
+fn key(folder: &Path, base: &str, agent: &str) -> String {
+    let identity = json!([folder, base, agent]).to_string();
+    let digest = Sha256::digest(identity.as_bytes());
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
         .collect()
 }
 
@@ -257,7 +243,6 @@ mod tests {
         let refused = second.take(folder, BASE, "agt_1").await.unwrap_err();
         assert_eq!(refused.code.name, "folder_in_use");
         assert_eq!(second.refused().unwrap().code.name, "folder_in_use");
-        assert_eq!(second.cursors(), None);
         // Another folder, or another agent, is apart.
         let elsewhere = Receiving::new(home.path());
         elsewhere
@@ -273,7 +258,35 @@ mod tests {
         drop(first);
         let next = Receiving::new(home.path());
         next.take(folder, BASE, "agt_1").await.unwrap();
-        assert_eq!(next.cursors().unwrap()["c1"], Some("m3".to_owned()));
+        assert_eq!(next.cursors()["c1"], Some("m3".to_owned()));
+
+        // Folders whose names only differ where a file name can't are apart.
+        let dotted = Receiving::new(home.path());
+        dotted
+            .take(Path::new("/work/a.b"), BASE, "agt_1")
+            .await
+            .unwrap();
+        let underscored = Receiving::new(home.path());
+        underscored
+            .take(Path::new("/work/a_b"), BASE, "agt_1")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_folder_keeps_its_own_cursors() {
+        let home = tempfile::tempdir().unwrap();
+        let here = Receiving::new(home.path());
+        here.take(Path::new("/work/a"), BASE, "agt_1")
+            .await
+            .unwrap();
+        here.advance("c1", Some("m1")).unwrap();
+        let there = Receiving::new(home.path());
+        there
+            .take(Path::new("/work/b"), BASE, "agt_1")
+            .await
+            .unwrap();
+        assert_eq!(there.cursors(), Cursors::new());
     }
 
     #[tokio::test(start_paused = true)]
@@ -312,12 +325,12 @@ mod tests {
             .take(Path::new("/work/a"), BASE, "agt_1")
             .await
             .unwrap();
-        let agents = home.path().join("claude/agents");
+        let agents = home.path().join("claude/receive");
         let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
         mode(0o555);
         let failed = receiving.advance("c1", Some("m1"));
         mode(0o755);
         assert!(failed.is_err());
-        assert_eq!(receiving.cursors().unwrap().get("c1"), None);
+        assert_eq!(receiving.cursors().get("c1"), None);
     }
 }

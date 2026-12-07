@@ -89,7 +89,7 @@ const ENTRIES: &[Entry] = &[
         id: "mcp.claude",
         output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Its one tool, `inbox`, is internal to plow's plugin. The first session's server in a folder takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt; a later session in the folder receives nothing, and plow's plugin tells it folder_in_use. With PLOW_RECEIVE=off, the session never receives.",
         side_effects: Some(
-            "Holds a lock under $PLOW_HOME/claude/locks while it receives, and keeps how far each chat was handed over under $PLOW_HOME/claude/agents.",
+            "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
         retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],

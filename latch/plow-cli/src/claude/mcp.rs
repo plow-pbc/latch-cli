@@ -438,7 +438,7 @@ mod tests {
         say(chats.path(), "c1", "m0", "inbound", "zero");
         let mut receiver = Session::start(home.path(), chats.path());
         settle().await;
-        let agents = home.path().join("claude/agents");
+        let agents = home.path().join("claude/receive");
         let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
         mode(0o555);
         say(chats.path(), "c1", "m1", "inbound", "one");

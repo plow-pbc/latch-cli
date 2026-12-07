@@ -32,9 +32,7 @@ pub async fn run(
     }
     until_ok(|| start_cursors(&*source, &receiving)).await;
     loop {
-        let Some(cursors) = receiving.cursors() else {
-            return;
-        };
+        let cursors = receiving.cursors();
         let chats = match source.chats().await {
             Ok(chats) => chats,
             Err(_) => {
@@ -77,7 +75,7 @@ pub async fn run(
 /// A chat with no cursor yet starts after its newest message: what came
 /// before is history, read with read_chat.
 async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
-    let cursors = receiving.cursors().unwrap_or_default();
+    let cursors = receiving.cursors();
     for chat in source.chats().await? {
         if !cursors.contains_key(&chat) {
             let newest = source.newest(&chat).await?;
