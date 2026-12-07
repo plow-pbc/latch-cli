@@ -295,7 +295,8 @@ impl Cdp {
             // would enroll a passkey the site keeps and this browser loses.
             // A frame in another process waits the same way (`Cft::auto_attach`)
             // so that its documents, too, open their closed shadow roots
-            // (`OPEN_SHADOWS`) before any of its scripts runs.
+            // (`OPEN_SHADOWS`) before any of its scripts runs; a waiting
+            // frame runs a script only from a session with `Page` enabled.
             "Target.attachedToTarget" => {
                 let kind = &params["targetInfo"]["type"];
                 let target = params["sessionId"].as_str();
@@ -303,6 +304,9 @@ impl Cdp {
                 if kind == "page" {
                     let _ = self.send("WebAuthn.enable", json!({}), target);
                     scripts.push(NO_PASSKEYS);
+                }
+                if kind == "iframe" {
+                    let _ = self.send("Page.enable", json!({}), target);
                 }
                 if kind == "page" || kind == "iframe" {
                     for source in scripts {
