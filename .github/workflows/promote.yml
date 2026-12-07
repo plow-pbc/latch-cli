@@ -14,6 +14,9 @@ permissions:
   id-token: write
 jobs:
   promote:
+    # A plow release is installed by its tag and never promoted: its draft,
+    # published, leaves latch's install.sh and latest.json alone.
+    if: ${{ !startsWith(github.event.release.tag_name, 'plow-') }}
     runs-on: ubuntu-24.04
     environment: release
     timeout-minutes: 10

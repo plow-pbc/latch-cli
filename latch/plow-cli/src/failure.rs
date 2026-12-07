@@ -5,7 +5,10 @@
 use std::process::ExitCode;
 
 /// Each process exit and what the agent should do after it.
-pub const EXITS: &[(u8, &str)] = &[(2, "The command line is wrong; fix the command.")];
+pub const EXITS: &[(u8, &str)] = &[
+    (2, "The command line is wrong; fix the command."),
+    (4, "Refused; don't retry."),
+];
 
 /// An error code and the exit it always comes with.
 #[derive(Clone, Copy, Debug)]
@@ -19,8 +22,13 @@ pub const USAGE: Code = Code {
     exit: 2,
 };
 
+pub const BAD_SIGNATURE: Code = Code {
+    name: "bad_signature",
+    exit: 4,
+};
+
 /// Every code plow reports.
-pub const CODES: &[Code] = &[USAGE];
+pub const CODES: &[Code] = &[USAGE, BAD_SIGNATURE];
 
 #[derive(Debug)]
 pub struct Failure {

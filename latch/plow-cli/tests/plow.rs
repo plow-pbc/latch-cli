@@ -47,10 +47,16 @@ fn version_is_json_on_one_line_or_indented_with_the_same_content() {
 fn help_json_describes_every_command_and_every_error() {
     let help = answer(&["help", "--json"]);
     assert_eq!(help["version"], answer(&["--version"])["version"]);
-    assert_eq!(help["exit_codes"][0]["code"], 2);
+    let exits: Vec<&Value> = help["exit_codes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| &e["code"])
+        .collect();
+    assert_eq!(exits, [2, 4]);
     assert_eq!(
         help["error_codes"],
-        serde_json::json!([{"code": "usage", "exit": 2}])
+        serde_json::json!([{"code": "usage", "exit": 2}, {"code": "bad_signature", "exit": 4}])
     );
     let actions = help["actions"].as_array().unwrap();
     let ids: Vec<&str> = actions.iter().map(|a| a["id"].as_str().unwrap()).collect();

@@ -1,6 +1,7 @@
 //! The command line: each command is a plain struct, and these definitions
 //! are also the inputs `plow help --json` lists.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::{Args, Parser, Subcommand};
@@ -39,6 +40,10 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// Internal: on a Mac, install.sh's check that FILE is signed, by
+    /// FILE.minisig, with the release key it carries, as plow release TAG
+    #[command(hide = true)]
+    VerifySignature(VerifyArgs),
 }
 
 #[derive(Args, Debug)]
@@ -50,4 +55,15 @@ pub struct HelpArgs {
     /// Describe the command and every command under it as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The minisign public key: the base64 line of its key file
+    #[arg(long)]
+    pub key: String,
+    /// The release FILE must be signed for: its trusted comment is `plow TAG`
+    #[arg(long)]
+    pub tag: String,
+    pub file: PathBuf,
 }

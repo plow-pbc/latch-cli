@@ -2837,6 +2837,8 @@ name = "plow-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "minisign",
+ "minisign-verify",
  "serde",
  "serde_json",
 ]

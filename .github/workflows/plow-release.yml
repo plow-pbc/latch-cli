@@ -4,7 +4,12 @@ name: plow-release
 # x86_64 and aarch64) and macOS (arm64 and x86_64). The macOS builds are
 # signed with latch's Developer ID as co.plow.plow and notarized, the way the
 # release workflow signs latch's Messages reader: a bare program carries no
-# stapled ticket, and Gatekeeper finds its notarization online.
+# stapled ticket, and Gatekeeper finds its notarization online. SHA256SUMS,
+# over the archives and plow's install.sh, is signed with latch's release key
+# as `plow <tag>`, and all of it is uploaded to
+# releases.plow.co/latch-cli/releases/<tag>/ and added to a draft release
+# that is never marked latest. Nothing promotes a plow release: install.sh
+# installs a tag it is given.
 run-name: plow release (build ${{ github.run_number }})
 on:
   workflow_dispatch:
@@ -17,6 +22,8 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.mint.outputs.tag }}
     steps:
@@ -42,6 +49,15 @@ jobs:
           [[ "$tag" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Version: $tag"
+      # A draft has no tag until a person publishes it, and promote.yml skips
+      # plow's tags.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.mint.outputs.tag }}
+        run: |
+          gh release create "$TAG" --draft --latest=false --target "$GITHUB_SHA" --title "plow $TAG" \
+            --notes "Built from \`main\` @ \`$GITHUB_SHA\`."
   linux:
     needs: version
     strategy:
@@ -165,3 +181,57 @@ jobs:
         if: always()
         shell: bash
         run: if [[ -n "${KEYCHAIN_PATH:-}" ]]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+  publish:
+    needs: [version, linux, macos]
+    runs-on: ubuntu-24.04
+    # The release key and the upload role are the release environment's only.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plow-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: |
+          cp latch/plow-cli/install.sh dist/
+          set -- dist/*.tar.gz
+          [ "$#" -eq 4 ]
+          (cd dist && sha256sum -- *.tar.gz install.sh > SHA256SUMS)
+      - name: Load the release key
+        uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
+      # The key has no password (minisign -G -W): 1Password is what keeps it.
+      # `plow <tag>` keeps the signature from passing for any latch release.
+      - name: Sign SHA256SUMS
+        shell: bash
+        run: |
+          sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
+          minisign -S -s "$key" -m dist/SHA256SUMS -t "plow $TAG"
+          minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
+          rm "$key"
+          minisign -V -p "$RUNNER_TEMP/minisign.pub" -m dist/SHA256SUMS | grep -Fx "Trusted comment: plow $TAG"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
+          aws-region: us-west-2
+      # Never rewritten once published, so caches may keep them for good.
+      - name: Upload the release
+        run: |
+          aws s3 cp dist "s3://releases.plow.co/latch-cli/releases/$TAG/" --recursive \
+            --cache-control 'public, max-age=31536000, immutable'
+      - name: Add the files to the draft
+        run: gh release upload "$TAG" dist/*

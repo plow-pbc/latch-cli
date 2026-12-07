@@ -6,6 +6,7 @@ mod cli;
 mod failure;
 mod help;
 mod output;
+mod signature;
 
 use std::process::ExitCode;
 
@@ -23,6 +24,7 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
+        Command::VerifySignature(args) => signature::run(&args, cli.pretty),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
