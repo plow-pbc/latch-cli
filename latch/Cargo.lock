@@ -2839,6 +2839,7 @@ dependencies = [
  "clap",
  "futures-util",
  "jiff",
+ "libc",
  "reqwest",
  "rustls",
  "serde",

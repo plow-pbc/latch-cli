@@ -160,21 +160,31 @@ pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
         .collect();
     paths.sort();
     let mut holders = Vec::new();
+    // Looking never tries the lock: a server starting while status held it
+    // even for an instant would be refused for its whole life. The holder's
+    // process still running is what makes it live.
     for path in paths {
-        let Ok(lock) = File::open(&path) else {
-            continue;
-        };
-        // A lock this process can take has no live holder; it goes again at
-        // once, when `lock` closes.
-        if !matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
-            continue;
-        }
-        let holder = std::fs::read(&path)
+        let holder: Option<Value> = std::fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        holders.extend(holder);
+        let pid = holder.as_ref().and_then(|holder| holder["pid"].as_i64());
+        if pid.is_some_and(runs) {
+            holders.extend(holder);
+        }
     }
     Ok(holders)
+}
+
+/// Whether process `pid` still runs: signal 0 checks without sending; a
+/// process of another user refuses it, but runs.
+fn runs(pid: i64) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: signal 0 delivers nothing.
+    pid > 0
+        && (unsafe { libc::kill(pid, 0) } == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 /// The name of the files for `agent` at `base` in `folder`: distinct
@@ -245,12 +255,31 @@ mod tests {
         assert_eq!(holders(home.path()).unwrap(), Vec::<Value>::new());
         let live = Receiving::new(home.path());
         live.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        let dead = Receiving::new(home.path());
-        dead.take(Path::new("/work/b"), BASE, "agt_2").unwrap();
-        drop(dead);
+        // A holder whose process ended, and one whose process runs but
+        // holds no lock, as a status that tried the lock would never see.
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let ended_pid = ended.id();
+        ended.wait().unwrap();
+        let receive = home.path().join("claude/receive");
+        let holder = |folder: &str, pid: u32| {
+            json!({"folder": folder, "agent": {"uid": "agt_2"}, "api_base": BASE, "pid": pid})
+                .to_string()
+        };
+        std::fs::write(receive.join("dead.lock"), holder("/work/b", ended_pid)).unwrap();
+        std::fs::write(
+            receive.join("unlocked.lock"),
+            holder("/work/c", std::process::id()),
+        )
+        .unwrap();
 
         let listed = holders(home.path()).unwrap();
-        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        let folders: Vec<&Value> = listed.iter().map(|holder| &holder["folder"]).collect();
+        assert!(!folders.contains(&&json!("/work/b")), "{listed:?}");
+        let listed: Vec<Value> = listed
+            .into_iter()
+            .filter(|holder| holder["folder"] == "/work/a")
+            .collect();
         assert_eq!(listed[0]["folder"], "/work/a");
         assert_eq!(listed[0]["agent"]["uid"], "agt_1");
         assert_eq!(listed[0]["api_base"], BASE);
