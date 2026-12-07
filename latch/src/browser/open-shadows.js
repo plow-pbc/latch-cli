@@ -10,7 +10,7 @@
   const mode = Object.getOwnPropertyDescriptor(ShadowRoot.prototype, 'mode').get;
   const closed = new WeakSet();
   Element.prototype.attachShadow = function (init) {
-    const root = attach.call(this, init?.mode === 'closed' ? { ...init, mode: 'open' } : init);
+    const root = attach.call(this, init?.mode === 'closed' ? Object.create(init, { mode: { value: 'open' } }) : init);
     if (init?.mode === 'closed') closed.add(this).add(root);
     return root;
   };
