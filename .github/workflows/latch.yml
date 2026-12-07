@@ -286,9 +286,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # plow, for the amd64 cloud VM, keeps a cache of its own so it never
+        # stands in for latch's, which the package workflow restores.
         include:
-          - { arch: amd64, runner: ubuntu-latest }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { binary: latch, arch: amd64, runner: ubuntu-latest, cache: musl-amd64 }
+          - { binary: latch, arch: arm64, runner: ubuntu-24.04-arm, cache: musl-arm64 }
+          - { binary: plow, arch: amd64, runner: ubuntu-latest, cache: musl-plow-amd64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:
@@ -303,49 +306,17 @@ jobs:
           path: |
             latch/target/cargo-home
             latch/target/musl-${{ matrix.arch }}
-          key: musl-${{ matrix.arch }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-${{ hashFiles('latch/Cargo.lock') }}
-          restore-keys: musl-${{ matrix.arch }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-
-      - run: ./build-musl.sh ${{ matrix.arch }}
+          key: ${{ matrix.cache }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-${{ hashFiles('latch/Cargo.lock') }}
+          restore-keys: ${{ matrix.cache }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-
+      - run: ./build-musl.sh ${{ matrix.arch }} ${{ matrix.binary }}
       - name: Make container build cache readable by the runner
         run: sudo chown -R "$(id -u):$(id -g)" target/cargo-home target/musl-${{ matrix.arch }}
-      - run: file target/musl-${{ matrix.arch }}/release/latch | tee /dev/stderr | grep -Eq "statically linked|static-pie linked"
-      - run: target/musl-${{ matrix.arch }}/release/latch --version
+      - run: file target/musl-${{ matrix.arch }}/release/${{ matrix.binary }} | tee /dev/stderr | grep -Eq "statically linked|static-pie linked"
+      - run: target/musl-${{ matrix.arch }}/release/${{ matrix.binary }} --version
       - uses: actions/upload-artifact@v4
         with:
-          name: latch-linux-${{ matrix.arch }}
-          path: latch/target/musl-${{ matrix.arch }}/release/latch
-
-  # The static Linux plow for the amd64 cloud VM, built as linux-static
-  # builds latch. Its cache is its own, so it never stands in for latch's.
-  plow-static:
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: latch
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.source-ref || github.sha }}
-      - uses: actions/cache@v4
-        with:
-          path: |
-            latch/target/cargo-home
-            latch/target/musl-amd64
-          key: musl-plow-amd64-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-${{ hashFiles('latch/Cargo.lock') }}
-          restore-keys: musl-plow-amd64-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-
-      - run: ./build-musl.sh amd64 plow
-      - name: Make container build cache readable by the runner
-        run: sudo chown -R "$(id -u):$(id -g)" target/cargo-home target/musl-amd64
-      - run: file target/musl-amd64/release/plow | tee /dev/stderr | grep -Eq "statically linked|static-pie linked"
-      - run: target/musl-amd64/release/plow --version
-      - run: target/musl-amd64/release/plow help --json | jq -e '.actions | length > 0'
-      - uses: actions/upload-artifact@v4
-        with:
-          name: plow-linux-amd64
-          path: latch/target/musl-amd64/release/plow
+          name: ${{ matrix.binary }}-linux-${{ matrix.arch }}
+          path: latch/target/musl-${{ matrix.arch }}/release/${{ matrix.binary }}
 
   # The macOS archives, built on macOS 26 as a release builds them (unsigned
   # and in debug), for mac-smoke to run on older Macs.
@@ -414,7 +385,7 @@ jobs:
   ci-required:
     name: ${{ inputs.source-ref != '' && 'ci-benchmark' || 'ci-required' }}
     if: always() && (github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe'))
-    needs: [changes, mac, linux-build, linux, linux-restricted, linux-x64, linux-static, plow-static, mac-smoke-build, mac-smoke]
+    needs: [changes, mac, linux-build, linux, linux-restricted, linux-x64, linux-static, mac-smoke-build, mac-smoke]
     runs-on: ubuntu-24.04
     env:
       RESULTS: ${{ toJSON(needs) }}

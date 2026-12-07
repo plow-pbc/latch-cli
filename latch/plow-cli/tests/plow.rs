@@ -27,11 +27,7 @@ fn error(args: &[&str]) -> Value {
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert_eq!(stderr.lines().count(), 1, "{args:?}: {stderr}");
     let line: Value = serde_json::from_str(&stderr).unwrap();
-    assert_eq!(
-        line["error"]["exit"],
-        out.status.code().unwrap(),
-        "{stderr}"
-    );
+    assert_eq!(line["error"]["exit"], out.status.code().unwrap());
     line["error"].clone()
 }
 
@@ -40,12 +36,8 @@ fn version_is_json_on_one_line_or_indented_with_the_same_content() {
     let compact = plow(&["--version"]);
     assert_eq!(String::from_utf8_lossy(&compact.stdout).lines().count(), 1);
     let version = answer(&["--version"]);
-    assert!(
-        version["version"]
-            .as_str()
-            .unwrap()
-            .starts_with("0.1.0 (commit ")
-    );
+    let text = version["version"].as_str().unwrap();
+    assert!(text.starts_with("0.1.0 (commit "), "{text}");
     let pretty = plow(&["--version", "--pretty"]);
     assert!(String::from_utf8_lossy(&pretty.stdout).lines().count() > 1);
     assert_eq!(answer(&["--version", "--pretty"]), version);
@@ -56,20 +48,16 @@ fn help_json_describes_every_command_and_every_error() {
     let help = answer(&["help", "--json"]);
     assert_eq!(help["version"], answer(&["--version"])["version"]);
     assert_eq!(help["exit_codes"][0]["code"], 2);
-    let codes = help["error_codes"].as_array().unwrap();
-    assert!(
-        codes
-            .iter()
-            .any(|code| code["code"] == "usage" && code["exit"] == 2)
+    assert_eq!(
+        help["error_codes"],
+        serde_json::json!([{"code": "usage", "exit": 2}])
     );
     let actions = help["actions"].as_array().unwrap();
     let ids: Vec<&str> = actions.iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_eq!(ids, ["help"]);
     assert_eq!(actions[0]["examples"][0]["command"], "plow help --json");
-    assert_eq!(
-        answer(&["help", "help", "--json"])["actions"],
-        help["actions"]
-    );
+    let one = answer(&["help", "help", "--json"]);
+    assert_eq!(one["actions"], help["actions"]);
 }
 
 #[test]
@@ -90,9 +78,7 @@ fn a_wrong_command_line_is_a_usage_error_with_exit_2() {
         let error = error(args);
         assert_eq!(error["code"], "usage", "{args:?}");
         assert_eq!(error["exit"], 2, "{args:?}");
-        assert!(
-            error["next"].as_str().unwrap().starts_with("plow help"),
-            "{args:?}"
-        );
+        let next = error["next"].as_str().unwrap();
+        assert!(next.starts_with("plow help"), "{args:?}");
     }
 }

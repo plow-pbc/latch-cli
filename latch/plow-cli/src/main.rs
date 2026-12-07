@@ -13,7 +13,7 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
 use cli::{Cli, Command};
-use failure::{Failure, code};
+use failure::{Failure, USAGE};
 
 fn main() -> ExitCode {
     let matches = match Cli::command().try_get_matches() {
@@ -47,11 +47,11 @@ fn usage_error(err: clap::Error) -> ExitCode {
         // A bare `plow`: clap's error would be the whole help text.
         ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand => {
             let message = "plow needs a command".to_string();
-            Failure::new(code::usage, message)
+            Failure::new(USAGE, message)
                 .next("plow help --json")
                 .report()
         }
-        _ => Failure::new(code::usage, err.to_string().trim_end().to_string())
+        _ => Failure::new(USAGE, err.to_string().trim_end().to_string())
             .next("plow help")
             .report(),
     }

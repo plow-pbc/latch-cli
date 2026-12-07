@@ -4,50 +4,23 @@
 
 use std::process::ExitCode;
 
-/// The process exit, by what the agent should do next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Exit {
-    Usage,
-}
-
-impl Exit {
-    pub const ALL: [Exit; 1] = [Exit::Usage];
-
-    /// What the agent should do, as `plow help --json` tells it.
-    pub fn meaning(self) -> &'static str {
-        match self {
-            Exit::Usage => "The command line is wrong; fix the command.",
-        }
-    }
-}
-
-impl From<Exit> for u8 {
-    fn from(exit: Exit) -> u8 {
-        match exit {
-            Exit::Usage => 2,
-        }
-    }
-}
+/// Each process exit and what the agent should do after it.
+pub const EXITS: &[(u8, &str)] = &[(2, "The command line is wrong; fix the command.")];
 
 /// An error code and the exit it always comes with.
 #[derive(Clone, Copy, Debug)]
 pub struct Code {
     pub name: &'static str,
-    pub exit: Exit,
+    pub exit: u8,
 }
 
-pub mod code {
-    use super::{Code, Exit};
-
-    #[allow(non_upper_case_globals)]
-    pub const usage: Code = Code {
-        name: "usage",
-        exit: Exit::Usage,
-    };
-}
+pub const USAGE: Code = Code {
+    name: "usage",
+    exit: 2,
+};
 
 /// Every code plow reports.
-pub const CODES: &[Code] = &[code::usage];
+pub const CODES: &[Code] = &[USAGE];
 
 #[derive(Debug)]
 pub struct Failure {
@@ -76,13 +49,13 @@ impl Failure {
         if let Some(next) = &self.next {
             error["next"] = next.as_str().into();
         }
-        error["exit"] = u8::from(self.code.exit).into();
+        error["exit"] = self.code.exit.into();
         serde_json::json!({ "error": error }).to_string()
     }
 
     /// Puts the error line on stderr and gives the exit it names.
     pub fn report(self) -> ExitCode {
         eprintln!("{}", self.to_json());
-        ExitCode::from(u8::from(self.code.exit))
+        ExitCode::from(self.code.exit)
     }
 }

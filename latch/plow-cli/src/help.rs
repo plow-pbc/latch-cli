@@ -7,7 +7,7 @@ use clap::{ArgAction, CommandFactory};
 use serde::Serialize;
 
 use crate::cli::{Cli, HelpArgs};
-use crate::failure::{CODES, Exit, Failure, code};
+use crate::failure::{CODES, EXITS, Failure, USAGE};
 use crate::output;
 
 /// What plow knows about a command beyond what its parser says.
@@ -50,7 +50,7 @@ pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {
     root.build();
     let command = find(&root, &args.path).ok_or_else(|| {
         let message = format!("no command `plow {}`", args.path.join(" "));
-        Failure::new(code::usage, message).next("plow help --json")
+        Failure::new(USAGE, message).next("plow help --json")
     })?;
     if !args.json {
         output::print_text(&command.clone().render_long_help().to_string());
@@ -60,16 +60,13 @@ pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {
     collect(command, &args.path, &mut actions);
     let help = Help {
         version: crate::cli::version(),
-        exit_codes: (Exit::ALL.iter())
-            .map(|exit| ExitCodeHelp {
-                code: (*exit).into(),
-                meaning: exit.meaning(),
-            })
+        exit_codes: (EXITS.iter())
+            .map(|&(code, meaning)| ExitCodeHelp { code, meaning })
             .collect(),
         error_codes: (CODES.iter())
             .map(|code| ErrorCodeHelp {
                 code: code.name,
-                exit: code.exit.into(),
+                exit: code.exit,
             })
             .collect(),
         actions: (actions.iter())
@@ -117,7 +114,7 @@ struct Action {
 #[derive(Serialize)]
 struct Input {
     name: String,
-    /// `-s, --long`, `--long` or `-s`; none for a positional input.
+    /// `--long`; none for a positional input.
     flag: Option<String>,
     required: bool,
     repeatable: bool,
@@ -154,14 +151,10 @@ fn collect<'a>(
     }
 }
 
-fn entry(id: &str) -> &'static Entry {
-    (ENTRIES.iter())
-        .find(|entry| entry.id == id)
-        .unwrap_or_else(|| panic!("no help entry for `{id}`"))
-}
-
 fn describe(id: &str, command: &clap::Command) -> Action {
-    let entry = entry(id);
+    let entry = (ENTRIES.iter())
+        .find(|entry| entry.id == id)
+        .unwrap_or_else(|| panic!("no help entry for `{id}`"));
     let about = command.get_long_about().or(command.get_about());
     Action {
         id: id.to_string(),
@@ -191,12 +184,6 @@ fn inputs(command: &clap::Command) -> Vec<Input> {
         .filter(|arg| !matches!(arg.get_action(), ArgAction::Help | ArgAction::Version))
         .map(|arg| {
             let takes_value = arg.get_action().takes_values();
-            let short = arg.get_short().map(|short| format!("-{short}"));
-            let long = arg.get_long().map(|long| format!("--{long}"));
-            let flag = match (short, long) {
-                (Some(short), Some(long)) => Some(format!("{short}, {long}")),
-                (short, long) => long.or(short),
-            };
             let value = takes_value.then(|| match arg.get_value_names() {
                 Some(names) => names
                     .iter()
@@ -207,12 +194,9 @@ fn inputs(command: &clap::Command) -> Vec<Input> {
             });
             Input {
                 name: arg.get_id().to_string(),
-                flag,
+                flag: arg.get_long().map(|long| format!("--{long}")),
                 required: arg.is_required_set(),
-                repeatable: matches!(arg.get_action(), ArgAction::Append | ArgAction::Count)
-                    || arg
-                        .get_num_args()
-                        .is_some_and(|range| range.max_values() > 1),
+                repeatable: matches!(arg.get_action(), ArgAction::Append),
                 value,
                 about: arg.get_help().map(ToString::to_string).unwrap_or_default(),
             }
