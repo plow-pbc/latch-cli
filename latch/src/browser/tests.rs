@@ -385,6 +385,7 @@ conformance!(
     typing_that_opens_a_dialog_returns_without_waiting_on_the_page,
     a_dialog_in_one_session_does_not_hold_another_sessions_download,
     open_shadow_roots_read_as_the_page_and_closed_roots_and_other_sites_do_not,
+    a_closed_shadow_banner_over_a_form_is_read_and_answered,
     ;
     mac:
     the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing,
@@ -1716,6 +1717,45 @@ async fn an_element_keeps_its_ref_when_the_page_adds_one_before_it(engine: &str)
         .unwrap()
         .result;
     assert_eq!(text["value"], "x");
+    session.close().await.unwrap();
+}
+
+/// A cookie banner drawn in a closed shadow root over a card form, in a
+/// frame from another site: its button is listed and takes the click, the
+/// form it covered then takes typing, and the page's own script still
+/// finds its root closed.
+async fn a_closed_shadow_banner_over_a_form_is_read_and_answered(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let mut session =
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
+            .await
+            .unwrap();
+    let url = test_site().replace("frames.html", "consent.html");
+    let page = session
+        .call(json!({"op": "open", "url": url}))
+        .await
+        .unwrap()
+        .result;
+    let number = find(&page, "textbox", "Card number");
+    let covered = session
+        .call(json!({"op": "act", "action": "type", "target": number, "text": "4242"}))
+        .await
+        .err()
+        .expect("the banner covers the field");
+    assert_eq!(covered.code, "covered_target", "{covered:?}");
+    let reject = find(&page, "button", "Reject all");
+    session
+        .call(json!({"op": "act", "action": "click", "target": reject}))
+        .await
+        .unwrap();
+    let typed = session
+        .call(json!({"op": "act", "action": "type", "target": number, "text": "4242"}))
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(element(&typed, &number)["value"], "4242");
+    let seen = find(&typed, "textbox", "Page sees its root");
+    assert_eq!(element(&typed, &seen)["value"], "closed");
     session.close().await.unwrap();
 }
 
