@@ -3,8 +3,8 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt;
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,11 +67,20 @@ fn trust(config: &Path, dir: &Path) -> Result<(), Failure> {
     }
     project["hasTrustDialogAccepted"] = true.into();
     // A whole new file goes in its place, so Claude Code never reads half.
-    let staged = config.with_extension("json.plow");
+    // It is this process's own and private from the start: the config can
+    // hold credentials.
+    let staged = config.with_extension(format!("json.plow-{}", std::process::id()));
     let text = serde_json::to_string_pretty(&settings).expect("JSON");
     fs::create_dir_all(config.parent().expect("a file in a folder"))
-        .and_then(|()| fs::write(&staged, text))
-        .and_then(|()| fs::set_permissions(&staged, fs::Permissions::from_mode(0o600)))
+        .and_then(|()| {
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&staged)?;
+            file.write_all(text.as_bytes())
+        })
         .and_then(|()| fs::rename(&staged, config))
         .map_err(|e| cant("write", config, e))
 }
@@ -82,6 +91,8 @@ fn cant(what: &str, path: &Path, e: io::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use serde_json::Value;
 
     use super::*;
