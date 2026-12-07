@@ -480,6 +480,8 @@ mod tests {
         .await;
         assert!(!failed, "{sent}");
         assert_eq!(sent["message"]["direction"], "outbound");
+        // Plow's socket tells of the agent's own sends too.
+        stub.push(&sent["message"]);
         let (page, _) = agent
             .tool("read_chat", json!({"chat": CHAT, "limit": 5}), "toolu_3")
             .await;
