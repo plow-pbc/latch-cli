@@ -293,11 +293,15 @@ pub(crate) async fn call<T: DeserializeOwned>(
     let failure =
         |code: Code, message: String| Failure::new(code, message).detail("status", status.as_u16());
     Err(match status {
+        // A valid credential that is no agent's: an owner login is a 404,
+        // a portal or desktop one a 403 before Plow looks.
+        StatusCode::NOT_FOUND | StatusCode::FORBIDDEN if missing == code::not_an_agent => {
+            not_an_agent()
+        }
         StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => failure(
             code::plow_denied,
             format!("Plow refused this agent's credential: {said}"),
         ),
-        StatusCode::NOT_FOUND if missing == code::not_an_agent => not_an_agent(),
         StatusCode::NOT_FOUND if missing == code::no_such_chat => failure(
             missing,
             format!("Plow has no such chat for this agent: {said}"),

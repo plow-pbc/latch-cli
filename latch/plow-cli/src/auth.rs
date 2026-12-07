@@ -25,8 +25,8 @@ const PROXIED_BEARER: &str = "proxied";
 const NEXT: &str = "Put the agent's credential in ~/.plow/agent.env (`latch agents new --own --credential-file ~/.plow/agent.env`), or set PLOW_API_BASE to the VM's Plow proxy";
 
 /// Where a credential can be found: the environment, read once, and the
-/// files it names.
-#[derive(Clone, Debug)]
+/// files it names. No `Debug`: it holds the environment's token.
+#[derive(Clone)]
 pub struct Sources {
     agent_token: Option<String>,
     token_file: Option<PathBuf>,

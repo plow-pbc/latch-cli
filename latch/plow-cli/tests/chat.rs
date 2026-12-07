@@ -195,6 +195,13 @@ fn only_an_agent_with_a_line_is_an_agent() {
         404,
         json!({"detail": "Assistant not found"}),
     );
+    let portal = Stub::start("");
+    portal.answer(
+        "GET",
+        "/v1/agents/me",
+        403,
+        json!({"detail": "Not enough permissions"}),
+    );
     let latch_only = Stub::start("");
     latch_only.answer(
         "GET",
@@ -202,7 +209,7 @@ fn only_an_agent_with_a_line_is_an_agent() {
         200,
         json!({"agent": {"uid": "agt_2", "name": "L"}}),
     );
-    for stub in [owner, latch_only] {
+    for stub in [owner, portal, latch_only] {
         let token = [
             ("PLOW_API_BASE", stub.base.as_str()),
             ("PLOW_AGENT_TOKEN", "tok"),

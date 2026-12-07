@@ -4,7 +4,7 @@
 //! each watched chat's history once, so what arrived while the socket was
 //! down is not lost. A message is passed on once, however often it is seen.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
@@ -25,8 +25,6 @@ const RECONNECT: Duration = Duration::from_secs(5);
 const PING: Duration = Duration::from_secs(30);
 /// How far back a reconnect reads each chat: Plow's largest page.
 const HISTORY: u8 = 100;
-/// How many uids are remembered, to pass each message on once.
-const REMEMBERED: usize = 1000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -173,24 +171,15 @@ fn tls() -> Result<Connector, tokio_websockets::Error> {
     Connector::new()
 }
 
-/// The uids already passed on, the newest `REMEMBERED`.
+/// The uids already passed on.
 #[derive(Default)]
-struct Seen {
-    order: VecDeque<String>,
-    uids: HashSet<String>,
-}
+struct Seen(HashSet<String>);
 
 impl Seen {
     fn pass(&mut self, message: Message, on: &mut impl FnMut(Event)) {
-        if !self.uids.insert(message.uid.clone()) {
-            return;
+        if self.0.insert(message.uid.clone()) {
+            on(Event::Message(message));
         }
-        self.order.push_back(message.uid.clone());
-        if self.order.len() > REMEMBERED {
-            let oldest = self.order.pop_front().expect("not empty");
-            self.uids.remove(&oldest);
-        }
-        on(Event::Message(message));
     }
 }
 
