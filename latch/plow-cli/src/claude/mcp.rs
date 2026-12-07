@@ -625,24 +625,51 @@ mod tests {
         assert!(next.take().await.unwrap().contains(">again<"));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_message_whose_cursor_cant_be_kept_is_offered_again_before_any_later_one() {
+    /// The receiving folder made read-only (`true`) or writable again.
+    fn read_only(home: &Path, read_only: bool) {
         use std::os::unix::fs::PermissionsExt;
+        let mode = if read_only { 0o555 } else { 0o755 };
+        let receive = home.join("claude/receive");
+        fs::set_permissions(receive, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_acknowledged_turn_whose_cursor_cant_be_kept_holds_back_every_later_one() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m0", "inbound", "zero");
+        say(chats.path(), "c2", "n0", "inbound", "zero");
         let mut receiver = Session::start(home.path(), chats.path());
         settle().await;
-        let agents = home.path().join("claude/receive");
-        let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
-        mode(0o555);
-        say(chats.path(), "c1", "m1", "inbound", "one");
-        say(chats.path(), "c1", "m2", "inbound", "two");
+        read_only(home.path(), true);
+        say(chats.path(), "c2", "n1", "inbound", "one");
         assert!(receiver.take().await.unwrap().contains(">one<"));
-        // The plugin keeps only the last id it took, so m2 before m1 again
-        // would have m1 submitted twice.
-        let again = receiver.offered().await;
-        mode(0o755);
-        assert_eq!(again["id"], json!("c1/m1"));
+        // A later turn of an earlier chat, offered now, would make the
+        // plugin forget n1 and submit it twice.
+        say(chats.path(), "c1", "m1", "inbound", "two");
+        let held = receiver.offered().await;
+        read_only(home.path(), false);
+        assert_eq!(held, Value::Null);
+        assert!(receiver.take().await.unwrap().contains(">two<"));
+        assert_eq!(receiver.offered().await, Value::Null);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_chats_first_turn_waits_until_its_chat_is_kept() {
+        let (home, chats) = folders();
+        say(chats.path(), "c1", "m0", "inbound", "zero");
+        let mut first = Session::start(home.path(), chats.path());
+        settle().await;
+        read_only(home.path(), true);
+        say(chats.path(), "c2", "n1", "inbound", "new chat");
+        let held = first.offered().await;
+        read_only(home.path(), false);
+        assert_eq!(held, Value::Null);
+        // Offered, never acknowledged: the next holder still has it.
+        assert_eq!(first.offered().await["id"], json!("c2/n1"));
+        first.end().await;
+        let mut next = Session::start(home.path(), chats.path());
+        settle().await;
+        assert!(next.take().await.unwrap().contains(">new chat<"));
     }
 
     #[tokio::test(start_paused = true)]
