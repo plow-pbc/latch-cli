@@ -106,7 +106,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     let scope = scope.name();
     // What an earlier install registered goes first, and Claude Code reads
     // the plugin's files afresh.
-    remove(claude, scope, false)?;
+    remove(claude, scope)?;
     // The name goes before `-e`, which takes every word up to `--`.
     let mut add = vec!["mcp", "add", "-s", scope, "plow"];
     let home_env = format!("PLOW_HOME={}", home.display());
@@ -139,7 +139,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
 }
 
 fn uninstall_with(claude: &Path, scope: Scope) -> Result<Value, Failure> {
-    remove(claude, scope.name(), true)?;
+    remove(claude, scope.name())?;
     Ok(json!({
         "target": "claude",
         "scope": scope.name(),
@@ -148,14 +148,14 @@ fn uninstall_with(claude: &Path, scope: Scope) -> Result<Value, Failure> {
     }))
 }
 
-/// Take plow's MCP entry, plugin and marketplace out of `scope`. With
-/// `checked`, a removal fails unless it worked or there was nothing there.
-fn remove(claude: &Path, scope: &str, checked: bool) -> Result<(), Failure> {
+/// Take plow's MCP entry, plugin and marketplace out of `scope`. A removal
+/// fails unless it worked or there was nothing there.
+fn remove(claude: &Path, scope: &str) -> Result<(), Failure> {
     let mcp = ["mcp", "remove", "-s", scope, "plow"];
     let ran = start(claude, &mcp)?;
     // `mcp remove` has no `--json`: nothing there is told only in words.
     let none = String::from_utf8_lossy(&ran.stderr).starts_with("No MCP server named \"plow\"");
-    if checked && !ran.status.success() && !none {
+    if !ran.status.success() && !none {
         return Err(failed(&mcp, &ran));
     }
     let plugin = ["plugin", "uninstall", "-s", scope, "plow@plow", "--json"];
@@ -170,7 +170,7 @@ fn remove(claude: &Path, scope: &str, checked: bool) -> Result<(), Failure> {
     ];
     for args in [&plugin[..], &marketplace[..]] {
         let ran = start(claude, args)?;
-        if checked && !ran.status.success() && !absent(&ran) {
+        if !ran.status.success() && !absent(&ran) {
             return Err(failed(args, &ran));
         }
     }
@@ -225,7 +225,7 @@ fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
             CLAUDE_NOT_FOUND,
             "Can't run Claude Code's `claude` command.".into(),
         )
-        .next("Install Claude Code, then run plow install claude again.")
+        .next("Install Claude Code, then retry the command.")
         .detail("cause", e.to_string())
     })
 }
