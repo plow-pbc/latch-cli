@@ -345,7 +345,9 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --locked --target "$target"
             sh ../scripts/package-release.sh v0.0.0-smoke "$target" "$PWD/target/$target/debug/latch"
+            cargo build --locked --target "$target" -p plow-cli
           done
+          target/aarch64-apple-darwin/debug/plow --version
       # The app's model tests, and its contract tests on the arm64 latch just
       # built. Main's full `mac` job runs them itself.
       - name: Swift app tests
