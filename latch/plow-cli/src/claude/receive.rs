@@ -34,7 +34,12 @@ pub async fn run(source: Arc<impl Source>, receiving: Arc<Receiving>, inbox: Arc
                 continue;
             }
         };
-        for chat in chats {
+        // A chat that appeared while receiving is delivered from its first
+        // message, by this holder or, kept with no cursor, by the next.
+        for chat in chats.iter().filter(|chat| !cursors.contains_key(*chat)) {
+            let _ = receiving.advance(chat, None);
+        }
+        'chats: for chat in chats {
             let cursor = cursors.get(&chat).cloned().flatten();
             let Ok(messages) = source.after(&chat, cursor.as_deref()).await else {
                 continue;
@@ -50,11 +55,14 @@ pub async fn run(source: Arc<impl Source>, receiving: Arc<Receiving>, inbox: Arc
                     inbox.deliver(turn).await;
                 }
                 // Stopped receiving meanwhile: the turn was withdrawn, not
-                // acknowledged, and its message is the next holder's.
+                // acknowledged, and it and every later message are the next
+                // holder's.
                 if !receiving.holding() {
-                    break;
+                    break 'chats;
                 }
-                // A record that can't be written keeps the cursor in memory.
+                // A cursor that can't be written isn't moved: the message is
+                // offered again, and the plugin, knowing its id, only
+                // acknowledges it.
                 let _ = receiving.advance(&chat, Some(&message.uid));
             }
         }

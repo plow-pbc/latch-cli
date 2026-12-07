@@ -424,6 +424,7 @@ mod tests {
         first.start_receiving().await;
         say(chats.path(), "c1", "m2", "inbound", "one");
         say(chats.path(), "c1", "m3", "inbound", "two");
+        say(chats.path(), "c2", "n1", "inbound", "other chat");
         assert!(first.take().await.unwrap().contains(">one<"));
         // The second message is on offer, not acknowledged, when it stops.
         first.plugin(json!({"op": "next", "wait": 20})).await;
@@ -433,6 +434,7 @@ mod tests {
 
         second.start_receiving().await;
         assert!(second.take().await.unwrap().contains(">two<"));
+        assert!(second.take().await.unwrap().contains(">other chat<"));
         assert_eq!(second.take().await, None);
     }
 

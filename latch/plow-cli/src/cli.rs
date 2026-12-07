@@ -54,7 +54,7 @@ pub enum Command {
 
 #[derive(Subcommand, Debug)]
 pub enum Tool {
-    /// Claude Code: plow's MCP server, and the plugin that hands a session the messages of the chats it joined
+    /// Claude Code: plow's MCP server, and the plugin that hands one session the agent's chat messages
     Claude(ScopeArgs),
 }
 

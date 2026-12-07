@@ -153,10 +153,9 @@ fn uninstall_with(claude: &Path, scope: Scope) -> Result<Value, Failure> {
 fn remove(claude: &Path, scope: &str, checked: bool) -> Result<(), Failure> {
     let mcp = ["mcp", "remove", "-s", scope, "plow"];
     let ran = start(claude, &mcp)?;
-    // `mcp remove` says nothing a program can read, so an entry still
-    // listed is what tells a failure from nothing there.
-    if checked && !ran.status.success() && start(claude, &["mcp", "get", "plow"])?.status.success()
-    {
+    // `mcp remove` has no `--json`: nothing there is told only in words.
+    let none = String::from_utf8_lossy(&ran.stderr).starts_with("No MCP server named \"plow\"");
+    if checked && !ran.status.success() && !none {
         return Err(failed(&mcp, &ran));
     }
     let plugin = ["plugin", "uninstall", "-s", scope, "plow@plow", "--json"];
@@ -252,7 +251,7 @@ mod tests {
     }
 
     /// Claude Code with nothing of plow's installed, as it answers removals.
-    const NOTHING_THERE: &str = r#"mcp\ remove*|mcp\ get*) exit 1;;
+    const NOTHING_THERE: &str = r#"mcp\ remove*) echo 'No MCP server named "plow" in user scope' >&2; exit 1;;
 "plugin uninstall"*) echo '{"failureCode":"not_installed"}'; exit 1;;
 "plugin marketplace remove"*) echo '{"failureCode":"not_configured"}'; exit 1;;"#;
 
@@ -313,7 +312,7 @@ mod tests {
         let claude = fake_claude(dir.path(), fails);
         let failed = uninstall_with(&claude, Scope::User).unwrap_err();
         assert_eq!(failed.code.name, "failed");
-        // An MCP entry still listed after its removal failed is a failure too.
+        // So is an MCP removal that fails for any reason but nothing there.
         let dir = tempfile::tempdir().unwrap();
         let claude = fake_claude(dir.path(), r#"mcp\ remove*) echo locked >&2; exit 1;;"#);
         let failed = uninstall_with(&claude, Scope::User).unwrap_err();

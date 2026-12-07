@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::failure::{FAILED, Failure, RECEIVING_ELSEWHERE};
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Record {
     /// Who receives: one claim, on every chat, for now.
     claims: Vec<Claim>,
@@ -160,16 +160,18 @@ impl Receiving {
         self.held.lock().unwrap().is_some()
     }
 
-    /// Move `chat`'s cursor to `id`, while this server holds the claim.
+    /// Move `chat`'s cursor to `id`, while this server holds the claim. A
+    /// cursor that can't be written stays where it was.
     pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let Some(held) = held.as_mut() else {
             return Ok(());
         };
-        held.record
-            .cursors
-            .insert(chat.into(), id.map(str::to_owned));
-        write(&held.file, &held.record)
+        let mut record = held.record.clone();
+        record.cursors.insert(chat.into(), id.map(str::to_owned));
+        write(&held.file, &record)?;
+        held.record = record;
+        Ok(())
     }
 }
 
@@ -216,6 +218,8 @@ fn broken(file: &Path, cause: impl ToString) -> Failure {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     const BASE: &str = "https://api.plow.example/v1";
@@ -245,6 +249,21 @@ mod tests {
         let taken = Receiving::new(home.path());
         taken.take(BASE, "agt_1", "s-b").unwrap();
         assert_eq!(taken.cursors().unwrap()["c1"], Some("m3".to_owned()));
+    }
+
+    #[test]
+    fn a_cursor_that_cant_be_kept_is_not_moved() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let receiving = Receiving::new(home.path());
+        receiving.take(BASE, "agt_1", "s-a").unwrap();
+        let agents = home.path().join("claude/agents");
+        let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        let failed = receiving.advance("c1", Some("m1"));
+        mode(0o755);
+        assert!(failed.is_err());
+        assert_eq!(receiving.cursors().unwrap().get("c1"), None);
     }
 
     #[test]
