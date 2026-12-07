@@ -8,7 +8,6 @@ use std::process::{Command, Output, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use plow_cli::api::Client;
 use plow_cli::auth::Sources;
 use plow_cli::listen::{Event, listen};
 use serde_json::{Value, json};
@@ -235,43 +234,6 @@ fn sources(stub: &Stub) -> Sources {
     Sources::from_vars(move |name| (name == "PLOW_API_BASE").then(|| base.clone()))
 }
 
-#[tokio::test]
-async fn a_new_chat_is_sent_from_the_agents_line_with_the_callers_key() {
-    let stub = Stub::start("");
-    let client = Client::connect(&sources(&stub)).await.unwrap();
-    let members = ["+15550100".to_string(), "a@example.com".to_string()];
-    let started = client
-        .create_chat(&members, "Hello both", true, "key-1")
-        .await
-        .unwrap();
-    assert_eq!(
-        (started.chat.uid.as_str(), started.created),
-        ("cht_new", true)
-    );
-
-    let request = stub.requests().pop().unwrap();
-    assert_eq!(
-        (request.method.as_str(), request.path.as_str()),
-        ("POST", "/v1/chats")
-    );
-    let expected = json!({
-        "line_uid": LINE, "members": members, "body": "Hello both",
-        "trusted": true, "idempotency_key": "key-1",
-    });
-    assert_eq!(request.body, expected);
-
-    stub.answer(
-        "POST",
-        "/v1/chats",
-        502,
-        json!({"error": {"message": "provider timeout"}}),
-    );
-    let unknown = client
-        .create_chat(&members, "Hello both", true, "key-1")
-        .await;
-    assert_eq!(unknown.err().unwrap().code.name, "outcome_unknown");
-}
-
 #[test]
 fn chat_create_texts_the_members_from_the_agents_line_and_prints_the_chat() {
     let stub = Stub::start("");
@@ -299,6 +261,26 @@ fn chat_create_texts_the_members_from_the_agents_line_and_prints_the_chat() {
         "trusted": false, "idempotency_key": "intro-1",
     });
     assert_eq!(request.body, expected);
+
+    let trusted = [
+        "chat",
+        "create",
+        "Hi",
+        "--member",
+        "+15550100",
+        "--idempotency-key",
+        "k",
+        "--trusted",
+    ];
+    answer(plow(&token, &trusted, ""));
+    let request = stub.requests().pop().unwrap();
+    assert_eq!(
+        (
+            request.body["body"].as_str(),
+            request.body["trusted"].as_bool()
+        ),
+        (Some("Hi"), Some(true))
+    );
 
     let no_key = error(plow(
         &token,
