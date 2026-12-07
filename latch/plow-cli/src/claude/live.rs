@@ -13,7 +13,7 @@ use tokio::sync::{Notify, OnceCell};
 
 use super::source::{Agent, Message, Sender, Source};
 use crate::api::{self, Client};
-use crate::auth::{self, Sources};
+use crate::auth::Sources;
 use crate::failure::Failure;
 use crate::listen::{Event, listen};
 
@@ -25,7 +25,6 @@ const AGAIN: Duration = Duration::from_secs(5);
 
 pub struct Live {
     sources: Sources,
-    base: String,
     client: OnceCell<Client>,
     bell: Notify,
     changed: Mutex<Changed>,
@@ -40,13 +39,11 @@ struct Changed {
 }
 
 impl Live {
-    /// The credential is resolved now, so a machine without one fails at
-    /// once; Plow is first asked who the agent is when it is needed.
-    pub fn new(sources: Sources) -> Result<Live, Failure> {
-        let base = auth::resolve(&sources)?.api_base;
-        Ok(Live {
+    /// Nothing is resolved yet: without a credential, each tool answers
+    /// why, and the server keeps serving until one is provisioned.
+    pub fn new(sources: Sources) -> Live {
+        Live {
             sources,
-            base,
             client: OnceCell::new(),
             bell: Notify::new(),
             changed: Mutex::new(Changed {
@@ -54,7 +51,7 @@ impl Live {
                 chats: HashMap::new(),
                 rings: 0,
             }),
-        })
+        }
     }
 
     fn ring(&self, chat: Option<String>) {
@@ -73,8 +70,11 @@ impl Live {
 }
 
 impl Source for Live {
+    /// Known once the agent is: before, no credential was accepted.
     fn base(&self) -> &str {
-        &self.base
+        self.client
+            .get()
+            .map_or("", |client| &client.credential().api_base)
     }
 
     async fn client(&self) -> Result<&Client, Failure> {

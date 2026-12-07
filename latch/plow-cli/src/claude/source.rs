@@ -86,7 +86,7 @@ pub fn configured() -> Result<dir::Dir, Failure> {
 /// agent whose credential this machine has.
 #[cfg(not(feature = "test-source"))]
 pub fn configured() -> Result<super::live::Live, Failure> {
-    super::live::Live::new(crate::auth::Sources::from_env())
+    Ok(super::live::Live::new(crate::auth::Sources::from_env()))
 }
 
 #[cfg(any(test, feature = "test-source"))]

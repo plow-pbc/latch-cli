@@ -452,7 +452,7 @@ mod tests {
                     .find(|(var, _)| *var == name)
                     .map(|(_, value)| value.clone())
             });
-            Live::new(sources).unwrap()
+            Live::new(sources)
         };
         let mut agent = Session::on(home.path(), live(), false);
         settle().await;
@@ -494,6 +494,22 @@ mod tests {
         let (refused, failed) = other.tool("list_chats", json!({}), "toolu_4").await;
         assert!(failed);
         assert_eq!(refused["error"]["code"], "folder_in_use");
+    }
+
+    /// Without a credential, Plow's tools say so and the server keeps serving.
+    #[tokio::test]
+    async fn without_a_credential_the_tools_answer_no_credential() {
+        use crate::auth::Sources;
+        use crate::claude::live::Live;
+        let home = tempfile::tempdir().unwrap();
+        let plow_home = home.path().join("plow").display().to_string();
+        let sources = Sources::from_vars(|name| (name == "PLOW_HOME").then(|| plow_home.clone()));
+        let mut session = Session::on(home.path(), Live::new(sources), false);
+        for id in ["toolu_1", "toolu_2"] {
+            let (answer, failed) = session.tool("list_chats", json!({}), id).await;
+            assert!(failed);
+            assert_eq!(answer["error"]["code"], "no_credential");
+        }
     }
 
     fn say(chats: &Path, chat: &str, uid: &str, direction: &str, body: &str) {
