@@ -342,6 +342,38 @@ async fn it_receives_live_then_catches_up_after_a_dropped_socket_once_each() {
 }
 
 #[tokio::test]
+async fn history_is_read_after_plows_connected_frame() {
+    let stub = Arc::new(Stub::start(""));
+    stub.inbound("before");
+    stub.hold_connected(true);
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let receiving = {
+        let (sources, events) = (sources(&stub), events.clone());
+        tokio::spawn(async move {
+            let cursors = || vec![(CHAT.to_string(), "msg_1".to_string())];
+            listen(&sources, cursors, |event| {
+                events.lock().unwrap().push(event)
+            })
+            .await
+        })
+    };
+    while !stub
+        .requests()
+        .iter()
+        .any(|r| r.path.starts_with("/v1/ws?"))
+    {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // Upgraded, but Plow has not said `connected`: this one is in neither
+    // a history read made now nor the live frames.
+    stub.inbound("during the handshake");
+    stub.hold_connected(false);
+    let seen = wait_for(&events, 2).await;
+    receiving.abort();
+    assert_eq!(uids(&seen), ["msg_2", "Ready"]);
+}
+
+#[tokio::test]
 async fn a_cursor_gone_from_history_is_a_gap() {
     let stub = Stub::start("");
     stub.inbound("only");

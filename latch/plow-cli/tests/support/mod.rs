@@ -42,6 +42,8 @@ struct State {
     /// (method, path prefix, status, body): answered before any route.
     answers: Vec<(String, String, u16, Value)>,
     tickets: usize,
+    /// While set, a new socket waits before Plow's `connected` frame.
+    hold_connected: bool,
 }
 
 pub struct Stub {
@@ -106,6 +108,12 @@ impl Stub {
             "data": {"type": "message_received", "message": message, "participants": []},
         });
         let _ = self.push.send(Push::Frame(event.to_string()));
+    }
+
+    /// Makes new sockets wait before `connected`, as Plow does while it
+    /// records the socket's presence; until `hold_connected(false)`.
+    pub fn hold_connected(&self, hold: bool) {
+        self.state.lock().unwrap().hold_connected = hold;
     }
 
     /// Closes every open socket, as a dropped connection would.
@@ -295,6 +303,9 @@ async fn socket(
             .map(|value| value.to_str().unwrap().to_string()),
         body: Value::Null,
     });
+    while state.lock().unwrap().hold_connected {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     let connected = json!({"type": "connected"}).to_string();
     if socket.send(Message::text(connected)).await.is_err() {
         return;
