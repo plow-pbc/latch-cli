@@ -51,33 +51,13 @@ class PlowInstall(unittest.TestCase):
             sums = f"{digest}  {archive.name}\n".encode()
             (served / "SHA256SUMS").write_bytes(sums)
             (served / "SHA256SUMS.minisig").write_text(key.sign(sums, comment))
-            (fakes / "curl").write_text(f'''#!/bin/sh
-out=""
-url=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o | --proto) [ "$1" = -o ] && out=$2; shift 2 ;;
-    -*) shift ;;
-    *) url=$1; shift ;;
-  esac
-done
-case "$url" in
-  https://releases.plow.co/latch-cli/releases/{TAG}/*) cp "{served}/${{url##*/}}" "$out" ;;
-  *) exit 22 ;;
-esac
-''')
-            (fakes / "uname").write_text(
-                f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n')
-            # codesign and Gatekeeper, as they judge the fixture's plow.
-            for tool in ["codesign", "spctl"]:
-                (fakes / tool).write_text(f"#!/bin/sh\nexit {0 if signed_by_plow else 1}\n")
-            for tool in fakes.iterdir():
-                tool.chmod(0o755)
+            release.fake_tools(fakes, [f"latch-cli/releases/{TAG}/"], machine, signed_by_plow)
             caller = root / "caller"
             caller.mkdir()
             result = subprocess.run(
                 ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
-                env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root)},
+                env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root),
+                     "FIXTURE": str(served)},
             )
             installed = caller / "tools bin/plow"
             if result.returncode == 0:

@@ -57,6 +57,35 @@ def number(data):
     return int.from_bytes(hashlib.sha512(data).digest(), "little")
 
 
+def fake_tools(tools, served, machine, signed):
+    """Writes into TOOLS a curl that serves FIXTURE's files for the
+    releases.plow.co paths that start with one of SERVED, a uname for
+    SYSTEM on MACHINE, and the codesign and Gatekeeper that judge the
+    release's program SIGNED or not."""
+    urls = "\n".join(f'  https://releases.plow.co/{path}*) cp "$FIXTURE/${{url##*/}}" "$out" ;;'
+                     for path in served)
+    (tools / "curl").write_text(f'''#!/bin/sh
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o | --proto) [ "$1" = -o ] && out=$2; shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+case "$url" in
+{urls}
+  *) exit 22 ;;
+esac
+''')
+    (tools / "uname").write_text(f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n')
+    for tool in ["codesign", "spctl"]:
+        (tools / tool).write_text(f"#!/bin/sh\nexit {0 if signed else 1}\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+
 class Key:
     """A minisign key pair: its public key line, and signatures as minisign writes them."""
 
@@ -137,31 +166,7 @@ fi
             latest = b'{"tag":"v0.1.0","build":1}\n'
             (root / "latest.json").write_bytes(latest)
             (root / "latest.json.minisig").write_text(latest_key.sign(latest))
-            # curl, serving the release from FIXTURE as releases.plow.co would.
-            (tools / "curl").write_text('''#!/bin/sh
-out=""
-url=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o | --proto) [ "$1" = -o ] && out=$2; shift 2 ;;
-    -*) shift ;;
-    *) url=$1; shift ;;
-  esac
-done
-case "$url" in
-  https://releases.plow.co/latch-cli/latest.json*) cp "$FIXTURE/${url##*/}" "$out" ;;
-  https://releases.plow.co/latch-cli/releases/v0.1.0/*) cp "$FIXTURE/${url##*/}" "$out" ;;
-  *) exit 22 ;;
-esac
-''')
-            (tools / "uname").write_text(
-                f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n'
-            )
-            # codesign and Gatekeeper, as they judge the fixture's app.
-            for tool in ["codesign", "spctl"]:
-                (tools / tool).write_text(f"#!/bin/sh\nexit {0 if app_signed else 1}\n")
-            for tool in tools.iterdir():
-                tool.chmod(0o755)
+            fake_tools(tools, ["latch-cli/latest.json", "latch-cli/releases/v0.1.0/"], machine, app_signed)
             result_file = root / "result"
             options = ["--state-dir", state_arg]
             if relative_bin:
