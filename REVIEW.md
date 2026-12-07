@@ -165,3 +165,6 @@ owner set, or does it manage a resource nobody has run out of?
 **Update cadence:** edit this file when the operating point moves (outside
 users, the Mac app shipping) or an accepted limit above is resolved.
 Otherwise it is static.
+
+## Owner rulings
+- **latch stays unchanged until plow and latch merge.** Do not raise probes asking latch code (e.g. latch/src/credential.rs, latch/src/help.rs) to share or call into plow-cli, or plow-cli to share into latch. Duplication between the two is accepted until the merge. Such probes are out of scope by owner decision, not findings.
