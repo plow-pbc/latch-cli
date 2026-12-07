@@ -23,11 +23,7 @@ pub async fn run(
     folder: &Path,
 ) {
     let agent = until_ok(|| source.agent()).await;
-    if receiving
-        .take(folder, source.base(), &agent.uid)
-        .await
-        .is_err()
-    {
+    if receiving.take(folder, source.base(), &agent.uid).is_err() {
         return;
     }
     until_ok(|| start_cursors(&*source, &receiving)).await;
