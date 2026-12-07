@@ -24,6 +24,7 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
+        Command::Claude(args) => Err(claude::start(args.dir, args.args)),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
