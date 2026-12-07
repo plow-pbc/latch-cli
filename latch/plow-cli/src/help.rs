@@ -77,9 +77,9 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `join` and `leave` a chat; `inbox`, internal to plow's plugin. A session is handed a chat's new messages, as prompts, only after it joined the chat, and keeps them across `claude --resume`.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `start_receiving` and `stop_receiving`; `inbox`, internal to plow's plugin. One session receives the agent's chats, the one that called start_receiving; every inbound message arrives there as a prompt, and claude --resume keeps receiving.",
         side_effects: Some(
-            "Keeps the chats each session joined, and how far it read them, under $PLOW_HOME/claude/sessions.",
+            "Keeps which session receives the agent's chats, and how far each chat was handed over, under $PLOW_HOME/claude/agents.",
         ),
         retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],

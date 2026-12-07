@@ -1,6 +1,6 @@
 declare module 'claude-code' {
   interface PluginState {
-    // The ids of the turns this session's module submitted, newest last.
-    plow: { seen: Shaped<string[]> }
+    // The id of the last turn this session's module took.
+    plow: { last: Shaped<string | null> }
   }
 }

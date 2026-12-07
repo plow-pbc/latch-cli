@@ -3,12 +3,12 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Output};
 
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use crate::failure::{CLAUDE_FAILED, CLAUDE_NOT_FOUND, DEBUG_BUILD, FAILED, Failure, NO_PLOW_NAME};
+use crate::failure::{CLAUDE_NOT_FOUND, DEBUG_BUILD, FAILED, Failure};
 
 /// Claude Code's config scopes: `user` for every folder, `local` and
 /// `project` for the current one.
@@ -89,7 +89,7 @@ fn plow_named(exe: &Path) -> Result<PathBuf, Failure> {
         return Ok(beside);
     }
     Err(Failure::new(
-        NO_PLOW_NAME,
+        FAILED,
         format!(
             "{} is not named plow, and no plow beside it is the same program.",
             exe.display()
@@ -103,11 +103,12 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     for (path, text) in PLUGIN {
         write(&plugin.join(path), text)?;
     }
-    let scope_name = scope.name();
-    // Removed first, so an install replaces what an earlier one registered.
-    clear(claude, &["mcp", "remove", "-s", scope_name, "plow"])?;
+    let scope = scope.name();
+    // What an earlier install registered goes first, and Claude Code reads
+    // the plugin's files afresh.
+    remove(claude, scope, false)?;
     // The name goes before `-e`, which takes every word up to `--`.
-    let mut add = vec!["mcp", "add", "-s", scope_name, "plow"];
+    let mut add = vec!["mcp", "add", "-s", scope, "plow"];
     let home_env = format!("PLOW_HOME={}", home.display());
     if std::env::var_os("PLOW_HOME").is_some() {
         add.extend(["-e", &home_env]);
@@ -115,22 +116,6 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     let plow = plow.to_string_lossy();
     add.extend(["--", &plow, "mcp", "claude"]);
     run(claude, &add)?;
-    // Installed again, so Claude Code reads the plugin's files afresh.
-    clear(
-        claude,
-        &["plugin", "uninstall", "-s", scope_name, "plow@plow"],
-    )?;
-    clear(
-        claude,
-        &[
-            "plugin",
-            "marketplace",
-            "remove",
-            "--scope",
-            scope_name,
-            "plow",
-        ],
-    )?;
     let marketplace = plugin.to_string_lossy();
     run(
         claude,
@@ -139,48 +124,72 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
             "marketplace",
             "add",
             "--scope",
-            scope_name,
+            scope,
             &marketplace,
         ],
     )?;
-    run(
-        claude,
-        &["plugin", "install", "-s", scope_name, "plow@plow"],
-    )?;
+    run(claude, &["plugin", "install", "-s", scope, "plow@plow"])?;
     Ok(json!({
         "target": "claude",
-        "scope": scope_name,
+        "scope": scope,
         "plugin": plugin,
         "restart_required": true,
         "next": RESTART,
     }))
 }
 
-/// Nothing there to remove is fine.
 fn uninstall_with(claude: &Path, scope: Scope) -> Result<Value, Failure> {
-    let scope_name = scope.name();
-    clear(claude, &["mcp", "remove", "-s", scope_name, "plow"])?;
-    clear(
-        claude,
-        &["plugin", "uninstall", "-s", scope_name, "plow@plow"],
-    )?;
-    clear(
-        claude,
-        &[
-            "plugin",
-            "marketplace",
-            "remove",
-            "--scope",
-            scope_name,
-            "plow",
-        ],
-    )?;
+    remove(claude, scope.name(), true)?;
     Ok(json!({
         "target": "claude",
-        "scope": scope_name,
+        "scope": scope.name(),
         "restart_required": true,
         "next": RESTART,
     }))
+}
+
+/// Take plow's MCP entry, plugin and marketplace out of `scope`. With
+/// `checked`, a removal fails unless it worked or there was nothing there.
+fn remove(claude: &Path, scope: &str, checked: bool) -> Result<(), Failure> {
+    let mcp = ["mcp", "remove", "-s", scope, "plow"];
+    let ran = start(claude, &mcp)?;
+    // `mcp remove` says nothing a program can read, so an entry still
+    // listed is what tells a failure from nothing there.
+    if checked && !ran.status.success() && start(claude, &["mcp", "get", "plow"])?.status.success()
+    {
+        return Err(failed(&mcp, &ran));
+    }
+    let plugin = ["plugin", "uninstall", "-s", scope, "plow@plow", "--json"];
+    let marketplace = [
+        "plugin",
+        "marketplace",
+        "remove",
+        "--scope",
+        scope,
+        "plow",
+        "--json",
+    ];
+    for args in [&plugin[..], &marketplace[..]] {
+        let ran = start(claude, args)?;
+        if checked && !ran.status.success() && !absent(&ran) {
+            return Err(failed(args, &ran));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a plugin command's `--json` result says there was nothing to
+/// remove.
+fn absent(ran: &Output) -> bool {
+    let said = String::from_utf8_lossy(&ran.stdout);
+    let result = said
+        .lines()
+        .last()
+        .and_then(|line| serde_json::from_str::<Value>(line).ok());
+    let code = result
+        .as_ref()
+        .and_then(|result| result["failureCode"].as_str());
+    matches!(code, Some("not_installed" | "not_configured"))
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
@@ -192,32 +201,26 @@ fn write(path: &Path, text: &str) -> Result<(), Failure> {
     })
 }
 
-/// Run `claude` with `args`; it must succeed. What it says is kept, never
-/// printed: it goes in the failure.
+/// Run `claude` with `args`; it must succeed.
 fn run(claude: &Path, args: &[&str]) -> Result<(), Failure> {
     let ran = start(claude, args)?;
-    if ran.status.success() {
-        return Ok(());
+    match ran.status.success() {
+        true => Ok(()),
+        false => Err(failed(args, &ran)),
     }
-    let said = String::from_utf8_lossy(if ran.stderr.is_empty() {
-        &ran.stdout
-    } else {
-        &ran.stderr
-    });
-    Err(Failure::new(
-        CLAUDE_FAILED,
-        format!("`claude {}` failed.", args.join(" ")),
-    )
-    .detail("said", said.trim()))
 }
 
-/// Run a removal, which fails when there is nothing to remove: only a
-/// `claude` that can't be started is an error.
-fn clear(claude: &Path, args: &[&str]) -> Result<(), Failure> {
-    start(claude, args).map(drop)
+/// What `claude` said goes in the failure, never printed.
+fn failed(args: &[&str], ran: &Output) -> Failure {
+    let said = match ran.stderr.is_empty() {
+        true => &ran.stdout,
+        false => &ran.stderr,
+    };
+    Failure::new(FAILED, format!("`claude {}` failed.", args.join(" ")))
+        .detail("said", String::from_utf8_lossy(said).trim())
 }
 
-fn start(claude: &Path, args: &[&str]) -> Result<std::process::Output, Failure> {
+fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
     Command::new(claude).args(args).output().map_err(|e| {
         Failure::new(
             CLAUDE_NOT_FOUND,
@@ -234,19 +237,24 @@ mod tests {
 
     use super::*;
 
-    /// A stand-in `claude` that logs each command line and fails the ones
-    /// whose first words are in `fails`.
-    fn fake_claude(dir: &Path, fails: &str) -> PathBuf {
+    /// A stand-in `claude` that logs each command line, then runs the
+    /// first of `cases` (shell `case` arms) its words match; else succeeds.
+    fn fake_claude(dir: &Path, cases: &str) -> PathBuf {
         let path = dir.join("claude");
         let log = dir.join("calls");
         let script = format!(
-            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in {fails}) echo nope >&2; exit 1;; esac\n",
+            "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$*\" in\n{cases}\nesac\n",
             log.display()
         );
         fs::write(&path, script).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
+
+    /// Claude Code with nothing of plow's installed, as it answers removals.
+    const NOTHING_THERE: &str = r#"mcp\ remove*|mcp\ get*) exit 1;;
+"plugin uninstall"*) echo '{"failureCode":"not_installed"}'; exit 1;;
+"plugin marketplace remove"*) echo '{"failureCode":"not_configured"}'; exit 1;;"#;
 
     fn calls(dir: &Path) -> Vec<String> {
         fs::read_to_string(dir.join("calls"))
@@ -259,7 +267,7 @@ mod tests {
     #[test]
     fn install_writes_the_plugin_and_registers_plow_by_its_name() {
         let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), "nothing");
+        let claude = fake_claude(dir.path(), NOTHING_THERE);
         let home = dir.path().join("home");
         let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::User).unwrap();
 
@@ -282,21 +290,34 @@ mod tests {
     #[test]
     fn a_failing_claude_command_is_one_error_with_what_it_said() {
         let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), "plugin\\ install*");
+        let claude = fake_claude(dir.path(), "\"plugin install\"*) echo nope >&2; exit 1;;");
         let home = dir.path().join("home");
         let failed =
             install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::Local).unwrap_err();
-        assert_eq!(failed.code.name, "claude_failed");
+        assert_eq!(failed.code.name, "failed");
         assert_eq!(failed.details["said"], json!("nope"));
     }
 
     #[test]
     fn uninstall_with_nothing_installed_succeeds() {
         let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), "*");
+        let claude = fake_claude(dir.path(), NOTHING_THERE);
         let done = uninstall_with(&claude, Scope::Project).unwrap();
         assert_eq!(done["scope"], json!("project"));
-        assert_eq!(calls(dir.path()).len(), 3);
+    }
+
+    #[test]
+    fn an_uninstall_whose_removal_fails_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let fails = r#""plugin uninstall"*) echo '{"failureCode":"write_failed"}'; exit 1;;"#;
+        let claude = fake_claude(dir.path(), fails);
+        let failed = uninstall_with(&claude, Scope::User).unwrap_err();
+        assert_eq!(failed.code.name, "failed");
+        // An MCP entry still listed after its removal failed is a failure too.
+        let dir = tempfile::tempdir().unwrap();
+        let claude = fake_claude(dir.path(), r#"mcp\ remove*) echo locked >&2; exit 1;;"#);
+        let failed = uninstall_with(&claude, Scope::User).unwrap_err();
+        assert_eq!(failed.details["said"], json!("locked"));
     }
 
     #[test]
@@ -318,7 +339,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real = dir.path().join("latch");
         fs::write(&real, "").unwrap();
-        assert_eq!(plow_named(&real).unwrap_err().code.name, "no_plow_name");
+        assert_eq!(plow_named(&real).unwrap_err().code.name, "failed");
 
         symlink(&real, dir.path().join("plow")).unwrap();
         assert_eq!(plow_named(&real).unwrap(), dir.path().join("plow"));

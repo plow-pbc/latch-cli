@@ -1,14 +1,13 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-// Hands this session the messages of the Plow chats it joined. `plow mcp
-// claude`, this session's own MCP server, offers one turn at a time through
+// Hands this session its Plow chat messages while it receives them. `plow
+// mcp claude`, this session's own MCP server, offers one turn at a time through
 // its `inbox` tool, again on every ask until it is acknowledged. This module
 // asks for it, submits it as this plugin's prompt (never as the user's
 // words), and acknowledges it once that prompt's turn starts. A turn handed
-// out again whose id it already submitted (its ack was lost, or this module
-// reloaded) is acknowledged, not submitted twice. When the server can't be
-// reached, the session is told once.
+// out again that it already took is acknowledged, not submitted twice. When
+// the server can't be reached, the session is told once.
 
 // The inbox exchange's version; the server's must be the same.
 const PROTOCOL = 1
@@ -19,12 +18,12 @@ const ASK = 20
 const RETRY = 5_000
 // Failed calls in a row before the session is told.
 const FAILED = 3
-// Submitted ids kept, enough for any reload while a submit waits.
-const KEEP = 300
 const FIX = 'Run `plow install claude`, then restart this session (/exit, then claude --resume).'
 
-// Shaped: a change of what is kept declines an earlier version's value.
-const seen = atom({ plugin: 'plow', key: 'seen' } as const, [] as string[], { shape: 'seen-1' })
+// The id of the last turn this session took. A turn's id is its message's,
+// so it is the same however often it is offered. Shaped: a change of what is
+// kept declines an earlier version's value.
+const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-1' })
 
 type Turn = { id: string; text: string }
 
@@ -43,7 +42,10 @@ export const register: Register = on => {
     } catch {}
 
     const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, ...args })
+      // The session this hook runs in: the server's own environment can be
+      // stale after a resume, and it is who receives.
+      const session = (await $.process.hookEnv()).CLAUDE_CODE_SESSION_ID
+      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, session, ...args })
       const block = result.content[0]
       const text = (block?.type === 'text' ? block.text : undefined) ?? ''
       let answer: Record<string, unknown>
@@ -85,18 +87,18 @@ export const register: Register = on => {
       answered()
       const turn = answer.turn as Turn | null | undefined
       if (!turn) return
-      if (!(await read($, seen)).includes(turn.id)) {
-        // Submitted first, recorded once the submit is made: a reload before
-        // the record submits it again (shown twice), never not at all.
-        const submitting = $.prompt.submit({ text: turn.text }).catch(error => ({ drop: String(error) }))
-        await update($, seen, ids => [...ids.filter(id => id !== turn.id), turn.id].slice(-KEEP)).catch(() => undefined)
-        const submitted = await submitting
+      // A turn this session already took (its ack was lost, or this module
+      // reloaded after recording it) is only acknowledged.
+      if ((await read($, last)) !== turn.id) {
+        const submitted = await $.prompt.submit({ text: turn.text }).catch(error => ({ drop: String(error) }))
         if (submitted && typeof submitted === 'object' && 'drop' in submitted && submitted.drop !== undefined) {
-          // Not taken: forget it, so the server's next offer submits it again.
-          await update($, seen, ids => ids.filter(id => id !== turn.id))
+          // Not taken: the server offers it again.
           await $.clock.sleep(RETRY)
           return
         }
+        // Recorded once taken: a reload before the record shows it twice,
+        // never not at all.
+        await update($, last, () => turn.id).catch(() => undefined)
       }
       await call({ op: 'ack', id: turn.id })
     }

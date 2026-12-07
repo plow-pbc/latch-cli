@@ -22,7 +22,8 @@ pub const USAGE: Code = Code {
     exit: 2,
 };
 
-/// Something plow does itself failed, such as writing a file.
+/// Something plow does itself failed, such as writing a file, or a
+/// `claude` command it ran.
 pub const FAILED: Code = Code {
     name: "failed",
     exit: 1,
@@ -32,45 +33,25 @@ pub const CLAUDE_NOT_FOUND: Code = Code {
     name: "claude_not_found",
     exit: 1,
 };
-/// A `claude` command plow ran failed.
-pub const CLAUDE_FAILED: Code = Code {
-    name: "claude_failed",
-    exit: 1,
-};
 /// A debug build, which every Claude Code session would start, won't install.
 pub const DEBUG_BUILD: Code = Code {
     name: "debug_build",
     exit: 2,
 };
-/// plow was run by another name, which Claude Code would start it by.
-pub const NO_PLOW_NAME: Code = Code {
-    name: "no_plow_name",
-    exit: 1,
-};
-/// `plow mcp claude` run by hand.
-pub const STDIN_IS_TERMINAL: Code = Code {
-    name: "stdin_is_terminal",
-    exit: 2,
-};
-/// A session joined a chat without plow's plugin running in it.
+/// plow's plugin isn't running in the session, or speaks another version.
 pub const NEEDS_SETUP: Code = Code {
     name: "needs_setup",
     exit: 1,
 };
-/// A call of the plugin's internal tool that the plugin didn't make.
-pub const PLUGIN_ONLY: Code = Code {
-    name: "plugin_only",
+/// Another live Claude Code session receives the agent's chats.
+pub const RECEIVING_ELSEWHERE: Code = Code {
+    name: "receiving_elsewhere",
+    exit: 1,
+};
+/// Nothing says where to reach Plow chat.
+pub const NOT_CONFIGURED: Code = Code {
+    name: "not_configured",
     exit: 2,
-};
-/// The plugin and its server speak different versions of their exchange.
-pub const PROTOCOL_MISMATCH: Code = Code {
-    name: "protocol_mismatch",
-    exit: 1,
-};
-/// No chat source to read chats from.
-pub const NO_CHAT_SOURCE: Code = Code {
-    name: "no_chat_source",
-    exit: 1,
 };
 
 /// Every code plow reports.
@@ -78,14 +59,10 @@ pub const CODES: &[Code] = &[
     USAGE,
     FAILED,
     CLAUDE_NOT_FOUND,
-    CLAUDE_FAILED,
     DEBUG_BUILD,
-    NO_PLOW_NAME,
-    STDIN_IS_TERMINAL,
     NEEDS_SETUP,
-    PLUGIN_ONLY,
-    PROTOCOL_MISMATCH,
-    NO_CHAT_SOURCE,
+    RECEIVING_ELSEWHERE,
+    NOT_CONFIGURED,
 ];
 
 #[derive(Debug)]

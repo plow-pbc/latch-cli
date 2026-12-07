@@ -8,8 +8,10 @@ const start = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Hooks) =>
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
 }
 
+// A connected server, in the session `s-1` as the hook's environment names it.
 const connected = (on: Hooks) => {
   on('mcp.connect', (_, e) => ({ value: { isConnected: true, server: e.server } }))
+  on('process.hookEnv', () => ({ value: { CLAUDE_CODE_SESSION_ID: 's-1' } }))
 }
 
 const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ protocol: 1, ...value }) }] } })
@@ -22,8 +24,8 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('ui.status', () => ({ value: undefined }))
   on('state.set', (_, e, next) => (seen.order.push('record'), next(e)))
   on('mcp.call', (_, e) => {
-    const args = e.args as { op: string; id?: string; protocol: number }
-    expect([e.server, e.tool, args.protocol]).toEqual(['plow', 'inbox', 1])
+    const args = e.args as { op: string; id?: string; protocol: number; session: string }
+    expect([e.server, e.tool, args.protocol, args.session]).toEqual(['plow', 'inbox', 1, 's-1'])
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
@@ -43,20 +45,20 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
 test('each turn is submitted once and acknowledged', async ($, on) => {
   const clock = mock.clock(on)
   const seen = inbox(on, [
-    { id: 't-1', text: 'Plow message in c1 from ann.\n<plow-message>hi</plow-message>' },
-    { id: 't-2', text: 'Plow message in c1 from ann.\n<plow-message>again</plow-message>' },
+    { id: 't-1', text: '<plow-message>hi</plow-message>' },
+    { id: 't-2', text: '<plow-message>again</plow-message>' },
   ])
   await start($, on)
   await clock.advance(1_000)
   expect(seen.submitted).toEqual([expect.stringContaining('>hi<'), expect.stringContaining('>again<')])
   expect(seen.acked).toEqual(['t-1', 't-2'])
-  // An id recorded before its submit could make a reload skip the turn.
+  // An id recorded before its submit is taken could make a reload skip the turn.
   expect(seen.order).toEqual(['submit', 'record', 'submit', 'record'])
 })
 
 test('a turn handed out again after a reload is acknowledged, not submitted twice', async ($, on) => {
   const clock = mock.clock(on)
-  on('state.get', () => ({ value: { value: { shape: 'seen-1', value: ['t-1'] }, version: 1 } }))
+  on('state.get', () => ({ value: { value: { shape: 'last-1', value: 't-1' }, version: 1 } }))
   const seen = inbox(on, [{ id: 't-1', text: 'x' }])
   await start($, on)
   await clock.advance(1_000)
@@ -71,6 +73,8 @@ test('a submit a hook drops is not acknowledged: the turn comes again and goes i
   await clock.advance(1_000)
   expect(seen.submitted.length).toBe(1)
   expect(seen.acked).toEqual([])
+  // Not recorded as taken, so a reload now submits it again.
+  expect(seen.order).toEqual(['submit'])
   await clock.advance(6_000)
   expect(seen.submitted.length).toBe(2)
   expect(seen.acked).toEqual(['t-1'])

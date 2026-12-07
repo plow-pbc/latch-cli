@@ -1,50 +1,61 @@
-//! Hands the session each new message of the chats it joined, in order, one
-//! at a time, moving a chat's cursor once the plugin acknowledged it.
+//! While this server holds the agent's claim, hands the session each new
+//! inbound message of every chat, in order, one at a time, moving the chat's
+//! cursor once the plugin acknowledged it. Outbound messages move the cursor
+//! without a turn.
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use super::inbox::{Inbox, Turn};
+use super::receiving::Receiving;
 use super::render;
-use super::sessions::Joined;
 use super::source::Source;
 
 /// After a source fails, how long until it is asked again.
 const RETRY: Duration = Duration::from_secs(5);
 
-pub async fn run(source: Arc<impl Source>, joined: Arc<Joined>, inbox: Arc<Inbox>) {
-    // This process's part of each turn id, so a restarted server never
-    // hands out an id the plugin already saw.
-    let boot = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let boot = format!("{boot:x}-{}", std::process::id());
-    let mut sent = 0u64;
+pub async fn run(source: Arc<impl Source>, receiving: Arc<Receiving>, inbox: Arc<Inbox>) {
     loop {
-        for (chat, cursor) in joined.chats() {
-            let messages = match source.after(&chat, cursor.as_deref()).await {
-                Ok(messages) => messages,
-                Err(_) => {
-                    tokio::time::sleep(RETRY).await;
-                    continue;
-                }
+        // The session that held the claim when its server ended takes it
+        // back once its plugin says it runs here again (`claude --resume`).
+        if !receiving.holding()
+            && let (Some(session), Ok(agent)) = (inbox.current_session(), source.agent().await)
+        {
+            receiving.take_back(source.base(), &agent.uid, &session);
+        }
+        let Some(cursors) = receiving.cursors() else {
+            source.changed().await;
+            continue;
+        };
+        let chats = match source.chats().await {
+            Ok(chats) => chats,
+            Err(_) => {
+                tokio::time::sleep(RETRY).await;
+                continue;
+            }
+        };
+        for chat in chats {
+            let cursor = cursors.get(&chat).cloned().flatten();
+            let Ok(messages) = source.after(&chat, cursor.as_deref()).await else {
+                continue;
             };
             for message in messages {
-                if !joined.has(&chat) {
+                if message.direction == "inbound" {
+                    // The message's own identity, so a turn offered again,
+                    // by this server or a restarted one, is known as taken.
+                    let turn = Turn {
+                        id: format!("{}/{}", message.chat_uid, message.uid),
+                        text: render::prompt(&message),
+                    };
+                    inbox.deliver(turn).await;
+                }
+                // Stopped receiving meanwhile: the turn was withdrawn, not
+                // acknowledged, and its message is the next holder's.
+                if !receiving.holding() {
                     break;
                 }
-                sent += 1;
-                let turn = Turn {
-                    id: format!("{boot}-{sent}"),
-                    text: render::prompt(&chat, &message),
-                    chat: chat.clone(),
-                };
-                inbox.deliver(turn).await;
-                // A chat left meanwhile withdrew its turn and forgot its
-                // cursor. A record that can't be written keeps the cursor
-                // in memory; the next join or leave says it failed.
-                let _ = joined.advance(&chat, &message.id);
+                // A record that can't be written keeps the cursor in memory.
+                let _ = receiving.advance(&chat, Some(&message.uid));
             }
         }
         source.changed().await;
