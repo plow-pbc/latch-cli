@@ -150,7 +150,7 @@ impl Receiving {
 fn in_use() -> Failure {
     Failure::new(
         FOLDER_IN_USE,
-        "Another Claude Code session in this folder receives this agent's chats, so this one doesn't.",
+        "Another Claude Code session in this folder receives this agent's chats, so this one doesn't.".into(),
     )
     .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
 }

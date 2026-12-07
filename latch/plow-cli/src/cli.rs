@@ -41,6 +41,9 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// Plow chat as this machine's agent: list its chats, read one, send to one
+    #[command(subcommand)]
+    Chat(ChatCommand),
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,
     /// Add plow to an agent tool
@@ -73,6 +76,44 @@ pub enum Server {
     Claude,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum ChatCommand {
+    /// List the chats this agent can use
+    List,
+    /// Read one page of a chat, newest first
+    Read(ReadArgs),
+    /// Send one message to a chat as the agent, with one attempt
+    Send(SendArgs),
+    /// Start a chat on the agent's line by texting its members; Plow adds the owner
+    Create(CreateArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ReadArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// How many messages, from 1 to 100
+    #[arg(long, value_name = "N", default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=100))]
+    pub limit: u8,
+
+    /// Read the messages older than this one: a page's `next_before`
+    #[arg(long, value_name = "MESSAGE")]
+    pub before: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SendArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// What to send; `-` reads it from stdin
+    #[arg(value_name = "TEXT")]
+    pub text: String,
+}
+
 #[derive(Args, Debug)]
 pub struct HelpArgs {
     /// The command to describe, by its words; none for plow itself
@@ -82,4 +123,23 @@ pub struct HelpArgs {
     /// Describe the command and every command under it as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CreateArgs {
+    /// The first message; `-` reads it from stdin
+    #[arg(value_name = "TEXT")]
+    pub text: String,
+
+    /// Someone to text: an E.164 number or an iMessage email; once per person
+    #[arg(long = "member", value_name = "HANDLE", required = true)]
+    pub members: Vec<String>,
+
+    /// Names this start: resent with the same key, it reaches the same chat without a second text
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: String,
+
+    /// Give every member the agent's full trust in this chat
+    #[arg(long)]
+    pub trusted: bool,
 }
