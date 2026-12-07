@@ -77,11 +77,19 @@ impl Key {
         PublicKey::from_base64(&self.pair.pk.to_base64()).unwrap()
     }
 
-    fn sign(&self, bytes: &[u8]) -> Vec<u8> {
-        minisign::sign(Some(&self.pair.pk), &self.pair.sk, bytes, None, None)
-            .unwrap()
-            .to_string()
-            .into_bytes()
+    /// Signed as the release workflow signs, with the trusted comment
+    /// `comment` (`latch <tag>`).
+    fn sign(&self, bytes: &[u8], comment: &str) -> Vec<u8> {
+        minisign::sign(
+            Some(&self.pair.pk),
+            &self.pair.sk,
+            bytes,
+            Some(comment),
+            None,
+        )
+        .unwrap()
+        .to_string()
+        .into_bytes()
     }
 }
 
@@ -166,7 +174,8 @@ impl World {
         self.put(&format!("{folder}/{name}.tar.gz"), archive);
         self.put(
             &format!("{folder}/SHA256SUMS.minisig"),
-            self.key.sign(sums.as_bytes()),
+            self.key
+                .sign(sums.as_bytes(), &format!("latch {}", release.tag)),
         );
         self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
         release
@@ -175,7 +184,8 @@ impl World {
     /// `latest.json`, signed, naming `release`.
     fn latest(&self, release: &Release) {
         let bytes = serde_json::to_vec(release).unwrap();
-        self.put("latest.json.minisig", self.key.sign(&bytes));
+        let comment = format!("latch {}", release.tag);
+        self.put("latest.json.minisig", self.key.sign(&bytes, &comment));
         self.put("latest.json", bytes);
     }
 
@@ -375,7 +385,7 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
     world.put(&name, garbage);
     world.put(
         "releases/v0.1.0-1329/SHA256SUMS.minisig",
-        world.key.sign(sums.as_bytes()),
+        world.key.sign(sums.as_bytes(), "latch v0.1.0-1329"),
     );
     world.put("releases/v0.1.0-1329/SHA256SUMS", sums.into_bytes());
     let before = world.trace_log().len();
@@ -394,7 +404,8 @@ async fn an_unsigned_or_wrongly_signed_release_is_refused() {
     // Signed with another key.
     let other = Key::new();
     let sums = world.server.files.lock().unwrap()["releases/v0.1.0-1328/SHA256SUMS"].clone();
-    world.put("releases/v0.1.0-1328/SHA256SUMS.minisig", other.sign(&sums));
+    let signed = other.sign(&sums, "latch v0.1.0-1328");
+    world.put("releases/v0.1.0-1328/SHA256SUMS.minisig", signed);
     let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
         .await
         .unwrap_err();
@@ -419,12 +430,71 @@ async fn an_unsigned_or_wrongly_signed_release_is_refused() {
         failure.message
     );
     // A latest.json someone else signed names nothing.
-    world.put("latest.json.minisig", other.sign(b"{}"));
+    world.put(
+        "latest.json.minisig",
+        other.sign(b"{}", "latch v0.1.0-1328"),
+    );
     let failure = update(&world.state, &world.source(), Some(1327), None, None, true)
         .await
         .unwrap_err();
     assert_eq!(failure.code, "bad_signature");
     assert_eq!(world.arguments(), None);
+}
+
+/// Plow's other programs' releases are signed with the same key: one signed
+/// for anything but `latch <tag>` of the release being installed is refused.
+#[tokio::test]
+async fn a_release_signed_for_another_program_or_tag_is_refused() {
+    let world = World::new();
+    let release = world.release(1328);
+    world.latest(&release);
+    let sums = world.server.files.lock().unwrap()["releases/v0.1.0-1328/SHA256SUMS"].clone();
+    for comment in ["plow v0.1.0-1328", "latch v0.1.0-1327"] {
+        let signed = world.key.sign(&sums, comment);
+        world.put("releases/v0.1.0-1328/SHA256SUMS.minisig", signed);
+        let failure = update(&world.state, &world.source(), Some(1327), None, None, false)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, "bad_signature", "{comment}");
+        assert!(failure.message.contains(comment), "{}", failure.message);
+    }
+    // latest.json signed for plow names nothing.
+    world.release(1328);
+    let bytes = serde_json::to_vec(&release).unwrap();
+    world.put(
+        "latest.json.minisig",
+        world.key.sign(&bytes, "plow v0.1.0-1328"),
+    );
+    let failure = update(&world.state, &world.source(), Some(1327), None, None, true)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, "bad_signature", "{}", failure.message);
+    assert_eq!(world.arguments(), None);
+}
+
+/// install.sh's check on a Mac: the file signed as `latch <tag>` of the
+/// release it installs passes; one signed for another program or release
+/// does not.
+#[test]
+fn verify_signature_takes_only_the_release_it_is_asked_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = Key::new();
+    let file = dir.path().join("SHA256SUMS");
+    std::fs::write(&file, b"sums\n").unwrap();
+    let public = key.pair.pk.to_base64();
+    for (comment, passes) in [
+        ("latch v0.1.0-1328", true),
+        ("plow v0.1.0-1328", false),
+        ("latch v0.1.0-1327", false),
+    ] {
+        std::fs::write(
+            dir.path().join("SHA256SUMS.minisig"),
+            key.sign(b"sums\n", comment),
+        )
+        .unwrap();
+        let checked = verify_file(&public, "v0.1.0-1328", &file);
+        assert_eq!(checked.is_ok(), passes, "{comment}: {checked:?}");
+    }
 }
 
 #[tokio::test]
