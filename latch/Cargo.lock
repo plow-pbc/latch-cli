@@ -2838,6 +2838,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "jiff",
+ "libc",
  "serde",
  "serde_json",
  "sha2 0.11.1",
