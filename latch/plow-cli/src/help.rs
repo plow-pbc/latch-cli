@@ -28,22 +28,60 @@ struct Example {
     args: &'static [&'static str],
 }
 
-const ENTRIES: &[Entry] = &[Entry {
-    id: "help",
-    output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
-    side_effects: None,
-    retry: "Changes nothing: resend it any time.",
-    examples: &[
-        Example {
-            what: "Every command, for a program",
-            args: &["help", "--json"],
-        },
-        Example {
-            what: "One command's help",
-            args: &["help", "help"],
-        },
-    ],
-}];
+const ENTRIES: &[Entry] = &[
+    Entry {
+        id: "help",
+        output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "Every command, for a program",
+                args: &["help", "--json"],
+            },
+            Example {
+                what: "One command's help",
+                args: &["help", "help"],
+            },
+        ],
+    },
+    Entry {
+        id: "chat.list",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none) and `participants`, as Plow has them.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "This agent's chats",
+            args: &["chat", "list"],
+        }],
+    },
+    Entry {
+        id: "chat.read",
+        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`), and `next_before`: the `--before` for the next older page, null at the start.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "The newest ten messages",
+                args: &["chat", "read", "cht_x", "--limit", "10"],
+            },
+            Example {
+                what: "The page before that",
+                args: &["chat", "read", "cht_x", "--before", "msg_y"],
+            },
+        ],
+    },
+    Entry {
+        id: "chat.send",
+        output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
+        side_effects: Some("Texts everyone in the chat."),
+        retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
+        examples: &[Example {
+            what: "Send what stdin holds",
+            args: &["chat", "send", "cht_x", "-"],
+        }],
+    },
+];
 
 pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {
     let mut root = Cli::command();

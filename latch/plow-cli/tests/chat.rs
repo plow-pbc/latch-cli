@@ -1,0 +1,356 @@
+//! The chat client against a stub Plow: `plow chat …` as an agent runs it,
+//! and the library's start and receive calls.
+
+mod support;
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use plow_cli::api::Client;
+use plow_cli::auth::Sources;
+use plow_cli::listen::{Event, listen};
+use serde_json::{Value, json};
+use support::{CHAT, LINE, Stub};
+
+/// `plow ARGS` with only `vars` in its environment and a home of its own,
+/// with `stdin` on its stdin.
+fn plow(vars: &[(&str, &str)], args: &[&str], stdin: &str) -> Output {
+    let home = tempfile::tempdir().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_plow"))
+        .args(args)
+        .env_clear()
+        .env("HOME", home.path())
+        .envs(vars.iter().copied())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(stdin.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// The one JSON object on stdout, with stderr empty and exit 0.
+fn answer(out: Output) -> Value {
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+/// The one error line, checked to name the exit, with stdout empty.
+fn error(out: Output) -> Value {
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let line: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["exit"], out.status.code().unwrap());
+    line["error"].clone()
+}
+
+#[test]
+fn a_token_agent_lists_reads_and_sends() {
+    let stub = Stub::start("");
+    stub.inbound("Are you there?");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+
+    let chats = answer(plow(&token, &["chat", "list"], ""));
+    assert_eq!(chats["chats"][0]["uid"], CHAT);
+    assert_eq!(chats["chats"][0]["display_name"], Value::Null);
+
+    let sent = answer(plow(&token, &["chat", "send", CHAT, "-"], "Here."));
+    assert_eq!(sent["message"]["body"], "Here.");
+    assert_eq!(sent["message"]["direction"], "outbound");
+
+    let page = answer(plow(&token, &["chat", "read", CHAT, "--limit", "1"], ""));
+    assert_eq!(page["chat_uid"], CHAT);
+    assert_eq!(page["messages"][0]["uid"], sent["message"]["uid"]);
+    let before = page["next_before"].as_str().unwrap();
+    let older = answer(plow(
+        &token,
+        &["chat", "read", CHAT, "--before", before],
+        "",
+    ));
+    assert_eq!(older["messages"][0]["body"], "Are you there?");
+    assert_eq!(older["next_before"], Value::Null);
+
+    let requests = stub.requests();
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.authorization.as_deref() == Some("Bearer tok"))
+    );
+    assert_eq!(requests[0].path, "/v1/agents/me");
+}
+
+#[test]
+fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
+    let stub = Stub::start("/plow");
+    let proxied = [("PLOW_API_BASE", stub.base.as_str())];
+    let sent = answer(plow(&proxied, &["chat", "send", CHAT, "hi"], ""));
+    assert_eq!(sent["message"]["body"], "hi");
+    let requests = stub.requests();
+    assert_eq!(requests.len(), 2, "{requests:?}");
+    assert_eq!(requests[1].path, format!("/v1/chats/{CHAT}/messages"));
+    assert!(
+        requests
+            .iter()
+            .all(|r| r.authorization.as_deref() == Some("Bearer proxied"))
+    );
+}
+
+#[test]
+fn the_home_file_holds_the_token_and_its_base() {
+    let stub = Stub::start("");
+    let home = tempfile::tempdir().unwrap();
+    let file = format!(
+        "PLOW_API_BASE={}\nPLOW_AGENT_TOKEN=from-file\n# plow-agent-uid: agt_1\n",
+        stub.base
+    );
+    std::fs::write(home.path().join("agent.env"), file).unwrap();
+    let vars = [("PLOW_HOME", home.path().to_str().unwrap())];
+    answer(plow(&vars, &["chat", "list"], ""));
+    assert_eq!(
+        stub.requests()[0].authorization.as_deref(),
+        Some("Bearer from-file")
+    );
+}
+
+#[test]
+fn each_failure_is_one_error_line_with_its_code_and_exit() {
+    let none = error(plow(&[], &["chat", "list"], ""));
+    assert_eq!(
+        (none["code"].as_str(), none["exit"].as_u64()),
+        (Some("no_credential"), Some(2))
+    );
+    assert!(none["next"].as_str().unwrap().contains("agent.env"));
+
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let gone = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    let unreachable = error(plow(&[("PLOW_API_BASE", &gone)], &["chat", "list"], ""));
+    assert_eq!(unreachable["code"], "plow_unreachable");
+
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let unknown = error(plow(&token, &["chat", "read", "cht_nope"], ""));
+    assert_eq!(
+        (unknown["code"].as_str(), unknown["exit"].as_u64()),
+        (Some("no_such_chat"), Some(2))
+    );
+    let not_a_uid = error(plow(&token, &["chat", "read", "../agents"], ""));
+    assert_eq!(not_a_uid["code"], "usage");
+    let too_many = error(plow(&token, &["chat", "read", CHAT, "--limit", "101"], ""));
+    assert_eq!(too_many["code"], "usage");
+
+    answer(plow(&token, &["chat", "send", CHAT, "Done."], ""));
+    let repeat = error(plow(&token, &["chat", "send", CHAT, "Done."], ""));
+    assert_eq!(
+        (repeat["code"].as_str(), repeat["exit"].as_u64()),
+        (Some("repeat"), Some(1))
+    );
+    assert_eq!(repeat["uid"], "msg_1");
+
+    stub.answer(
+        "POST",
+        "/v1/chats/",
+        502,
+        json!({"error": {"message": "provider timeout"}}),
+    );
+    let unknown = error(plow(&token, &["chat", "send", CHAT, "Again?"], ""));
+    assert_eq!(
+        (unknown["code"].as_str(), unknown["exit"].as_u64()),
+        (Some("outcome_unknown"), Some(5))
+    );
+    assert_eq!(unknown["next"], format!("plow chat read {CHAT}"));
+
+    stub.answer(
+        "GET",
+        "/v1/agents/me",
+        401,
+        json!({"detail": "Invalid token"}),
+    );
+    let denied = error(plow(&token, &["chat", "list"], ""));
+    assert_eq!(
+        (denied["code"].as_str(), denied["exit"].as_u64()),
+        (Some("plow_denied"), Some(4))
+    );
+}
+
+#[test]
+fn only_an_agent_with_a_line_is_an_agent() {
+    let owner = Stub::start("");
+    owner.answer(
+        "GET",
+        "/v1/agents/me",
+        404,
+        json!({"detail": "Assistant not found"}),
+    );
+    let latch_only = Stub::start("");
+    latch_only.answer(
+        "GET",
+        "/v1/agents/me",
+        200,
+        json!({"agent": {"uid": "agt_2", "name": "L"}}),
+    );
+    for stub in [owner, latch_only] {
+        let token = [
+            ("PLOW_API_BASE", stub.base.as_str()),
+            ("PLOW_AGENT_TOKEN", "tok"),
+        ];
+        let refused = error(plow(&token, &["chat", "list"], ""));
+        assert_eq!(
+            (refused["code"].as_str(), refused["exit"].as_u64()),
+            (Some("not_an_agent"), Some(2))
+        );
+        assert_eq!(stub.requests().len(), 1, "nothing after the identity check");
+    }
+}
+
+fn sources(stub: &Stub) -> Sources {
+    let base = stub.base.clone();
+    Sources::from_vars(move |name| (name == "PLOW_API_BASE").then(|| base.clone()))
+}
+
+#[tokio::test]
+async fn a_new_chat_is_sent_from_the_agents_line_with_the_callers_key() {
+    let stub = Stub::start("");
+    let client = Client::connect(&sources(&stub)).await.unwrap();
+    let members = ["+15550100".to_string(), "a@example.com".to_string()];
+    let started = client
+        .create_chat(&members, "Hello both", true, "key-1")
+        .await
+        .unwrap();
+    assert_eq!(
+        (started.chat.uid.as_str(), started.created),
+        ("cht_new", true)
+    );
+
+    let request = stub.requests().pop().unwrap();
+    assert_eq!(
+        (request.method.as_str(), request.path.as_str()),
+        ("POST", "/v1/chats")
+    );
+    let expected = json!({
+        "line_uid": LINE, "members": members, "body": "Hello both",
+        "trusted": true, "idempotency_key": "key-1",
+    });
+    assert_eq!(request.body, expected);
+
+    stub.answer(
+        "POST",
+        "/v1/chats",
+        502,
+        json!({"error": {"message": "provider timeout"}}),
+    );
+    let unknown = client
+        .create_chat(&members, "Hello both", true, "key-1")
+        .await;
+    assert_eq!(unknown.err().unwrap().code.name, "outcome_unknown");
+}
+
+/// Waits for `events` to hold `n` events.
+async fn wait_for(events: &Mutex<Vec<Event>>, n: usize) -> Vec<Event> {
+    for _ in 0..200 {
+        let seen = events.lock().unwrap().clone();
+        if seen.len() >= n {
+            return seen;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("only {:?}", events.lock().unwrap());
+}
+
+fn uids(events: &[Event]) -> Vec<String> {
+    let uid = |event: &Event| match event {
+        Event::Message(message) => message.uid.clone(),
+        other => format!("{other:?}"),
+    };
+    events.iter().map(uid).collect()
+}
+
+#[tokio::test]
+async fn it_receives_live_then_catches_up_after_a_dropped_socket_once_each() {
+    let stub = Arc::new(Stub::start("/plow"));
+    stub.inbound("first");
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let cursor = Arc::new(Mutex::new("msg_1".to_string()));
+    let receiving = {
+        let (sources, events, cursor) = (sources(&stub), events.clone(), cursor.clone());
+        tokio::spawn(async move {
+            let cursors = || vec![(CHAT.to_string(), cursor.lock().unwrap().clone())];
+            listen(&sources, cursors, |event| {
+                events.lock().unwrap().push(event)
+            })
+            .await
+        })
+    };
+    wait_for(&events, 1).await;
+
+    let live = stub.inbound("live");
+    stub.push(&live);
+    stub.push(&live);
+    let seen = wait_for(&events, 2).await;
+    assert_eq!(uids(&seen), ["Ready", "msg_2"]);
+    *cursor.lock().unwrap() = "msg_2".into();
+
+    stub.drop_sockets();
+    stub.inbound("while down");
+    let seen = wait_for(&events, 4).await;
+    assert_eq!(uids(&seen), ["Ready", "msg_2", "msg_3", "Ready"]);
+    receiving.abort();
+
+    let requests = stub.requests();
+    let tickets: Vec<_> = requests
+        .iter()
+        .filter(|r| r.path == "/v1/ws/ticket")
+        .collect();
+    assert_eq!(tickets.len(), 2, "a fresh ticket for each connect");
+    assert!(tickets.iter().all(|r| r.body == json!({})));
+    let sockets: Vec<_> = requests
+        .iter()
+        .filter(|r| r.path.starts_with("/v1/ws?"))
+        .collect();
+    assert_eq!(sockets[1].path, "/v1/ws?ticket=tkt_2");
+    assert_eq!(
+        sockets[0].authorization, None,
+        "the ticket alone opens the socket"
+    );
+}
+
+#[tokio::test]
+async fn a_cursor_gone_from_history_is_a_gap() {
+    let stub = Stub::start("");
+    stub.inbound("only");
+    let mut events = Vec::new();
+    let cursors = || vec![(CHAT.to_string(), "msg_gone".to_string())];
+    let sources = sources(&stub);
+    let receiving = listen(&sources, cursors, |event| events.push(event));
+    let _ = tokio::time::timeout(Duration::from_millis(500), receiving).await;
+    assert_eq!(
+        events,
+        [
+            Event::Gap {
+                chat_uid: CHAT.into()
+            },
+            Event::Ready
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refused_credential_ends_receiving() {
+    let stub = Stub::start("");
+    stub.answer("POST", "/v1/ws/ticket", 401, json!({"detail": "revoked"}));
+    let failure = listen(&sources(&stub), Vec::new, |_| {}).await;
+    assert_eq!(failure.code.name, "plow_denied");
+}

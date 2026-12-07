@@ -1,32 +1,66 @@
 //! How a command fails: one JSON line on stderr,
-//! `{"error": {"code", "message", "next", "exit"}}`, and the exit it names.
-//! An agent branches on `code`; `plow help --json` lists every code.
+//! `{"error": {"code", "message", "next", "exit", ...details}}`, and the exit
+//! it names. An agent branches on `code`; `plow help --json` lists every code.
+//! The codes are latch's (`latch/src/failure.rs`), with latch's exits.
 
 use std::process::ExitCode;
 
+use serde_json::{Map, Value};
+
 /// Each process exit and what the agent should do after it.
-pub const EXITS: &[(u8, &str)] = &[(2, "The command line is wrong; fix the command.")];
+pub const EXITS: &[(u8, &str)] = &[
+    (1, "The operation failed; read the error."),
+    (
+        2,
+        "The command line or this machine's Plow setup is wrong; fix it.",
+    ),
+    (4, "Plow refused; don't retry."),
+    (
+        5,
+        "The connection was lost after the request was sent; read the chat before resending.",
+    ),
+];
 
 /// An error code and the exit it always comes with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Code {
     pub name: &'static str,
     pub exit: u8,
 }
 
-pub const USAGE: Code = Code {
-    name: "usage",
-    exit: 2,
-};
+macro_rules! codes {
+    ($($name:ident: $exit:literal,)*) => {
+        $(pub const $name: Code = Code { name: stringify!($name), exit: $exit };)*
+        /// Every code plow reports.
+        pub const CODES: &[Code] = &[$($name),*];
+    };
+}
 
-/// Every code plow reports.
-pub const CODES: &[Code] = &[USAGE];
+#[allow(non_upper_case_globals)]
+pub mod code {
+    use super::Code;
+    codes! {
+        failed: 1,
+        plow_unreachable: 1,
+        repeat: 1,
+        usage: 2,
+        no_credential: 2,
+        not_an_agent: 2,
+        no_such_chat: 2,
+        not_configured: 2,
+        plow_denied: 4,
+        outcome_unknown: 5,
+    }
+}
+
+pub use code::{CODES, usage as USAGE};
 
 #[derive(Debug)]
 pub struct Failure {
-    code: Code,
-    message: String,
+    pub code: Code,
+    pub message: String,
     next: Option<String>,
+    details: Map<String, Value>,
 }
 
 impl Failure {
@@ -35,6 +69,7 @@ impl Failure {
             code,
             message,
             next: None,
+            details: Map::new(),
         }
     }
 
@@ -44,18 +79,54 @@ impl Failure {
         self
     }
 
-    pub fn to_json(&self) -> String {
-        let mut error = serde_json::json!({ "code": self.code.name, "message": self.message });
+    /// A field for a program to read, beside the contract's own.
+    pub fn detail(mut self, name: &str, value: impl Into<Value>) -> Failure {
+        self.details.insert(name.to_string(), value.into());
+        self
+    }
+
+    /// The error object: the details first, so none can stand in for the
+    /// contract's own fields.
+    pub fn error(&self) -> Value {
+        let mut error = self.details.clone();
+        error.insert("code".into(), self.code.name.into());
+        error.insert("message".into(), self.message.as_str().into());
         if let Some(next) = &self.next {
-            error["next"] = next.as_str().into();
+            error.insert("next".into(), next.as_str().into());
         }
-        error["exit"] = self.code.exit.into();
-        serde_json::json!({ "error": error }).to_string()
+        error.insert("exit".into(), self.code.exit.into());
+        Value::Object(error)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "error": self.error() }).to_string()
     }
 
     /// Puts the error line on stderr and gives the exit it names.
     pub fn report(self) -> ExitCode {
         eprintln!("{}", self.to_json());
         ExitCode::from(self.code.exit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_exits_with_a_listed_exit() {
+        for code in CODES {
+            assert!(EXITS.iter().any(|&(exit, _)| exit == code.exit), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_detail_cannot_replace_the_code() {
+        let failure = Failure::new(code::repeat, "held".into())
+            .detail("code", "forged")
+            .detail("uid", "msg_1");
+        let error = failure.error();
+        assert_eq!(error["code"], "repeat");
+        assert_eq!(error["uid"], "msg_1");
     }
 }

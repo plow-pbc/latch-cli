@@ -39,6 +39,45 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// Plow chat as this machine's agent: list its chats, read one, send to one
+    #[command(subcommand)]
+    Chat(ChatCommand),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ChatCommand {
+    /// List the chats this agent can use
+    List,
+    /// Read one page of a chat, newest first
+    Read(ReadArgs),
+    /// Send one message to a chat as the agent, with one attempt
+    Send(SendArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ReadArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// How many messages, from 1 to 100
+    #[arg(long, value_name = "N", default_value_t = 20, value_parser = clap::value_parser!(u8).range(1..=100))]
+    pub limit: u8,
+
+    /// Read the messages older than this one: a page's `next_before`
+    #[arg(long, value_name = "MESSAGE")]
+    pub before: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SendArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// What to send; `-` reads it from stdin
+    #[arg(value_name = "TEXT")]
+    pub text: String,
 }
 
 #[derive(Args, Debug)]
