@@ -25,6 +25,11 @@ pub mod source;
 pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
 
+/// Who receives each agent's chats on this machine.
+pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
+    receiving::claims(&home())
+}
+
 /// plow's own folder: `$PLOW_HOME`, else `~/.plow`.
 fn home() -> std::path::PathBuf {
     match std::env::var_os("PLOW_HOME").filter(|home| !home.is_empty()) {

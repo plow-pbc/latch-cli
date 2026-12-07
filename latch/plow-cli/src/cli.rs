@@ -41,6 +41,8 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// Say who plow is and which Claude Code session receives each agent's chats
+    Status,
     /// Add plow to an agent tool
     #[command(subcommand, subcommand_required = true)]
     Install(Tool),

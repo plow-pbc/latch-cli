@@ -13,7 +13,7 @@ use super::inbox::Inbox;
 use super::receive;
 use super::receiving::Receiving;
 use super::source::{self, Source};
-use crate::failure::{FAILED, Failure, NEEDS_SETUP, USAGE};
+use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
 const PROTOCOL: u64 = 1;
@@ -44,6 +44,8 @@ pub fn serve() -> Result<(), Failure> {
         source: Arc::new(source),
         receiving: Arc::new(Receiving::new(&super::home())),
         inbox: Arc::new(Inbox::new()),
+        // Only ever a way out: no value turns receiving on.
+        off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
     });
     let served = runtime.block_on(async {
         tokio::spawn(server.clone().receive());
@@ -64,11 +66,16 @@ pub struct Server<S> {
     pub source: Arc<S>,
     pub receiving: Arc<Receiving>,
     pub inbox: Arc<Inbox>,
+    /// `PLOW_RECEIVE=off`: never receive, nor take a claim back.
+    pub off: bool,
 }
 
 impl<S: Source> Server<S> {
     /// Hand the session its messages while it receives.
     pub async fn receive(self: Arc<Self>) {
+        if self.off {
+            return;
+        }
         receive::run(
             self.source.clone(),
             self.receiving.clone(),
@@ -163,6 +170,13 @@ impl<S: Source> Server<S> {
     }
 
     async fn start_receiving(&self) -> Result<Value, Failure> {
+        if self.off {
+            return Err(Failure::new(
+                RECEIVING_OFF,
+                "PLOW_RECEIVE=off is set, so this session can't receive the agent's chats.",
+            )
+            .next("Start Claude Code without PLOW_RECEIVE=off to receive here."));
+        }
         let Some(session) = self.inbox.session().await else {
             return Err(Failure::new(
                 NEEDS_SETUP,
@@ -284,10 +298,16 @@ mod tests {
 
     impl Session {
         fn start(home: &Path, chats: &Path, id: &str) -> Session {
+            Session::start_with(home, chats, id, false)
+        }
+
+        /// `off`: started with `PLOW_RECEIVE=off`.
+        fn start_with(home: &Path, chats: &Path, id: &str, off: bool) -> Session {
             let server = Arc::new(Server {
                 source: Arc::new(Dir::new(chats.to_path_buf())),
                 receiving: Arc::new(Receiving::new(home)),
                 inbox: Arc::new(Inbox::new()),
+                off,
             });
             let receiving = tokio::spawn(server.clone().receive());
             let (to, server_in) = tokio::io::duplex(1 << 16);
@@ -497,6 +517,24 @@ mod tests {
         let mut resumed = Session::start(home.path(), chats.path(), "s-a");
         let again = resumed.plugin(json!({"op": "next", "wait": 20})).await;
         assert_eq!(again["turn"]["id"], offered["turn"]["id"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_with_receiving_off_never_receives_nor_takes_a_claim_back() {
+        let (home, chats) = folders();
+        let mut holder = Session::start(home.path(), chats.path(), "s-a");
+        holder.start_receiving().await;
+        holder.end().await;
+        // The same session resumed, with receiving off.
+        let mut resumed = Session::start_with(home.path(), chats.path(), "s-a", true);
+        let (refused, failed) = resumed.start_receiving().await;
+        assert!(failed);
+        assert_eq!(refused["error"]["code"], json!("receiving_off"));
+        say(chats.path(), "c1", "m1", "inbound", "hello");
+        assert_eq!(resumed.take().await, None);
+        let mut other = Session::start(home.path(), chats.path(), "s-b");
+        let (taken, failed) = other.start_receiving().await;
+        assert!(!failed, "{taken}");
     }
 
     #[tokio::test(start_paused = true)]

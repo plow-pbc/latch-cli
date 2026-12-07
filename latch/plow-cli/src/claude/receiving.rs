@@ -19,6 +19,11 @@ use crate::failure::{FAILED, Failure, RECEIVING_ELSEWHERE};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Record {
+    /// The API base and the agent's uid the record is kept for.
+    #[serde(default)]
+    base: String,
+    #[serde(default)]
+    agent: String,
     /// Who receives: one claim, on every chat, for now.
     claims: Vec<Claim>,
     /// Each chat's cursor; none while the chat had no message.
@@ -131,6 +136,8 @@ impl Receiving {
             },
             since: jiff::Timestamp::now().to_string(),
         };
+        record.base = base.into();
+        record.agent = agent.into();
         record.claims = vec![claim.clone()];
         write(&file, &record)?;
         *held = Some(Held {
@@ -173,6 +180,41 @@ impl Receiving {
         held.record = record;
         Ok(())
     }
+}
+
+/// Each claim kept under `home`, for `plow status`: the agent, the API base,
+/// who holds it and whether that session's server still runs.
+pub fn claims(home: &Path) -> Result<Vec<serde_json::Value>, Failure> {
+    let folder = home.join("claude").join("agents");
+    let listed = match std::fs::read_dir(&folder) {
+        Ok(listed) => listed,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(broken(&folder, e)),
+    };
+    let mut files: Vec<PathBuf> = (listed.flatten())
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    files.sort();
+    let mut claims = Vec::new();
+    for file in files {
+        let record = read(&file)?;
+        // A lock this process can take has no live holder; it goes again
+        // at once.
+        let live = File::open(file.with_extension("lock"))
+            .is_ok_and(|lock| matches!(lock.try_lock(), Err(TryLockError::WouldBlock)));
+        for claim in record.claims {
+            claims.push(serde_json::json!({
+                "agent": {"uid": record.agent},
+                "api_base": record.base,
+                "chats": claim.chats,
+                "holder": claim.holder,
+                "since": claim.since,
+                "live": live,
+            }));
+        }
+    }
+    Ok(claims)
 }
 
 /// The record's name for an agent at a base: both, with anything but
@@ -249,6 +291,38 @@ mod tests {
         let taken = Receiving::new(home.path());
         taken.take(BASE, "agt_1", "s-b").unwrap();
         assert_eq!(taken.cursors().unwrap()["c1"], Some("m3".to_owned()));
+    }
+
+    #[test]
+    fn status_lists_each_claim_and_whether_its_holder_lives() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(
+            claims(home.path()).unwrap(),
+            Vec::<serde_json::Value>::new()
+        );
+        let live = Receiving::new(home.path());
+        live.take(BASE, "agt_1", "s-a").unwrap();
+        let dead = Receiving::new(home.path());
+        dead.take(BASE, "agt_2", "s-b").unwrap();
+        drop(dead);
+
+        let listed = claims(home.path()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["agent"]["uid"], "agt_1");
+        assert_eq!(listed[0]["api_base"], BASE);
+        assert_eq!(listed[0]["holder"]["session"], "s-a");
+        assert_eq!(listed[0]["live"], true);
+        assert_eq!(listed[1]["agent"]["uid"], "agt_2");
+        assert_eq!(listed[1]["live"], false);
+        // Looking didn't take the live holder's lock.
+        assert_eq!(
+            Receiving::new(home.path())
+                .take(BASE, "agt_1", "s-c")
+                .unwrap_err()
+                .code
+                .name,
+            "receiving_elsewhere"
+        );
     }
 
     #[test]

@@ -48,6 +48,11 @@ pub const RECEIVING_ELSEWHERE: Code = Code {
     name: "receiving_elsewhere",
     exit: 1,
 };
+/// `PLOW_RECEIVE=off`: this plow hands no session the agent's chats.
+pub const RECEIVING_OFF: Code = Code {
+    name: "receiving_off",
+    exit: 1,
+};
 /// Nothing says where to reach Plow chat.
 pub const NOT_CONFIGURED: Code = Code {
     name: "not_configured",
@@ -62,6 +67,7 @@ pub const CODES: &[Code] = &[
     DEBUG_BUILD,
     NEEDS_SETUP,
     RECEIVING_ELSEWHERE,
+    RECEIVING_OFF,
     NOT_CONFIGURED,
 ];
 

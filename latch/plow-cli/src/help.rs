@@ -46,6 +46,16 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "status",
+        output: "`version`, and `receiving`: each agent's claim on this machine, as `agent`, `api_base`, `chats`, `holder` (the Claude Code session), `since` and `live` (whether that session's server runs; a claim whose holder isn't live can be taken).",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "Who receives",
+            args: &["status"],
+        }],
+    },
+    Entry {
         id: "install.claude",
         output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
         side_effects: Some(
@@ -77,7 +87,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `start_receiving` and `stop_receiving`; `inbox`, internal to plow's plugin. One session receives the agent's chats, the one that called start_receiving; every inbound message arrives there as a prompt, and claude --resume keeps receiving.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `start_receiving` and `stop_receiving`; `inbox`, internal to plow's plugin. One session receives the agent's chats, the one that called start_receiving; every inbound message arrives there as a prompt, and claude --resume keeps receiving. With PLOW_RECEIVE=off, the session never receives.",
         side_effects: Some(
             "Keeps which session receives the agent's chats, and how far each chat was handed over, under $PLOW_HOME/claude/agents.",
         ),
