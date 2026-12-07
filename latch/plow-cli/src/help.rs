@@ -91,7 +91,7 @@ const ENTRIES: &[Entry] = &[
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
-        retry: "Claude Code starts it; run plow install claude to register it.",
+        retry: "Claude Code starts it, once it is registered as Claude Code's MCP server plow.",
         examples: &[],
     },
 ];
