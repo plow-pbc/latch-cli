@@ -1736,9 +1736,9 @@ async fn a_closed_shadow_banner_over_a_form_is_read_and_answered(engine: &str) {
         .await
         .unwrap()
         .result;
-    let number = find(&page, "textbox", "Card number");
+    let name = find(&page, "textbox", "Name on card");
     let covered = session
-        .call(json!({"op": "act", "action": "type", "target": number, "text": "4242"}))
+        .call(json!({"op": "act", "action": "type", "target": name, "text": "Ada Lovelace"}))
         .await
         .err()
         .expect("the banner covers the field");
@@ -1749,11 +1749,11 @@ async fn a_closed_shadow_banner_over_a_form_is_read_and_answered(engine: &str) {
         .await
         .unwrap();
     let typed = session
-        .call(json!({"op": "act", "action": "type", "target": number, "text": "4242"}))
+        .call(json!({"op": "act", "action": "type", "target": name, "text": "Ada Lovelace"}))
         .await
         .unwrap()
         .result;
-    assert_eq!(element(&typed, &number)["value"], "4242");
+    assert_eq!(element(&typed, &name)["value"], "Ada Lovelace");
     let seen = find(&typed, "textbox", "Page sees its root");
     assert_eq!(element(&typed, &seen)["value"], "closed");
     session.close().await.unwrap();
