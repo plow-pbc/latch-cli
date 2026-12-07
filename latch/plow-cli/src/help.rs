@@ -28,22 +28,63 @@ struct Example {
     args: &'static [&'static str],
 }
 
-const ENTRIES: &[Entry] = &[Entry {
-    id: "help",
-    output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
-    side_effects: None,
-    retry: "Changes nothing: resend it any time.",
-    examples: &[
-        Example {
-            what: "Every command, for a program",
-            args: &["help", "--json"],
-        },
-        Example {
-            what: "One command's help",
-            args: &["help", "help"],
-        },
-    ],
-}];
+const ENTRIES: &[Entry] = &[
+    Entry {
+        id: "help",
+        output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "Every command, for a program",
+                args: &["help", "--json"],
+            },
+            Example {
+                what: "One command's help",
+                args: &["help", "help"],
+            },
+        ],
+    },
+    Entry {
+        id: "install.claude",
+        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
+        side_effects: Some(
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted.",
+        ),
+        retry: "Safe to run again: it replaces what an earlier install registered.",
+        examples: &[
+            Example {
+                what: "For every folder",
+                args: &["install", "claude"],
+            },
+            Example {
+                what: "For this folder only",
+                args: &["install", "claude", "--scope", "local"],
+            },
+        ],
+    },
+    Entry {
+        id: "uninstall.claude",
+        output: "`target`, `scope`, `restart_required` and `next`.",
+        side_effects: Some(
+            "Removes plow's MCP server, plugin and plugin marketplace from Claude Code at the scope given. Nothing there is fine.",
+        ),
+        retry: "Safe to run again.",
+        examples: &[Example {
+            what: "From every folder",
+            args: &["uninstall", "claude"],
+        }],
+    },
+    Entry {
+        id: "mcp.claude",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `join` and `leave` a chat; `inbox`, internal to plow's plugin. A session is handed a chat's new messages, as prompts, only after it joined the chat, and keeps them across `claude --resume`.",
+        side_effects: Some(
+            "Keeps the chats each session joined, and how far it read them, under $PLOW_HOME/claude/sessions.",
+        ),
+        retry: "Claude Code starts it; run plow install claude to register it.",
+        examples: &[],
+    },
+];
 
 pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {
     let mut root = Cli::command();

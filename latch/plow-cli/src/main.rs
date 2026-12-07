@@ -2,6 +2,7 @@
 //! stdout and fails with one JSON error line on stderr; help text is the one
 //! exception.
 
+mod claude;
 mod cli;
 mod failure;
 mod help;
@@ -12,7 +13,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command};
+use cli::{Cli, Command, Server, Tool};
 use failure::{Failure, USAGE};
 
 fn main() -> ExitCode {
@@ -23,6 +24,13 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
+        Command::Install(Tool::Claude(args)) => {
+            claude::install(args.scope).map(|done| output::print_json(&done, cli.pretty))
+        }
+        Command::Uninstall(Tool::Claude(args)) => {
+            claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
+        }
+        Command::Mcp(Server::Claude) => claude::serve(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

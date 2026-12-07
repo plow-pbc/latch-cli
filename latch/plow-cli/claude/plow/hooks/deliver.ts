@@ -1,0 +1,123 @@
+import { atom, read, update } from 'claude-code'
+import type { Register } from 'claude-code'
+
+// Hands this session the messages of the Plow chats it joined. `plow mcp
+// claude`, this session's own MCP server, offers one turn at a time through
+// its `inbox` tool, again on every ask until it is acknowledged. This module
+// asks for it, submits it as this plugin's prompt (never as the user's
+// words), and acknowledges it once that prompt's turn starts. A turn handed
+// out again whose id it already submitted (its ack was lost, or this module
+// reloaded) is acknowledged, not submitted twice. When the server can't be
+// reached, the session is told once.
+
+// The inbox exchange's version; the server's must be the same.
+const PROTOCOL = 1
+const SERVER = 'plow'
+const INBOX = 'inbox'
+// How long one ask for the next turn may wait on the server, in seconds.
+const ASK = 20
+const RETRY = 5_000
+// Failed calls in a row before the session is told.
+const FAILED = 3
+// Submitted ids kept, enough for any reload while a submit waits.
+const KEEP = 300
+const FIX = 'Run `plow install claude`, then restart this session (/exit, then claude --resume).'
+
+// Shaped: a change of what is kept declines an earlier version's value.
+const seen = atom({ plugin: 'plow', key: 'seen' } as const, [] as string[], { shape: 'seen-1' })
+
+type Turn = { id: string; text: string }
+
+export const register: Register = on => {
+  on('tool.offer', { tool: `mcp__${SERVER}__${INBOX}` }, () => ({ isOffered: false }))
+
+  on('session.start', async ($, e, next) => {
+    const started = await next(e)
+    // A server this session doesn't run (not listed here, or turned off) is
+    // no outage. A failed check can't tell us that, so it goes on.
+    try {
+      const server = await $.mcp.connect(SERVER)
+      if (!server.isConnected && ['unlisted', 'disabled', 'unapproved', 'policy'].includes(server.reason)) {
+        return started
+      }
+    } catch {}
+
+    const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, ...args })
+      const block = result.content[0]
+      const text = (block?.type === 'text' ? block.text : undefined) ?? ''
+      let answer: Record<string, unknown>
+      try {
+        answer = JSON.parse(text)
+      } catch {
+        throw new Error(`an answer that isn't the inbox's: ${text.slice(0, 200)}`)
+      }
+      const error = answer.error as { message?: string } | undefined
+      if (result.isError || error) throw new Error(error?.message ?? text.slice(0, 200))
+      if (answer.protocol !== PROTOCOL) {
+        throw new Error(`plow's server speaks protocol ${String(answer.protocol)}, and its plugin ${PROTOCOL}.`)
+      }
+      return answer
+    }
+
+    let failures = 0
+    // The status line outlives a reload: an earlier copy may have set it.
+    let shown = true
+    const failed = (error: unknown) => {
+      failures += 1
+      if (failures !== FAILED) return
+      shown = true
+      const reason = error instanceof Error ? error.message : String(error)
+      $.ui.status('Plow: not connected')
+      $.ui.toast(`Plow can't hand this session its messages: ${reason}`)
+      void $.prompt
+        .submit({ text: `Plow can't hand this session its messages: ${reason}\n${FIX}\nTell your user.` })
+        .catch(() => undefined)
+    }
+    const answered = () => {
+      if (shown) $.ui.status(undefined)
+      shown = false
+      failures = 0
+    }
+
+    const take = async () => {
+      const answer = await call({ op: 'next', wait: ASK })
+      answered()
+      const turn = answer.turn as Turn | null | undefined
+      if (!turn) return
+      if (!(await read($, seen)).includes(turn.id)) {
+        // Submitted first, recorded once the submit is made: a reload before
+        // the record submits it again (shown twice), never not at all.
+        const submitting = $.prompt.submit({ text: turn.text }).catch(error => ({ drop: String(error) }))
+        await update($, seen, ids => [...ids.filter(id => id !== turn.id), turn.id].slice(-KEEP)).catch(() => undefined)
+        const submitted = await submitting
+        if (submitted && typeof submitted === 'object' && 'drop' in submitted && submitted.drop !== undefined) {
+          // Not taken: forget it, so the server's next offer submits it again.
+          await update($, seen, ids => ids.filter(id => id !== turn.id))
+          await $.clock.sleep(RETRY)
+          return
+        }
+      }
+      await call({ op: 'ack', id: turn.id })
+    }
+
+    // One ask at a time; a failure waits before the next. What fails once
+    // this module is unloaded (a reload) has no one to tell.
+    let taking = false
+    $.clock.every(500, () => {
+      if (taking) return
+      taking = true
+      void take()
+        .catch(async error => {
+          failed(error)
+          await $.clock.sleep(RETRY)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          taking = false
+        })
+    })
+
+    return started
+  })
+}

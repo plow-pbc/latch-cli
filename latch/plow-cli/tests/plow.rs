@@ -47,17 +47,20 @@ fn version_is_json_on_one_line_or_indented_with_the_same_content() {
 fn help_json_describes_every_command_and_every_error() {
     let help = answer(&["help", "--json"]);
     assert_eq!(help["version"], answer(&["--version"])["version"]);
-    assert_eq!(help["exit_codes"][0]["code"], 2);
+    assert_eq!(help["exit_codes"][1]["code"], 2);
     assert_eq!(
-        help["error_codes"],
-        serde_json::json!([{"code": "usage", "exit": 2}])
+        help["error_codes"][0],
+        serde_json::json!({"code": "usage", "exit": 2})
     );
     let actions = help["actions"].as_array().unwrap();
     let ids: Vec<&str> = actions.iter().map(|a| a["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["help"]);
+    assert_eq!(
+        ids,
+        ["help", "install.claude", "uninstall.claude", "mcp.claude"]
+    );
     assert_eq!(actions[0]["examples"][0]["command"], "plow help --json");
     let one = answer(&["help", "help", "--json"]);
-    assert_eq!(one["actions"], help["actions"]);
+    assert_eq!(one["actions"], serde_json::json!([actions[0]]));
 }
 
 #[test]
