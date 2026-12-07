@@ -14,11 +14,16 @@
 
 mod inbox;
 mod install;
+#[cfg_attr(feature = "test-source", allow(dead_code))]
+mod live;
 mod mcp;
 mod receive;
 mod receiving;
 mod render;
 pub mod source;
+#[cfg(test)]
+#[path = "../../tests/support/mod.rs"]
+mod stub;
 
 pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
