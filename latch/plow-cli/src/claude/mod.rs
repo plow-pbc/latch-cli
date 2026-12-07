@@ -1,8 +1,7 @@
 //! Plow chat in Claude Code.
 //!
-//! `plow install claude` registers `plow mcp claude` as the MCP server
-//! `plow` and installs plow's plugin. Claude Code starts one server per
-//! session.
+//! `plow mcp claude` is Claude Code's MCP server `plow`, with plow's plugin
+//! beside it. Claude Code starts one server per session.
 //!
 //! In each folder, the first session's server takes the folder's lock and
 //! receives every chat of the agent (see `receiving`). It offers each
@@ -13,20 +12,13 @@
 //! acknowledgement.
 
 mod inbox;
-mod install;
 mod mcp;
 mod receive;
 mod receiving;
 mod render;
 pub mod source;
 
-pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
-
-/// Who receives each agent's chats on this machine: each live lock.
-pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
-    receiving::holders(&home())
-}
 
 /// plow's own folder: `$PLOW_HOME`, else `~/.plow`.
 fn home() -> std::path::PathBuf {

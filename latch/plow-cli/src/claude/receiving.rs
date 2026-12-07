@@ -17,12 +17,11 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
@@ -77,7 +76,7 @@ impl Receiving {
     fn try_take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
         let key = key(folder, base, agent);
         let path = self.home.join(format!("{key}.lock"));
-        let mut lock = std::fs::create_dir_all(&self.home)
+        let lock = std::fs::create_dir_all(&self.home)
             .and_then(|()| {
                 File::options()
                     .create(true)
@@ -91,17 +90,6 @@ impl Receiving {
             Err(TryLockError::WouldBlock) => return Ok(false),
             Err(TryLockError::Error(e)) => return Err(broken(&path, e)),
         }
-        // Who holds it, for `plow status`.
-        let holder = json!({
-            "folder": folder,
-            "agent": {"uid": agent},
-            "api_base": base,
-            "pid": std::process::id(),
-            "since": jiff::Timestamp::now().to_string(),
-        });
-        (lock.set_len(0))
-            .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
-            .map_err(|e| broken(&path, e))?;
         let file = self.home.join(format!("{key}.json"));
         let cursors = read(&file)?.cursors;
         *self.held.lock().unwrap() = Some(Held {
@@ -143,38 +131,6 @@ fn in_use() -> Failure {
         "Another Claude Code session in this folder receives this agent's chats, so this one doesn't.",
     )
     .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
-}
-
-/// Who receives on this machine, for `plow status`: each lock a live
-/// server holds, as its holder wrote it.
-pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
-    let locks = home.join("claude").join("receive");
-    let listed = match std::fs::read_dir(&locks) {
-        Ok(listed) => listed,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(broken(&locks, e)),
-    };
-    let mut paths: Vec<PathBuf> = (listed.flatten())
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "lock"))
-        .collect();
-    paths.sort();
-    let mut holders = Vec::new();
-    for path in paths {
-        let Ok(lock) = File::open(&path) else {
-            continue;
-        };
-        // A lock this process can take has no live holder; it goes again at
-        // once, when `lock` closes.
-        if !matches!(lock.try_lock(), Err(TryLockError::WouldBlock)) {
-            continue;
-        }
-        let holder = std::fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        holders.extend(holder);
-    }
-    Ok(holders)
 }
 
 /// The name of the files for `agent` at `base` in `folder`: distinct
@@ -237,26 +193,5 @@ mod tests {
         underscored
             .take(Path::new("/work/a_b"), BASE, "agt_1")
             .unwrap();
-    }
-
-    #[test]
-    fn status_lists_the_live_holders_only() {
-        let home = tempfile::tempdir().unwrap();
-        assert_eq!(holders(home.path()).unwrap(), Vec::<Value>::new());
-        let live = Receiving::new(home.path());
-        live.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        let dead = Receiving::new(home.path());
-        dead.take(Path::new("/work/b"), BASE, "agt_2").unwrap();
-        drop(dead);
-
-        let listed = holders(home.path()).unwrap();
-        assert_eq!(listed.len(), 1, "{listed:?}");
-        assert_eq!(listed[0]["folder"], "/work/a");
-        assert_eq!(listed[0]["agent"]["uid"], "agt_1");
-        assert_eq!(listed[0]["api_base"], BASE);
-        assert_eq!(listed[0]["pid"], std::process::id());
-        // Looking didn't take the live holder's lock.
-        let refused = Receiving::new(home.path()).take(Path::new("/work/a"), BASE, "agt_1");
-        assert_eq!(refused.unwrap_err().code.name, "folder_in_use");
     }
 }

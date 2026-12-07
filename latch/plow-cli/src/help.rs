@@ -46,46 +46,6 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
-        id: "status",
-        output: "`version`, and `receiving`: each Claude Code session's server that holds a folder's lock on this machine, as `folder`, `agent`, `api_base`, `pid` and `since`. That session receives every chat of the agent.",
-        side_effects: None,
-        retry: "Changes nothing: resend it any time.",
-        examples: &[Example {
-            what: "Who receives",
-            args: &["status"],
-        }],
-    },
-    Entry {
-        id: "install.claude",
-        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
-        side_effects: Some(
-            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted.",
-        ),
-        retry: "Safe to run again: it replaces what an earlier install registered.",
-        examples: &[
-            Example {
-                what: "For every folder",
-                args: &["install", "claude"],
-            },
-            Example {
-                what: "For this folder only",
-                args: &["install", "claude", "--scope", "local"],
-            },
-        ],
-    },
-    Entry {
-        id: "uninstall.claude",
-        output: "`target`, `scope`, `restart_required` and `next`.",
-        side_effects: Some(
-            "Removes plow's MCP server, plugin and plugin marketplace from Claude Code at the scope given. Nothing there is fine.",
-        ),
-        retry: "Safe to run again.",
-        examples: &[Example {
-            what: "From every folder",
-            args: &["uninstall", "claude"],
-        }],
-    },
-    Entry {
         id: "mcp.claude",
         output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Its one tool, `inbox`, is internal to plow's plugin. The first session's server in a folder takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt; a later session in the folder receives nothing, and plow's plugin tells it folder_in_use. With PLOW_RECEIVE=off, the session never receives.",
         side_effects: Some(

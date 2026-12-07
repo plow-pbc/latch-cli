@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command, Server, Tool};
+use cli::{Cli, Command, Server};
 use failure::{Failure, USAGE};
 
 fn main() -> ExitCode {
@@ -24,16 +24,6 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
-        Command::Status => claude::receiving().map(|receiving| {
-            let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
-            output::print_json(&status, cli.pretty)
-        }),
-        Command::Install(Tool::Claude(args)) => {
-            claude::install(args.scope).map(|done| output::print_json(&done, cli.pretty))
-        }
-        Command::Uninstall(Tool::Claude(args)) => {
-            claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
-        }
         Command::Mcp(Server::Claude) => claude::serve(),
     };
     match result {
