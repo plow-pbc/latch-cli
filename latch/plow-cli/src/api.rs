@@ -35,6 +35,12 @@ pub struct Message {
     /// Plow's sender: a `member` (with its `role`), an `agent` or `system`.
     pub sender: Value,
     pub created_at: String,
+    /// `sent`, `delivered`, `received`, or `failed`: an outbound message
+    /// Plow could not deliver.
+    pub status: String,
+    /// Plow's attachment records; a media-only message has an empty body.
+    #[serde(default)]
+    pub attachments: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,10 +316,16 @@ pub(crate) async fn call<T: DeserializeOwned>(
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             failure(code::usage, format!("Plow refused the request: {said}"))
         }
-        status if status.is_server_error() && kind == Kind::Send => failure(
-            code::outcome_unknown,
-            format!("Plow could not confirm the send: {said}"),
-        ),
+        // 424 is Plow's "the provider may have sent it".
+        status
+            if kind == Kind::Send
+                && (status.is_server_error() || status == StatusCode::FAILED_DEPENDENCY) =>
+        {
+            failure(
+                code::outcome_unknown,
+                format!("Plow could not confirm the send: {said}"),
+            )
+        }
         status if status.is_server_error() => {
             failure(code::plow_unreachable, format!("Plow failed: {said}"))
         }

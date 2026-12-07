@@ -67,6 +67,8 @@ fn a_token_agent_lists_reads_and_sends() {
     let sent = answer(plow(&token, &["chat", "send", CHAT, "-"], "Here."));
     assert_eq!(sent["message"]["body"], "Here.");
     assert_eq!(sent["message"]["direction"], "outbound");
+    assert_eq!(sent["message"]["status"], "received");
+    assert_eq!(sent["message"]["attachments"], json!([]));
 
     let page = answer(plow(&token, &["chat", "read", CHAT, "--limit", "1"], ""));
     assert_eq!(page["chat_uid"], CHAT);
@@ -172,6 +174,11 @@ fn each_failure_is_one_error_line_with_its_code_and_exit() {
         (Some("outcome_unknown"), Some(5))
     );
     assert_eq!(unknown["next"], format!("plow chat read {CHAT}"));
+    // Plow's own "the provider may have sent it".
+    let provider = json!({"error": {"code": "provider_send_failed", "message": "unconfirmed"}});
+    stub.answer("POST", "/v1/chats/", 424, provider);
+    let unknown = error(plow(&token, &["chat", "send", CHAT, "Again?"], ""));
+    assert_eq!(unknown["code"], "outcome_unknown");
 
     stub.answer(
         "GET",

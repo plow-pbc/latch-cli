@@ -95,6 +95,16 @@ async fn connected(
         .map_err(|err| Failure::new(code::not_configured, format!("bad Plow API base: {err}")))?;
     let tls = tls().map_err(unreachable)?;
     let (mut socket, _) = (builder.connector(&tls).connect().await).map_err(unreachable)?;
+    // Plow's first frame, sent once the socket is nearly registered: history
+    // read before it could miss a message the socket also misses.
+    loop {
+        match socket.next().await {
+            Some(Ok(frame)) if frame.as_text().is_some_and(connected_frame) => break,
+            Some(Ok(_)) => {}
+            Some(Err(err)) => return Err(unreachable(err)),
+            None => return Ok(()),
+        }
+    }
 
     for (chat, cursor) in cursors() {
         let page = match client.read(&chat, Some(HISTORY), None).await {
@@ -137,6 +147,10 @@ async fn connected(
             }
         }
     }
+}
+
+fn connected_frame(text: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|frame| frame["type"] == "connected")
 }
 
 /// The message in a `message_received` event; none for any other frame.
