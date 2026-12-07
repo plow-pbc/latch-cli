@@ -439,6 +439,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_message_whose_cursor_cant_be_kept_is_offered_again_before_any_later_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let (home, chats) = folders();
+        let mut receiver = Session::start(home.path(), chats.path(), "s-a");
+        say(chats.path(), "c1", "m0", "inbound", "zero");
+        receiver.start_receiving().await;
+        let agents = home.path().join("claude/agents");
+        let mode = |mode| fs::set_permissions(&agents, fs::Permissions::from_mode(mode)).unwrap();
+        mode(0o555);
+        say(chats.path(), "c1", "m1", "inbound", "one");
+        say(chats.path(), "c1", "m2", "inbound", "two");
+        assert!(receiver.take().await.unwrap().contains(">one<"));
+        // The plugin keeps only the last id it took, so m2 before m1 again
+        // would have m1 submitted twice.
+        let again = receiver.plugin(json!({"op": "next", "wait": 20})).await;
+        mode(0o755);
+        assert_eq!(again["turn"]["id"], json!("c1/m1"));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_resumed_session_takes_receiving_back_and_a_fork_does_not() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m1", "inbound", "zero");

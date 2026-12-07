@@ -60,10 +60,12 @@ pub async fn run(source: Arc<impl Source>, receiving: Arc<Receiving>, inbox: Arc
                 if !receiving.holding() {
                     break 'chats;
                 }
-                // A cursor that can't be written isn't moved: the message is
-                // offered again, and the plugin, knowing its id, only
-                // acknowledges it.
-                let _ = receiving.advance(&chat, Some(&message.uid));
+                // A cursor that can't be written isn't moved: the batch ends,
+                // and its message is offered again before any later one, so
+                // the plugin, knowing its id, only acknowledges it.
+                if receiving.advance(&chat, Some(&message.uid)).is_err() {
+                    break 'chats;
+                }
             }
         }
         source.changed().await;
