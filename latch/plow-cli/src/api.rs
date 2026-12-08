@@ -1,7 +1,9 @@
 //! Plow's chat API, as the agent: who it is, its chats, their messages, a
 //! send, and a new chat. Every call goes to the credential's base and
-//! nowhere else; redirects are off.
+//! nowhere else, but a file's bytes, which come from the signed URL Plow
+//! gives for them; redirects are off.
 
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, StatusCode};
@@ -15,6 +17,8 @@ use crate::failure::{Code, Failure, code};
 /// How long one call may take.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
+/// How long one file's bytes may take.
+const FILE_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// The agent a credential belongs to, and the line it speaks on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -67,6 +71,23 @@ pub struct NewChat {
     pub created: bool,
 }
 
+/// How many pages of 100 a download reads for its attachment.
+const SEARCHED_PAGES: usize = 10;
+
+/// A file saved from a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Downloaded {
+    pub path: PathBuf,
+    pub size_bytes: usize,
+    /// The attachment's uid.
+    pub uid: String,
+    /// The message it came with.
+    pub message_uid: String,
+    /// Its sender's name for it; null when the provider gave none.
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
+}
+
 /// What a call that fails mid-way means: a read can be repeated, a send
 /// may already have happened.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -78,6 +99,9 @@ pub(crate) enum Kind {
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
     http: reqwest::Client,
+    /// For a file's bytes, at the signed URL Plow gives: no credential, and
+    /// time for a large file.
+    files: reqwest::Client,
     credential: Credential,
     agent: Agent,
 }
@@ -117,8 +141,15 @@ impl Client {
             name: me.agent.name,
             line_uid: line.uid,
         };
+        let files = reqwest::Client::builder()
+            .timeout(FILE_WITHIN)
+            .connect_timeout(CONNECT_WITHIN)
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("the HTTP client builds");
         Ok(Client {
             http,
+            files,
             credential,
             agent,
         })
@@ -203,6 +234,87 @@ impl Client {
         Ok(Message {
             body: text.to_string(),
             ..sent.message
+        })
+    }
+
+    /// Saves the bytes of `attachment`, a file sent in `chat`, in the
+    /// folder `to` as `<uid>-<filename>`. Plow links them only from a
+    /// message, for five minutes, so the newest pages of the chat are read
+    /// for a fresh link.
+    pub async fn download(
+        &self,
+        chat: &str,
+        attachment: &str,
+        to: &Path,
+    ) -> Result<Downloaded, Failure> {
+        let attachment = uid(attachment)?;
+        let mut before: Option<String> = None;
+        let mut found = None;
+        for _ in 0..SEARCHED_PAGES {
+            let page = self.read(chat, Some(100), before.as_deref()).await?;
+            found = (page.messages.iter())
+                .flat_map(|message| message.attachments.iter().map(move |a| (message, a)))
+                .find(|(_, a)| a["uid"] == attachment)
+                .map(|(message, a)| (message.uid.clone(), a.clone()));
+            before = page.next_before;
+            if found.is_some() || before.is_none() {
+                break;
+            }
+        }
+        let Some((message_uid, record)) = found else {
+            let message = format!(
+                "no attachment {attachment} in the newest {} messages of {chat}",
+                SEARCHED_PAGES * 100
+            );
+            return Err(Failure::new(code::no_such_attachment, message));
+        };
+        let text = |name: &str| record[name].as_str().map(str::to_string);
+        let Some(url) = text("url") else {
+            let message = format!(
+                "Plow has no link to {attachment}'s bytes: the file failed, or was sent on WhatsApp"
+            );
+            return Err(
+                Failure::new(code::failed, message).detail("status", record["status"].clone())
+            );
+        };
+        let failed = |why: String| {
+            Failure::new(
+                code::failed,
+                format!("the download of {attachment} failed: {why}"),
+            )
+        };
+        // A signed URL: it carries no credential.
+        let response = (self.files.get(&url).send().await)
+            .map_err(|err| failed(err.without_url().to_string()))?;
+        if !response.status().is_success() {
+            return Err(failed(format!("it answered {}", response.status())));
+        }
+        let bytes =
+            (response.bytes().await).map_err(|err| failed(err.without_url().to_string()))?;
+        // Only the name's last part: a filename can't reach outside `to`.
+        let filename = text("filename");
+        let name = (filename.as_deref().map(Path::new))
+            .and_then(Path::file_name)
+            .map(|name| format!("{attachment}-{}", name.to_string_lossy()))
+            .unwrap_or_else(|| attachment.to_string());
+        let path = to.join(name);
+        let size_bytes = bytes.len();
+        let (folder, written) = (to.to_path_buf(), path.clone());
+        let write = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(&written, bytes)
+        });
+        (write.await.expect("the write does not panic")).map_err(|err| {
+            let message = format!("cannot save {}: {err}", path.display());
+            Failure::new(code::failed, message)
+        })?;
+        Ok(Downloaded {
+            path,
+            size_bytes,
+            uid: attachment.to_string(),
+            message_uid,
+            filename,
+            content_type: text("content_type"),
         })
     }
 
