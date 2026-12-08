@@ -51,6 +51,8 @@ pub struct Message {
 pub struct Chat {
     pub uid: String,
     pub display_name: Option<String>,
+    /// The chat's trusted setting in Plow.
+    pub trusted: bool,
     pub participants: Vec<Value>,
 }
 

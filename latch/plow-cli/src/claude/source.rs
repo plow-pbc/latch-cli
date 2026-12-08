@@ -36,6 +36,57 @@ pub struct Sender {
     pub name: Option<String>,
 }
 
+/// A chat of the agent, as much of it as delivery reads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chat {
+    pub uid: String,
+    /// The chat's trusted setting in Plow.
+    pub trusted: bool,
+    pub participants: Vec<Participant>,
+}
+
+/// Who is in a chat: the people, and the agents of lines seated in it.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum Participant {
+    Member {
+        #[serde(default)]
+        display_name: Option<String>,
+        /// `owner` or `member`.
+        #[serde(default)]
+        role: Option<String>,
+    },
+    Agent {
+        /// `self` for this agent, `peer` for another.
+        #[serde(default)]
+        relationship: Option<String>,
+        #[serde(default)]
+        line: Option<Line>,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Line {
+    /// The persona name of the agent on the line.
+    #[serde(default)]
+    pub display_name: Option<String>,
+}
+
+impl Chat {
+    /// A group: more than one person, or another agent besides this one.
+    pub fn is_group(&self) -> bool {
+        let people = (self.participants.iter())
+            .filter(|p| matches!(p, Participant::Member { .. }))
+            .count();
+        let peer = self.participants.iter().any(|p| {
+            matches!(p, Participant::Agent { relationship, .. } if relationship.as_deref() != Some("self"))
+        });
+        people > 1 || peer
+    }
+}
+
 pub trait Source: Send + Sync + 'static {
     /// The API base the agent is reached through, part of what receiving is
     /// kept under.
@@ -43,8 +94,8 @@ pub trait Source: Send + Sync + 'static {
 
     fn agent(&self) -> impl Future<Output = Result<Agent, Failure>> + Send;
 
-    /// The ids of the agent's chats.
-    fn chats(&self) -> impl Future<Output = Result<Vec<String>, Failure>> + Send;
+    /// The agent's chats.
+    fn chats(&self) -> impl Future<Output = Result<Vec<Chat>, Failure>> + Send;
 
     /// The chat's messages after `cursor`, oldest first; all of them when
     /// there is no cursor.
@@ -98,7 +149,7 @@ pub mod dir {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use super::{Agent, Message, Source};
+    use super::{Agent, Chat, Message, Source};
     use crate::api::Client;
     use crate::failure::{FAILED, Failure, NOT_CONFIGURED};
 
@@ -140,7 +191,8 @@ pub mod dir {
             })
         }
 
-        async fn chats(&self) -> Result<Vec<String>, Failure> {
+        /// Each a 1:1 chat, untrusted.
+        async fn chats(&self) -> Result<Vec<Chat>, Failure> {
             let listed = std::fs::read_dir(&self.folder).map_err(|e| broken(&self.folder, e))?;
             let mut chats: Vec<String> = (listed.flatten())
                 .filter_map(|entry| {
@@ -149,7 +201,14 @@ pub mod dir {
                 })
                 .collect();
             chats.sort();
-            Ok(chats)
+            Ok(chats
+                .into_iter()
+                .map(|uid| Chat {
+                    uid,
+                    trusted: false,
+                    participants: Vec::new(),
+                })
+                .collect())
         }
 
         async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
