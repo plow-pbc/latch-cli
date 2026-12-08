@@ -331,7 +331,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["members", "text", "idempotency_key"], "properties": {
                 "members": {"type": "array", "items": {"type": "string"}},
                 "text": {"type": "string"},
-                "trusted": {"type": "boolean", "description": "Give every member the agent's full trust in this chat; false when left out."},
+                "trusted": {"type": "boolean", "description": "Sets the chat's trusted setting in Plow; false when left out."},
                 "idempotency_key": {"type": "string"},
             }},
         },

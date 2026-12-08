@@ -169,7 +169,7 @@ pub struct CreateArgs {
     #[arg(long, value_name = "KEY")]
     pub idempotency_key: String,
 
-    /// Give every member the agent's full trust in this chat
+    /// Sets the chat's trusted setting in Plow
     #[arg(long)]
     pub trusted: bool,
 }
