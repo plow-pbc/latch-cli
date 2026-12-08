@@ -58,7 +58,17 @@ fn help_json_describes_every_command_and_every_error() {
     let ids: Vec<&str> = actions.iter().map(|a| a["id"].as_str().unwrap()).collect();
     assert_eq!(
         ids,
-        ["help", "chat.list", "chat.read", "chat.send", "chat.create"]
+        [
+            "help",
+            "chat.list",
+            "chat.read",
+            "chat.send",
+            "chat.create",
+            "status",
+            "install.claude",
+            "uninstall.claude",
+            "mcp.claude"
+        ]
     );
     assert_eq!(actions[0]["examples"][0]["command"], "plow help --json");
     let one = answer(&["help", "help", "--json"]);
@@ -88,4 +98,18 @@ fn a_wrong_command_line_is_a_usage_error_with_exit_2() {
         let next = error["next"].as_str().unwrap();
         assert!(next.starts_with("plow help"), "{args:?}");
     }
+}
+
+#[test]
+fn status_says_who_receives() {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+        .arg("status")
+        .env("PLOW_HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(status["receiving"], serde_json::json!([]));
+    assert_eq!(status["version"], answer(&["--version"])["version"]);
 }

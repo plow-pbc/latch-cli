@@ -23,7 +23,15 @@ reqwest = { version = "0.13.5", default-features = false, features = ["json", "r
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-tokio = { version = "1.53.3", features = ["macros", "rt-multi-thread", "time"] }
+# When a session started receiving (RFC 3339).
+jiff = "0.2.38"
+# `plow status` asks whether a lock's holder still runs.
+libc = "0.2.190"
+# Names a receiver's files by its folder, API base and agent.
+sha2 = "0.11.1"
+# `plow mcp claude` serves MCP on stdio from one thread; the chat commands
+# run on a multi-thread runtime.
+tokio = { version = "1.53.3", features = ["io-std", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
 # The Plow WebSocket, over HTTP/1.1 (the VM's proxy upgrades only that) and
 # rustls with the system's roots.
 tokio-websockets = { version = "0.13", features = ["client", "getrandom", "rand", "sha1_smol", "rustls-platform-verifier"] }
@@ -31,5 +39,10 @@ tokio-websockets = { version = "0.13", features = ["client", "getrandom", "rand"
 [dev-dependencies]
 tempfile = "3.27.0"
 # A stub Plow for the tests: a few routes over plain HTTP, and its socket.
-tokio = { version = "1.53.3", features = ["io-util", "net", "sync"] }
+tokio = { version = "1.53.3", features = ["io-util", "net", "sync", "test-util"] }
 tokio-websockets = { version = "0.13", features = ["server"] }
+
+[features]
+# A chat source read from local files (`PLOW_CHAT_SOURCE=dir:PATH`), for
+# tests and the live Claude Code proof. Never in a release build.
+test-source = []

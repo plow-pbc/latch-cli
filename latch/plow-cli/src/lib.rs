@@ -8,6 +8,7 @@
 pub mod api;
 pub mod auth;
 mod chat;
+mod claude;
 mod cli;
 pub mod failure;
 mod help;
@@ -19,7 +20,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command};
+use cli::{Cli, Command, Server, Tool};
 use failure::{Failure, USAGE};
 
 /// Runs the command line this process was given.
@@ -34,6 +35,17 @@ pub fn run() -> ExitCode {
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
+        Command::Status => claude::receiving().map(|receiving| {
+            let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
+            output::print_json(&status, cli.pretty)
+        }),
+        Command::Install(Tool::Claude(args)) => {
+            claude::install(args.scope).map(|done| output::print_json(&done, cli.pretty))
+        }
+        Command::Uninstall(Tool::Claude(args)) => {
+            claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
+        }
+        Command::Mcp(Server::Claude) => claude::serve(),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

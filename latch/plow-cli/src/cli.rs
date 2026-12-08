@@ -5,6 +5,8 @@ use std::sync::OnceLock;
 
 use clap::{Args, Parser, Subcommand};
 
+use crate::claude::Scope;
+
 /// What `--version` prints (as `{"version": …}`): `0.1.0 (commit 1a2b3c4d5)`.
 pub fn version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
@@ -42,6 +44,36 @@ pub enum Command {
     /// Plow chat as this machine's agent: list its chats, read one, send to one
     #[command(subcommand)]
     Chat(ChatCommand),
+    /// Say which Claude Code session receives each agent's chats, by its folder
+    Status,
+    /// Add plow to an agent tool
+    #[command(subcommand, subcommand_required = true)]
+    Install(Tool),
+    /// Take plow out of an agent tool
+    #[command(subcommand, subcommand_required = true)]
+    Uninstall(Tool),
+    /// The MCP server an agent tool starts; not run by hand
+    #[command(subcommand, subcommand_required = true)]
+    Mcp(Server),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Tool {
+    /// Claude Code: plow's MCP server, and the plugin that hands one session the agent's chat messages
+    Claude(ScopeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ScopeArgs {
+    /// Claude Code's config scope: user for every folder, local or project for this one
+    #[arg(long, value_enum, default_value_t = Scope::User)]
+    pub scope: Scope,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Server {
+    /// Serve a Claude Code session plow's chat tools over MCP on stdio
+    Claude,
 }
 
 #[derive(Subcommand, Debug)]

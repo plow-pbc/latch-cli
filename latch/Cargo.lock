@@ -2838,10 +2838,13 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "futures-util",
+ "jiff",
+ "libc",
  "reqwest",
  "rustls",
  "serde",
  "serde_json",
+ "sha2 0.11.1",
  "tempfile",
  "tokio",
  "tokio-websockets",
