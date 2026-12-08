@@ -1,0 +1,95 @@
+//! Once this server holds its folder's lock, hands the session each new
+//! inbound message of every chat, in order, one at a time, moving the chat's
+//! cursor once the plugin acknowledged it. Outbound messages move the cursor
+//! without a turn.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::inbox::{Inbox, Turn};
+use super::receiving::Receiving;
+use super::render;
+use super::source::Source;
+use crate::failure::Failure;
+
+/// After a source fails, how long until it is asked again.
+const RETRY: Duration = Duration::from_secs(5);
+
+pub async fn run(
+    source: Arc<impl Source>,
+    receiving: Arc<Receiving>,
+    inbox: Arc<Inbox>,
+    folder: &Path,
+) {
+    let agent = until_ok(|| source.agent()).await;
+    if receiving.take(folder, source.base(), &agent.uid).is_err() {
+        return;
+    }
+    until_ok(|| start_cursors(&*source, &receiving)).await;
+    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
+}
+
+/// Each new message of every chat, as it comes.
+async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
+    loop {
+        let cursors = receiving.cursors();
+        let chats = match source.chats().await {
+            Ok(chats) => chats,
+            Err(_) => {
+                tokio::time::sleep(RETRY).await;
+                continue;
+            }
+        };
+        // A chat that appeared while receiving is delivered from its first
+        // message, by this holder or, kept with no cursor, by the next: it is
+        // kept before any of its turns is offered.
+        for chat in chats.iter().filter(|chat| !cursors.contains_key(*chat)) {
+            until_ok(|| std::future::ready(receiving.advance(chat, None))).await;
+        }
+        for chat in chats {
+            let cursor = cursors.get(&chat).cloned().flatten();
+            let Ok(messages) = source.after(&chat, cursor.as_deref()).await else {
+                continue;
+            };
+            for message in messages {
+                if message.direction == "inbound" {
+                    // The message's own identity, so a turn offered again,
+                    // by this server or the next, is known as taken.
+                    let turn = Turn {
+                        id: format!("{}/{}", message.chat_uid, message.uid),
+                        text: render::prompt(&message),
+                    };
+                    inbox.deliver(turn).await;
+                }
+                // Nothing later is offered until the cursor is kept: the
+                // plugin knows only the last turn it took.
+                until_ok(|| std::future::ready(receiving.advance(&chat, Some(&message.uid)))).await;
+            }
+        }
+        source.changed().await;
+    }
+}
+
+/// A chat with no cursor yet starts after its newest message: what came
+/// before is history, read with read_chat.
+async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
+    let cursors = receiving.cursors();
+    for chat in source.chats().await? {
+        if !cursors.contains_key(&chat) {
+            let newest = source.newest(&chat).await?;
+            receiving.advance(&chat, newest.as_deref())?;
+        }
+    }
+    Ok(())
+}
+
+/// What `attempt` gives once it succeeds, asked again after each failure.
+async fn until_ok<T, F: Future<Output = Result<T, Failure>>>(mut attempt: impl FnMut() -> F) -> T {
+    loop {
+        match attempt().await {
+            Ok(value) => return value,
+            Err(_) => tokio::time::sleep(RETRY).await,
+        }
+    }
+}

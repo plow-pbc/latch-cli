@@ -281,12 +281,15 @@ pub enum Command {
     #[command(hide = true)]
     PruneHelpers,
     /// Internal: on a Mac, install.sh's check that FILE is signed, by
-    /// FILE.minisig, with the release key it carries
+    /// FILE.minisig, with the release key it carries, as release TAG
     #[command(hide = true)]
     VerifySignature {
         /// The minisign public key: the base64 line of its key file
         #[arg(long)]
         key: String,
+        /// The release FILE must be signed for: its trusted comment is `latch TAG`
+        #[arg(long)]
+        tag: String,
         file: PathBuf,
     },
     /// Internal: the app's "Start when you log in" item, as ServiceManagement
