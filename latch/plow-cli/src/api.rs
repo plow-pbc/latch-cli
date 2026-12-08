@@ -153,7 +153,9 @@ impl Client {
         limit: Option<u8>,
         before: Option<&str>,
     ) -> Result<Page, Failure> {
-        let mut query = Vec::new();
+        // A body as its sender typed it: Plow's default, iMessage markdown,
+        // escapes underscores and the like.
+        let mut query = vec!["format=text_decorations".to_string()];
         query.extend(limit.map(|limit| format!("limit={limit}")));
         if let Some(before) = before {
             query.push(format!("starting_after={}", uid(before)?));

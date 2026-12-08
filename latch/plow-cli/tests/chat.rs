@@ -91,6 +91,18 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
+fn a_read_message_is_the_text_its_sender_typed() {
+    let stub = Stub::start("");
+    stub.inbound("CODE_1#STATE_2 then a_");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let page = answer(plow(&token, &["chat", "read", CHAT], ""));
+    assert_eq!(page["messages"][0]["body"], "CODE_1#STATE_2 then a_");
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];

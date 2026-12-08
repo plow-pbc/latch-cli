@@ -558,6 +558,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_turn_and_read_chat_carry_the_text_its_sender_typed() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let code = stub.inbound("CODE_1#STATE_2 then a_");
+        stub.push(&code);
+        let text = agent.take().await.unwrap();
+        assert!(text.contains(">CODE_1#STATE_2 then a_<"), "{text}");
+        let (page, _) = agent
+            .tool("read_chat", json!({"chat": CHAT}), "toolu_1")
+            .await;
+        assert_eq!(page["messages"][0]["body"], "CODE_1#STATE_2 then a_");
+    }
+
+    #[tokio::test]
     async fn every_message_after_the_cursor_arrives_however_many_came() {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
