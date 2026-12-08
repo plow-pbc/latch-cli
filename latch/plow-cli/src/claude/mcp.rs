@@ -519,6 +519,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_token_file_replaced_mid_session_is_used_from_the_next_connect() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let token = home.path().join("token");
+        fs::write(&token, "one").unwrap();
+        let vars = [
+            ("PLOW_API_BASE", stub.base.clone()),
+            ("PLOW_TOKEN_FILE", token.display().to_string()),
+        ];
+        let sources = crate::auth::Sources::from_vars(|name| {
+            (vars.iter())
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| value.clone())
+        });
+        let mut agent = Session::on(home.path(), crate::claude::live::Live::new(sources), false);
+        connected(&stub).await;
+        fs::write(&token, "two").unwrap();
+        stub.drop_sockets();
+        // The reconnect reads every chat again, with the token it found.
+        let read_with_two = || {
+            (stub.requests().iter()).any(|r| {
+                r.path.starts_with("/v1/chats") && r.authorization.as_deref() == Some("Bearer two")
+            })
+        };
+        for _ in 0..500 {
+            if read_with_two() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(read_with_two(), "{:?}", stub.requests());
+        let (chats, failed) = agent.tool("list_chats", json!({}), "toolu_1").await;
+        assert!(!failed, "{chats}");
+        let last = stub.requests().pop().unwrap();
+        assert_eq!(last.authorization.as_deref(), Some("Bearer two"));
+    }
+
+    #[tokio::test]
     async fn every_message_after_the_cursor_arrives_however_many_came() {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
