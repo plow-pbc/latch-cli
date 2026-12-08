@@ -198,7 +198,12 @@ impl Client {
                 .detail("uid", sent.message.uid)
                 .next(&read));
         }
-        Ok(sent.message)
+        // Plow answers with the markdown representation, which escapes what
+        // went out as written; what went out is `text`.
+        Ok(Message {
+            body: text.to_string(),
+            ..sent.message
+        })
     }
 
     /// Starts a chat on the agent's line with `members` (phone numbers or

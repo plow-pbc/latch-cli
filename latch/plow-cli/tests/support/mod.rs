@@ -278,7 +278,10 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             let sender = json!({"type": "agent", "relationship": "self", "line": {"uid": LINE}});
             let sent = message(state.messages.len() + 1, "outbound", body, sender);
             state.messages.push(sent.clone());
-            (201, sent)
+            // The answer is the markdown representation, escaped.
+            let mut echo = sent;
+            echo["body"] = body.replace('_', "\\_").into();
+            (201, echo)
         }
         ("POST", "/v1/chats") => (
             201,
