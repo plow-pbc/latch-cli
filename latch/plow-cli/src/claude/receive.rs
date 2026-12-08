@@ -27,6 +27,11 @@ pub async fn run(
         return;
     }
     until_ok(|| start_cursors(&*source, &receiving)).await;
+    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
+}
+
+/// Each new message of every chat, as it comes.
+async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
     loop {
         let cursors = receiving.cursors();
         let chats = match source.chats().await {

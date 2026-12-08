@@ -1,9 +1,9 @@
-//! Where the agent's chats and their messages come from. Plow chat's client
-//! plugs in here; until it does, builds with the `test-source` feature read
-//! chats from local files.
+//! Where the agent's chats and their messages come from: Plow chat (see
+//! `live`), or, in builds with the `test-source` feature, local files.
 
 use serde::Deserialize;
 
+use crate::api::Client;
 use crate::failure::Failure;
 
 /// The agent whose chats these are.
@@ -32,7 +32,7 @@ pub struct Sender {
     /// A member's role in the chat, such as `owner`.
     #[serde(default)]
     pub role: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "display_name")]
     pub name: Option<String>,
 }
 
@@ -59,6 +59,13 @@ pub trait Source: Send + Sync + 'static {
 
     /// Returns once something new may have arrived.
     fn changed(&self) -> impl Future<Output = ()> + Send;
+
+    /// Watches for what arrives, so `changed` hears of it; runs while this
+    /// server receives.
+    fn watch(&self) -> impl Future<Output = ()> + Send;
+
+    /// The Plow chat client the chat tools use.
+    fn client(&self) -> impl Future<Output = Result<&Client, Failure>> + Send;
 }
 
 /// The source `plow mcp claude` uses in this build: the chats folder
@@ -75,49 +82,11 @@ pub fn configured() -> Result<dir::Dir, Failure> {
     }
 }
 
-/// The source `plow mcp claude` uses in this build: none yet.
+/// The source `plow mcp claude` uses in this build: Plow chat, as the
+/// agent whose credential this machine has.
 #[cfg(not(feature = "test-source"))]
-pub fn configured() -> Result<Unwired, Failure> {
-    Ok(Unwired)
-}
-
-/// No source: Plow chat's client isn't wired in yet.
-#[cfg(not(feature = "test-source"))]
-pub struct Unwired;
-
-#[cfg(not(feature = "test-source"))]
-impl Source for Unwired {
-    fn base(&self) -> &str {
-        ""
-    }
-
-    async fn agent(&self) -> Result<Agent, Failure> {
-        Err(unwired())
-    }
-
-    async fn chats(&self) -> Result<Vec<String>, Failure> {
-        Err(unwired())
-    }
-
-    async fn after(&self, _: &str, _: Option<&str>) -> Result<Vec<Message>, Failure> {
-        Err(unwired())
-    }
-
-    async fn newest(&self, _: &str) -> Result<Option<String>, Failure> {
-        Err(unwired())
-    }
-
-    async fn changed(&self) {
-        std::future::pending().await
-    }
-}
-
-#[cfg(not(feature = "test-source"))]
-fn unwired() -> Failure {
-    Failure::new(
-        crate::failure::NOT_CONFIGURED,
-        "This plow can't reach Plow chat yet.".into(),
-    )
+pub fn configured() -> Result<super::live::Live, Failure> {
+    Ok(super::live::Live::new(crate::auth::Sources::from_env()))
 }
 
 #[cfg(any(test, feature = "test-source"))]
@@ -130,7 +99,8 @@ pub mod dir {
     use std::time::Duration;
 
     use super::{Agent, Message, Source};
-    use crate::failure::{FAILED, Failure};
+    use crate::api::Client;
+    use crate::failure::{FAILED, Failure, NOT_CONFIGURED};
 
     pub struct Dir {
         folder: PathBuf,
@@ -198,6 +168,17 @@ pub mod dir {
 
         async fn changed(&self) {
             tokio::time::sleep(Duration::from_millis(300)).await
+        }
+
+        async fn watch(&self) {
+            std::future::pending().await
+        }
+
+        async fn client(&self) -> Result<&Client, Failure> {
+            Err(Failure::new(
+                NOT_CONFIGURED,
+                "This test build reads chats from files; it has no Plow chat client.".into(),
+            ))
         }
     }
 }
