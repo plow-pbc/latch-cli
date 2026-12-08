@@ -105,7 +105,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.download",
-        output: "`path` (where it was saved, as `<uid>-<filename>`), `size_bytes`, `uid`, `message_uid`, `filename` and `content_type` (null when the sender's provider gave none).",
+        output: "`path` (where it was saved, as `<uid><ext>`, the extension of the sender's filename), `size_bytes`, `uid`, `message_uid`, `filename` and `content_type` (null when the sender's provider gave none).",
         side_effects: Some(
             "Writes the file in DIR, made if missing, replacing one of the same name.",
         ),

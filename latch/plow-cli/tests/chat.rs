@@ -96,7 +96,7 @@ fn a_token_agent_lists_reads_and_sends() {
 #[test]
 fn download_saves_a_files_bytes_by_its_attachments_uid() {
     let stub = Stub::start("/plow");
-    let photo = stub.inbound_file(Some("IMG 1.jpg"), &[0xff, 0xd8, 0x00, 0x01]);
+    let photo = stub.inbound_file(Some("IMG 1.JPG"), &[0xff, 0xd8, 0x00, 0x01]);
     let sneaky = stub.inbound_file(Some("../../outside.jpg"), b"x");
     let nameless = stub.inbound_file(None, b"y");
     stub.inbound("after the files");
@@ -114,21 +114,16 @@ fn download_saves_a_files_bytes_by_its_attachments_uid() {
         &["chat", "download", CHAT, "att_1", "--to", to],
         "",
     ));
-    let path = folder.path().join("att_1-IMG 1.jpg");
+    let path = folder.path().join("att_1.JPG");
     assert_eq!(saved["path"], path.to_str().unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0x00, 0x01]);
     assert_eq!(saved["size_bytes"], 4);
     assert_eq!(saved["uid"], "att_1");
     assert_eq!(saved["message_uid"], photo["uid"]);
-    assert_eq!(saved["filename"], "IMG 1.jpg");
+    assert_eq!(saved["filename"], "IMG 1.JPG");
     assert_eq!(saved["content_type"], "image/jpeg");
-    let fetched = (stub.requests().into_iter())
-        .find(|r| r.path.contains("/attachments/att_1/content"))
-        .unwrap();
-    // The signed link is the credential; the agent's token stays home.
-    assert_eq!(fetched.authorization, None);
 
-    // A sender's filename can't reach outside the folder.
+    // A sender's filename gives only its extension.
     let kept = answer(plow(
         &vars,
         &["chat", "download", CHAT, "att_2", "--to", to],
@@ -136,15 +131,73 @@ fn download_saves_a_files_bytes_by_its_attachments_uid() {
     ));
     assert_eq!(
         kept["path"],
-        folder.path().join("att_2-outside.jpg").to_str().unwrap()
+        folder.path().join("att_2.jpg").to_str().unwrap()
     );
     assert_eq!(kept["message_uid"], sneaky["uid"]);
-    // Without --to, plow's own folder; without a filename, the uid.
+    // Without --to, plow's own folder; without a filename, the uid alone.
     let plain = answer(plow(&vars, &["chat", "download", CHAT, "att_3"], ""));
     let default = home.path().join("files/att_3");
     assert_eq!(plain["path"], default.to_str().unwrap());
     assert_eq!(plain["message_uid"], nameless["uid"]);
     assert_eq!(std::fs::read(default).unwrap(), b"y");
+}
+
+#[test]
+fn the_credential_goes_with_a_file_link_only_to_plows_own_origin() {
+    let stub = Stub::start("/plow");
+    let elsewhere = Stub::start("");
+    let mut message = elsewhere.inbound_file(Some("a.png"), b"png");
+    stub.inbound_file(Some("b.png"), b"home");
+    let link = message["attachments"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    message["attachments"][0]["url"] = format!("{}{link}", elsewhere.base).into();
+    message["attachments"][0]["uid"] = "att_9".into();
+    let page =
+        |messages: Value| json!({"object": "list", "data": messages, "has_more": false, "url": ""});
+    let mut home_message = stub.inbound("x");
+    home_message["attachments"] = json!([{"uid": "att_1", "filename": "b.png", "status": "received",
+        "url": format!("/v1/chats/{CHAT}/attachments/att_1/content?exp=1&sig=s")}]);
+    stub.answer(
+        "GET",
+        &format!("/v1/chats/{CHAT}/messages"),
+        200,
+        page(json!([message, home_message])),
+    );
+    let vars = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let to = folder.path().to_str().unwrap();
+
+    answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_9", "--to", to],
+        "",
+    ));
+    answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_1", "--to", to],
+        "",
+    ));
+    assert_eq!(
+        std::fs::read(folder.path().join("att_9.png")).unwrap(),
+        b"png"
+    );
+    assert_eq!(
+        std::fs::read(folder.path().join("att_1.png")).unwrap(),
+        b"home"
+    );
+    let fetched = |stub: &Stub| {
+        (stub.requests().into_iter())
+            .find(|r| r.path.contains("/content?"))
+            .unwrap()
+            .authorization
+    };
+    assert_eq!(fetched(&elsewhere), None);
+    assert_eq!(fetched(&stub).as_deref(), Some("Bearer tok"));
 }
 
 #[test]

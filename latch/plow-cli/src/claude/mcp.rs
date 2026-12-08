@@ -543,7 +543,7 @@ mod tests {
         let get = json!({"chat": CHAT, "attachment": "att_1", "to": home.path()});
         let (saved, failed) = agent.tool("get_attachment", get, "toolu_5").await;
         assert!(!failed, "{saved}");
-        assert_eq!(fs::read(home.path().join("att_1-map.jpg")).unwrap(), b"jpg");
+        assert_eq!(fs::read(home.path().join("att_1.jpg")).unwrap(), b"jpg");
 
         // A later server's tools wait for its answer from the lock, even
         // one called before it has one.

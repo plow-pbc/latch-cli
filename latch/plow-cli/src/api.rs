@@ -1,7 +1,7 @@
 //! Plow's chat API, as the agent: who it is, its chats, their messages, a
 //! send, and a new chat. Every call goes to the credential's base and
-//! nowhere else; a file's bytes come from there too, without the
-//! credential, by the signed link Plow gives for them. Redirects are off.
+//! nowhere else but for a file's bytes at a link Plow gives elsewhere,
+//! which never carries the credential. Redirects are off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -99,8 +99,8 @@ pub(crate) enum Kind {
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
     http: reqwest::Client,
-    /// For a file's bytes, by the signed link Plow gives: no credential, and
-    /// time for a large file.
+    /// For a file's bytes: time for a large file, and the credential only
+    /// when the request names it.
     files: reqwest::Client,
     credential: Credential,
     agent: Agent,
@@ -238,7 +238,7 @@ impl Client {
     }
 
     /// Saves the bytes of `attachment`, a file sent in `chat`, in the
-    /// folder `to` as `<uid>-<filename>`. Plow links them only from a
+    /// folder `to` as `<uid><ext>`. Plow links them only from a
     /// message, for five minutes, so the newest pages of the chat are read
     /// for a fresh link.
     pub async fn download(
@@ -269,37 +269,55 @@ impl Client {
             return Err(Failure::new(code::no_such_attachment, message));
         };
         let text = |name: &str| record[name].as_str().map(str::to_string);
-        let Some(link) = text("url") else {
+        let (path, size_bytes) = self.save(&record, to).await?;
+        Ok(Downloaded {
+            path,
+            size_bytes,
+            uid: attachment.to_string(),
+            message_uid,
+            filename: text("filename"),
+            content_type: text("content_type"),
+        })
+    }
+
+    /// Saves the bytes of `attachment`, Plow's record of a file on a
+    /// message, in the folder `to` as `<uid><ext>`, the extension its
+    /// filename has: the file's path and size. Plow's link to the bytes is
+    /// a signed path below the API's base; the credential goes only to
+    /// Plow's own origin, never to a link elsewhere.
+    pub async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
+        let uid = uid(attachment["uid"].as_str().unwrap_or_default())?;
+        let Some(link) = attachment["url"].as_str() else {
             let message = format!(
-                "Plow has no link to {attachment}'s bytes: the file failed, or was sent on WhatsApp"
+                "Plow has no link to {uid}'s bytes: the file failed, or was sent on WhatsApp"
             );
-            return Err(
-                Failure::new(code::failed, message).detail("status", record["status"].clone())
-            );
+            let status = attachment["status"].clone();
+            return Err(Failure::new(code::failed, message).detail("status", status));
         };
         let failed = |why: String| {
-            Failure::new(
-                code::failed,
-                format!("the download of {attachment} failed: {why}"),
-            )
+            Failure::new(code::failed, format!("the download of {uid} failed: {why}"))
         };
-        // A signed path below the API's base, proxy prefix included: it
-        // carries no credential.
-        let url = format!("{}{link}", self.credential.api_base);
-        let response = (self.files.get(&url).send().await)
-            .map_err(|err| failed(err.without_url().to_string()))?;
+        let base = &self.credential.api_base;
+        let url = match link.starts_with('/') {
+            true => format!("{base}{link}"),
+            false => link.to_string(),
+        };
+        let request = match same_origin(&url, base) {
+            true => self.files.get(&url).bearer_auth(self.credential.bearer()),
+            false => self.files.get(&url),
+        };
+        let response =
+            (request.send().await).map_err(|err| failed(err.without_url().to_string()))?;
         if !response.status().is_success() {
             return Err(failed(format!("it answered {}", response.status())));
         }
         let bytes =
             (response.bytes().await).map_err(|err| failed(err.without_url().to_string()))?;
-        // Only the name's last part: a filename can't reach outside `to`.
-        let filename = text("filename");
-        let name = (filename.as_deref().map(Path::new))
-            .and_then(Path::file_name)
-            .map(|name| format!("{attachment}-{}", name.to_string_lossy()))
-            .unwrap_or_else(|| attachment.to_string());
-        let path = to.join(name);
+        let extension = (attachment["filename"].as_str().map(Path::new))
+            .and_then(Path::extension)
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        let path = to.join(format!("{uid}{extension}"));
         let size_bytes = bytes.len();
         let (folder, written) = (to.to_path_buf(), path.clone());
         let write = tokio::task::spawn_blocking(move || {
@@ -310,14 +328,7 @@ impl Client {
             let message = format!("cannot save {}: {err}", path.display());
             Failure::new(code::failed, message)
         })?;
-        Ok(Downloaded {
-            path,
-            size_bytes,
-            uid: attachment.to_string(),
-            message_uid,
-            filename,
-            content_type: text("content_type"),
-        })
+        Ok((path, size_bytes))
     }
 
     /// Shows (`start`) or clears (`stop`) the agent's typing indicator in
@@ -366,6 +377,19 @@ impl Client {
             created: created.created,
         })
     }
+}
+
+/// Whether `url` is at the scheme, host and port of `base`.
+fn same_origin(url: &str, base: &str) -> bool {
+    let origin = |url: &str| {
+        let url = reqwest::Url::parse(url).ok()?;
+        Some((
+            url.scheme().to_string(),
+            url.host_str()?.to_string(),
+            url.port_or_known_default(),
+        ))
+    };
+    origin(url).is_some_and(|url| Some(url) == origin(base))
 }
 
 /// Plow's list envelope.
