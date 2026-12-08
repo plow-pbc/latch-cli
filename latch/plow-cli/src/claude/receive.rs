@@ -58,12 +58,12 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
         // A chat that appeared while receiving is delivered from its first
         // message, by this holder or, kept with no cursor, by the next: it is
         // kept before any of its turns is offered.
-        for chat in chats.iter().filter(|chat| !cursors.contains_key(*chat)) {
-            until_ok(|| std::future::ready(receiving.advance(chat, None))).await;
+        for chat in chats.iter().filter(|chat| !cursors.contains_key(&chat.uid)) {
+            until_ok(|| std::future::ready(receiving.advance(&chat.uid, None))).await;
         }
         for chat in chats {
-            let cursor = cursors.get(&chat).cloned().flatten();
-            let Ok(messages) = source.after(&chat, cursor.as_deref()).await else {
+            let cursor = cursors.get(&chat.uid).cloned().flatten();
+            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
                 continue;
             };
             for message in messages {
@@ -72,14 +72,15 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
                     // by this server or the next, is known as taken.
                     let turn = Turn {
                         id: format!("{}/{}", message.chat_uid, message.uid),
-                        text: render::prompt(&message),
+                        text: render::prompt(&message, &chat),
                     };
                     inbox.deliver(turn).await;
                     typing.started(&message.chat_uid);
                 }
                 // Nothing later is offered until the cursor is kept: the
                 // plugin knows only the last turn it took.
-                until_ok(|| std::future::ready(receiving.advance(&chat, Some(&message.uid)))).await;
+                until_ok(|| std::future::ready(receiving.advance(&chat.uid, Some(&message.uid))))
+                    .await;
             }
         }
         source.changed().await;
@@ -91,9 +92,9 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
 async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
     let cursors = receiving.cursors();
     for chat in source.chats().await? {
-        if !cursors.contains_key(&chat) {
-            let newest = source.newest(&chat).await?;
-            receiving.advance(&chat, newest.as_deref())?;
+        if !cursors.contains_key(&chat.uid) {
+            let newest = source.newest(&chat.uid).await?;
+            receiving.advance(&chat.uid, newest.as_deref())?;
         }
     }
     Ok(())

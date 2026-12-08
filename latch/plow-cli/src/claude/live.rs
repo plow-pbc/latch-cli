@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use super::source::{Agent, Message, Sender, Source};
+use super::source::{Agent, Chat, Message, Sender, Source};
 use crate::api::{self, Client};
 use crate::auth::Sources;
 use crate::failure::{FAILED, Failure};
@@ -109,14 +109,14 @@ impl Source for Live {
         })
     }
 
-    async fn chats(&self) -> Result<Vec<String>, Failure> {
+    async fn chats(&self) -> Result<Vec<Chat>, Failure> {
         let chats = self.client().await?.list_chats().await?;
-        let chats: Vec<String> = chats.into_iter().map(|chat| chat.uid).collect();
+        let chats: Vec<Chat> = chats.into_iter().map(chat).collect();
         let mut changed = self.changed.lock().unwrap();
         if std::mem::take(&mut changed.every) {
             let ring = changed.rings;
             for chat in &chats {
-                changed.chats.insert(chat.clone(), ring);
+                changed.chats.insert(chat.uid.clone(), ring);
             }
         }
         Ok(chats)
@@ -184,6 +184,18 @@ impl Source for Live {
             Event::Gap { .. } => {}
         })
         .await;
+    }
+}
+
+/// A participant Plow describes in a way this build doesn't know is `Other`.
+fn chat(chat: api::Chat) -> Chat {
+    let participants = (chat.participants.into_iter())
+        .map(|p| serde_json::from_value(p).unwrap_or(super::source::Participant::Other))
+        .collect();
+    Chat {
+        uid: chat.uid,
+        trusted: chat.trusted,
+        participants,
     }
 }
 

@@ -47,7 +47,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.list",
-        output: "`chats`: each with its `uid`, `display_name` (null when it has none) and `participants`, as Plow has them.",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none), `trusted` (the chat's trusted setting in Plow) and `participants`, as Plow has them.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[Example {
@@ -91,7 +91,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.create",
-        output: "`chat` (its `uid`, `display_name` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
+        output: "`chat` (its `uid`, `display_name`, `trusted` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
         side_effects: Some(
             "Texts every member; the receiving session gets the new chat like any other.",
         ),
