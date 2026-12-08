@@ -1,6 +1,8 @@
 //! The command line: each command is a plain struct, and these definitions
 //! are also the inputs `plow help --json` lists.
 
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use clap::{Args, Parser, Subcommand};
@@ -41,6 +43,8 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
+    Claude(ClaudeArgs),
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,
     /// Add plow to an agent tool
@@ -52,6 +56,17 @@ pub enum Command {
     /// The MCP server an agent tool starts; not run by hand
     #[command(subcommand, subcommand_required = true)]
     Mcp(Server),
+}
+
+#[derive(Args, Debug)]
+pub struct ClaudeArgs {
+    /// The folder Claude Code works in, made if missing; ~/plow if none
+    #[arg(value_name = "DIR")]
+    pub dir: Option<PathBuf>,
+
+    /// Arguments for `claude` itself, after `--`
+    #[arg(last = true, value_name = "CLAUDE_ARGS")]
+    pub args: Vec<OsString>,
 }
 
 #[derive(Subcommand, Debug)]
