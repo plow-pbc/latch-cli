@@ -153,7 +153,9 @@ impl Client {
         limit: Option<u8>,
         before: Option<&str>,
     ) -> Result<Page, Failure> {
-        let mut query = Vec::new();
+        // A body as its sender typed it: Plow's default, iMessage markdown,
+        // escapes underscores and the like.
+        let mut query = vec!["format=text_decorations".to_string()];
         query.extend(limit.map(|limit| format!("limit={limit}")));
         if let Some(before) = before {
             query.push(format!("starting_after={}", uid(before)?));
@@ -184,7 +186,8 @@ impl Client {
         let path = format!("/chats/{}/messages", uid(chat)?);
         let request = self
             .request(Method::POST, &path)
-            .json(&json!({ "body": text }));
+            // Exactly as written: Plow's default reads `_a_` as italics.
+            .json(&json!({ "body": text, "format": "none" }));
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await
@@ -195,7 +198,12 @@ impl Client {
                 .detail("uid", sent.message.uid)
                 .next(&read));
         }
-        Ok(sent.message)
+        // Plow answers with the markdown representation, which escapes what
+        // went out as written; what went out is `text`.
+        Ok(Message {
+            body: text.to_string(),
+            ..sent.message
+        })
     }
 
     /// Starts a chat on the agent's line with `members` (phone numbers or

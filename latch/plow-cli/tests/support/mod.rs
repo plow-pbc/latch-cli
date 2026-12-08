@@ -238,6 +238,18 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             }
             let has_more = newest_first.len() > limit;
             newest_first.truncate(limit);
+            // Plow's default representation is iMessage markdown, which
+            // escapes what iMessage would read as decoration; the literal
+            // text comes only under `format=text_decorations`.
+            for message in &mut newest_first {
+                match param("format").as_deref() {
+                    Some("text_decorations") => message["text_decorations"] = Value::Null,
+                    _ => {
+                        let body = message["body"].as_str().unwrap_or_default();
+                        message["body"] = body.replace('_', "\\_").into();
+                    }
+                }
+            }
             (
                 200,
                 json!({"object": "list", "data": newest_first, "has_more": has_more, "url": messages}),
@@ -245,6 +257,13 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
         }
         ("POST", path) if path == messages => {
             let body = request.body["body"].as_str().unwrap_or_default();
+            // Plow reads a body as markdown unless told `none`: `_a_` is
+            // italics, sent without its underscores.
+            let body = match request.body["format"].as_str() {
+                Some("none") => body.to_string(),
+                _ => body.replace('_', ""),
+            };
+            let body = body.as_str();
             let last = state
                 .messages
                 .iter()
@@ -259,7 +278,10 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             let sender = json!({"type": "agent", "relationship": "self", "line": {"uid": LINE}});
             let sent = message(state.messages.len() + 1, "outbound", body, sender);
             state.messages.push(sent.clone());
-            (201, sent)
+            // The answer is the markdown representation, escaped.
+            let mut echo = sent;
+            echo["body"] = body.replace('_', "\\_").into();
+            (201, echo)
         }
         ("POST", "/v1/chats") => (
             201,
