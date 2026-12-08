@@ -37,11 +37,12 @@ pub async fn run(
             }
         };
         // A chat that appeared while receiving is delivered from its first
-        // message, by this holder or, kept with no cursor, by the next.
+        // message, by this holder or, kept with no cursor, by the next: it is
+        // kept before any of its turns is offered.
         for chat in chats.iter().filter(|chat| !cursors.contains_key(*chat)) {
-            let _ = receiving.advance(chat, None);
+            until_ok(|| std::future::ready(receiving.advance(chat, None))).await;
         }
-        'chats: for chat in chats {
+        for chat in chats {
             let cursor = cursors.get(&chat).cloned().flatten();
             let Ok(messages) = source.after(&chat, cursor.as_deref()).await else {
                 continue;
@@ -56,12 +57,9 @@ pub async fn run(
                     };
                     inbox.deliver(turn).await;
                 }
-                // A cursor that can't be written isn't moved: the batch ends,
-                // and its message is offered again before any later one, so
-                // the plugin, knowing its id, only acknowledges it.
-                if receiving.advance(&chat, Some(&message.uid)).is_err() {
-                    break 'chats;
-                }
+                // Nothing later is offered until the cursor is kept: the
+                // plugin knows only the last turn it took.
+                until_ok(|| std::future::ready(receiving.advance(&chat, Some(&message.uid)))).await;
             }
         }
         source.changed().await;

@@ -59,11 +59,14 @@ done
 cd "$tmp"
 setup="$tmp/unpacked/latch-$version-$target"
 # Nothing in the archive runs until SHA256SUMS is signed with the release key
-# and lists the archive. A Mac has no tool for minisign's signatures, so there
-# the release's own latch checks them, once codesign and Gatekeeper vouch that
-# Plow signed its app: a Mac unpacks the archive first, to reach that app. On
-# Linux, openssl checks minisign's Ed25519 signature of the file's BLAKE2b-512
-# hash, and the archive is unpacked only once it checks out.
+# for this release and lists the archive. A signature's trusted comment must
+# be exactly `latch <tag>`: the key also signs other programs' releases. A Mac
+# has no tool for minisign's signatures, so there the release's own latch
+# checks them, once codesign and Gatekeeper vouch that Plow signed its app: a
+# Mac unpacks the archive first, to reach that app. On Linux, openssl checks
+# minisign's Ed25519 signature of the file's BLAKE2b-512 hash, then its
+# signature of that signature and the trusted comment, and the archive is
+# unpacked only once both check out.
 if [ "$(uname -s)" = Darwin ]; then
   tar -xzf "release/$archive" -C unpacked
   app="$setup/Plow Latch.app"
@@ -74,7 +77,7 @@ if [ "$(uname -s)" = Darwin ]; then
 fi
 signed() {
   if [ "$(uname -s)" = Darwin ]; then
-    "$app/Contents/MacOS/latch" verify-signature --key "$release_key" "release/$1" >/dev/null
+    "$app/Contents/MacOS/latch" verify-signature --key "$release_key" --tag "$version" "release/$1" >/dev/null
   else
     printf '%s\n' "$release_key" | openssl base64 -d -A > release.key &&
       sed -n 2p "release/$1.minisig" | openssl base64 -d -A > signature &&
@@ -83,8 +86,12 @@ signed() {
       { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; dd if=release.key bs=1 skip=10 2>/dev/null; } > release.der &&
       dd if=signature of=signature.ed25519 bs=1 skip=10 2>/dev/null &&
       openssl dgst -blake2b512 -binary "release/$1" > hash &&
-      openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in hash -sigfile signature.ed25519 >/dev/null
-  fi || { echo "$1 is not signed with latch's release key; nothing installed" >&2; exit 1; }
+      openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in hash -sigfile signature.ed25519 >/dev/null &&
+      [ "$(sed -n 3p "release/$1.minisig")" = "trusted comment: latch $version" ] &&
+      { cat signature.ed25519; printf 'latch %s' "$version"; } > comment &&
+      sed -n 4p "release/$1.minisig" | openssl base64 -d -A > comment.sig &&
+      openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in comment -sigfile comment.sig >/dev/null
+  fi || { echo "$1 is not signed with latch's release key for latch $version; nothing installed" >&2; exit 1; }
 }
 signed SHA256SUMS
 [ ! -e release/latest.json ] || signed latest.json

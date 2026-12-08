@@ -194,8 +194,8 @@ fn main() -> ExitCode {
             };
         }
         // Run by install.sh before anything is installed: no state folder.
-        Command::VerifySignature { key, file } => {
-            return match update::verify_file(&key, &file).and_then(|v| json(cli.pretty, v)) {
+        Command::VerifySignature { key, tag, file } => {
+            return match update::verify_file(&key, &tag, &file).and_then(|v| json(cli.pretty, v)) {
                 Ok(Printed(text)) => {
                     term::print_out(&format!("{text}\n"));
                     ExitCode::SUCCESS
