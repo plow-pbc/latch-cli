@@ -1,5 +1,6 @@
 //! A chat message as the prompt a session is handed: a `<plow-message>` tag
-//! whose attributes and text can't close it or forge another one.
+//! whose attributes and text can't close it or forge another one, then how
+//! to answer it, since the sender never sees the session.
 
 use super::source::Message;
 
@@ -14,9 +15,9 @@ pub fn prompt(message: &Message) -> String {
         Some(name) => format!(" name=\"{}\"", escape(name)),
         None => String::new(),
     };
+    let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{}\" message=\"{}\" from=\"{}\"{name}>{}</plow-message>",
-        escape(&message.chat_uid),
+        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}>{}</plow-message>\nReply with send_message (chat {chat}); text written here is not sent.",
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
@@ -54,7 +55,8 @@ mod tests {
     fn the_tag_names_the_chat_the_message_and_who_sent_it() {
         assert_eq!(
             prompt(&message("member", Some("owner"), "Ann", "hi")),
-            "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\">hi</plow-message>"
+            "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\">hi</plow-message>\n\
+             Reply with send_message (chat cht_1); text written here is not sent."
         );
         let member = prompt(&message("member", Some("member"), "Bo", "hi"));
         assert!(member.contains(" from=\"member\" "), "{member}");
