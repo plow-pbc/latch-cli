@@ -5,7 +5,10 @@
 use std::process::ExitCode;
 
 /// Each process exit and what the agent should do after it.
-pub const EXITS: &[(u8, &str)] = &[(2, "The command line is wrong; fix the command.")];
+pub const EXITS: &[(u8, &str)] = &[
+    (1, "It failed; the error says why and what fixes it."),
+    (2, "The command line is wrong; fix the command."),
+];
 
 /// An error code and the exit it always comes with.
 #[derive(Clone, Copy, Debug)]
@@ -19,22 +22,59 @@ pub const USAGE: Code = Code {
     exit: 2,
 };
 
-/// Every code plow reports.
-pub const CODES: &[Code] = &[USAGE];
+/// Something plow does itself failed, such as writing a file, or a
+/// `claude` command it ran.
+pub const FAILED: Code = Code {
+    name: "failed",
+    exit: 1,
+};
+/// plow's plugin isn't running in the session, or speaks another version.
+pub const NEEDS_SETUP: Code = Code {
+    name: "needs_setup",
+    exit: 1,
+};
+/// Another Claude Code session in this folder receives the agent's chats.
+pub const FOLDER_IN_USE: Code = Code {
+    name: "folder_in_use",
+    exit: 1,
+};
+/// `PLOW_RECEIVE=off`: this session's plow hands it no chat messages.
+pub const RECEIVING_OFF: Code = Code {
+    name: "receiving_off",
+    exit: 1,
+};
+/// Nothing says where to reach Plow chat.
+pub const NOT_CONFIGURED: Code = Code {
+    name: "not_configured",
+    exit: 2,
+};
 
-#[derive(Debug)]
+/// Every code plow reports.
+pub const CODES: &[Code] = &[
+    USAGE,
+    FAILED,
+    NEEDS_SETUP,
+    FOLDER_IN_USE,
+    RECEIVING_OFF,
+    NOT_CONFIGURED,
+];
+
+#[derive(Clone, Debug)]
 pub struct Failure {
-    code: Code,
+    pub code: Code,
     message: String,
     next: Option<String>,
+    /// More about it, as fields of the error beside `code`.
+    pub details: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Failure {
-    pub fn new(code: Code, message: String) -> Failure {
+    pub fn new(code: Code, message: impl Into<String>) -> Failure {
         Failure {
             code,
-            message,
+            message: message.into(),
             next: None,
+            details: serde_json::Map::new(),
         }
     }
 
@@ -44,8 +84,15 @@ impl Failure {
         self
     }
 
+    pub fn detail(mut self, key: &str, value: impl Into<serde_json::Value>) -> Failure {
+        self.details.insert(key.to_string(), value.into());
+        self
+    }
+
     pub fn to_json(&self) -> String {
-        let mut error = serde_json::json!({ "code": self.code.name, "message": self.message });
+        let mut error = serde_json::Value::Object(self.details.clone());
+        error["code"] = self.code.name.into();
+        error["message"] = self.message.as_str().into();
         if let Some(next) = &self.next {
             error["next"] = next.as_str().into();
         }

@@ -28,22 +28,33 @@ struct Example {
     args: &'static [&'static str],
 }
 
-const ENTRIES: &[Entry] = &[Entry {
-    id: "help",
-    output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
-    side_effects: None,
-    retry: "Changes nothing: resend it any time.",
-    examples: &[
-        Example {
-            what: "Every command, for a program",
-            args: &["help", "--json"],
-        },
-        Example {
-            what: "One command's help",
-            args: &["help", "help"],
-        },
-    ],
-}];
+const ENTRIES: &[Entry] = &[
+    Entry {
+        id: "help",
+        output: "A command's --help text; with --json, `version`, `exit_codes`, `error_codes` and `actions`, one per command.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "Every command, for a program",
+                args: &["help", "--json"],
+            },
+            Example {
+                what: "One command's help",
+                args: &["help", "help"],
+            },
+        ],
+    },
+    Entry {
+        id: "mcp.claude",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Its one tool, `inbox`, is internal to plow's plugin. The first session's server in a folder takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt; a later session in the folder receives nothing, and plow's plugin tells it folder_in_use. With PLOW_RECEIVE=off, the session never receives.",
+        side_effects: Some(
+            "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
+        ),
+        retry: "Claude Code starts it, once it is registered as Claude Code's MCP server plow.",
+        examples: &[],
+    },
+];
 
 pub fn run(args: &HelpArgs, pretty: bool) -> Result<(), Failure> {
     let mut root = Cli::command();

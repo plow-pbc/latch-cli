@@ -39,6 +39,15 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
+    /// The MCP server an agent tool starts; not run by hand
+    #[command(subcommand, subcommand_required = true)]
+    Mcp(Server),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum Server {
+    /// Serve a Claude Code session plow's chat tools over MCP on stdio
+    Claude,
 }
 
 #[derive(Args, Debug)]

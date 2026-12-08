@@ -1,0 +1,29 @@
+//! Plow chat in Claude Code.
+//!
+//! `plow mcp claude` is Claude Code's MCP server `plow`, with plow's plugin
+//! beside it. Claude Code starts one server per session.
+//!
+//! In each folder, the first session's server takes the folder's lock and
+//! receives every chat of the agent (see `receiving`). It offers each
+//! inbound message, one at a time, to the plugin's module
+//! (`claude/plow/hooks/deliver.ts`), which takes it through the internal
+//! `inbox` tool, submits it as the plugin's prompt and acknowledges it once
+//! the prompt's turn starts. A chat's cursor moves only on that
+//! acknowledgement.
+
+mod inbox;
+mod mcp;
+mod receive;
+mod receiving;
+mod render;
+pub mod source;
+
+pub use mcp::serve;
+
+/// plow's own folder: `$PLOW_HOME`, else `~/.plow`.
+fn home() -> std::path::PathBuf {
+    match std::env::var_os("PLOW_HOME").filter(|home| !home.is_empty()) {
+        Some(home) => home.into(),
+        None => std::env::home_dir().expect("a home folder").join(".plow"),
+    }
+}
