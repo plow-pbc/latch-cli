@@ -17,7 +17,7 @@ use crate::auth::Sources;
 use crate::failure::Failure;
 use crate::listen::{Event, listen};
 
-/// How many of a chat's newest messages one read takes: Plow's largest page.
+/// How many of a chat's messages one read takes: Plow's largest page.
 const PAGE: u8 = 100;
 /// How long a chat left unread (a read failed, or a cursor couldn't be
 /// kept) waits before it is read again without a ring.
@@ -108,12 +108,27 @@ impl Source for Live {
         let Some(ring) = self.changed.lock().unwrap().chats.get(chat).copied() else {
             return Ok(Vec::new());
         };
-        let page = self.client().await?.read(chat, Some(PAGE), None).await?;
-        let mut messages = page.messages;
-        // Newest first: what is newer than the cursor comes before it. A
-        // cursor older than the page leaves the whole page.
-        if let Some(at) = cursor.and_then(|cursor| messages.iter().position(|m| m.uid == cursor)) {
-            messages.truncate(at);
+        let client = self.client().await?;
+        // Newest first, page by page, back to the cursor. A cursor no longer
+        // in the chat's history leaves only the newest page.
+        let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
+        loop {
+            let page = client.read(chat, Some(PAGE), before.as_deref()).await?;
+            let at = cursor.and_then(|cursor| page.messages.iter().position(|m| m.uid == cursor));
+            messages.extend(page.messages.into_iter().take(at.unwrap_or(usize::MAX)));
+            if before.is_none() {
+                newest = messages.len();
+            }
+            match (at, page.next_before) {
+                (Some(_), _) => break,
+                (None, Some(next)) => before = Some(next),
+                (None, None) => {
+                    if cursor.is_some() {
+                        messages.truncate(newest);
+                    }
+                    break;
+                }
+            }
         }
         if messages.is_empty() {
             let mut changed = self.changed.lock().unwrap();

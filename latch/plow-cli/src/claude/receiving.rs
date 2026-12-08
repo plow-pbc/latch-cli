@@ -47,6 +47,8 @@ pub struct Receiving {
     held: Mutex<Option<Held>>,
     /// Why this server doesn't receive, once it knows it won't.
     refused: Mutex<Option<Failure>>,
+    /// Whether it has tried the lock, taken or not.
+    decided: tokio::sync::watch::Sender<bool>,
 }
 
 impl Receiving {
@@ -55,6 +57,7 @@ impl Receiving {
             home: home.join("claude").join("receive"),
             held: Mutex::new(None),
             refused: Mutex::new(None),
+            decided: tokio::sync::watch::Sender::new(false),
         }
     }
 
@@ -70,7 +73,13 @@ impl Receiving {
         if let Err(failure) = &taken {
             *self.refused.lock().unwrap() = Some(failure.clone());
         }
+        self.decided.send_replace(true);
         taken
+    }
+
+    /// Once this server has tried the lock.
+    pub async fn decided(&self) {
+        let _ = self.decided.subscribe().wait_for(|decided| *decided).await;
     }
 
     /// Whether it took the lock; false when another server holds it.
