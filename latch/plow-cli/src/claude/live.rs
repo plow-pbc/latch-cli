@@ -6,15 +6,15 @@
 //! what came while the socket was down is read too.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::sync::{Notify, OnceCell};
+use tokio::sync::Notify;
 
 use super::source::{Agent, Message, Sender, Source};
 use crate::api::{self, Client};
 use crate::auth::Sources;
-use crate::failure::Failure;
+use crate::failure::{FAILED, Failure};
 use crate::listen::{Event, listen};
 
 /// How many of a chat's messages one read takes: Plow's largest page.
@@ -25,7 +25,11 @@ const AGAIN: Duration = Duration::from_secs(5);
 
 pub struct Live {
     sources: Sources,
-    client: OnceCell<Client>,
+    /// Dropped at each connect of Plow's socket, so the next call
+    /// resolves the credential again, as the socket did.
+    client: Mutex<Option<Arc<Client>>>,
+    /// The first agent and base a credential named: this server's for life.
+    first: OnceLock<(String, String)>,
     bell: Notify,
     changed: Mutex<Changed>,
 }
@@ -44,7 +48,8 @@ impl Live {
     pub fn new(sources: Sources) -> Live {
         Live {
             sources,
-            client: OnceCell::new(),
+            client: Mutex::new(None),
+            first: OnceLock::new(),
             bell: Notify::new(),
             changed: Mutex::new(Changed {
                 every: true,
@@ -72,19 +77,32 @@ impl Live {
 impl Source for Live {
     /// Known once the agent is: before, no credential was accepted.
     fn base(&self) -> &str {
-        self.client
-            .get()
-            .map_or("", |client| &client.credential().api_base)
+        self.first.get().map_or("", |(_, base)| base)
     }
 
-    async fn client(&self) -> Result<&Client, Failure> {
-        (self.client)
-            .get_or_try_init(|| Client::connect(&self.sources))
-            .await
+    async fn client(&self) -> Result<Arc<Client>, Failure> {
+        if let Some(client) = self.client.lock().unwrap().clone() {
+            return Ok(client);
+        }
+        let client = Arc::new(Client::connect(&self.sources).await?);
+        let named = (
+            client.agent().uid.clone(),
+            client.credential().api_base.clone(),
+        );
+        if *self.first.get_or_init(|| named.clone()) != named {
+            return Err(Failure::new(
+                FAILED,
+                "The credential now names another agent than this session's.".into(),
+            )
+            .next("Restart Claude Code (/exit, then claude --resume)."));
+        }
+        *self.client.lock().unwrap() = Some(client.clone());
+        Ok(client)
     }
 
     async fn agent(&self) -> Result<Agent, Failure> {
-        let agent = self.client().await?.agent();
+        let client = self.client().await?;
+        let agent = client.agent();
         Ok(Agent {
             uid: agent.uid.clone(),
             name: agent.name.clone(),
@@ -159,7 +177,10 @@ impl Source for Live {
         // fail the same way, and receiving waits on them.
         let _ = listen(&self.sources, Vec::new, |event| match event {
             Event::Message(message) => self.ring(Some(message.chat_uid)),
-            Event::Ready => self.ring(None),
+            Event::Ready => {
+                self.client.lock().unwrap().take();
+                self.ring(None);
+            }
             Event::Gap { .. } => {}
         })
         .await;
