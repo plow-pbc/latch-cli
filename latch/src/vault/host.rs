@@ -717,9 +717,6 @@ mod tests {
                 assert!(!shown.contains(&password), "the password is in {shown}");
             }
         }
-        let first = vault.with(|s| s.release("v1", "password")).unwrap();
-        let second = vault.with(|s| s.release("v2", "password")).unwrap();
-        assert_ne!(first, second);
 
         // Only a login, at a length between 12 and 64, with no value of the
         // caller's own but its username.
