@@ -238,6 +238,18 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             }
             let has_more = newest_first.len() > limit;
             newest_first.truncate(limit);
+            // Plow's default representation is iMessage markdown, which
+            // escapes what iMessage would read as decoration; the literal
+            // text comes only under `format=text_decorations`.
+            for message in &mut newest_first {
+                match param("format").as_deref() {
+                    Some("text_decorations") => message["text_decorations"] = Value::Null,
+                    _ => {
+                        let body = message["body"].as_str().unwrap_or_default();
+                        message["body"] = body.replace('_', "\\_").into();
+                    }
+                }
+            }
             (
                 200,
                 json!({"object": "list", "data": newest_first, "has_more": has_more, "url": messages}),
