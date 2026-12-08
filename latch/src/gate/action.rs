@@ -159,14 +159,18 @@ pub fn gated(op: &str, args: &Value) -> Option<Gated> {
         // never judged.
         "vault" if args["command"] == "list" => (none, json!({"command": "list"})),
         // What the owner's rules can name: the site, title and username.
-        // An agent asks only for a login; any other kind is refused unasked.
-        "vault" if args["command"] == "link" && args["kind"] == "login" => {
+        // An agent links or creates only a login; any other kind is refused
+        // unasked.
+        "vault"
+            if (args["command"] == "link" || args["command"] == "create")
+                && args["kind"] == "login" =>
+        {
             let login = json!({
                 "title": args["title"],
                 "sites": args["sites"],
                 "username": args["values"]["username"],
             });
-            let audit = json!({"command": "link", "login": login});
+            let audit = json!({"command": args["command"], "login": login});
             let action = Action {
                 login: Some(login),
                 ..none

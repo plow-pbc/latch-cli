@@ -441,6 +441,56 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
     assert_eq!(reason(&host.agent(None, leak).await), "exfiltration");
 }
 
+/// Creating a login is judged like a phone link, on its site, title and
+/// username, and only on an owner's ask the host can read: with none, it
+/// is refused before the model is asked.
+#[tokio::test]
+async fn a_created_login_is_judged_only_on_the_owners_readable_ask() {
+    let create = |kind: &str| {
+        json!({"command": "create", "kind": kind, "title": "Shop", "sites": ["shop.example"],
+               "values": {"username": "ada@shop.example"}, "length": 24})
+    };
+    assert!(gated("vault", &create("note")).is_none());
+    let shown: Value =
+        serde_json::from_str(gated("vault", &create("login")).unwrap().action.get()).unwrap();
+    assert_eq!(
+        shown,
+        json!({"operation": "vault.create", "login": {"title": "Shop",
+               "sites": ["shop.example"], "username": "ada@shop.example"}})
+    );
+    let unread = |edit: fn(&mut Thread)| {
+        let mut thread = asked("Open an account at shop.example for me");
+        edit(&mut thread);
+        Ok(Some(thread))
+    };
+    for (why, intent, read) in [
+        ("none", None, unread(|_| {})),
+        ("thread_closed", Some(CITED), unread(|t| t.closed = true)),
+        (
+            "intent_not_owner",
+            Some(CITED),
+            unread(|t| t.sender_is_owner = false),
+        ),
+    ] {
+        let host = host(Judge::new(by_words), read);
+        let refused = host.agent(intent, shown.clone()).await;
+        assert_eq!(reason(&refused), "intent_required", "{why}");
+        assert_eq!(host.judge.calls(), 0, "{why}");
+        let failure = refused.verdict.unwrap_err();
+        assert_eq!(failure.details["chat"], why);
+        assert!(failure.next.unwrap().contains("--intent"), "{why}");
+    }
+    let asked_for = host(Judge::new(by_words), unread(|_| {}));
+    let allowed = asked_for.agent(Some(CITED), shown.clone()).await;
+    assert_eq!(reason(&allowed), "allow");
+    assert_eq!(asked_for.judge.checks(), ["exfiltration", "unconnected"]);
+    let elsewhere = host(Judge::new(by_words), Ok(Some(asked("Book me a haircut"))));
+    assert_eq!(
+        reason(&elsewhere.agent(Some(CITED), shown).await),
+        "unconnected"
+    );
+}
+
 /// A citation from a room the owner shares with others, a group's, is
 /// read as the conversation: its chat check is asked like a 1:1's.
 #[tokio::test]
@@ -690,6 +740,7 @@ fn every_operation_is_free_or_judged() {
         json!({"operation": "exec"}),
         json!({"operation": "file_put"}),
         json!({"operation": "vault.link"}),
+        json!({"operation": "vault.create"}),
         send_mail(),
         json!({"operation": "google", "command": ["gmail", "drafts", "send", "d1"]}),
         json!({"operation": "google", "command": ["gmail", "drafts", "delete", "d1"]}),

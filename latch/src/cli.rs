@@ -701,9 +701,10 @@ pub struct VaultArgs {
     /// Host to use (default: this machine's vault; naming this machine is local too; `default`, the one `latch hosts default` saved)
     #[arg(long, env = "LATCH_HOST", global = true)]
     pub host: Option<String>,
-    /// The owner's message an agent's `link` acts on, as <room>/<event>,
-    /// from a room it shares with the owner, as context. Optional. Refused
-    /// on owner calls, local modes and every other command
+    /// The owner's message an agent's `link` or `create` acts on, as
+    /// <room>/<event>, from a room it shares with the owner: context for a
+    /// link, required for a create. Refused on owner calls, local modes and
+    /// every other command
     #[arg(long, value_name = "ROOM/EVENT", global = true)]
     pub intent: Option<String>,
     #[command(subcommand)]
@@ -836,6 +837,32 @@ pub enum VaultCommand {
         /// link adds the rest after `#` [default: the host's page]
         #[arg(long)]
         page: Option<String>,
+    },
+    /// Save a new login with a strong password the host makes, to sign up
+    /// for an account
+    ///
+    /// Prints the new login's id, never the password: fill the sign-up form
+    /// with `latch browser fill --item ID`. An agent's create is judged
+    /// like its other work, and runs only on the owner's ask (--intent)
+    Create {
+        /// login (the only kind create makes)
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        title: String,
+        /// The one site the login signs up on (fills there and on its
+        /// subdomains)
+        #[arg(long)]
+        site: Vec<String>,
+        /// A non-secret field: username=…
+        #[arg(long)]
+        field: Vec<String>,
+        /// The password's length, 12 to 64 characters
+        #[arg(long, default_value_t = crate::vault::host::PASSWORD_LENGTH.0)]
+        length: usize,
+        /// Only letters and digits, for a site that refuses symbols
+        #[arg(long)]
+        no_symbols: bool,
     },
     /// Whether a phone link is still pending, saved (with the new item's
     /// id) or expired; never a value

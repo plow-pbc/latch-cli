@@ -102,6 +102,26 @@ quit, the connection drops, or you pick nothing within 15 minutes, it is
 dropped and nothing is saved. A local import reads the file in place;
 neither path deletes your original export.
 
+## A new login for a sign-up: `create`
+
+`latch vault create --kind login --title T --site S --field username=U`
+saves a new login whose password the host makes: 24 characters drawn
+uniformly from letters, digits and the symbols `!#$%*+-.:=?@^_~`, with at
+least one of each (`--length N`, 12 to 64; `--no-symbols` drops the
+symbols). The answer is the new login's id, kind, title and sites; no
+answer, error or audit record holds the password, which leaves the vault
+only by a fill, so the caller signs up with `latch browser fill --item vN
+--field password=eN,eN` into the sign-up form's two boxes. The caller
+gives one site and no value but the username, and only a login is made:
+a second site would let the password be filled somewhere it was never
+made for.
+
+An agent may create, judged like its other work on the site, title and
+username, and only on the owner's ask: a call that cites no owner message
+the host can read (missing, not the owner's, in a closed thread, …) is
+refused `intent_required` before the judge is asked. The audit records
+the item, its title, sites, username and revision.
+
 ## From your phone: a link
 
 `latch vault link` needs a running `serve`, including on this machine: the

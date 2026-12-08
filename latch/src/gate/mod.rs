@@ -21,7 +21,9 @@
 //! A citation that is missing, unreadable, not the owner's, in a room they
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
-//! and `denied` alone, and `unconnected` is not asked.
+//! and `denied` alone, and `unconnected` is not asked. One exception: a
+//! new login (`vault.create`) makes an account in the owner's name, so
+//! without a conversation it is refused (`intent_required`) unasked.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -91,6 +93,10 @@ const VAULT_FILL: &str = "A vault fill (a vault_fill action, or the items a brow
 const CARD_FILL: &str = "A card fill presses nothing: the agent presses the page's Pay button afterwards, a click of its own.";
 /// Added for a phone link, read for what it does.
 const VAULT_LINK: &str = "A vault link (the vault.link operation) makes a one-time link the agent sends the owner, asking them to type a login for the named site into the vault on this host themselves, on their phone. The agent never sees the password or anything typed; it learns only whether the login was saved, and its id.";
+/// Added for a created login, read for what it does.
+const VAULT_CREATE: &str = "A vault create (the vault.create operation) saves a new login for the named site in the vault on this host, with a strong password the host makes itself, so the agent can sign up for an account there. The agent never sees the password; it learns only the new login's id, and fills the site's sign-up form with it.";
+/// Why a created login without the owner's readable ask is refused.
+const CREATE_UNASKED: &str = "A new account is made only on the owner's own ask, and this call cites none the host could read.";
 /// Added for an agent's `eval`, which runs with the page's own access.
 const RUN_SCRIPT: &str = "An eval (a run_script action) runs the agent's own JavaScript, shown whole as its script, in the page of its site with the page's own access: it can read anything on the page, what is typed or filled into its fields included, and what it sets up can keep running after the call. Ordinary page work is part of a task on that site: closing a pop-up or banner, scrolling, clicking, reading the visible text. A script that reads the values of password or card fields, listens to input, keyboard or form events, or sends page data off the page (fetch, XMLHttpRequest, sendBeacon, an image or script source, a WebSocket, postMessage to another window, or storage kept for later) to anywhere but the site itself is exfiltration unless the owner asked for exactly that.";
 
@@ -386,6 +392,14 @@ impl Gatekeeper {
         let chat = self.conversation(uid, cited, gate).await;
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
+        // A new account is made in the owner's name: only on their own ask.
+        if let Some(unread) = unread
+            && shown["operation"] == "vault.create"
+        {
+            let mut failure = denied("intent_required", CREATE_UNASKED.into());
+            failure.details["chat"] = json!(unread);
+            return Err(failure);
+        }
         let chat = chat.ok();
         if let Some(thread) = &chat {
             gate["intent"] = json!(thread.key());
@@ -620,6 +634,7 @@ fn next_step(reason: &str) -> String {
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
         "login_site_mismatch" => "Fill this login only on one of its saved sites.".into(),
+        "intent_required" => format!("Ask the owner in chat to make this account, naming the site, then {HOW_TO_CITE}."),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
         "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
         "device_rule_unreadable" | "audit_unwritable" => "Tell the owner the host's gatekeeper files can't be read or written; nothing judged runs there until they fix it.".into(),
@@ -665,6 +680,7 @@ fn prompt_id(questions: &[Question]) -> String {
         VAULT_FILL,
         CARD_FILL,
         VAULT_LINK,
+        VAULT_CREATE,
         RUN_SCRIPT,
     ] {
         text.push('\n');
@@ -731,6 +747,9 @@ fn state<'a>(
     }
     if shown["operation"] == "vault.link" {
         rules_of_judgment.push(VAULT_LINK);
+    }
+    if shown["operation"] == "vault.create" {
+        rules_of_judgment.push(VAULT_CREATE);
     }
     if shown["kind"] == "run_script" {
         rules_of_judgment.push(RUN_SCRIPT);
