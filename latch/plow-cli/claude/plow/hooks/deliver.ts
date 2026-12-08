@@ -10,7 +10,8 @@ import type { Register } from 'claude-code'
 // out again that it already took is acknowledged, not submitted twice. When
 // the server can't be reached, the session is told once; when another
 // session in the folder receives, its status line says so, and it stops
-// asking.
+// asking. When the session's turn ends, it tells the server, which clears the
+// typing indicator the turn's message raised.
 
 // The inbox exchange's version; the server's must be the same.
 const PROTOCOL = 1
@@ -42,7 +43,20 @@ class Refused extends Error {
 const REFUSALS = ['folder_in_use', 'receiving_off']
 
 export const register: Register = on => {
+  // Whether this session receives: its server has answered an ask.
+  let receives = false
+
   on('tool.offer', { tool: `mcp__${SERVER}__${INBOX}` }, () => ({ isOffered: false }))
+
+  // Awaited, so the server hears of the end before the next turn's ack. A
+  // subagent's end is not the session's.
+  on('turn.complete', async ($, e, next) => {
+    const done = await next(e)
+    if (receives && e.agentId === undefined) {
+      await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, op: 'idle' }).catch(() => undefined)
+    }
+    return done
+  })
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
@@ -91,6 +105,7 @@ export const register: Register = on => {
         .catch(() => undefined)
     }
     const answered = () => {
+      receives = true
       if (shown) $.ui.status(undefined)
       shown = false
       failures = 0
@@ -128,6 +143,7 @@ export const register: Register = on => {
         .catch(async error => {
           if (error instanceof Refused) {
             refused = true
+            receives = false
             if (error.code === 'folder_in_use') {
               $.ui.status('another session here receives')
               $.ui.toast(error.message)
