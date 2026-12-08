@@ -14,6 +14,7 @@ use super::inbox::Inbox;
 use super::receive;
 use super::receiving::Receiving;
 use super::source::{self, Source};
+use super::typing::Typing;
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
@@ -55,6 +56,7 @@ pub fn serve() -> Result<(), Failure> {
         source: Arc::new(source),
         receiving: Arc::new(Receiving::new(&super::home())),
         inbox: Arc::new(Inbox::new()),
+        typing: Arc::new(Typing::new()),
         folder,
         // Only ever a way out: no value turns receiving on.
         off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
@@ -78,6 +80,7 @@ pub struct Server<S> {
     pub source: Arc<S>,
     pub receiving: Arc<Receiving>,
     pub inbox: Arc<Inbox>,
+    pub typing: Arc<Typing>,
     /// The folder the session runs in: the agent's identity there.
     pub folder: PathBuf,
     /// `PLOW_RECEIVE=off`: never receive, nor take the folder's lock.
@@ -94,6 +97,7 @@ impl<S: Source> Server<S> {
             self.source.clone(),
             self.receiving.clone(),
             self.inbox.clone(),
+            self.typing.clone(),
             &self.folder,
         )
         .await
@@ -210,7 +214,9 @@ impl<S: Source> Server<S> {
             }
             "send_message" => {
                 let client = self.source.client().await?;
-                let message = client.send(text("chat")?, text("text")?).await?;
+                let chat = text("chat")?;
+                let message = client.send(chat, text("text")?).await?;
+                self.typing.sent(chat);
                 Ok(json!({"message": message}))
             }
             "create_chat" => {
@@ -249,8 +255,8 @@ impl<S: Source> Server<S> {
     }
 
     /// The plugin's module: `next`, held open up to `wait` seconds for the
-    /// turn on offer, or `ack` of the turn `id` it started. A session that
-    /// doesn't receive is told why.
+    /// turn on offer, `ack` of the turn `id` it started, or `idle` once the
+    /// session's turn ended. A session that doesn't receive is told why.
     async fn inbox(&self, params: &Value) -> Result<Value, Failure> {
         let marker = params["_meta"]["claudecode/toolUseId"]
             .as_str()
@@ -282,7 +288,14 @@ impl<S: Source> Server<S> {
                 self.inbox.ack(args["id"].as_str().unwrap_or_default());
                 Ok(json!({"protocol": PROTOCOL}))
             }
-            _ => Err(Failure::new(USAGE, "`op` is `next` or `ack`.".into())),
+            Some("idle") => {
+                self.typing.idle();
+                Ok(json!({"protocol": PROTOCOL}))
+            }
+            _ => Err(Failure::new(
+                USAGE,
+                "`op` is `next`, `ack` or `idle`.".into(),
+            )),
         }
     }
 }
@@ -369,6 +382,7 @@ mod tests {
                 source: Arc::new(source),
                 receiving: Arc::new(Receiving::new(home)),
                 inbox: Arc::new(Inbox::new()),
+                typing: Arc::new(Typing::new()),
                 folder: FOLDER.into(),
                 off,
             });
@@ -549,6 +563,41 @@ mod tests {
         );
         let (chats, _) = agent.tool("list_chats", json!({}), "toolu_1").await;
         assert_eq!(chats["chats"][0]["trusted"], true);
+    }
+
+    #[tokio::test]
+    async fn the_agent_is_shown_typing_while_a_turn_for_its_message_runs() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let typing = || {
+            (stub.requests().iter())
+                .filter(|r| r.path == format!("/v1/chats/{CHAT}/typing"))
+                .map(|r| r.body["action"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let until = async |want: &[&str]| {
+            for _ in 0..500 {
+                if typing() == want {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("typing calls {:?}, not {want:?}", typing());
+        };
+
+        let hello = stub.inbound("Hello");
+        stub.push(&hello);
+        let turn = agent.offered().await;
+        // Offered is not yet started.
+        assert_eq!(typing(), Vec::<String>::new());
+        agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        until(&["start"]).await;
+        let (idle, failed) = agent.plugin(json!({"op": "idle"})).await;
+        assert!(!failed, "{idle}");
+        until(&["start", "stop"]).await;
     }
 
     #[tokio::test]
@@ -832,6 +881,7 @@ mod tests {
             source: Arc::new(Dir::new(chats.path().to_path_buf())),
             receiving: Arc::new(Receiving::new(home.path())),
             inbox: Arc::new(Inbox::new()),
+            typing: Arc::new(Typing::new()),
             folder: FOLDER.into(),
             off: false,
         });

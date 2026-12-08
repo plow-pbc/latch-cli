@@ -223,6 +223,7 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             .map(str::to_string)
     };
     let messages = format!("/v1/chats/{CHAT}/messages");
+    let typing = format!("/v1/chats/{CHAT}/typing");
     match (method, path) {
         ("GET", "/v1/agents/me") => (
             200,
@@ -296,6 +297,7 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             echo["body"] = body.replace('_', "\\_").into();
             (201, echo)
         }
+        ("POST", path) if path == typing => (200, json!({"ok": true})),
         ("POST", "/v1/chats") => (
             201,
             json!({

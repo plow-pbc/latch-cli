@@ -208,6 +208,15 @@ impl Client {
         })
     }
 
+    /// Shows (`start`) or clears (`stop`) the agent's typing indicator in
+    /// `chat`.
+    pub async fn typing(&self, chat: &str, action: &str) -> Result<(), Failure> {
+        let path = format!("/chats/{}/typing", uid(chat)?);
+        let request = (self.request(Method::POST, &path)).json(&json!({ "action": action }));
+        let _: Value = call(request, Kind::Read, code::no_such_chat).await?;
+        Ok(())
+    }
+
     /// Starts a chat on the agent's line with `members` (phone numbers or
     /// iMessage addresses; Plow adds the owner) by texting them `text`.
     /// Resent with the same `idempotency_key`, it reaches the same chat
