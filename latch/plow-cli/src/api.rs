@@ -315,9 +315,13 @@ impl Client {
         }
         let bytes =
             (response.bytes().await).map_err(|err| failed(err.without_url().to_string()))?;
+        // Letters and digits only, so a path holds no space or quote from a
+        // sender's filename.
         let extension = (attachment["filename"].as_str().map(Path::new))
             .and_then(Path::extension)
-            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
+            .map(|extension| format!(".{extension}"))
             .unwrap_or_default();
         let path = to.join(format!("{uid}{extension}"));
         let size_bytes = bytes.len();

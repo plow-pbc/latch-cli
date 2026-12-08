@@ -211,5 +211,6 @@ fn message(message: api::Message) -> Message {
         direction: message.direction,
         body: message.body,
         sender,
+        attachments: message.attachments,
     }
 }

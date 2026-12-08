@@ -22,6 +22,9 @@ pub struct Message {
     pub direction: String,
     pub body: String,
     pub sender: Sender,
+    /// Plow's record of each file on the message.
+    #[serde(default)]
+    pub attachments: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

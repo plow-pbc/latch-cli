@@ -591,6 +591,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_messages_files_are_saved_before_its_turn_and_named_in_it() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("/plow");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let photo = stub.inbound_file(Some("map.jpg"), b"jpg");
+        let odd = stub.inbound_file(Some("notes.t xt\""), b"txt");
+        let mut lost = stub.inbound_file(Some("scan.pdf"), b"pdf");
+        lost["attachments"][0]["url"] = Value::Null;
+        lost["attachments"][0]["status"] = "failed".into();
+        let page =
+            json!({"object": "list", "data": [lost, odd, photo], "has_more": false, "url": ""});
+        stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 200, page);
+        stub.push(&photo);
+
+        let files = home.path().join("files");
+        let text = agent.take().await.unwrap();
+        let path = files.join("att_1.jpg");
+        assert!(
+            text.starts_with(&format!(
+                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" file=\"{}\"></plow-message>\nReply with",
+                path.display()
+            )),
+            "{text}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"jpg");
+        // A sender's filename can't put a space or a quote in the path.
+        let text = agent.take().await.unwrap();
+        assert!(
+            text.contains(&format!(" file=\"{}\">", files.join("att_2").display())),
+            "{text}"
+        );
+        assert_eq!(fs::read(files.join("att_2")).unwrap(), b"txt");
+        let text = agent.take().await.unwrap();
+        assert!(!text.contains(" file="), "{text}");
+        assert!(
+            text.contains(
+                "</plow-message>\nThe file att_3 wasn't saved: Plow has no link to att_3's bytes"
+            ),
+            "{text}"
+        );
+        assert!(!files.join("att_3.pdf").exists());
+
+        let fetches: Vec<_> = (stub.requests().into_iter())
+            .filter(|r| r.path.contains("/content?"))
+            .map(|r| r.authorization)
+            .collect();
+        assert_eq!(
+            fetches,
+            [
+                Some("Bearer tok".to_string()),
+                Some("Bearer tok".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn the_agent_is_shown_typing_while_a_turn_for_its_message_runs() {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("");
