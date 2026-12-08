@@ -180,6 +180,11 @@ impl<S: Source> Server<S> {
             return self.inbox(params).await;
         }
         self.standing()?;
+        // Plow is reached only from the folder's agent: a server still
+        // finding out, as the agent is known, waits for its answer.
+        self.source.client().await?;
+        self.receiving.decided().await;
+        self.standing()?;
         let args = &params["arguments"];
         let text = |name: &str| -> Result<&str, Failure> {
             args[name]
@@ -433,29 +438,37 @@ mod tests {
         }
     }
 
+    /// Plow chat as `stub` serves it to the agent `agt_1`.
+    fn live(stub: &crate::claude::stub::Stub) -> crate::claude::live::Live {
+        let vars = [
+            ("PLOW_API_BASE", stub.base.clone()),
+            ("PLOW_AGENT_TOKEN", "tok".into()),
+        ];
+        let sources = crate::auth::Sources::from_vars(|name| {
+            (vars.iter())
+                .find(|(var, _)| *var == name)
+                .map(|(_, value)| value.clone())
+        });
+        crate::claude::live::Live::new(sources)
+    }
+
+    /// Until the receiving server's socket is open: its cursors are kept.
+    async fn connected(stub: &crate::claude::stub::Stub) {
+        let opened = || stub.requests().iter().any(|r| r.path.contains("/v1/ws?"));
+        while !opened() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     /// Plow chat itself, as a stub Plow serves it to the agent `agt_1`.
     #[tokio::test]
     async fn the_folders_agent_receives_plow_chat_and_its_tools_reach_plow() {
-        use crate::auth::Sources;
-        use crate::claude::live::Live;
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("/plow");
         stub.inbound("before this session");
         let home = tempfile::tempdir().unwrap();
-        let live = || {
-            let vars = [
-                ("PLOW_API_BASE", stub.base.clone()),
-                ("PLOW_AGENT_TOKEN", "tok".into()),
-            ];
-            let sources = Sources::from_vars(|name| {
-                (vars.iter())
-                    .find(|(var, _)| *var == name)
-                    .map(|(_, value)| value.clone())
-            });
-            Live::new(sources)
-        };
-        let mut agent = Session::on(home.path(), live(), false);
-        settle().await;
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
 
         let hello = stub.inbound("Are you there?");
         stub.push(&hello);
@@ -489,11 +502,39 @@ mod tests {
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
-        let mut other = Session::on(home.path(), live(), false);
-        settle().await;
-        let (refused, failed) = other.tool("list_chats", json!({}), "toolu_4").await;
+        // A later server's tools wait for its answer from the lock, even
+        // one called before it has one.
+        let mut other = Session::on(home.path(), live(&stub), false);
+        let sends = || {
+            (stub.requests().iter())
+                .filter(|r| r.method == "POST")
+                .count()
+        };
+        let before = sends();
+        let send = json!({"chat": CHAT, "text": "Me too."});
+        let (refused, failed) = other.tool("send_message", send, "toolu_4").await;
         assert!(failed);
         assert_eq!(refused["error"]["code"], "folder_in_use");
+        assert_eq!(sends(), before);
+    }
+
+    #[tokio::test]
+    async fn every_message_after_the_cursor_arrives_however_many_came() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.inbound("seen");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let mut last = Value::Null;
+        for n in 1..=101 {
+            last = stub.inbound(&format!("number {n}"));
+        }
+        stub.push(&last);
+        for n in 1..=101 {
+            let text = agent.take().await.unwrap();
+            assert!(text.contains(&format!(">number {n}<")), "{n}: {text}");
+        }
     }
 
     /// Without a credential, Plow's tools say so and the server keeps serving.
