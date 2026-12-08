@@ -47,6 +47,8 @@ pub struct Message {
 pub struct Chat {
     pub uid: String,
     pub display_name: Option<String>,
+    /// The owner gave every member of this chat their trust in it.
+    pub trusted: bool,
     pub participants: Vec<Value>,
 }
 

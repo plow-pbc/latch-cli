@@ -44,6 +44,8 @@ struct State {
     tickets: usize,
     /// While set, a new socket waits before Plow's `connected` frame.
     hold_connected: bool,
+    /// `cht_1`'s trust and participants, once a test sets them.
+    chat: Option<(bool, Value)>,
 }
 
 pub struct Stub {
@@ -96,6 +98,11 @@ impl Stub {
         let message = message(state.messages.len() + 1, "inbound", body, sender);
         state.messages.push(message.clone());
         message
+    }
+
+    /// Makes `cht_1` `trusted` (or not), with these `participants`.
+    pub fn chat(&self, trusted: bool, participants: Value) {
+        self.state.lock().unwrap().chat = Some((trusted, participants));
     }
 
     /// Sends `message` to every open socket as Plow's `message_received`.
@@ -221,14 +228,20 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             200,
             json!({"agent": {"uid": AGENT, "name": "Aspen"}, "line": {"uid": LINE}, "chats": []}),
         ),
-        ("GET", "/v1/chats") => (
-            200,
-            json!({"object": "list", "data": [{
-                "uid": CHAT, "object": "chat", "status": "active", "trusted": false,
-                "participants": [{"type": "member", "role": "owner", "display_name": "Pat"}],
-                "created_at": "2026-12-07T12:00:00Z",
-            }], "has_more": false, "url": "/v1/chats"}),
-        ),
+        ("GET", "/v1/chats") => {
+            let (trusted, participants) = state.chat.clone().unwrap_or_else(|| {
+                let owner = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+                (false, json!([owner]))
+            });
+            (
+                200,
+                json!({"object": "list", "data": [{
+                    "uid": CHAT, "object": "chat", "status": "active", "trusted": trusted,
+                    "participants": participants,
+                    "created_at": "2026-12-07T12:00:00Z",
+                }], "has_more": false, "url": "/v1/chats"}),
+            )
+        }
         ("GET", path) if path == messages => {
             let limit: usize = param("limit").map_or(20, |n| n.parse().unwrap());
             let mut newest_first: Vec<Value> = state.messages.iter().rev().cloned().collect();
