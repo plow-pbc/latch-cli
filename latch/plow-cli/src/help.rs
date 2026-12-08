@@ -46,12 +46,128 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "chat.list",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none) and `participants`, as Plow has them.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "This agent's chats",
+            args: &["chat", "list"],
+        }],
+    },
+    Entry {
+        id: "chat.read",
+        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`), and `next_before`: the `--before` for the next older page, null at the start.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "The newest ten messages",
+                args: &["chat", "read", "cht_x", "--limit", "10"],
+            },
+            Example {
+                what: "The page before that",
+                args: &["chat", "read", "cht_x", "--before", "msg_y"],
+            },
+        ],
+    },
+    Entry {
+        id: "chat.send",
+        output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
+        side_effects: Some("Texts everyone in the chat."),
+        retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
+        examples: &[Example {
+            what: "Send what stdin holds",
+            args: &["chat", "send", "cht_x", "-"],
+        }],
+    },
+    Entry {
+        id: "chat.create",
+        output: "`chat` (its `uid`, `display_name` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
+        side_effects: Some(
+            "Texts every member; the receiving session gets the new chat like any other.",
+        ),
+        retry: "After `outcome_unknown`, resend with the same --idempotency-key: Plow cannot text twice for one key.",
+        examples: &[Example {
+            what: "A group with two people",
+            args: &[
+                "chat",
+                "create",
+                "Hello both",
+                "--member",
+                "+15550100",
+                "--member",
+                "sam@example.com",
+                "--idempotency-key",
+                "intro-1",
+            ],
+        }],
+    },
+    Entry {
+        id: "claude",
+        output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
+        side_effects: Some(
+            "Makes DIR (default ~/plow) if missing. Runs plow install claude for every folder unless Claude Code already has plow's plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
+        ),
+        retry: "Safe to run again: each step is skipped once done.",
+        examples: &[
+            Example {
+                what: "Start the agent in ~/plow",
+                args: &["claude"],
+            },
+            Example {
+                what: "Continue its last conversation",
+                args: &["claude", "--", "--continue"],
+            },
+        ],
+    },
+    Entry {
+        id: "status",
+        output: "`version`, and `receiving`: each Claude Code session's server that holds a folder's lock on this machine, as `folder`, `agent`, `api_base`, `pid` and `since`. That session receives every chat of the agent.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "Who receives",
+            args: &["status"],
+        }],
+    },
+    Entry {
+        id: "install.claude",
+        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
+        side_effects: Some(
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted.",
+        ),
+        retry: "Safe to run again: it replaces what an earlier install registered.",
+        examples: &[
+            Example {
+                what: "For every folder",
+                args: &["install", "claude"],
+            },
+            Example {
+                what: "For this folder only",
+                args: &["install", "claude", "--scope", "local"],
+            },
+        ],
+    },
+    Entry {
+        id: "uninstall.claude",
+        output: "`target`, `scope`, `restart_required` and `next`.",
+        side_effects: Some(
+            "Removes plow's MCP server, plugin and plugin marketplace from Claude Code at the scope given. Nothing there is fine.",
+        ),
+        retry: "Safe to run again.",
+        examples: &[Example {
+            what: "From every folder",
+            args: &["uninstall", "claude"],
+        }],
+    },
+    Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Its one tool, `inbox`, is internal to plow's plugin. The first session's server in a folder takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt; a later session in the folder receives nothing, and plow's plugin tells it folder_in_use. With PLOW_RECEIVE=off, the session never receives.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message` and `create_chat`, answering as `plow chat list|read|send|create`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
-        retry: "Claude Code starts it, once it is registered as Claude Code's MCP server plow.",
+        retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],
     },
 ];

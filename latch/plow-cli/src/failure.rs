@@ -1,80 +1,84 @@
 //! How a command fails: one JSON line on stderr,
-//! `{"error": {"code", "message", "next", "exit"}}`, and the exit it names.
-//! An agent branches on `code`; `plow help --json` lists every code.
+//! `{"error": {"code", "message", "next", "exit", ...details}}`, and the exit
+//! it names. An agent branches on `code`; `plow help --json` lists every code.
+//! The codes are latch's (`latch/src/failure.rs`), with latch's exits.
 
 use std::process::ExitCode;
 
+use serde_json::{Map, Value};
+
 /// Each process exit and what the agent should do after it.
 pub const EXITS: &[(u8, &str)] = &[
-    (1, "It failed; the error says why and what fixes it."),
-    (2, "The command line is wrong; fix the command."),
+    (1, "The operation failed; read the error."),
+    (
+        2,
+        "The command line or this machine's Plow setup is wrong; fix it.",
+    ),
+    (4, "Plow refused; don't retry."),
+    (
+        5,
+        "The connection was lost after the request was sent; read the chat before resending.",
+    ),
 ];
 
 /// An error code and the exit it always comes with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Code {
     pub name: &'static str,
     pub exit: u8,
 }
 
-pub const USAGE: Code = Code {
-    name: "usage",
-    exit: 2,
-};
+macro_rules! codes {
+    ($($name:ident: $exit:literal,)*) => {
+        $(pub const $name: Code = Code { name: stringify!($name), exit: $exit };)*
+        /// Every code plow reports.
+        pub const CODES: &[Code] = &[$($name),*];
+    };
+}
 
-/// Something plow does itself failed, such as writing a file, or a
-/// `claude` command it ran.
-pub const FAILED: Code = Code {
-    name: "failed",
-    exit: 1,
-};
-/// plow's plugin isn't running in the session, or speaks another version.
-pub const NEEDS_SETUP: Code = Code {
-    name: "needs_setup",
-    exit: 1,
-};
-/// Another Claude Code session in this folder receives the agent's chats.
-pub const FOLDER_IN_USE: Code = Code {
-    name: "folder_in_use",
-    exit: 1,
-};
-/// `PLOW_RECEIVE=off`: this session's plow hands it no chat messages.
-pub const RECEIVING_OFF: Code = Code {
-    name: "receiving_off",
-    exit: 1,
-};
-/// Nothing says where to reach Plow chat.
-pub const NOT_CONFIGURED: Code = Code {
-    name: "not_configured",
-    exit: 2,
-};
+#[allow(non_upper_case_globals)]
+pub mod code {
+    use super::Code;
+    codes! {
+        failed: 1,
+        plow_unreachable: 1,
+        repeat: 1,
+        claude_not_found: 1,
+        needs_setup: 1,
+        folder_in_use: 1,
+        receiving_off: 1,
+        usage: 2,
+        debug_build: 2,
+        no_credential: 2,
+        not_an_agent: 2,
+        no_such_chat: 2,
+        not_configured: 2,
+        plow_denied: 4,
+        outcome_unknown: 5,
+    }
+}
 
-/// Every code plow reports.
-pub const CODES: &[Code] = &[
-    USAGE,
-    FAILED,
-    NEEDS_SETUP,
-    FOLDER_IN_USE,
-    RECEIVING_OFF,
-    NOT_CONFIGURED,
-];
+pub use code::{
+    CODES, claude_not_found as CLAUDE_NOT_FOUND, debug_build as DEBUG_BUILD, failed as FAILED,
+    folder_in_use as FOLDER_IN_USE, needs_setup as NEEDS_SETUP, not_configured as NOT_CONFIGURED,
+    receiving_off as RECEIVING_OFF, usage as USAGE,
+};
 
 #[derive(Clone, Debug)]
 pub struct Failure {
     pub code: Code,
-    message: String,
+    pub message: String,
     next: Option<String>,
-    /// More about it, as fields of the error beside `code`.
-    pub details: serde_json::Map<String, serde_json::Value>,
+    pub details: Map<String, Value>,
 }
 
 impl Failure {
-    pub fn new(code: Code, message: impl Into<String>) -> Failure {
+    pub fn new(code: Code, message: String) -> Failure {
         Failure {
             code,
-            message: message.into(),
+            message,
             next: None,
-            details: serde_json::Map::new(),
+            details: Map::new(),
         }
     }
 
@@ -84,25 +88,54 @@ impl Failure {
         self
     }
 
-    pub fn detail(mut self, key: &str, value: impl Into<serde_json::Value>) -> Failure {
-        self.details.insert(key.to_string(), value.into());
+    /// A field for a program to read, beside the contract's own.
+    pub fn detail(mut self, name: &str, value: impl Into<Value>) -> Failure {
+        self.details.insert(name.to_string(), value.into());
         self
     }
 
-    pub fn to_json(&self) -> String {
-        let mut error = serde_json::Value::Object(self.details.clone());
-        error["code"] = self.code.name.into();
-        error["message"] = self.message.as_str().into();
+    /// The error object: the details first, so none can stand in for the
+    /// contract's own fields.
+    pub fn error(&self) -> Value {
+        let mut error = self.details.clone();
+        error.insert("code".into(), self.code.name.into());
+        error.insert("message".into(), self.message.as_str().into());
         if let Some(next) = &self.next {
-            error["next"] = next.as_str().into();
+            error.insert("next".into(), next.as_str().into());
         }
-        error["exit"] = self.code.exit.into();
-        serde_json::json!({ "error": error }).to_string()
+        error.insert("exit".into(), self.code.exit.into());
+        Value::Object(error)
+    }
+
+    pub fn to_json(&self) -> String {
+        serde_json::json!({ "error": self.error() }).to_string()
     }
 
     /// Puts the error line on stderr and gives the exit it names.
     pub fn report(self) -> ExitCode {
         eprintln!("{}", self.to_json());
         ExitCode::from(self.code.exit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_code_exits_with_a_listed_exit() {
+        for code in CODES {
+            assert!(EXITS.iter().any(|&(exit, _)| exit == code.exit), "{code:?}");
+        }
+    }
+
+    #[test]
+    fn a_detail_cannot_replace_the_code() {
+        let failure = Failure::new(code::repeat, "held".into())
+            .detail("code", "forged")
+            .detail("uid", "msg_1");
+        let error = failure.error();
+        assert_eq!(error["code"], "repeat");
+        assert_eq!(error["uid"], "msg_1");
     }
 }
