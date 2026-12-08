@@ -285,6 +285,25 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             (201, echo)
         }
         ("POST", path) if path == typing => (200, json!({"ok": true})),
+        ("POST", path) if path.starts_with(&messages) && path.ends_with("/reactions") => {
+            let uid = path[messages.len()..]
+                .trim_matches('/')
+                .trim_end_matches("/reactions");
+            let Some(message) = state.messages.iter_mut().find(|m| m["uid"] == uid) else {
+                let error = json!({"code": "message_not_found", "message": format!("message '{uid}' not found.")});
+                return (404, json!({ "error": error }));
+            };
+            // The agent's own reaction is the one without a member actor.
+            let reactions = message["reactions"].as_array_mut().unwrap();
+            reactions.retain(|r| r["actor"]["type"] != "agent");
+            if request.body["operation"] == "add" {
+                reactions.push(json!({"uid": "rct_1", "object": "reaction",
+                    "type": request.body["type"], "custom_emoji": request.body.get("custom_emoji"),
+                    "part_index": 0, "actor": {"type": "agent", "relationship": "self"},
+                    "reacted_at": "2026-12-07T12:01:00Z"}));
+            }
+            (200, message.clone())
+        }
         ("POST", "/v1/chats") => (
             201,
             json!({

@@ -43,7 +43,7 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
-    /// Plow chat as this machine's agent: list its chats, read one, send to one
+    /// Plow chat as this machine's agent: list its chats, read one, send to one, react to a message
     #[command(subcommand)]
     Chat(ChatCommand),
     /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
@@ -116,6 +116,28 @@ pub enum ChatCommand {
     Send(SendArgs),
     /// Start a chat on the agent's line by texting its members; Plow adds the owner
     Create(CreateArgs),
+    /// Put a tapback or emoji on a message as the agent, or take the agent's off
+    React(ReactArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ReactArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// The message's uid (`msg_…`)
+    #[arg(value_name = "MESSAGE")]
+    pub message: String,
+
+    /// A tapback (love, like, dislike, laugh, emphasize, question) or one emoji;
+    /// it replaces the agent's own reaction on the message
+    #[arg(value_name = "REACTION", required_unless_present = "remove")]
+    pub reaction: Option<String>,
+
+    /// Take the agent's reaction off the message instead
+    #[arg(long, conflicts_with = "reaction")]
+    pub remove: bool,
 }
 
 #[derive(Args, Debug)]

@@ -234,6 +234,19 @@ impl<S: Source> Server<S> {
                     client.create_chat(&members, body, trusted, key).await?
                 ))
             }
+            "react" => {
+                let remove = args["remove"].as_bool().unwrap_or(false);
+                let client = self.source.client().await?;
+                let reacted = client
+                    .react(
+                        text("chat")?,
+                        text("message")?,
+                        args["reaction"].as_str(),
+                        remove,
+                    )
+                    .await?;
+                Ok(json!(reacted))
+            }
             _ => Err(Failure::new(USAGE, format!("No tool is named {tool:?}."))),
         }
     }
@@ -333,6 +346,16 @@ fn tools() -> Value {
                 "text": {"type": "string"},
                 "trusted": {"type": "boolean", "description": "Give every member the agent's full trust in this chat; false when left out."},
                 "idempotency_key": {"type": "string"},
+            }},
+        },
+        {
+            "name": "react",
+            "description": "Put `reaction` on a message as the agent, replacing the agent's own reaction there, or with `remove` take it off. Answers the message's `reactions` now. Safe to resend.",
+            "inputSchema": {"type": "object", "required": ["chat", "message"], "properties": {
+                "chat": chat,
+                "message": {"type": "string", "description": "The message's uid (`msg_…`)."},
+                "reaction": {"type": "string", "description": "A tapback (love, like, dislike, laugh, emphasize, question) or one emoji. Required unless `remove`."},
+                "remove": {"type": "boolean", "description": "Take the agent's reaction off instead; false when left out."},
             }},
         },
         {
@@ -517,6 +540,18 @@ mod tests {
             page["messages"][0]["body"],
             "https://plow.example/sign_in?code=CODE_1"
         );
+        let react = json!({"chat": CHAT, "message": "msg_2", "reaction": "like"});
+        let (reacted, failed) = agent.tool("react", react, "toolu_5").await;
+        assert!(!failed, "{reacted}");
+        assert_eq!(reacted["reactions"][0]["type"], "like");
+        let (unsaid, failed) = (agent.tool(
+            "react",
+            json!({"chat": CHAT, "message": "msg_2"}),
+            "toolu_6",
+        ))
+        .await;
+        assert!(failed);
+        assert_eq!(unsaid["error"]["code"], "usage");
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
@@ -888,6 +923,7 @@ mod tests {
                 "read_chat",
                 "send_message",
                 "create_chat",
+                "react",
                 "inbox"
             ]
         );
