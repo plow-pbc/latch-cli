@@ -607,6 +607,8 @@ async fn the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing(e
             "FONTCONFIG_PATH",
             "HOME",
             "MOZ_CRASHREPORTER_DISABLE",
+            "MOZ_DISABLE_AUTO_SAFE_MODE",
+            "MOZ_DISABLE_SAFE_MODE_KEY",
             "PATH",
             "TMPDIR",
         ];
@@ -614,7 +616,14 @@ async fn the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing(e
             names.iter().all(|n| allowed.contains(&n.as_str())),
             "{names:?}"
         );
-        assert!(names.iter().any(|n| n == "CAMOU_CONFIG_1") && names.iter().any(|n| n == "HOME"));
+        for needed in [
+            "CAMOU_CONFIG_1",
+            "HOME",
+            "MOZ_DISABLE_AUTO_SAFE_MODE",
+            "MOZ_DISABLE_SAFE_MODE_KEY",
+        ] {
+            assert!(names.iter().any(|n| n == needed), "{needed}: {names:?}");
+        }
         #[cfg(target_os = "linux")]
         {
             let env = fs::read(format!("/proc/{browser}/environ")).unwrap();
