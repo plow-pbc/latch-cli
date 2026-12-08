@@ -41,6 +41,25 @@ pub struct Message {
     /// Plow's attachment records; a media-only message has an empty body.
     #[serde(default)]
     pub attachments: Vec<Value>,
+    /// Plow's tapbacks on the message, each with its `type` and `actor`.
+    #[serde(default, deserialize_with = "list_or_null")]
+    pub reactions: Vec<Value>,
+    /// The message this one answers, as Plow has it (`part_index` and
+    /// `message`); null when it answers none.
+    #[serde(default)]
+    pub reply_to: Option<Value>,
+    /// Who the message mentions, as Plow has them.
+    #[serde(default, deserialize_with = "list_or_null")]
+    pub mentions: Vec<Value>,
+    /// The iMessage screen or bubble effect it was sent with (`type`,
+    /// `name`); null for none.
+    #[serde(default)]
+    pub effect: Option<Value>,
+}
+
+/// A list Plow may serve as null, read as the empty list.
+fn list_or_null<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Value>, D::Error> {
+    Ok(Option::<Vec<Value>>::deserialize(from)?.unwrap_or_default())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

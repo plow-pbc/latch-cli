@@ -94,6 +94,47 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
+fn a_read_keeps_each_messages_reactions_reply_mentions_and_effect() {
+    let stub = Stub::start("");
+    let tapback = json!({"uid": "rct_1", "object": "reaction", "type": "love", "custom_emoji": null,
+        "part_index": 0, "actor": {"type": "member", "role": "owner", "display_name": "Pat"},
+        "reacted_at": "2026-12-07T12:00:03Z"});
+    let mention = json!({"handle": "+15550100", "is_me": true, "range": [0, 5]});
+    let effect = json!({"type": "screen", "name": "confetti"});
+    let sender = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+    let first = json!({"uid": "msg_1", "object": "message", "chat_uid": CHAT, "direction": "inbound",
+        "body": "first", "mentions": null, "effect": null, "status": "received", "sender": sender,
+        "reactions": [tapback], "attachments": [], "created_at": "2026-12-07T12:00:01Z"});
+    // Plow leaves `reply_to` out when a message answers none.
+    let mut answering = first.clone();
+    answering["uid"] = "msg_2".into();
+    answering["body"] = "@Aspen yes".into();
+    answering["mentions"] = json!([mention]);
+    answering["effect"] = effect.clone();
+    answering["reactions"] = json!([]);
+    answering["reply_to"] = json!({"part_index": 0, "message": first});
+    let page = json!({"object": "list", "data": [answering, first], "has_more": false,
+        "url": format!("/v1/chats/{CHAT}/messages")});
+    stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 200, page);
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+
+    let page = answer(plow(&token, &["chat", "read", CHAT], ""));
+    let (newest, oldest) = (&page["messages"][0], &page["messages"][1]);
+    assert_eq!(newest["reply_to"]["message"]["uid"], "msg_1");
+    assert_eq!(newest["reply_to"]["part_index"], 0);
+    assert_eq!(newest["mentions"], json!([mention]));
+    assert_eq!(newest["effect"], effect);
+    assert_eq!(newest["reactions"], json!([]));
+    assert_eq!(oldest["reactions"], json!([tapback]));
+    assert_eq!(oldest["reply_to"], Value::Null);
+    assert_eq!(oldest["mentions"], json!([]));
+    assert_eq!(oldest["effect"], Value::Null);
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];

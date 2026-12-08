@@ -32,7 +32,7 @@ pub enum Event {
     /// reconnect.
     Ready,
     /// A message in any of the agent's chats, the agent's own sends too.
-    Message(Message),
+    Message(Box<Message>),
     /// The chat's cursor is not in its newest history: what came between
     /// cannot be recovered here.
     Gap { chat_uid: String },
@@ -192,7 +192,7 @@ struct Seen(HashSet<String>);
 impl Seen {
     fn pass(&mut self, message: Message, on: &mut impl FnMut(Event)) {
         if self.0.insert(message.uid.clone()) {
-            on(Event::Message(message));
+            on(Event::Message(Box::new(message)));
         }
     }
 }

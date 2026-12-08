@@ -310,7 +310,7 @@ fn tools() -> Value {
         },
         {
             "name": "read_chat",
-            "description": "One page of a chat, newest first, and `next_before` for the older page.",
+            "description": "One page of a chat, newest first, and `next_before` for the older page. Each message has its `reactions`, `reply_to` (the message it answers, or null), `mentions` and `effect`.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many messages; Plow's default when left out."},

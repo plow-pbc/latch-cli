@@ -57,7 +57,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.read",
-        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`), and `next_before`: the `--before` for the next older page, null at the start.",
+        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`, `reactions`, `reply_to` (the message it answers, or null), `mentions` and `effect` (or null)), and `next_before`: the `--before` for the next older page, null at the start.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[
