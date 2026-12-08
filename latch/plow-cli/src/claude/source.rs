@@ -65,7 +65,7 @@ pub trait Source: Send + Sync + 'static {
     fn watch(&self) -> impl Future<Output = ()> + Send;
 
     /// The Plow chat client the chat tools use.
-    fn client(&self) -> impl Future<Output = Result<&Client, Failure>> + Send;
+    fn client(&self) -> impl Future<Output = Result<std::sync::Arc<Client>, Failure>> + Send;
 }
 
 /// The source `plow mcp claude` uses in this build: the chats folder
@@ -174,7 +174,7 @@ pub mod dir {
             std::future::pending().await
         }
 
-        async fn client(&self) -> Result<&Client, Failure> {
+        async fn client(&self) -> Result<std::sync::Arc<Client>, Failure> {
             Err(Failure::new(
                 NOT_CONFIGURED,
                 "This test build reads chats from files; it has no Plow chat client.".into(),
