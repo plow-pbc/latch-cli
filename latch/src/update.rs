@@ -134,8 +134,13 @@ impl Source {
         }
     }
 
-    /// `path`, once its minisign signature (`path.minisig`) checks out.
-    async fn signed(&self, path: &str) -> Result<Vec<u8>, Failure> {
+    /// `path`, once its minisign signature (`path.minisig`) checks out for
+    /// release `tag(path's bytes)` (see `check_signature`).
+    async fn signed(
+        &self,
+        path: &str,
+        tag: impl FnOnce(&[u8]) -> Result<String, Failure>,
+    ) -> Result<Vec<u8>, Failure> {
         let bytes = self.get(path).await?;
         let refused = |why: &str| {
             let message = format!("{}/{path} {why}; nothing was installed", self.url);
@@ -147,19 +152,25 @@ impl Source {
             }
             signature => signature?,
         };
-        check_signature(&self.key, &bytes, &signature).map_err(refused)?;
+        let tag = tag(&bytes)?;
+        check_signature(&self.key, &bytes, &signature, &tag).map_err(|why| refused(&why))?;
         Ok(bytes)
     }
 
     /// The newest release, as the signed `latest.json` names it.
     async fn latest(&self) -> Result<Release, Failure> {
-        let bytes = self.signed("latest.json").await?;
-        let latest: Release = serde_json::from_slice(&bytes).map_err(|err| {
-            Failure::new(
-                code::bad_release,
-                format!("latest.json is not valid: {err}"),
-            )
-        })?;
+        let parse = |bytes: &[u8]| {
+            serde_json::from_slice::<Release>(bytes).map_err(|err| {
+                Failure::new(
+                    code::bad_release,
+                    format!("latest.json is not valid: {err}"),
+                )
+            })
+        };
+        let bytes = self
+            .signed("latest.json", |bytes| Ok(parse(bytes)?.tag))
+            .await?;
+        let latest = parse(&bytes)?;
         if Release::named(&latest.tag)? != latest {
             let message = format!(
                 "latest.json names build {} for {}",
@@ -171,20 +182,35 @@ impl Source {
     }
 }
 
-/// Why `signature`, a `.minisig` file, does not sign `bytes` with `key`.
-fn check_signature(key: &PublicKey, bytes: &[u8], signature: &[u8]) -> Result<(), &'static str> {
+/// Why `signature`, a `.minisig` file, does not sign `bytes` with `key` as
+/// release `tag` of latch. Its trusted comment, which the signature covers,
+/// must be exactly `latch <tag>`: the key also signs other programs'
+/// releases, and none of them, nor another latch release, may pass for this
+/// one.
+fn check_signature(
+    key: &PublicKey,
+    bytes: &[u8],
+    signature: &[u8],
+    tag: &str,
+) -> Result<(), String> {
     let signature = std::str::from_utf8(signature)
         .ok()
         .and_then(|text| Signature::decode(text).ok())
         .ok_or("has a signature that cannot be read")?;
     key.verify(bytes, &signature, false)
-        .map_err(|_| "is not signed with latch's release key")
+        .map_err(|_| "is not signed with latch's release key")?;
+    let comment = signature.trusted_comment();
+    if comment != format!("latch {tag}") {
+        return Err(format!("is signed for {comment:?}, not latch {tag}"));
+    }
+    Ok(())
 }
 
 /// `install.sh`'s check, on a Mac, that `file` is signed with `key` (a
-/// minisign public key's base64 line) by `file.minisig` beside it. The
-/// installer runs it only once it has checked who signed this app.
-pub fn verify_file(key: &str, file: &Path) -> Result<Value, Failure> {
+/// minisign public key's base64 line) as release `tag` by `file.minisig`
+/// beside it. The installer runs it only once it has checked who signed
+/// this app.
+pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> {
     let key = PublicKey::from_base64(key).map_err(|_| {
         Failure::new(
             code::bad_signature,
@@ -196,7 +222,7 @@ pub fn verify_file(key: &str, file: &Path) -> Result<Value, Failure> {
     };
     let mut signature = file.as_os_str().to_owned();
     signature.push(".minisig");
-    check_signature(&key, &read(file)?, &read(Path::new(&signature))?)
+    check_signature(&key, &read(file)?, &read(Path::new(&signature))?, tag)
         .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
     Ok(json!({ "verified": file }))
 }
@@ -440,7 +466,10 @@ async fn install(
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
-    let sums = source.signed(&format!("{folder}/SHA256SUMS")).await?;
+    let sums_path = format!("{folder}/SHA256SUMS");
+    let sums = source
+        .signed(&sums_path, |_| Ok(release.tag.clone()))
+        .await?;
     let archive = source.get(&format!("{folder}/{name}.tar.gz")).await?;
     let listed = String::from_utf8_lossy(&sums)
         .lines()
