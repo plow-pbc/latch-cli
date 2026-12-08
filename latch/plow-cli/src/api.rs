@@ -1,7 +1,7 @@
 //! Plow's chat API, as the agent: who it is, its chats, their messages, a
 //! send, and a new chat. Every call goes to the credential's base and
-//! nowhere else, but a file's bytes, which come from the signed URL Plow
-//! gives for them; redirects are off.
+//! nowhere else; a file's bytes come from there too, without the
+//! credential, by the signed link Plow gives for them. Redirects are off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -99,7 +99,7 @@ pub(crate) enum Kind {
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
     http: reqwest::Client,
-    /// For a file's bytes, at the signed URL Plow gives: no credential, and
+    /// For a file's bytes, by the signed link Plow gives: no credential, and
     /// time for a large file.
     files: reqwest::Client,
     credential: Credential,
@@ -269,7 +269,7 @@ impl Client {
             return Err(Failure::new(code::no_such_attachment, message));
         };
         let text = |name: &str| record[name].as_str().map(str::to_string);
-        let Some(url) = text("url") else {
+        let Some(link) = text("url") else {
             let message = format!(
                 "Plow has no link to {attachment}'s bytes: the file failed, or was sent on WhatsApp"
             );
@@ -283,7 +283,9 @@ impl Client {
                 format!("the download of {attachment} failed: {why}"),
             )
         };
-        // A signed URL: it carries no credential.
+        // A signed path below the API's base, proxy prefix included: it
+        // carries no credential.
+        let url = format!("{}{link}", self.credential.api_base);
         let response = (self.files.get(&url).send().await)
             .map_err(|err| failed(err.without_url().to_string()))?;
         if !response.status().is_success() {

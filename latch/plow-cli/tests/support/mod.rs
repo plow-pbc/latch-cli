@@ -44,8 +44,6 @@ struct State {
     tickets: usize,
     /// While set, a new socket waits before Plow's `connected` frame.
     hold_connected: bool,
-    /// The stub's own base, for the file links it gives.
-    base: String,
     /// Each file sent in `cht_1`, by attachment uid: its bytes.
     files: Vec<(String, Vec<u8>)>,
 }
@@ -64,10 +62,7 @@ impl Stub {
         let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         std_listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}{prefix}", std_listener.local_addr().unwrap());
-        let state = Arc::new(Mutex::new(State {
-            base: base.clone(),
-            ..State::default()
-        }));
+        let state = Arc::new(Mutex::new(State::default()));
         let (serving, prefix) = ((state.clone(), push.clone()), prefix.to_string());
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -106,8 +101,8 @@ impl Stub {
     }
 
     /// Adds an inbound message from the owner to `cht_1`'s history with a
-    /// file, `name` holding `bytes`, linked as Plow links it: signed, at the
-    /// stub's own base.
+    /// file, `name` holding `bytes`, linked as Plow links it: a signed path
+    /// below the API's base.
     pub fn inbound_file(&self, name: Option<&str>, bytes: &[u8]) -> Value {
         let mut state = self.state.lock().unwrap();
         let uid = format!("att_{}", state.files.len() + 1);
@@ -117,7 +112,7 @@ impl Stub {
         message["attachments"] = json!([{
             "uid": uid, "filename": name, "content_type": "image/jpeg", "size_bytes": bytes.len(),
             "status": "received", "part_index": 0,
-            "url": format!("{}/v1/chats/{CHAT}/attachments/{uid}/content?exp=1&sig=s", state.base),
+            "url": format!("/v1/chats/{CHAT}/attachments/{uid}/content?exp=1&sig=s"),
             "url_expires_at": "2026-12-07T12:05:00Z",
         }]);
         state.messages.push(message.clone());
