@@ -4399,8 +4399,19 @@ fn an_agent_creates_a_login_on_the_owners_ask_and_never_sees_its_password() {
     let (code, made) = run(Some("!dm:test/$ask"), "login", "username=ada@shop.example");
     assert_eq!(code, Some(0), "{made}");
     let keys: Vec<&String> = made.as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["item", "kind", "next", "sites", "title"], "{made}");
+    assert_eq!(
+        keys,
+        ["audit_id", "host", "item", "kind", "next", "sites", "title"],
+        "{made}"
+    );
     assert_eq!(made["item"], "v1", "{made}");
+    assert!(
+        made["next"]
+            .as_str()
+            .unwrap()
+            .contains("--field password=eN,eN"),
+        "{made}"
+    );
     let judged = plow
         .state
         .lock()
