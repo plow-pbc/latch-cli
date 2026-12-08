@@ -40,7 +40,7 @@ pub struct Sender {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chat {
     pub uid: String,
-    /// The owner gave every member of this chat their trust in it.
+    /// The chat's trusted setting in Plow.
     pub trusted: bool,
     pub participants: Vec<Participant>,
 }

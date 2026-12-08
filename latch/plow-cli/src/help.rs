@@ -47,7 +47,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.list",
-        output: "`chats`: each with its `uid`, `display_name` (null when it has none), `trusted` (the owner gave every member their trust there) and `participants`, as Plow has them.",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none), `trusted` (the chat's trusted setting in Plow) and `participants`, as Plow has them.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[Example {

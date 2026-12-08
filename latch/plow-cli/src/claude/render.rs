@@ -1,8 +1,8 @@
 //! A chat message as the prompt a session is handed: a `<plow-message>` tag
 //! whose attributes and text can't close it or forge another one, then how
 //! to answer it, since the sender never sees the session. A group's tag says
-//! so, whether the owner trusts its members, and who is in it; its prompt
-//! asks for a reply only when the message is meant for the agent.
+//! so, gives its trusted setting in Plow and who is in it; its prompt asks
+//! for a reply only when the message is meant for the agent.
 
 use super::source::{Chat, Message, Participant};
 
