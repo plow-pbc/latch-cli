@@ -286,9 +286,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # plow, for the amd64 cloud VM, keeps a cache of its own so it never
+        # stands in for latch's, which the package workflow restores.
         include:
-          - { arch: amd64, runner: ubuntu-latest }
-          - { arch: arm64, runner: ubuntu-24.04-arm }
+          - { binary: latch, arch: amd64, runner: ubuntu-latest, cache: musl-amd64 }
+          - { binary: latch, arch: arm64, runner: ubuntu-24.04-arm, cache: musl-arm64 }
+          - { binary: plow, arch: amd64, runner: ubuntu-latest, cache: musl-plow-amd64 }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     defaults:
@@ -303,17 +306,17 @@ jobs:
           path: |
             latch/target/cargo-home
             latch/target/musl-${{ matrix.arch }}
-          key: musl-${{ matrix.arch }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-${{ hashFiles('latch/Cargo.lock') }}
-          restore-keys: musl-${{ matrix.arch }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-
-      - run: ./build-musl.sh ${{ matrix.arch }}
+          key: ${{ matrix.cache }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-${{ hashFiles('latch/Cargo.lock') }}
+          restore-keys: ${{ matrix.cache }}-${{ hashFiles('latch/build-musl.sh', 'latch/rust-toolchain.toml') }}-
+      - run: ./build-musl.sh ${{ matrix.arch }} ${{ matrix.binary }}
       - name: Make container build cache readable by the runner
         run: sudo chown -R "$(id -u):$(id -g)" target/cargo-home target/musl-${{ matrix.arch }}
-      - run: file target/musl-${{ matrix.arch }}/release/latch | tee /dev/stderr | grep -Eq "statically linked|static-pie linked"
-      - run: target/musl-${{ matrix.arch }}/release/latch --version
+      - run: file target/musl-${{ matrix.arch }}/release/${{ matrix.binary }} | tee /dev/stderr | grep -Eq "statically linked|static-pie linked"
+      - run: target/musl-${{ matrix.arch }}/release/${{ matrix.binary }} --version
       - uses: actions/upload-artifact@v4
         with:
-          name: latch-linux-${{ matrix.arch }}
-          path: latch/target/musl-${{ matrix.arch }}/release/latch
+          name: ${{ matrix.binary }}-linux-${{ matrix.arch }}
+          path: latch/target/musl-${{ matrix.arch }}/release/${{ matrix.binary }}
 
   # The macOS archives, built on macOS 26 as a release builds them (unsigned
   # and in debug), for mac-smoke to run on older Macs.
@@ -342,7 +345,9 @@ jobs:
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --locked --target "$target"
             sh ../scripts/package-release.sh v0.0.0-smoke "$target" "$PWD/target/$target/debug/latch"
+            cargo build --locked --target "$target" -p plow-cli
           done
+          target/aarch64-apple-darwin/debug/plow --version
       # The app's model tests, and its contract tests on the arm64 latch just
       # built. Main's full `mac` job runs them itself.
       - name: Swift app tests
