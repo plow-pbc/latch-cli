@@ -186,7 +186,8 @@ impl Client {
         let path = format!("/chats/{}/messages", uid(chat)?);
         let request = self
             .request(Method::POST, &path)
-            .json(&json!({ "body": text }));
+            // Exactly as written: Plow's default reads `_a_` as italics.
+            .json(&json!({ "body": text, "format": "none" }));
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await

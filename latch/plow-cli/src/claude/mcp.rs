@@ -470,12 +470,13 @@ mod tests {
         let mut agent = Session::on(home.path(), live(&stub), false);
         connected(&stub).await;
 
-        let hello = stub.inbound("Are you there?");
+        // Codes and links keep their underscores both ways.
+        let hello = stub.inbound("CODE_1#STATE_2 then a_");
         stub.push(&hello);
         let text = agent.take().await.unwrap();
         assert!(
             text.starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"msg_2\" from=\"owner\" name=\"Pat\">"
+                "<plow-message chat=\"{CHAT}\" message=\"msg_2\" from=\"owner\" name=\"Pat\">CODE_1#STATE_2 then a_<"
             ),),
             "{text}"
         );
@@ -487,7 +488,7 @@ mod tests {
         assert_eq!(chats["chats"][0]["uid"], CHAT);
         let (sent, failed) = (agent.tool(
             "send_message",
-            json!({"chat": CHAT, "text": "Yes."}),
+            json!({"chat": CHAT, "text": "https://plow.example/sign_in?code=CODE_1"}),
             "toolu_2",
         ))
         .await;
@@ -498,7 +499,10 @@ mod tests {
         let (page, _) = agent
             .tool("read_chat", json!({"chat": CHAT, "limit": 5}), "toolu_3")
             .await;
-        assert_eq!(page["messages"][0]["body"], "Yes.");
+        assert_eq!(
+            page["messages"][0]["body"],
+            "https://plow.example/sign_in?code=CODE_1"
+        );
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
@@ -555,23 +559,6 @@ mod tests {
         assert!(!failed, "{chats}");
         let last = stub.requests().pop().unwrap();
         assert_eq!(last.authorization.as_deref(), Some("Bearer two"));
-    }
-
-    #[tokio::test]
-    async fn a_turn_and_read_chat_carry_the_text_its_sender_typed() {
-        use crate::claude::stub::{CHAT, Stub};
-        let stub = Stub::start("");
-        let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
-        connected(&stub).await;
-        let code = stub.inbound("CODE_1#STATE_2 then a_");
-        stub.push(&code);
-        let text = agent.take().await.unwrap();
-        assert!(text.contains(">CODE_1#STATE_2 then a_<"), "{text}");
-        let (page, _) = agent
-            .tool("read_chat", json!({"chat": CHAT}), "toolu_1")
-            .await;
-        assert_eq!(page["messages"][0]["body"], "CODE_1#STATE_2 then a_");
     }
 
     #[tokio::test]
