@@ -107,17 +107,13 @@ const ENTRIES: &[Entry] = &[
         id: "chat.react",
         output: "`chat_uid`, `message_uid`, and `reactions`: every reaction on the message now, as Plow has them (each `type`, `custom_emoji` and `actor`).",
         side_effects: Some(
-            "Shows the reaction on the message in the chat, replacing the agent's own; --remove takes the agent's off.",
+            "Shows the emoji on the message in the chat, replacing the agent's own reaction; --remove takes the agent's off.",
         ),
         retry: "Safe to resend: the agent has one reaction a message, and a resend sets the same one.",
         examples: &[
             Example {
-                what: "Heart a message",
-                args: &["chat", "react", "cht_x", "msg_y", "love"],
-            },
-            Example {
-                what: "React with an emoji",
-                args: &["chat", "react", "cht_x", "msg_y", "👀"],
+                what: "Put 👀 on a message",
+                args: &["chat", "react", "cht_x", "msg_y", "--emoji", "👀"],
             },
             Example {
                 what: "Take the agent's reaction off",

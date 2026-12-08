@@ -67,9 +67,6 @@ pub struct NewChat {
     pub created: bool,
 }
 
-/// iMessage's tapbacks by Plow's names; any other reaction is an emoji.
-pub const TAPBACKS: [&str; 6] = ["love", "like", "dislike", "laugh", "emphasize", "question"];
-
 /// A message's reactions after the agent's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Reacted {
@@ -227,27 +224,24 @@ impl Client {
         Ok(())
     }
 
-    /// Puts `reaction` on `message` in `chat` as the agent, replacing the
+    /// Puts `emoji` on `message` in `chat` as the agent, replacing the
     /// agent's own reaction there, or with `remove` takes the agent's off.
     /// Either can be sent again: the agent has one reaction a message.
     pub async fn react(
         &self,
         chat: &str,
         message: &str,
-        reaction: Option<&str>,
+        emoji: Option<&str>,
         remove: bool,
     ) -> Result<Reacted, Failure> {
-        let body = match (reaction, remove) {
+        let body = match (emoji, remove) {
             // Plow takes off the agent's reaction whatever `type` says.
             (_, true) => json!({"operation": "remove", "type": "like"}),
-            (Some(tapback), false) if TAPBACKS.contains(&tapback) => {
-                json!({"operation": "add", "type": tapback})
-            }
             (Some(emoji), false) => {
                 json!({"operation": "add", "type": "custom", "custom_emoji": emoji})
             }
             (None, false) => {
-                let message = "name the reaction: a tapback or an emoji".to_string();
+                let message = "name the emoji, or --remove".to_string();
                 return Err(Failure::new(code::usage, message));
             }
         };

@@ -94,7 +94,7 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
-fn react_puts_a_tapback_or_an_emoji_on_a_message_and_takes_it_off() {
+fn react_puts_an_emoji_on_a_message_and_takes_it_off() {
     let stub = Stub::start("");
     let uid = stub.inbound("Lunch?")["uid"].as_str().unwrap().to_string();
     let token = [
@@ -107,14 +107,14 @@ fn react_puts_a_tapback_or_an_emoji_on_a_message_and_takes_it_off() {
         plow(&token, &all, "")
     };
 
-    let loved = answer(react(&["love"]));
-    assert_eq!(loved["chat_uid"], CHAT);
-    assert_eq!(loved["message_uid"], uid.as_str());
-    assert_eq!(loved["reactions"][0]["type"], "love");
-    let eyes = answer(react(&["👀"]));
-    assert_eq!(eyes["reactions"].as_array().unwrap().len(), 1);
+    let eyes = answer(react(&["--emoji", "👀"]));
+    assert_eq!(eyes["chat_uid"], CHAT);
+    assert_eq!(eyes["message_uid"], uid.as_str());
     assert_eq!(eyes["reactions"][0]["type"], "custom");
     assert_eq!(eyes["reactions"][0]["custom_emoji"], "👀");
+    let done = answer(react(&["--emoji", "✅"]));
+    assert_eq!(done["reactions"].as_array().unwrap().len(), 1);
+    assert_eq!(done["reactions"][0]["custom_emoji"], "✅");
     let removed = answer(react(&["--remove"]));
     assert_eq!(removed["reactions"], json!([]));
 
@@ -125,17 +125,22 @@ fn react_puts_a_tapback_or_an_emoji_on_a_message_and_takes_it_off() {
     assert_eq!(
         bodies,
         [
-            json!({"operation": "add", "type": "love"}),
             json!({"operation": "add", "type": "custom", "custom_emoji": "👀"}),
+            json!({"operation": "add", "type": "custom", "custom_emoji": "✅"}),
             json!({"operation": "remove", "type": "like"}),
         ]
     );
 
-    let neither = error(react(&[]));
-    assert_eq!(neither["code"], "usage");
-    let both = error(react(&["love", "--remove"]));
-    assert_eq!(both["code"], "usage");
-    let gone = error(plow(&token, &["chat", "react", CHAT, "msg_9", "like"], ""));
+    assert_eq!(error(react(&[]))["code"], "usage");
+    assert_eq!(
+        error(react(&["--emoji", "👀", "--remove"]))["code"],
+        "usage"
+    );
+    let gone = error(plow(
+        &token,
+        &["chat", "react", CHAT, "msg_9", "--emoji", "👀"],
+        "",
+    ));
     assert_eq!(
         (gone["code"].as_str(), gone["exit"].as_u64()),
         (Some("no_such_message"), Some(2))

@@ -42,8 +42,8 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
             print_json(&started, pretty);
         }
         ChatCommand::React(args) => {
-            let reaction = args.reaction.as_deref();
-            let reacted = (client.react(&args.chat, &args.message, reaction, args.remove)).await?;
+            let emoji = args.emoji.as_deref();
+            let reacted = (client.react(&args.chat, &args.message, emoji, args.remove)).await?;
             print_json(&reacted, pretty);
         }
     }

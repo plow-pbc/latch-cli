@@ -116,7 +116,7 @@ pub enum ChatCommand {
     Send(SendArgs),
     /// Start a chat on the agent's line by texting its members; Plow adds the owner
     Create(CreateArgs),
-    /// Put a tapback or emoji on a message as the agent, or take the agent's off
+    /// Put an emoji on a message as the agent, or take the agent's off
     React(ReactArgs),
 }
 
@@ -130,13 +130,12 @@ pub struct ReactArgs {
     #[arg(value_name = "MESSAGE")]
     pub message: String,
 
-    /// A tapback (love, like, dislike, laugh, emphasize, question) or one emoji;
-    /// it replaces the agent's own reaction on the message
-    #[arg(value_name = "REACTION", required_unless_present = "remove")]
-    pub reaction: Option<String>,
+    /// The emoji to put on it, replacing the agent's own reaction there
+    #[arg(long, value_name = "EMOJI", required_unless_present = "remove")]
+    pub emoji: Option<String>,
 
     /// Take the agent's reaction off the message instead
-    #[arg(long, conflicts_with = "reaction")]
+    #[arg(long, conflicts_with = "emoji")]
     pub remove: bool,
 }
 
