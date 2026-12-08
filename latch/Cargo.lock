@@ -2840,6 +2840,8 @@ dependencies = [
  "futures-util",
  "jiff",
  "libc",
+ "minisign",
+ "minisign-verify",
  "reqwest",
  "rustls",
  "serde",

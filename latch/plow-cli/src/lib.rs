@@ -14,6 +14,7 @@ pub mod failure;
 mod help;
 pub mod listen;
 mod output;
+mod signature;
 
 use std::process::ExitCode;
 
@@ -47,6 +48,7 @@ pub fn run() -> ExitCode {
             claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
         }
         Command::Mcp(Server::Claude) => claude::serve(),
+        Command::VerifySignature(args) => signature::run(&args, cli.pretty),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -59,6 +59,21 @@ pub enum Command {
     /// The MCP server an agent tool starts; not run by hand
     #[command(subcommand, subcommand_required = true)]
     Mcp(Server),
+    /// Internal: on a Mac, install.sh's check that FILE is signed, by
+    /// FILE.minisig, with the release key it carries, as plow release TAG
+    #[command(hide = true)]
+    VerifySignature(VerifyArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct VerifyArgs {
+    /// The minisign public key: the base64 line of its key file
+    #[arg(long)]
+    pub key: String,
+    /// The release FILE must be signed for: its trusted comment is `plow TAG`
+    #[arg(long)]
+    pub tag: String,
+    pub file: PathBuf,
 }
 
 #[derive(Args, Debug)]

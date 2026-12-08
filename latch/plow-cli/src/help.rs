@@ -256,13 +256,17 @@ struct ExampleHelp {
     command: String,
 }
 
-/// The command `path` names, from the root.
+/// The command `path` names, from the root. Hidden ones are internal.
 fn find<'a>(root: &'a clap::Command, path: &[String]) -> Option<&'a clap::Command> {
-    path.iter()
-        .try_fold(root, |command, word| command.find_subcommand(word))
+    path.iter().try_fold(root, |command, word| {
+        command
+            .find_subcommand(word)
+            .filter(|sub| !sub.is_hide_set())
+    })
 }
 
 /// Every command under `command` (itself included) that runs, with its id.
+/// Hidden ones are internal.
 fn collect<'a>(
     command: &'a clap::Command,
     path: &[String],
@@ -271,7 +275,7 @@ fn collect<'a>(
     if !command.is_subcommand_required_set() {
         out.push((path.join("."), command));
     }
-    for sub in command.get_subcommands() {
+    for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
         let mut path = path.to_vec();
         path.push(sub.get_name().to_string());
         collect(sub, &path, out);

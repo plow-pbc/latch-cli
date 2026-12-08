@@ -54,14 +54,16 @@ pub mod code {
         no_such_chat: 2,
         not_configured: 2,
         plow_denied: 4,
+        bad_signature: 4,
         outcome_unknown: 5,
     }
 }
 
 pub use code::{
-    CODES, claude_not_found as CLAUDE_NOT_FOUND, debug_build as DEBUG_BUILD, failed as FAILED,
-    folder_in_use as FOLDER_IN_USE, needs_setup as NEEDS_SETUP, not_configured as NOT_CONFIGURED,
-    receiving_off as RECEIVING_OFF, usage as USAGE,
+    CODES, bad_signature as BAD_SIGNATURE, claude_not_found as CLAUDE_NOT_FOUND,
+    debug_build as DEBUG_BUILD, failed as FAILED, folder_in_use as FOLDER_IN_USE,
+    needs_setup as NEEDS_SETUP, not_configured as NOT_CONFIGURED, receiving_off as RECEIVING_OFF,
+    usage as USAGE,
 };
 
 #[derive(Clone, Debug)]
