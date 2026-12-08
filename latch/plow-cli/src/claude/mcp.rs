@@ -346,7 +346,7 @@ fn tools() -> Value {
         },
         {
             "name": "get_attachment",
-            "description": "Save a file sent in a chat, by its attachment's `uid` from a message's `attachments`, and answer its `path`, `size_bytes`, `filename` and `content_type`. Nothing is downloaded until this is called.",
+            "description": "Save a file sent in a chat, by its attachment's `uid` from a message's `attachments`, and answer its `path`, `size_bytes`, `filename` and `content_type`.",
             "inputSchema": {"type": "object", "required": ["chat", "attachment"], "properties": {
                 "chat": chat,
                 "attachment": {"type": "string", "description": "The attachment's uid (`att_…`)."},
@@ -646,6 +646,31 @@ mod tests {
                 Some("Bearer tok".to_string())
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_saved_by_a_fresh_link_when_its_turn_comes() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let first = stub.inbound_file(Some("a.jpg"), b"a");
+        stub.inbound_file(Some("b.jpg"), b"b");
+        stub.push(&first);
+
+        // Both messages were read together; the second's link expires while
+        // the first's turn waits to be taken.
+        let turn = agent.offered().await;
+        stub.expire_links();
+        agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        let text = agent.take().await.unwrap();
+        let path = home.path().join("files/att_2.jpg");
+        assert!(
+            text.contains(&format!(" file=\"{}\">", path.display())),
+            "{text}"
+        );
+        assert_eq!(fs::read(path).unwrap(), b"b");
     }
 
     #[tokio::test]

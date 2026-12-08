@@ -89,18 +89,21 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
 }
 
 /// Each file on `message`, saved in `folder`, or why it couldn't be: the
-/// turn is handed over either way.
+/// turn is handed over either way. Each is downloaded by a link read now:
+/// Plow's links last five minutes, and the message may have waited longer
+/// for its turn.
 async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<File> {
     let mut files = Vec::new();
     for attachment in &message.attachments {
+        let uid = attachment["uid"].as_str().unwrap_or_default();
         let saved = match source.client().await {
-            Ok(client) => client.save(attachment, folder).await,
+            Ok(client) => client.download(&message.chat_uid, uid, folder).await,
             Err(failure) => Err(failure),
         };
         files.push(match saved {
-            Ok((path, _)) => File::Saved(path),
+            Ok(downloaded) => File::Saved(downloaded.path),
             Err(failure) => File::Unsaved {
-                uid: attachment["uid"].as_str().unwrap_or_default().to_owned(),
+                uid: uid.to_owned(),
                 why: failure.message,
             },
         });

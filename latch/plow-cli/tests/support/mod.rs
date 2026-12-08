@@ -48,6 +48,8 @@ struct State {
     files: Vec<(String, Vec<u8>)>,
     /// `cht_1`'s trust and participants, once a test sets them.
     chat: Option<(bool, Value)>,
+    /// Whether the links Plow gave before `expire_links` have expired.
+    expired: bool,
 }
 
 pub struct Stub {
@@ -119,6 +121,21 @@ impl Stub {
         }]);
         state.messages.push(message.clone());
         message
+    }
+
+    /// Expires every file link given so far, as five minutes do; the
+    /// history links each file afresh.
+    pub fn expire_links(&self) {
+        let mut state = self.state.lock().unwrap();
+        state.expired = true;
+        for message in &mut state.messages {
+            for attachment in message["attachments"].as_array_mut().into_iter().flatten() {
+                let link = attachment["url"]
+                    .as_str()
+                    .map(|url| url.replace("sig=s", "sig=s2"));
+                attachment["url"] = link.into();
+            }
+        }
     }
 
     /// Makes `cht_1` `trusted` (or not), with these `participants`.
@@ -245,7 +262,7 @@ fn file(state: &State, request: &Request) -> Option<Vec<u8>> {
     let uid = path
         .strip_prefix(&format!("/v1/chats/{CHAT}/attachments/"))?
         .strip_suffix("/content")?;
-    let signed = query.contains("sig=");
+    let signed = query.ends_with(if state.expired { "sig=s2" } else { "sig=s" });
     let bytes = state.files.iter().find(|(known, _)| known == uid);
     (request.method == "GET" && signed && !answered)
         .then(|| bytes.map(|(_, bytes)| bytes.clone()))

@@ -287,7 +287,7 @@ impl Client {
     /// filename has: the file's path and size. Plow's link to the bytes is
     /// a signed path below the API's base; the credential goes only to
     /// Plow's own origin, never to a link elsewhere.
-    pub async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
+    async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
         let uid = uid(attachment["uid"].as_str().unwrap_or_default())?;
         let Some(link) = attachment["url"].as_str() else {
             let message = format!(
