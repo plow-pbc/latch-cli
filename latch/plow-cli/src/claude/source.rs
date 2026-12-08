@@ -70,7 +70,7 @@ pub fn configured() -> Result<dir::Dir, Failure> {
         Some(path) if !path.is_empty() => Ok(dir::Dir::new(path.into())),
         _ => Err(Failure::new(
             crate::failure::NOT_CONFIGURED,
-            "This test build reads chats from PLOW_CHAT_SOURCE=dir:PATH, which isn't set.",
+            "This test build reads chats from PLOW_CHAT_SOURCE=dir:PATH, which isn't set.".into(),
         )),
     }
 }
@@ -116,7 +116,7 @@ impl Source for Unwired {
 fn unwired() -> Failure {
     Failure::new(
         crate::failure::NOT_CONFIGURED,
-        "This plow can't reach Plow chat yet.",
+        "This plow can't reach Plow chat yet.".into(),
     )
 }
 

@@ -46,6 +46,64 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "chat.list",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none) and `participants`, as Plow has them.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "This agent's chats",
+            args: &["chat", "list"],
+        }],
+    },
+    Entry {
+        id: "chat.read",
+        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`), and `next_before`: the `--before` for the next older page, null at the start.",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[
+            Example {
+                what: "The newest ten messages",
+                args: &["chat", "read", "cht_x", "--limit", "10"],
+            },
+            Example {
+                what: "The page before that",
+                args: &["chat", "read", "cht_x", "--before", "msg_y"],
+            },
+        ],
+    },
+    Entry {
+        id: "chat.send",
+        output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
+        side_effects: Some("Texts everyone in the chat."),
+        retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
+        examples: &[Example {
+            what: "Send what stdin holds",
+            args: &["chat", "send", "cht_x", "-"],
+        }],
+    },
+    Entry {
+        id: "chat.create",
+        output: "`chat` (its `uid`, `display_name` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
+        side_effects: Some(
+            "Texts every member; the receiving session gets the new chat like any other.",
+        ),
+        retry: "After `outcome_unknown`, resend with the same --idempotency-key: Plow cannot text twice for one key.",
+        examples: &[Example {
+            what: "A group with two people",
+            args: &[
+                "chat",
+                "create",
+                "Hello both",
+                "--member",
+                "+15550100",
+                "--member",
+                "sam@example.com",
+                "--idempotency-key",
+                "intro-1",
+            ],
+        }],
+    },
+    Entry {
         id: "claude",
         output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
         side_effects: Some(

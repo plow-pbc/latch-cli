@@ -2837,13 +2837,17 @@ name = "plow-cli"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "futures-util",
  "jiff",
  "libc",
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
  "tokio",
+ "tokio-websockets",
 ]
 
 [[package]]
@@ -4068,6 +4072,7 @@ dependencies = [
  "rand",
  "ring",
  "rustls-pki-types",
+ "rustls-platform-verifier",
  "sha1_smol",
  "simdutf8",
  "tokio",

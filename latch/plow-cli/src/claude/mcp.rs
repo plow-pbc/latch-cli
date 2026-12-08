@@ -32,7 +32,7 @@ pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
         return Err(Failure::new(
             USAGE,
-            "plow mcp claude is the MCP server Claude Code starts, not run by hand.",
+            "plow mcp claude is the MCP server Claude Code starts, not run by hand.".into(),
         )
         .next("plow install claude"));
     }
@@ -41,8 +41,11 @@ pub fn serve() -> Result<(), Failure> {
     let folder = std::env::current_dir()
         .and_then(|folder| folder.canonicalize())
         .map_err(|e| {
-            Failure::new(FAILED, "Can't tell which folder this session runs in.")
-                .detail("cause", e.to_string())
+            Failure::new(
+                FAILED,
+                "Can't tell which folder this session runs in.".into(),
+            )
+            .detail("cause", e.to_string())
         })?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -105,7 +108,7 @@ impl<S: Source> Server<S> {
         mut output: impl AsyncWrite + Unpin,
     ) -> Result<(), Failure> {
         let io = |e: std::io::Error| {
-            Failure::new(FAILED, "MCP stdio failed.").detail("cause", e.to_string())
+            Failure::new(FAILED, "MCP stdio failed.".into()).detail("cause", e.to_string())
         };
         let (replies, mut written) = mpsc::unbounded_channel::<Value>();
         let reader = async move {
@@ -189,7 +192,7 @@ impl<S: Source> Server<S> {
         if !marker.starts_with(PLUGIN_CALL) {
             return Err(Failure::new(
                 USAGE,
-                "This tool is internal to plow's plugin: never call it.",
+                "This tool is internal to plow's plugin: never call it.".into(),
             ));
         }
         let args = &params["arguments"];
@@ -205,7 +208,7 @@ impl<S: Source> Server<S> {
         if self.off {
             return Err(Failure::new(
                 RECEIVING_OFF,
-                "PLOW_RECEIVE=off is set, so this session receives no chat messages.",
+                "PLOW_RECEIVE=off is set, so this session receives no chat messages.".into(),
             )
             .next("Start Claude Code without PLOW_RECEIVE=off to receive here."));
         }
@@ -222,7 +225,7 @@ impl<S: Source> Server<S> {
                 self.inbox.ack(args["id"].as_str().unwrap_or_default());
                 Ok(json!({"protocol": PROTOCOL}))
             }
-            _ => Err(Failure::new(USAGE, "`op` is `next` or `ack`.")),
+            _ => Err(Failure::new(USAGE, "`op` is `next` or `ack`.".into())),
         }
     }
 }

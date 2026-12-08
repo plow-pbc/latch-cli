@@ -60,12 +60,12 @@ pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {
         return Err(Failure::new(
             DEBUG_BUILD,
-            "This is a debug build of plow, which every Claude Code session would start.",
+            "This is a debug build of plow, which every Claude Code session would start.".into(),
         )
         .next("cargo build --release -p plow-cli"));
     }
     let exe = std::env::current_exe().map_err(|e| {
-        Failure::new(FAILED, "Can't tell where plow is.").detail("cause", e.to_string())
+        Failure::new(FAILED, "Can't tell where plow is.".into()).detail("cause", e.to_string())
     })?;
     let plow = plow_named(&exe)?;
     install_with(Path::new("claude"), &plow, &super::home(), scope)
@@ -241,7 +241,7 @@ fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
 pub(super) fn claude_not_found(e: std::io::Error) -> Failure {
     Failure::new(
         CLAUDE_NOT_FOUND,
-        "Can't run Claude Code's `claude` command.",
+        "Can't run Claude Code's `claude` command.".into(),
     )
     .next("Install Claude Code, then retry the command.")
     .detail("cause", e.to_string())
