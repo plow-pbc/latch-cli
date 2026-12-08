@@ -130,6 +130,16 @@ link; never ask for a password in chat:
    yet. `expired` (15 minutes) or `no_such_link` (the host restarted): ask
    for a new link.
 
+When the owner asks you to sign up for a new account, have the host make
+its login: `latch vault --host H --intent ROOM/EVENT create --kind login
+--title TITLE --site SITE --field username=NAME`, citing their ask
+(refused `intent_required` without it). The host makes a strong password
+(`--length N`, 12 to 64; `--no-symbols` for a site that refuses symbols)
+and answers only the new login's `item`; you never see the password. On
+the sign-up page, `latch browser --session ID fill --item vN --field
+username=eN --field password=eN,eN --press eN`, the password into both
+its boxes.
+
 When the site then asks for a one-time code (`observe`'s
 `fill.page_offers` has `code`; a goal in words stops there with
 `needs_fields`), get the code yourself, in this order, each call judged:

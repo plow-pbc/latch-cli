@@ -36,7 +36,7 @@ guides cover the [browser](../latch/BROWSER.md), [vault](../latch/VAULT.md),
 |---|---|---|---|---|---|
 | **Owner** | One of your machines, logged in with your own Plow login: by text, or with `--token-file`. | Yes, any host in your account. | Device rule, agent map and vault on any host (`--host NAME`). Connectors: listed on any host, turned on or off only on the host itself. | Yes. | As your own request: refused only where the host's device rule denies it. |
 | **Owner on the host** | Anything running as the host's OS user that uses the host's own state folder, with no `--host` naming another machine. An agent running there counts. | That host, through its private local socket. Other hosts, as the owner. | Yes, on that host. The device rule and vault work even while the host is stopped. | It is the host. | Exactly like the owner. The audit records it as `owner_on_host`. |
-| **Agent** | An agent logged in with its own Plow agent credential, in its own state folder. | Yes. | No: `owner_only` (exit 4). It may run `vault list`, which shows each item's id, title and saved sites, and `vault link --kind login`, which asks you for a login on your phone (it sees only whether it was saved, and the new item's id), and it sees which connectors each host has on. On its own computer, where latch is installed alone, it runs `latch update`. | No: its login saves no Plow token, so `latch serve` stops with `not_logged_in`. | For exfiltration, against the message of yours it cites from a chat you share, and against the device rule. |
+| **Agent** | An agent logged in with its own Plow agent credential, in its own state folder. | Yes. | No: `owner_only` (exit 4). It may run `vault list`, which shows each item's id, title and saved sites, `vault link --kind login`, which asks you for a login on your phone (it sees only whether it was saved, and the new item's id), and `vault create --kind login`, which saves a new login with a password the host makes, on your ask (it sees only the new item's id), and it sees which connectors each host has on. On its own computer, where latch is installed alone, it runs `latch update`. | No: its login saves no Plow token, so `latch serve` stops with `not_logged_in`. | For exfiltration, against the message of yours it cites from a chat you share, and against the device rule. |
 
 - **A host knows a remote caller only by its key.** It asks Plow who that
   key is when the caller connects, and again before every operation. If
@@ -133,7 +133,7 @@ asks through Plow, on the host's own Plow login.
 | Call | Class |
 |---|---|
 | `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site or downloading a file | **Free:** runs unjudged. |
-| `exec`, `file put`, other Google commands, an agent's `vault link`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
+| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
 | `vault`, `rules`, `agents`, `plugins` (yours) | Never judged. |
 
 Reading a page, screenshots and a plan that only scrolls or goes back
@@ -250,7 +250,7 @@ without a model call.
 | Device rule | `latch rules show\|set\|edit\|clear` | add `--host NAME` | Yes |
 | Swarm sign-in | `latch swarm signin --company SLUG`: the host reads cited messages as you | on the host only | Yes |
 | Agent map | `latch agents map AGENT SWARM_ID`; `latch agents --host NAME` shows each agent's `standing` (`swarm_id`, `exec_blocked`) | add `--host NAME` | Yes |
-| Vault | `latch vault list\|show\|add\|edit\|remove\|import\|link\|link-state` | add `--host NAME` | Yes, except `vault link` and `link-state` |
+| Vault | `latch vault list\|show\|add\|edit\|remove\|import\|link\|link-state\|create` | add `--host NAME` | Yes, except `vault link` and `link-state` |
 | Connectors | `latch plugins enable\|disable google` (on a Mac, also `messages` and `contacts`) | `latch status` shows the ones each host has on; `latch status --host NAME` lists them all | Yes |
 | Refuse exec to agents | `latch serve --deny-exec` or `--deny-exec=AGENT_UID` | No | Set when the host starts |
 | Keep a Mac awake | `latch settings set --keep-awake on`: no idle sleep while the host serves on AC power. The display still sleeps and locks, and closing the lid still sleeps the Mac. | No | Yes |
