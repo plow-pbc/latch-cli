@@ -112,7 +112,9 @@ symbols). The answer is the new login's id, kind, title and sites; no
 answer, error or audit record holds the password, which leaves the vault
 only by a fill, so the caller signs up with `latch browser fill --item vN
 --field password=eN,eN` into the sign-up form's two boxes. The caller
-gives no value but the username, and only a login is made.
+gives one site and no value but the username, and only a login is made:
+a second site would let the password be filled somewhere it was never
+made for.
 
 An agent may create, judged like its other work on the site, title and
 username, and only on the owner's ask: a call that cites no owner message

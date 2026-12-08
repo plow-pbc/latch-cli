@@ -850,7 +850,8 @@ pub enum VaultCommand {
         kind: String,
         #[arg(long)]
         title: String,
-        /// The login's site (required, repeatable)
+        /// The one site the login signs up on (fills there and on its
+        /// subdomains)
         #[arg(long)]
         site: Vec<String>,
         /// A non-secret field: username=…

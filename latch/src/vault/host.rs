@@ -342,8 +342,16 @@ pub(super) fn create(
     if args["kind"] != "login" {
         return Err(bad("create makes a login (--kind login)"));
     }
+    if args["sites"].as_array().map_or(0, Vec::len) != 1 {
+        return Err(bad(
+            "create makes a login for one site (--site), where it signs up",
+        ));
+    }
     let (default, shortest, longest) = PASSWORD_LENGTH;
-    let length = args["length"].as_u64().map_or(default, |n| n as usize);
+    let length = match &args["length"] {
+        Value::Null => default,
+        given => given.as_u64().map_or(0, |n| n as usize),
+    };
     if !(shortest..=longest).contains(&length) {
         return Err(bad(&format!(
             "--length is {shortest} to {longest} characters"
@@ -718,12 +726,16 @@ mod tests {
             }
         }
 
-        // Only a login, at a length between 12 and 64, with no value of the
-        // caller's own but its username.
+        // Only a login for one site, at a whole length between 12 and 64,
+        // with no value of the caller's own but its username: a second site
+        // would let its password be filled somewhere it was never made for.
         for extra in [
             json!({"kind": "note"}),
+            json!({"sites": ["shop.example", "elsewhere.example"]}),
             json!({"length": 11}),
             json!({"length": 65}),
+            json!({"length": -1}),
+            json!({"length": "24"}),
             json!({"values": {"username": "ada", "password": "chosen-by-the-caller"}}),
         ] {
             let refused = create(extra.clone()).unwrap_err();
