@@ -142,6 +142,14 @@ pub struct SendArgs {
     /// What to send; `-` reads it from stdin
     #[arg(value_name = "TEXT")]
     pub text: String,
+
+    /// An iMessage screen effect to send it with, by the provider's name, such as confetti, fireworks, lasers, sparkles, celebration, hearts, love, balloons, happy_birthday, echo or spotlight
+    #[arg(long, value_name = "NAME", conflicts_with = "bubble")]
+    pub screen: Option<String>,
+
+    /// An iMessage bubble effect to send it with, by the provider's name, such as slam, loud, gentle or invisible
+    #[arg(long, value_name = "NAME")]
+    pub bubble: Option<String>,
 }
 
 #[derive(Args, Debug)]

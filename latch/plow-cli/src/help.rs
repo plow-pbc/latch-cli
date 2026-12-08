@@ -76,10 +76,23 @@ const ENTRIES: &[Entry] = &[
         output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
         side_effects: Some("Texts everyone in the chat."),
         retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
-        examples: &[Example {
-            what: "Send what stdin holds",
-            args: &["chat", "send", "cht_x", "-"],
-        }],
+        examples: &[
+            Example {
+                what: "Send what stdin holds",
+                args: &["chat", "send", "cht_x", "-"],
+            },
+            Example {
+                what: "With confetti on iMessage",
+                args: &[
+                    "chat",
+                    "send",
+                    "cht_x",
+                    "Happy birthday!",
+                    "--screen",
+                    "confetti",
+                ],
+            },
+        ],
     },
     Entry {
         id: "chat.create",

@@ -94,6 +94,38 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
+fn send_takes_a_screen_or_a_bubble_effect() {
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let send = |text: &str, args: &[&str]| {
+        let mut all = vec!["chat", "send", CHAT, text];
+        all.extend_from_slice(args);
+        plow(&token, &all, "")
+    };
+    answer(send("Happy birthday!", &["--screen", "confetti"]));
+    answer(send("NO.", &["--bubble", "slam"]));
+    answer(send("plain", &[]));
+    let both = error(send("both", &["--screen", "confetti", "--bubble", "slam"]));
+    assert_eq!(both["code"], "usage");
+
+    let effects: Vec<Value> = (stub.requests().into_iter())
+        .filter(|r| r.method == "POST")
+        .map(|r| r.body["effect"].clone())
+        .collect();
+    assert_eq!(
+        effects,
+        [
+            json!({"type": "screen", "name": "confetti"}),
+            json!({"type": "bubble", "name": "slam"}),
+            Value::Null,
+        ]
+    );
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];

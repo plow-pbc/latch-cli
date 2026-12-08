@@ -67,6 +67,24 @@ pub struct NewChat {
     pub created: bool,
 }
 
+/// An iMessage effect a message is sent with: a `screen` effect fills the
+/// screen (`confetti`, `fireworks`, …), a `bubble` one moves the message's
+/// bubble (`slam`, `loud`, `gentle`, `invisible`). The provider owns the
+/// names; elsewhere than iMessage there is none.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Effect {
+    #[serde(rename = "type")]
+    pub kind: EffectKind,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EffectKind {
+    Screen,
+    Bubble,
+}
+
 /// What a call that fails mid-way means: a read can be repeated, a send
 /// may already have happened.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -173,9 +191,15 @@ impl Client {
         })
     }
 
-    /// Sends `text` to `chat`, once. Plow holds a repeat of this agent's
-    /// last message: that is `repeat`, with the earlier message's `uid`.
-    pub async fn send(&self, chat: &str, text: &str) -> Result<Message, Failure> {
+    /// Sends `text` to `chat`, once, with `effect` if any. Plow holds a
+    /// repeat of this agent's last message: that is `repeat`, with the
+    /// earlier message's `uid`.
+    pub async fn send(
+        &self,
+        chat: &str,
+        text: &str,
+        effect: Option<&Effect>,
+    ) -> Result<Message, Failure> {
         #[derive(Deserialize)]
         struct Sent {
             #[serde(default)]
@@ -187,7 +211,7 @@ impl Client {
         let request = self
             .request(Method::POST, &path)
             // Exactly as written: Plow's default reads `_a_` as italics.
-            .json(&json!({ "body": text, "format": "none" }));
+            .json(&json!({ "body": text, "format": "none", "effect": effect }));
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await

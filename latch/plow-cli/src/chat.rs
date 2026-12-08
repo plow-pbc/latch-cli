@@ -4,7 +4,7 @@ use std::io::Read;
 
 use serde_json::json;
 
-use crate::api::Client;
+use crate::api::{Client, Effect, EffectKind};
 use crate::auth::Sources;
 use crate::cli::ChatCommand;
 use crate::failure::{Failure, code};
@@ -29,7 +29,18 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
                 "-" => stdin()?,
                 _ => args.text,
             };
-            let message = client.send(&args.chat, &text).await?;
+            let effect = match (args.screen, args.bubble) {
+                (Some(name), _) => Some(Effect {
+                    kind: EffectKind::Screen,
+                    name,
+                }),
+                (None, Some(name)) => Some(Effect {
+                    kind: EffectKind::Bubble,
+                    name,
+                }),
+                (None, None) => None,
+            };
+            let message = client.send(&args.chat, &text, effect.as_ref()).await?;
             print_json(&json!({ "message": message }), pretty);
         }
         ChatCommand::Create(args) => {

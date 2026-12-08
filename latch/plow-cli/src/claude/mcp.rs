@@ -15,6 +15,7 @@ use super::receive;
 use super::receiving::Receiving;
 use super::source::{self, Source};
 use super::typing::Typing;
+use crate::api::Effect;
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
@@ -213,9 +214,15 @@ impl<S: Source> Server<S> {
                 Ok(json!(page))
             }
             "send_message" => {
+                let effect: Option<Effect> = serde_json::from_value(args["effect"].clone())
+                    .map_err(|_| {
+                        let message =
+                            "`effect` is {\"type\": \"screen\" or \"bubble\", \"name\": …}.";
+                        Failure::new(USAGE, message.into())
+                    })?;
                 let client = self.source.client().await?;
                 let chat = text("chat")?;
-                let message = client.send(chat, text("text")?).await?;
+                let message = client.send(chat, text("text")?, effect.as_ref()).await?;
                 self.typing.sent(chat);
                 Ok(json!({"message": message}))
             }
@@ -323,6 +330,10 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {
                 "chat": chat,
                 "text": {"type": "string"},
+                "effect": {"type": "object", "required": ["type", "name"], "description": "An iMessage effect to send it with; none elsewhere than iMessage.", "properties": {
+                    "type": {"type": "string", "enum": ["screen", "bubble"]},
+                    "name": {"type": "string", "description": "The provider's name for it, such as, for screen: confetti, fireworks, lasers, sparkles, celebration, hearts, love, balloons, happy_birthday, echo, spotlight; bubble: slam, loud, gentle, invisible."},
+                }},
             }},
         },
         {
@@ -517,6 +528,20 @@ mod tests {
             page["messages"][0]["body"],
             "https://plow.example/sign_in?code=CODE_1"
         );
+        let party = json!({"chat": CHAT, "text": "Happy birthday!",
+            "effect": {"type": "screen", "name": "confetti"}});
+        let (sent, failed) = agent.tool("send_message", party, "toolu_5").await;
+        assert!(!failed, "{sent}");
+        let last = stub.requests().pop().unwrap();
+        assert_eq!(
+            last.body["effect"],
+            json!({"type": "screen", "name": "confetti"})
+        );
+        let odd = json!({"chat": CHAT, "text": "Hm", "effect": {"type": "wiggle", "name": "x"}});
+        let (refused, failed) = agent.tool("send_message", odd, "toolu_6").await;
+        assert!(failed);
+        assert_eq!(refused["error"]["code"], "usage");
+        stub.push(&sent["message"]);
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
