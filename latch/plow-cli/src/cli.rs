@@ -46,6 +46,9 @@ pub enum Command {
     /// Plow chat as this machine's agent: list its chats, read one, send to one
     #[command(subcommand)]
     Chat(ChatCommand),
+    /// The owner's contact book in Plow: who each handle is, and what the owner calls them
+    #[command(subcommand)]
+    Contacts(ContactsCommand),
     /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
     Claude(ClaudeArgs),
     /// Say which Claude Code session receives each agent's chats, by its folder
@@ -172,4 +175,27 @@ pub struct CreateArgs {
     /// Give every member the agent's full trust in this chat
     #[arg(long)]
     pub trusted: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ContactsCommand {
+    /// List the contact book: the owner first, then everyone named in it
+    List,
+    /// Record a person's name, or who they are to the owner
+    Set(ContactSetArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ContactSetArgs {
+    /// Their handle: an E.164 number or an iMessage email
+    #[arg(value_name = "HANDLE")]
+    pub handle: String,
+
+    /// What the owner calls them; "" clears it
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// Who they are to the owner, such as "sister" or "landlord"; "" clears it
+    #[arg(long, value_name = "RELATIONSHIP")]
+    pub relationship: Option<String>,
 }

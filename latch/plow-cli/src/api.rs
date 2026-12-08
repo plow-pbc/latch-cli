@@ -215,6 +215,38 @@ impl Client {
         Ok(())
     }
 
+    /// The owner's contact book in Plow: the owner first, then everyone
+    /// they named.
+    pub async fn contacts(&self) -> Result<Vec<Value>, Failure> {
+        let request = self.request(Method::GET, "/contacts");
+        call(request, Kind::Read, code::failed).await
+    }
+
+    /// Records what `handle` (an E.164 number or an iMessage email) is
+    /// called, and who they are to the owner. A field left out is kept; an
+    /// empty one is cleared.
+    pub async fn set_contact(
+        &self,
+        handle: &str,
+        name: Option<&str>,
+        relationship: Option<&str>,
+    ) -> Result<Value, Failure> {
+        if name.is_none() && relationship.is_none() {
+            let message = "give a name, a relationship, or both".to_string();
+            return Err(Failure::new(code::usage, message));
+        }
+        let mut body = serde_json::Map::new();
+        if let Some(name) = name {
+            body.insert("display_name".into(), name.into());
+        }
+        if let Some(relationship) = relationship {
+            body.insert("relationship".into(), relationship.into());
+        }
+        let path = format!("/contacts/{}", path_segment(handle));
+        let request = self.request(Method::PUT, &path).json(&body);
+        call(request, Kind::Read, code::failed).await
+    }
+
     /// Starts a chat on the agent's line with `members` (phone numbers or
     /// iMessage addresses; Plow adds the owner) by texting them `text`.
     /// Resent with the same `idempotency_key`, it reaches the same chat
@@ -272,6 +304,18 @@ fn uid(uid: &str) -> Result<&str, Failure> {
             format!("`{uid}` is not a Plow uid"),
         )),
     }
+}
+
+/// `value` as one URL path segment: each byte but the unreserved ones and
+/// the `+` and `@` of a handle percent-encoded.
+fn path_segment(value: &str) -> String {
+    let kept = |b: u8| b.is_ascii_alphanumeric() || b"-._~+@".contains(&b);
+    (value.bytes())
+        .map(|b| match kept(b) {
+            true => (b as char).to_string(),
+            false => format!("%{b:02X}"),
+        })
+        .collect()
 }
 
 /// A send whose outcome is unknown says how to look before resending.

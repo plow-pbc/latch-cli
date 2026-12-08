@@ -64,6 +64,8 @@ fn help_json_describes_every_command_and_every_error() {
             "chat.read",
             "chat.send",
             "chat.create",
+            "contacts.list",
+            "contacts.set",
             "claude",
             "status",
             "install.claude",

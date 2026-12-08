@@ -234,6 +234,19 @@ impl<S: Source> Server<S> {
                     client.create_chat(&members, body, trusted, key).await?
                 ))
             }
+            "list_contacts" => {
+                let contacts = self.source.client().await?.contacts().await?;
+                Ok(json!({"contacts": contacts}))
+            }
+            "name_contact" => {
+                let client = self.source.client().await?;
+                let (name, relationship) =
+                    (args["display_name"].as_str(), args["relationship"].as_str());
+                let contact = client
+                    .set_contact(text("handle")?, name, relationship)
+                    .await?;
+                Ok(json!({"contact": contact}))
+            }
             _ => Err(Failure::new(USAGE, format!("No tool is named {tool:?}."))),
         }
     }
@@ -333,6 +346,20 @@ fn tools() -> Value {
                 "text": {"type": "string"},
                 "trusted": {"type": "boolean", "description": "Give every member the agent's full trust in this chat; false when left out."},
                 "idempotency_key": {"type": "string"},
+            }},
+        },
+        {
+            "name": "list_contacts",
+            "description": "The owner's contact book in Plow: the owner first, then each person in it, each with its `provider_key` (the handle), `display_name`, `relationship` and `role`.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "name_contact",
+            "description": "Record in the owner's contact book in Plow what a person is called (`display_name`), who they are to the owner (`relationship`), or both. A field left out keeps its value; an empty one clears it. Answers the person's row.",
+            "inputSchema": {"type": "object", "required": ["handle"], "properties": {
+                "handle": {"type": "string", "description": "An E.164 number or an iMessage email."},
+                "display_name": {"type": "string"},
+                "relationship": {"type": "string", "description": "Such as \"sister\" or \"landlord\"."},
             }},
         },
         {
@@ -517,6 +544,13 @@ mod tests {
             page["messages"][0]["body"],
             "https://plow.example/sign_in?code=CODE_1"
         );
+        let name = json!({"handle": "+15550100", "display_name": "Sam"});
+        let (named, failed) = agent.tool("name_contact", name, "toolu_5").await;
+        assert!(!failed, "{named}");
+        assert_eq!(named["contact"]["display_name"], "Sam");
+        let (book, failed) = agent.tool("list_contacts", json!({}), "toolu_6").await;
+        assert!(!failed, "{book}");
+        assert_eq!(book["contacts"][1]["provider_key"], "+15550100");
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
@@ -888,6 +922,8 @@ mod tests {
                 "read_chat",
                 "send_message",
                 "create_chat",
+                "list_contacts",
+                "name_contact",
                 "inbox"
             ]
         );

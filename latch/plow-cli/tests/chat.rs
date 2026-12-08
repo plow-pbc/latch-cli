@@ -94,6 +94,54 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
+fn contacts_lists_the_book_and_set_names_a_person() {
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let set = |args: &[&str]| {
+        let mut all = vec!["contacts", "set"];
+        all.extend_from_slice(args);
+        plow(&token, &all, "")
+    };
+
+    let named = answer(set(&[
+        "+15550100",
+        "--name",
+        "Sam Lee",
+        "--relationship",
+        "landlord",
+    ]));
+    assert_eq!(named["contact"]["display_name"], "Sam Lee");
+    assert_eq!(named["contact"]["relationship"], "landlord");
+    let cleared = answer(set(&["+15550100", "--relationship", ""]));
+    assert_eq!(cleared["contact"]["display_name"], "Sam Lee");
+    assert_eq!(cleared["contact"]["relationship"], Value::Null);
+    let book = answer(plow(&token, &["contacts", "list"], ""));
+    assert_eq!(book["contacts"][0]["role"], "owner");
+    assert_eq!(book["contacts"][1]["provider_key"], "+15550100");
+
+    let puts: Vec<_> = (stub.requests().into_iter())
+        .filter(|r| r.method == "PUT")
+        .map(|r| (r.path, r.body))
+        .collect();
+    assert_eq!(
+        puts[1],
+        (
+            "/v1/contacts/+15550100".to_string(),
+            json!({"relationship": ""})
+        )
+    );
+    // A handle is one path segment, whatever it holds.
+    answer(set(&["sam lee/x@example.com", "--name", "Sam"]));
+    let last = stub.requests().pop().unwrap();
+    assert_eq!(last.path, "/v1/contacts/sam%20lee%2Fx@example.com");
+
+    assert_eq!(error(set(&["+15550100"]))["code"], "usage");
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];

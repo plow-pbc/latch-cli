@@ -10,6 +10,7 @@ pub mod auth;
 mod chat;
 mod claude;
 mod cli;
+mod contacts;
 pub mod failure;
 mod help;
 pub mod listen;
@@ -36,6 +37,9 @@ pub fn run() -> ExitCode {
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
+        Command::Contacts(command) => tokio::runtime::Runtime::new()
+            .expect("the runtime starts")
+            .block_on(contacts::run(command, cli.pretty)),
         Command::Claude(args) => Err(claude::start(args.dir, args.args)),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});

@@ -44,6 +44,8 @@ struct State {
     tickets: usize,
     /// While set, a new socket waits before Plow's `connected` frame.
     hold_connected: bool,
+    /// The owner's contact book after the owner's own row, newest first.
+    contacts: Vec<Value>,
 }
 
 pub struct Stub {
@@ -285,6 +287,34 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             (201, echo)
         }
         ("POST", path) if path == typing => (200, json!({"ok": true})),
+        ("GET", "/v1/contacts") => {
+            let owner = json!({"object": "contact", "provider_key": "+15550199",
+                "display_name": "Pat", "relationship": null, "role": "owner"});
+            let book: Vec<Value> = std::iter::once(owner)
+                .chain(state.contacts.clone())
+                .collect();
+            (200, json!(book))
+        }
+        ("PUT", path) if path.starts_with("/v1/contacts/") => {
+            let handle = path.trim_start_matches("/v1/contacts/");
+            let at = state
+                .contacts
+                .iter()
+                .position(|c| c["provider_key"] == handle);
+            let mut contact = match at {
+                Some(at) => state.contacts.remove(at),
+                None => json!({"object": "contact", "provider_key": handle,
+                    "display_name": null, "relationship": null, "role": "member"}),
+            };
+            for (field, value) in request.body.as_object().unwrap() {
+                contact[field] = match value.as_str() {
+                    Some("") => Value::Null,
+                    _ => value.clone(),
+                };
+            }
+            state.contacts.insert(0, contact.clone());
+            (200, contact)
+        }
         ("POST", "/v1/chats") => (
             201,
             json!({

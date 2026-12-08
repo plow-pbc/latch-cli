@@ -104,6 +104,40 @@ const ENTRIES: &[Entry] = &[
         }],
     },
     Entry {
+        id: "contacts.list",
+        output: "`contacts`: the owner first, then each person in the book, newest first, each with its `provider_key` (the handle), `display_name`, `relationship` (null when unset) and `role` (`owner` or `member`).",
+        side_effects: None,
+        retry: "Changes nothing: resend it any time.",
+        examples: &[Example {
+            what: "Everyone in the book",
+            args: &["contacts", "list"],
+        }],
+    },
+    Entry {
+        id: "contacts.set",
+        output: "`contact`: the person's row as Plow keeps it now.",
+        side_effects: Some(
+            "Writes the person's name or relationship in the owner's contact book in Plow; a flag left out keeps its value. The owner's own row takes a name but no relationship.",
+        ),
+        retry: "Safe to resend: it writes the same values again.",
+        examples: &[
+            Example {
+                what: "Name someone",
+                args: &["contacts", "set", "+15550100", "--name", "Sam Lee"],
+            },
+            Example {
+                what: "Say who they are",
+                args: &[
+                    "contacts",
+                    "set",
+                    "sam@example.com",
+                    "--relationship",
+                    "landlord",
+                ],
+            },
+        ],
+    },
+    Entry {
         id: "claude",
         output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
         side_effects: Some(
@@ -163,7 +197,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message` and `create_chat`, answering as `plow chat list|read|send|create`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message` and `create_chat`, answering as `plow chat list|read|send|create`, and `list_contacts` and `name_contact`, as `plow contacts list|set`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
