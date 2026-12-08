@@ -257,6 +257,13 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
         }
         ("POST", path) if path == messages => {
             let body = request.body["body"].as_str().unwrap_or_default();
+            // Plow reads a body as markdown unless told `none`: `_a_` is
+            // italics, sent without its underscores.
+            let body = match request.body["format"].as_str() {
+                Some("none") => body.to_string(),
+                _ => body.replace('_', ""),
+            };
+            let body = body.as_str();
             let last = state
                 .messages
                 .iter()

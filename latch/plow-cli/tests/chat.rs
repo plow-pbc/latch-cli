@@ -53,7 +53,10 @@ fn error(out: Output) -> Value {
 #[test]
 fn a_token_agent_lists_reads_and_sends() {
     let stub = Stub::start("");
-    stub.inbound("Are you there?");
+    // Codes and links keep their underscores both ways.
+    let code = "CODE_1#STATE_2 then a_";
+    let link = "https://plow.example/sign_in?code=CODE_1#STATE_2";
+    stub.inbound(code);
     let token = [
         ("PLOW_API_BASE", stub.base.as_str()),
         ("PLOW_AGENT_TOKEN", "tok"),
@@ -63,8 +66,8 @@ fn a_token_agent_lists_reads_and_sends() {
     assert_eq!(chats["chats"][0]["uid"], CHAT);
     assert_eq!(chats["chats"][0]["display_name"], Value::Null);
 
-    let sent = answer(plow(&token, &["chat", "send", CHAT, "-"], "Here."));
-    assert_eq!(sent["message"]["body"], "Here.");
+    let sent = answer(plow(&token, &["chat", "send", CHAT, "-"], link));
+    assert_eq!(sent["message"]["body"], link);
     assert_eq!(sent["message"]["direction"], "outbound");
     assert_eq!(sent["message"]["status"], "received");
     assert_eq!(sent["message"]["attachments"], json!([]));
@@ -78,7 +81,7 @@ fn a_token_agent_lists_reads_and_sends() {
         &["chat", "read", CHAT, "--before", before],
         "",
     ));
-    assert_eq!(older["messages"][0]["body"], "Are you there?");
+    assert_eq!(older["messages"][0]["body"], code);
     assert_eq!(older["next_before"], Value::Null);
 
     let requests = stub.requests();
@@ -88,18 +91,6 @@ fn a_token_agent_lists_reads_and_sends() {
             .all(|r| r.authorization.as_deref() == Some("Bearer tok"))
     );
     assert_eq!(requests[0].path, "/v1/agents/me");
-}
-
-#[test]
-fn a_read_message_is_the_text_its_sender_typed() {
-    let stub = Stub::start("");
-    stub.inbound("CODE_1#STATE_2 then a_");
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
-    let page = answer(plow(&token, &["chat", "read", CHAT], ""));
-    assert_eq!(page["messages"][0]["body"], "CODE_1#STATE_2 then a_");
 }
 
 #[test]
