@@ -1,6 +1,6 @@
 //! The host's vault commands, shared by owner devices and local management.
-//! Agents get exit 4, but for a list and a login's phone link. Store
-//! transactions use a file lock across processes.
+//! Agents get exit 4, but for a list, a login's phone link and a created
+//! login. Store transactions use a file lock across processes.
 //!
 //! The audit records which item and kind, never a value.
 
@@ -100,6 +100,7 @@ pub async fn run(
             return done(Err(failure), audit);
         }
         ("agent", "link") => return done(link::open(vault, here, &args, true, &mut audit), audit),
+        ("agent", "create") => return done(create(vault, &args, &mut audit), audit),
         (_, "link_state") => return done(link::state(vault, &args, &mut audit), audit),
         _ => {}
     }
@@ -207,6 +208,7 @@ pub(super) fn manage(
         "list" => vault.with(|store| Ok(json!({"items": store.list()}))),
         "show" => show(vault, args, audit),
         "add" => add(vault, args, audit),
+        "create" => create(vault, args, audit),
         "edit" => edit(vault, args, audit),
         "remove" => remove(vault, args, audit),
         "switch" => switch(vault, args, audit),
@@ -246,7 +248,7 @@ fn for_agent(items: &[super::item::Meta]) -> Value {
 }
 
 /// Only the owner's own devices may use the vault's commands, but for an
-/// agent's list and phone link; an agent's key, whoever's agent, gets exit
+/// agent's list, phone link and created login; an agent's key, whoever's agent, gets exit
 /// 4, and how to sign in without them.
 pub(super) fn owner_only(kind: &str) -> Result<(), Failure> {
     if kind == "device" {
@@ -255,7 +257,7 @@ pub(super) fn owner_only(kind: &str) -> Result<(), Failure> {
     Err(Failure::new(
         code::owner_only,
         format!(
-            "the vault takes commands from the owner's own devices only, but for an agent's `latch vault list --host HOST`: each item's id, title and saved sites, and `latch vault link --kind login`, which asks the owner to type a login on their phone. {SIGN_IN}"
+            "the vault takes commands from the owner's own devices only, but for an agent's `latch vault list --host HOST`: each item's id, title and saved sites, `latch vault link --kind login`, which asks the owner to type a login on their phone, and `latch vault create --kind login`, which makes a login to sign up with on the owner's ask. {SIGN_IN}"
         ),
     ))
 }
@@ -320,6 +322,80 @@ pub(super) fn add(
     audit.insert("kind".into(), json!(meta.kind));
     audit.insert("revision".into(), json!(meta.revision));
     Ok(json!({"item": meta}))
+}
+
+/// The default, shortest and longest password `create` makes.
+pub const PASSWORD_LENGTH: (usize, usize, usize) = (24, 12, 64);
+/// The symbols a made password may use: none a site commonly mangles
+/// (quotes, spaces, backslashes, angle brackets, ampersands).
+const SYMBOLS: &str = "!#$%*+-.:=?@^_~";
+
+/// Saves a new login whose password the host makes: the answer and the
+/// audit name the item, never the password, which leaves the vault only
+/// by a fill. The caller gives its title, sites and username alone.
+pub(super) fn create(
+    vault: &Vault,
+    args: &Value,
+    audit: &mut Map<String, Value>,
+) -> Result<Value, Failure> {
+    let bad = |message: &str| Failure::new(code::bad_item, message.into());
+    if args["kind"] != "login" {
+        return Err(bad("create makes a login (--kind login)"));
+    }
+    let (default, shortest, longest) = PASSWORD_LENGTH;
+    let length = args["length"].as_u64().map_or(default, |n| n as usize);
+    if !(shortest..=longest).contains(&length) {
+        return Err(bad(&format!(
+            "--length is {shortest} to {longest} characters"
+        )));
+    }
+    let values = args["values"].as_object().cloned().unwrap_or_default();
+    if values.keys().any(|label| label != "username") {
+        return Err(bad(
+            "create takes no value but a username: the host makes the password",
+        ));
+    }
+    let password = generate(length, args["symbols"] != false);
+    let mut values = Value::Object(values);
+    values["password"] = json!(password);
+    let item = json!({"kind": "login", "title": args["title"], "sites": args["sites"],
+                      "values": values});
+    let meta = vault.with(|store| store.add(item_from(&item)?))?;
+    let mut made = json!({"item": meta.item, "kind": meta.kind, "title": meta.title,
+                          "sites": meta.sites});
+    audit.extend(made.as_object().unwrap().clone());
+    audit.insert("username".into(), json!(meta.username));
+    audit.insert("revision".into(), json!(meta.revision));
+    made["next"] = json!(FILL_NEW);
+    Ok(made)
+}
+
+/// How an agent uses a login it just created.
+const FILL_NEW: &str = "Fill the sign-up form with this login: `latch browser fill --item ID --field username=eN --field password=eN,eN --press eN`, the password into both its boxes; you never see it";
+
+/// A password of `length` characters drawn uniformly from letters, digits
+/// and, with `symbols`, `SYMBOLS`, holding at least one of each class.
+fn generate(length: usize, symbols: bool) -> String {
+    let mut classes = vec![
+        "abcdefghijklmnopqrstuvwxyz",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "0123456789",
+    ];
+    if symbols {
+        classes.push(SYMBOLS);
+    }
+    let alphabet: Vec<char> = classes.concat().chars().collect();
+    loop {
+        let password: String = (0..length)
+            .map(|_| alphabet[rand::random_range(0..alphabet.len())])
+            .collect();
+        if classes
+            .iter()
+            .all(|class| password.chars().any(|c| class.contains(c)))
+        {
+            return password;
+        }
+    }
 }
 
 /// Changes an item at its current revision: the title, the sites (each
@@ -604,6 +680,59 @@ mod tests {
             (meta[0].revision, meta[0].title.as_str()),
             (2, "Shop (new)")
         );
+    }
+
+    #[test]
+    fn a_created_login_gets_a_generated_password_no_answer_or_audit_shows() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().to_path_buf());
+        let create = |extra: Value| {
+            let mut args = json!({"command": "create", "kind": "login", "title": "Shop",
+                                  "sites": ["shop.example"], "values": {"username": "ada"}});
+            args.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let mut audit = Map::new();
+            create(&vault, &args, &mut audit).map(|answer| (answer, audit))
+        };
+        let symbol = |c: char| c.is_ascii_punctuation();
+        for (extra, length, symbols) in [
+            (json!({}), 24, true),
+            (json!({"length": 12}), 12, true),
+            (json!({"length": 64, "symbols": false}), 64, false),
+        ] {
+            let (answer, audit) = create(extra.clone()).unwrap();
+            let item = answer["item"].as_str().unwrap();
+            assert_eq!(answer["kind"], "login", "{answer}");
+            assert_eq!(answer["sites"], json!(["shop.example"]), "{answer}");
+            let password = vault.with(|s| s.release(item, "password")).unwrap();
+            assert_eq!(password.chars().count(), length, "{extra}");
+            assert!(password.chars().any(|c| c.is_ascii_lowercase()), "{extra}");
+            assert!(password.chars().any(|c| c.is_ascii_uppercase()), "{extra}");
+            assert!(password.chars().any(|c| c.is_ascii_digit()), "{extra}");
+            assert_eq!(password.chars().any(symbol), symbols, "{extra}");
+            assert!(password.chars().all(|c| c.is_ascii_graphic()), "{extra}");
+            assert_eq!(vault.with(|s| s.release(item, "username")).unwrap(), "ada");
+            for shown in [answer.to_string(), Value::Object(audit).to_string()] {
+                assert!(!shown.contains(&password), "the password is in {shown}");
+            }
+        }
+        let first = vault.with(|s| s.release("v1", "password")).unwrap();
+        let second = vault.with(|s| s.release("v2", "password")).unwrap();
+        assert_ne!(first, second);
+
+        // Only a login, at a length between 12 and 64, with no value of the
+        // caller's own but its username.
+        for extra in [
+            json!({"kind": "note"}),
+            json!({"length": 11}),
+            json!({"length": 65}),
+            json!({"values": {"username": "ada", "password": "chosen-by-the-caller"}}),
+        ] {
+            let refused = create(extra.clone()).unwrap_err();
+            assert_eq!(refused.code, "bad_item", "{extra}: {refused:?}");
+        }
+        assert_eq!(vault.with(|s| Ok(s.list().len())).unwrap(), 3);
     }
 
     #[test]

@@ -37,7 +37,7 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
     match args.command {
         // An agent's link cites the owner's message on a host, as its other
         // calls do.
-        VaultCommand::List { .. } | VaultCommand::Link { .. }
+        VaultCommand::List { .. } | VaultCommand::Link { .. } | VaultCommand::Create { .. }
             if target.host.is_none() && args.intent.is_some() =>
         {
             Err(Failure::new(
@@ -191,6 +191,28 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                 eprintln!("Open on your phone; it works once, for 15 minutes.");
             }
             Ok(json!({"url": url, "link": opened["link"], "expires_in": opened["expires_in"]}))
+        }
+        VaultCommand::Create {
+            kind,
+            title,
+            site,
+            field,
+            length,
+            no_symbols,
+        } => {
+            let request = Request {
+                intent: args.intent,
+                ..call(json!({
+                    "command": "create",
+                    "kind": kind,
+                    "title": title,
+                    "sites": site,
+                    "values": given(&kind, &field)?,
+                    "length": length,
+                    "symbols": !no_symbols,
+                }))
+            };
+            target.call(request).await
         }
         VaultCommand::Sync { name, on, yes, .. } => {
             let key = host_key(state, &name).await?;
