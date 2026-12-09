@@ -2,7 +2,6 @@
 //! own CLI, which edits its own config.
 
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -69,7 +68,13 @@ pub fn install(scope: Scope) -> Result<Value, Failure> {
         Failure::new(FAILED, "Can't tell where plow is.".into()).detail("cause", e.to_string())
     })?;
     let plow = plow_named(&exe)?;
-    install_with(Path::new("claude"), &plow, &super::home(), scope)
+    // The server is told this folder, so a session started elsewhere, or
+    // with another PLOW_HOME, refreshes the plugin Claude Code reads.
+    let home = std::path::absolute(super::home()).map_err(|e| {
+        Failure::new(FAILED, "Can't tell where plow's folder is.".into())
+            .detail("cause", e.to_string())
+    })?;
+    install_with(Path::new("claude"), &plow, &home, scope)
 }
 
 pub fn uninstall(scope: Scope) -> Result<Value, Failure> {
@@ -204,13 +209,8 @@ pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
-    let folder = path.parent().expect("each file is in a folder");
-    let written = fs::create_dir_all(folder)
-        .and_then(|()| tempfile::NamedTempFile::new_in(folder))
-        .and_then(|mut staged| {
-            staged.write_all(text.as_bytes())?;
-            staged.persist(path).map(drop).map_err(|e| e.error)
-        });
+    let written = fs::create_dir_all(path.parent().expect("each file is in a folder"))
+        .and_then(|()| super::replace_file(path, text.as_bytes()));
     written.map_err(|e| {
         Failure::new(FAILED, format!("Can't write {}.", path.display()))
             .detail("cause", e.to_string())

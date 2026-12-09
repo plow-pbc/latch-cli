@@ -127,9 +127,12 @@ fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
     let out = Command::new(env!("CARGO_BIN_EXE_plow"))
         .args(["mcp", "claude"])
         .env("PLOW_HOME", home.path())
+        .env("PLOW_CHAT_SOURCE", format!("dir:{}", home.path().display()))
+        .env("PLOW_RECEIVE", "off")
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
 
     let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("claude/plow");
     for file in [

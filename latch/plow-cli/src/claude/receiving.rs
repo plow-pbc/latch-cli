@@ -220,11 +220,8 @@ fn read(file: &Path) -> Result<Record, Failure> {
 
 /// Written whole, then renamed over the old record.
 fn write(file: &Path, record: &Record) -> Result<(), Failure> {
-    let part = file.with_extension("json.part");
     let bytes = serde_json::to_vec(record).expect("a record is JSON");
-    (std::fs::write(&part, bytes))
-        .and_then(|()| std::fs::rename(&part, file))
-        .map_err(|e| broken(file, e))
+    super::replace_file(file, &bytes).map_err(|e| broken(file, e))
 }
 
 fn broken(file: &Path, cause: impl ToString) -> Failure {
