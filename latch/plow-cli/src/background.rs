@@ -78,19 +78,14 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
 }
 
 /// latch's host, started with its last flags (plainly when it has none)
-/// unless it is running.
+/// unless one runs. latch itself says which: a host of another version, or
+/// one still starting, is its error to report.
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    let status = run_json(latch, &["status", "--local"], here)?;
-    // Running but not yet ready, it is waiting for Plow, which a start would
-    // refuse as `already_serving`.
-    if status["this_machine"]["hosting"]["running"] == true {
-        return Ok("latch is already running.".into());
-    }
+    let code = |f: &Failure| f.details["error"]["code"].clone();
     match run_json(latch, &["serve", "-d", "--again"], here) {
-        Err(f) if f.details["error"]["code"] == "nothing_to_start_again" => {
-            run_json(latch, &["serve", "-d"], here)?
-        }
+        Err(f) if code(&f) == "already_serving" => return Ok("latch is already running.".into()),
+        Err(f) if code(&f) == "nothing_to_start_again" => run_json(latch, &["serve", "-d"], here)?,
         again => again?,
     };
     Ok("latch is running.".into())
@@ -199,10 +194,8 @@ mod tests {
     const KITCHEN_RUNNING: &str = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
     const KITCHEN_OPEN: &str =
         r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
-    const LATCH_RUNNING: &str =
-        r#""status --local") echo '{"this_machine":{"hosting":{"running":true}}}';;"#;
-    const LATCH_STOPPED: &str = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
-"serve -d --again") echo '{}';;"#;
+    const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
+    const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
 
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
@@ -246,14 +239,13 @@ mod tests {
         let opening = "Your agent is running in the background.";
         let opened = "Your agent is already running.";
         let (starting, started) = ("latch is running.", "latch is already running.");
-        let status = ["status --local"].as_slice();
-        let restart = ["status --local", "serve -d --again"].as_slice();
+        let again = ["serve -d --again"].as_slice();
         for (kitchen, latch, said, args) in [
-            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], restart),
-            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], status),
-            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], status),
-            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], restart),
-            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], status),
+            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], again),
+            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], again),
+            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], again),
+            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], again),
+            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], again),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
@@ -268,27 +260,28 @@ mod tests {
         }
     }
 
+    /// A host that never ran here starts plainly; any other failure is
+    /// reported, never papered over with a start that drops saved flags.
     #[test]
-    fn a_host_that_never_ran_starts_plainly_and_any_other_failure_is_reported() {
-        let never = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
-"serve -d --again") echo '{"error":{"code":"nothing_to_start_again"}}' >&2; exit 2;;
-"serve -d") echo '{}';;"#;
-        let (dir, folder, tools) = setup(KITCHEN_STOPPED, never);
-        assert_eq!(run(&folder, &tools).unwrap()[1], "latch is running.");
-        let last = calls(dir.path(), "latch").pop().unwrap();
-        assert!(last.ends_with(": serve -d"), "{last}");
-
-        let bad = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
-"serve -d --again") echo '{"error":{"code":"bad_serve_args"}}' >&2; exit 2;;
-"serve -d") echo '{}';;"#;
-        let (dir, folder, tools) = setup(KITCHEN_STOPPED, bad);
-        let failed = run(&folder, &tools).unwrap_err();
-        assert_eq!(failed.details["error"]["code"], "bad_serve_args");
-        assert!(
-            !calls(dir.path(), "latch")
-                .iter()
-                .any(|c| c.ends_with(": serve -d"))
-        );
+    fn only_a_host_that_never_ran_starts_plainly() {
+        for (code, plain) in [("nothing_to_start_again", true), ("bad_serve_args", false)] {
+            let latch = format!(
+                r#""serve -d --again") echo '{{"error":{{"code":"{code}"}}}}' >&2; exit 2;;
+"serve -d") echo '{{}}';;"#
+            );
+            let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
+            let said = run(&folder, &tools).map_err(|f| f.details["error"]["code"].clone());
+            match plain {
+                true => assert_eq!(said.unwrap()[1], "latch is running."),
+                false => assert_eq!(said.unwrap_err(), code),
+            }
+            let latch = calls(dir.path(), "latch");
+            assert_eq!(
+                latch.last().unwrap().ends_with(": serve -d"),
+                plain,
+                "{latch:?}"
+            );
+        }
     }
 
     #[test]
