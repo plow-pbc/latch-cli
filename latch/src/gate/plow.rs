@@ -184,10 +184,16 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .collect();
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
     let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
-    let mut before: Vec<&Message> = targets
+    // History entries first: deduplication keeps them over a target's
+    // embedded copy, which lacks its own reply link.
+    let mut before: Vec<&Message> = earlier
         .iter()
-        .filter(|t| !messages.iter().any(|m| m.uid == t.uid))
-        .chain(earlier.iter().filter(|m| recent(m)))
+        .filter(|m| recent(m))
+        .chain(
+            targets
+                .iter()
+                .filter(|t| !messages.iter().any(|m| m.uid == t.uid)),
+        )
         .collect();
     before.sort_by(|a, b| (a.created_at, &a.uid).cmp(&(b.created_at, &b.uid)));
     before.dedup_by(|a, b| a.uid == b.uid);

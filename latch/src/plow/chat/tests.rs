@@ -327,3 +327,24 @@ async fn a_uid_with_more_than_letters_digits_and_dashes_is_never_asked() {
     }
     assert!(plow.seen.lock().unwrap().is_empty());
 }
+
+/// A message last on its page still gets the messages just before it,
+/// from the next page.
+#[tokio::test]
+async fn the_messages_just_before_come_from_the_next_page_when_needed() {
+    let mut messages = filler(250);
+    messages[99] = message(CHAT, "msg_cited", member("Patrick", true), "yes", 5);
+    let plow = plow_with(messages);
+    let client = plow.client();
+    let History::Found { earlier, from } = Read::new(&client, WITHIN)
+        .back_to(CHAT, "msg_cited")
+        .await
+        .unwrap()
+    else {
+        panic!("not found")
+    };
+    assert_eq!(from.len(), 100);
+    let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
+    assert_eq!(earlier, ["msg_102", "msg_101", "msg_100"]);
+    assert_eq!(pages(&plow).len(), 2);
+}

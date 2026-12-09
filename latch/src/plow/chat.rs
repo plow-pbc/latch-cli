@@ -142,8 +142,8 @@ pub struct Page {
 #[derive(Debug)]
 pub enum History {
     /// The message, then every one after it, oldest first (`from`); and
-    /// up to `EARLIER` messages just before it on the same page, oldest
-    /// first (`earlier`).
+    /// up to `EARLIER` messages just before it, oldest first (`earlier`),
+    /// from its page and, while pages are left, the next one.
     Found {
         earlier: Vec<Message>,
         from: Vec<Message>,
@@ -259,7 +259,7 @@ impl<'a> Read<'a> {
     pub async fn back_to(&self, chat_uid: &str, message_uid: &str) -> Result<History, Unread> {
         let chat_uid = checked(chat_uid)?;
         let mut read: Vec<Message> = Vec::new();
-        for _ in 0..PAGES {
+        for asked in 1..=PAGES {
             let after = read.last().map(|oldest| oldest.uid.as_str());
             let page = self.within(self.plow.messages(chat_uid, after)).await?;
             let more = page.has_more && !page.data.is_empty();
@@ -268,6 +268,18 @@ impl<'a> Read<'a> {
                 read.extend(data.by_ref().take(at + 1));
                 read.reverse();
                 let mut earlier: Vec<Message> = data.take(EARLIER).collect();
+                if earlier.len() < EARLIER && more && asked < PAGES {
+                    let oldest = earlier.last().unwrap_or(&read[0]).uid.clone();
+                    // Earlier messages are context only: the read stands
+                    // without them.
+                    if let Ok(next) = self
+                        .within(self.plow.messages(chat_uid, Some(&oldest)))
+                        .await
+                    {
+                        let wanted = EARLIER - earlier.len();
+                        earlier.extend(next.data.into_iter().take(wanted));
+                    }
+                }
                 earlier.reverse();
                 return Ok(History::Found {
                     earlier,

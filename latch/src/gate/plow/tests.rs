@@ -129,3 +129,27 @@ fn a_reply_to_an_attachment_answers_that_attachment() {
     );
     assert!(thread.context.iter().all(|c| c.pinned));
 }
+
+/// A message both just before the cited one and what it replies to is
+/// shown once, as history has it: with its own reply link.
+#[test]
+fn a_reply_target_just_before_keeps_its_own_reply_link() {
+    let offer = message(CHAT, "msg_offer", agent_sender("self"), "Book it?", 3);
+    let mut yes = owner("msg_yes", "yes", 2);
+    // Plow embeds a reply target without its own reply link.
+    let mut that = owner("msg_that", "do that", 1);
+    that["reply_to"] = json!({"part_index": null, "message": yes.clone()});
+    yes["reply_to"] = json!({"part_index": null, "message": offer.clone()});
+    let thread = thread(
+        &chat(&[member("Patrick", true)]),
+        &read(vec![offer, yes]),
+        &read(vec![that]),
+        Timestamp::now(),
+    );
+    let shown: Vec<(&str, Option<&str>)> = thread
+        .context
+        .iter()
+        .map(|c| (c.id.as_deref().unwrap(), c.replies_to.as_deref()))
+        .collect();
+    assert_eq!(shown, [("msg_offer", None), ("msg_yes", Some("msg_offer"))]);
+}
