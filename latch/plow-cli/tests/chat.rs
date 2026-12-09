@@ -307,22 +307,20 @@ fn the_home_file_holds_the_token_and_its_base() {
         "PLOW_API_BASE={}\nPLOW_AGENT_TOKEN=from-file\n# plow-agent-uid: agt_1\n",
         stub.base
     );
-    std::fs::write(home.path().join("agent.env"), file).unwrap();
-    let vars = [("PLOW_HOME", home.path().to_str().unwrap())];
-    answer(plow(&vars, &["chat", "list"], ""));
-    assert_eq!(
-        stub.requests()[0].authorization.as_deref(),
-        Some("Bearer from-file")
-    );
-
-    // The same file named by PLOW_TOKEN_FILE is read the same way.
     let named = home.path().join("agent.env");
-    let vars = [("PLOW_TOKEN_FILE", named.to_str().unwrap())];
-    answer(plow(&vars, &["chat", "list"], ""));
-    assert_eq!(
-        stub.requests()[1].authorization.as_deref(),
-        Some("Bearer from-file")
-    );
+    std::fs::write(&named, file).unwrap();
+    // The home file, and the same file named by PLOW_TOKEN_FILE.
+    for vars in [
+        [("PLOW_HOME", home.path().to_str().unwrap())],
+        [("PLOW_TOKEN_FILE", named.to_str().unwrap())],
+    ] {
+        let before = stub.requests().len();
+        answer(plow(&vars, &["chat", "list"], ""));
+        assert_eq!(
+            stub.requests()[before].authorization.as_deref(),
+            Some("Bearer from-file")
+        );
+    }
 }
 
 #[test]

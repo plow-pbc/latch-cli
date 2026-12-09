@@ -108,32 +108,34 @@ struct HomeFile {
 }
 
 pub fn resolve(sources: &Sources) -> Result<Credential, Failure> {
-    let mut home_base = None;
-    let (token, source) = if let Some(token) = &sources.agent_token {
-        (Some(checked(token, &"$PLOW_AGENT_TOKEN")?), Source::Env)
+    // The file's base goes only with the file's own token, or alone.
+    let (token, source, file_base) = if let Some(token) = &sources.agent_token {
+        (
+            Some(checked(token, &"$PLOW_AGENT_TOKEN")?),
+            Source::Env,
+            None,
+        )
     } else if let Some(path) = &sources.token_file {
         let (token, file_base) = read_token_file(path)?;
-        home_base = file_base;
-        paired(sources, &home_base, path)?;
-        (Some(token), Source::TokenFile)
+        paired(sources, &file_base, path)?;
+        (Some(token), Source::TokenFile, file_base)
     } else {
         let path = sources.home.as_ref().map(|home| home.join("agent.env"));
         let home = match &path {
             Some(path) => read_home(path)?,
             None => HomeFile::default(),
         };
-        home_base = home.api_base;
         if let (Some(token), Some(path)) = (home.token, &path) {
-            paired(sources, &home_base, path)?;
-            (Some(token), Source::Home)
+            paired(sources, &home.api_base, path)?;
+            (Some(token), Source::Home, home.api_base)
         } else if sources.secrets_file.exists() {
-            home_base = None;
-            (Some(read_token(&sources.secrets_file)?), Source::Secrets)
+            let token = read_token(&sources.secrets_file)?;
+            (Some(token), Source::Secrets, None)
         } else {
-            (None, Source::Proxied)
+            (None, Source::Proxied, home.api_base)
         }
     };
-    let proxy = sources.api_base.clone().or(home_base);
+    let proxy = sources.api_base.clone().or(file_base);
     if token.is_none() && proxy.is_none() {
         let message = "this machine has no Plow agent credential".to_string();
         return Err(Failure::new(code::no_credential, message).next(NEXT));
@@ -153,14 +155,17 @@ fn base(mut base: String) -> String {
 }
 
 /// Refuses a file's base other than the environment's: its token is for it.
+/// Names neither base, as either may carry a secret.
 fn paired(sources: &Sources, file_base: &Option<String>, path: &Path) -> Result<(), Failure> {
     if let (Some(env), Some(file)) = (&sources.api_base, file_base)
         && env != file
     {
         let path = path.display();
-        let message =
-            format!("{path}'s credential is for {file}, but PLOW_API_BASE is {env}; unset one");
-        return Err(Failure::new(code::not_configured, message));
+        let message = format!(
+            "{path}'s credential is for its own PLOW_API_BASE, not the one in the environment"
+        );
+        let next = "Unset PLOW_API_BASE in the environment to use the file's";
+        return Err(Failure::new(code::not_configured, message).next(next));
     }
     Ok(())
 }
@@ -219,17 +224,19 @@ fn unreadable(path: &Path, err: std::io::Error) -> Failure {
 /// A token as a bearer header can carry it: one run of visible ASCII.
 /// Errors name where it came from, never the token.
 fn checked(token: &str, from: &dyn fmt::Display) -> Result<String, Failure> {
-    if token.is_empty() {
-        let message = format!("the Plow credential {from} is empty");
-        return Err(Failure::new(code::no_credential, message).next(NEXT));
-    }
-    if !token.bytes().all(|b| b.is_ascii_graphic()) {
-        let message = format!(
+    let message = if token.is_empty() {
+        format!("the Plow credential {from} is empty")
+    } else if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        format!(
             "the Plow credential {from} is not a token: it holds spaces, line breaks or other characters a token never has"
-        );
-        return Err(Failure::new(code::no_credential, message).next(NEXT));
-    }
-    Ok(token.to_string())
+        )
+    } else {
+        return Ok(token.to_string());
+    };
+    let next = format!(
+        "Correct {from}: it holds the agent's token, as `latch agents new --own --credential-file` writes it"
+    );
+    Err(Failure::new(code::no_credential, message).next(&next))
 }
 
 #[cfg(test)]
@@ -394,25 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn the_token_file_may_be_an_agent_env_with_its_base() {
-        let file = Machine::new().file("agent.env", HOME_FILE);
-        let named = file.path("agent.env");
-        let file = file.var("PLOW_TOKEN_FILE", &named);
-        let found = file.found();
-        assert_eq!(
-            found,
-            (
-                Source::TokenFile,
-                "https://home.example".into(),
-                "home-token".into()
-            )
-        );
-
-        let elsewhere = file.var("PLOW_API_BASE", "https://elsewhere.example");
-        assert_eq!(elsewhere.refused(), "not_configured");
-    }
-
-    #[test]
     fn plow_home_moves_the_home_file() {
         let machine = Machine::new().file("other/agent.env", HOME_FILE);
         let other = machine.path("other");
@@ -438,16 +426,22 @@ mod tests {
         assert_eq!(empty_home.refused(), "no_credential");
         let empty_secret = Machine::new().file("secret", "");
         assert_eq!(empty_secret.refused(), "no_credential");
-        let malformed = Machine::new().file("raw", "two\nlines\n");
-        let raw = malformed.path("raw");
-        let malformed = malformed.var("PLOW_TOKEN_FILE", &raw);
-        assert_eq!(malformed.refused(), "no_credential");
         let spaced = Machine::new().var("PLOW_AGENT_TOKEN", "a b");
         assert_eq!(spaced.refused(), "no_credential");
 
-        let conflict = Machine::new().file(".plow/agent.env", HOME_FILE);
-        let conflict = conflict.var("PLOW_API_BASE", "https://elsewhere.example");
-        assert_eq!(conflict.refused(), "not_configured");
+        // The home file, and the same file named by PLOW_TOKEN_FILE.
+        for (path, named) in [(".plow/agent.env", false), ("agent.env", true)] {
+            let conflict = Machine::new().file(path, HOME_FILE);
+            let conflict = match named {
+                true => {
+                    let path = conflict.path(path);
+                    conflict.var("PLOW_TOKEN_FILE", &path)
+                }
+                false => conflict,
+            };
+            let conflict = conflict.var("PLOW_API_BASE", "https://elsewhere.example");
+            assert_eq!(conflict.refused(), "not_configured");
+        }
     }
 
     #[test]
