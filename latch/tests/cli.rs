@@ -2726,6 +2726,7 @@ impl LivePlow {
                     _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
                     _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     _ if sent["name"] == "Used" => refused("IDEMPOTENCY_KEY_USED"),
+                    _ if sent["name"] == "Mismatch" => (422, json!({"detail": {"code": "IDEMPOTENCY_KEY_MISMATCH"}})),
                     "ln_taken" => (409, json!({"detail": {"code": "AGENT_EXISTS",
                         "agent_uid": AGENT_UID, "message": "Delete the existing agent before creating another."}})),
                     "ln_lost" => (500, json!({})),
@@ -4949,37 +4950,19 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         assert!(!dir.path().join(".lost-credentials.latch-new").exists());
     }
 
-    // A file another create is still writing is refused before Plow is
-    // asked; one an interrupted create left is taken over.
-    let reserved = fs::File::create(dir.path().join(".busy.env.latch-new")).unwrap();
-    // SAFETY: flock on a descriptor this test owns.
-    assert_eq!(
-        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&reserved), libc::LOCK_EX) },
-        0
-    );
-    let busy = dir.path().join("busy.env");
+    // A reservation another create left (running or interrupted) is
+    // refused before Plow is asked, and left as it is.
+    let leftover = dir.path().join(".busy.env.latch-new");
+    fs::write(&leftover, "theirs").unwrap();
     let before = posts();
-    let (code, error, _) = new_own(busy.to_str().unwrap(), &[]);
+    let (code, error, _) = new_own(dir.path().join("busy.env").to_str().unwrap(), &[]);
     assert_eq!(
         (code, &error["error"]["code"]),
         (Some(2), &json!("credential_file_exists")),
         "{error}"
     );
     assert_eq!(posts(), before);
-    drop(reserved);
-    let (code, made, _) = new_own(busy.to_str().unwrap(), &[]);
-    assert_eq!(code, Some(0), "{made}");
-    assert!(
-        fs::read_to_string(&busy)
-            .unwrap()
-            .contains("PLOW_AGENT_TOKEN=")
-    );
-    assert!(!dir.path().join(".busy.env.latch-new").exists());
-    // The leftover was readable by anyone; the credential is not.
-    assert_eq!(
-        fs::metadata(&busy).unwrap().permissions().mode() & 0o777,
-        0o600
-    );
+    assert_eq!(fs::read_to_string(&leftover).unwrap(), "theirs");
 
     // A held line, a line that can't send, an owner with no phone to greet,
     // a key whose first create is still greeting, then a lost answer: the
@@ -4991,6 +4974,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         ("Nohandle", "ln_free", 2, "no_text_handle"),
         ("Inflight", "ln_free", 1, "create_in_flight"),
         ("Used", "ln_free", 2, "conflict"),
+        ("Mismatch", "ln_free", 2, "conflict"),
     ] {
         let file = taken.to_str().unwrap();
         let args = ["agents", "new", "--own", "--credential-file", file];

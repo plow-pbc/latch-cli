@@ -582,6 +582,11 @@ fn not_created(failure: Failure, line: &str, image: bool, keyed: bool) -> Failur
             "this --idempotency-key already made an agent, and it can't be made again".to_string(),
             Some("latch agents".to_string()),
         ),
+        ("invalid_request", Some("IDEMPOTENCY_KEY_MISMATCH")) => (
+            code::conflict,
+            "this --idempotency-key was used with a different create; repeat that one exactly, or use a new key".to_string(),
+            None,
+        ),
         ("conflict", Some("IDEMPOTENCY_KEY_IN_FLIGHT")) => (
             code::create_in_flight,
             "Plow is still finishing the create this key made; run the same command again in a moment".to_string(),
@@ -733,10 +738,9 @@ async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Fai
     }
 }
 
-/// An own agent's credential file, reserved before the agent is made: a
-/// private file beside it, held locked while Plow is asked, then written and
-/// linked into place, so the file appears whole or not at all, and never
-/// over another.
+/// An own agent's credential file, reserved before the agent is made: a new
+/// private file beside it, written once Plow answers and linked into place,
+/// so the file appears whole or not at all, and never over another.
 struct CredentialFile {
     path: PathBuf,
     reserved: PathBuf,
@@ -746,61 +750,45 @@ struct CredentialFile {
 impl CredentialFile {
     fn reserve(path: &Path) -> Result<CredentialFile, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
-        use std::os::unix::io::AsRawFd;
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let reserved = path.with_file_name(format!(".{name}.latch-new"));
-        let taken = |why: &str| {
+        if path.symlink_metadata().is_ok() {
             let message = format!(
-                "{} {why}; choose a new file for --credential-file",
+                "{} already exists; choose a new file for --credential-file",
                 path.display()
             );
-            Err(Failure::new(code::credential_file_exists, message))
-        };
-        if path.symlink_metadata().is_ok() {
-            return taken("already exists");
+            return Err(Failure::new(code::credential_file_exists, message));
         }
         let opened = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
+            .create_new(true)
             .mode(0o600)
-            // A link there is refused, never followed.
+            // A link there is "already exists", never followed.
             .custom_flags(libc::O_NOFOLLOW)
             .open(&reserved);
-        let file = match opened {
-            Ok(file) => file,
+        match opened {
+            Ok(file) => Ok(CredentialFile {
+                path,
+                reserved,
+                file,
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                let message = format!(
+                    "{} is another create's reservation for {}, still running or interrupted; remove it if none is running, or choose a new file for --credential-file",
+                    reserved.display(),
+                    path.display()
+                );
+                Err(Failure::new(code::credential_file_exists, message))
+            }
             Err(err) => {
                 let message = format!(
                     "couldn't create credential file {} ({err}): its folder must exist and be writable",
                     path.display()
                 );
-                return Err(Failure::new(code::credential_file_unwritable, message));
+                Err(Failure::new(code::credential_file_unwritable, message))
             }
-        };
-        // SAFETY: flock on a descriptor this function owns.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
-            return taken("is being written by another create");
         }
-        // Looked for again under the lock: a create that held it may have
-        // just published its file from this very reservation.
-        if path.symlink_metadata().is_ok() {
-            return taken("already exists");
-        }
-        // What an interrupted create left there, private again.
-        let cleared = file.set_len(0);
-        let private = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
-        if let Err(err) = cleared.and(private) {
-            let message = format!(
-                "couldn't reserve credential file {} ({err})",
-                path.display()
-            );
-            return Err(Failure::new(code::credential_file_unwritable, message));
-        }
-        Ok(CredentialFile {
-            path,
-            reserved,
-            file,
-        })
     }
 
     /// Plow made no agent: the reservation goes.
