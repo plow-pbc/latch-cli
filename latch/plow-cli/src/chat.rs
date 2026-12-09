@@ -1,4 +1,4 @@
-//! `plow chat list|read|send|create|download`: the chat client's calls as commands.
+//! `plow chat list|read|send|create|download|react`: the chat client's calls as commands.
 
 use std::io::Read;
 
@@ -45,6 +45,11 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
             let to = args.to.unwrap_or_else(files);
             let saved = client.download(&args.chat, &args.attachment, &to).await?;
             print_json(&saved, pretty);
+        }
+        ChatCommand::React(args) => {
+            let emoji = args.emoji.as_deref();
+            let reacted = (client.react(&args.chat, &args.message, emoji, args.remove)).await?;
+            print_json(&reacted, pretty);
         }
     }
     Ok(())

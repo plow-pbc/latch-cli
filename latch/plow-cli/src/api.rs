@@ -91,6 +91,15 @@ pub struct Downloaded {
     pub content_type: Option<String>,
 }
 
+/// A message's reactions after the agent's.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Reacted {
+    pub chat_uid: String,
+    pub message_uid: String,
+    /// Every reaction on the message now, the agent's included.
+    pub reactions: Vec<Value>,
+}
+
 /// How many files one message takes.
 pub const MAX_FILES: usize = 4;
 
@@ -497,6 +506,42 @@ impl Client {
         Ok(())
     }
 
+    /// Puts `emoji` on `message` in `chat` as the agent, replacing the
+    /// agent's own reaction there, or with `remove` takes the agent's off.
+    /// Either can be sent again: the agent has one reaction a message.
+    pub async fn react(
+        &self,
+        chat: &str,
+        message: &str,
+        emoji: Option<&str>,
+        remove: bool,
+    ) -> Result<Reacted, Failure> {
+        let body = match (emoji, remove) {
+            // Plow takes off the agent's reaction whatever `type` says.
+            (_, true) => json!({"operation": "remove", "type": "like"}),
+            (Some(emoji), false) => {
+                json!({"operation": "add", "type": "custom", "custom_emoji": emoji})
+            }
+            (None, false) => {
+                let message = "name the emoji, or --remove".to_string();
+                return Err(Failure::new(code::usage, message));
+            }
+        };
+        #[derive(Deserialize)]
+        struct Reactions {
+            #[serde(default)]
+            reactions: Vec<Value>,
+        }
+        let path = format!("/chats/{}/messages/{}/reactions", uid(chat)?, uid(message)?);
+        let request = self.request(Method::POST, &path).json(&body);
+        let answer: Reactions = call(request, Kind::Read, code::no_such_chat).await?;
+        Ok(Reacted {
+            chat_uid: chat.to_string(),
+            message_uid: message.to_string(),
+            reactions: answer.reactions,
+        })
+    }
+
     /// Starts a chat on the agent's line with `members` (phone numbers or
     /// iMessage addresses; Plow adds the owner) by texting them `text`.
     /// Resent with the same `idempotency_key`, it reaches the same chat
@@ -627,6 +672,12 @@ pub(crate) async fn call<T: DeserializeOwned>(
             code::plow_denied,
             format!("Plow refused this agent's credential: {said}"),
         ),
+        StatusCode::NOT_FOUND if plow_code(&body).as_deref() == Some("message_not_found") => {
+            failure(
+                code::no_such_message,
+                format!("Plow has no such message in this chat: {said}"),
+            )
+        }
         StatusCode::NOT_FOUND if missing == code::no_such_chat => failure(
             missing,
             format!("Plow has no such chat for this agent: {said}"),
@@ -650,6 +701,12 @@ pub(crate) async fn call<T: DeserializeOwned>(
         }
         _ => failure(code::failed, format!("Plow refused: {said}")),
     })
+}
+
+/// Plow's own code for an error: `error.code`.
+fn plow_code(body: &[u8]) -> Option<String> {
+    let json: Value = serde_json::from_slice(body).ok()?;
+    json["error"]["code"].as_str().map(str::to_string)
 }
 
 /// Plow's own words for an error: `error.message`, or FastAPI's `detail`.

@@ -43,7 +43,7 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
-    /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one
+    /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one, react to a message
     #[command(subcommand)]
     Chat(ChatCommand),
     /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
@@ -118,6 +118,8 @@ pub enum ChatCommand {
     Create(CreateArgs),
     /// Save a file sent in a chat, by its attachment's uid
     Download(DownloadArgs),
+    /// Put an emoji on a message as the agent, or take the agent's off
+    React(ReactArgs),
 }
 
 #[derive(Args, Debug)]
@@ -133,6 +135,25 @@ pub struct DownloadArgs {
     /// The folder to save it in, made if missing; $PLOW_HOME/files (default ~/.plow/files) if none
     #[arg(long, value_name = "DIR")]
     pub to: Option<PathBuf>,
+}
+
+#[derive(Args, Debug)]
+pub struct ReactArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// The message's uid (`msg_…`)
+    #[arg(value_name = "MESSAGE")]
+    pub message: String,
+
+    /// The emoji to put on it, replacing the agent's own reaction there
+    #[arg(long, value_name = "EMOJI", required_unless_present = "remove")]
+    pub emoji: Option<String>,
+
+    /// Take the agent's reaction off the message instead
+    #[arg(long, conflicts_with = "emoji")]
+    pub remove: bool,
 }
 
 #[derive(Args, Debug)]

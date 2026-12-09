@@ -230,6 +230,60 @@ fn a_file_plow_has_no_link_to_is_an_error() {
 }
 
 #[test]
+fn react_puts_an_emoji_on_a_message_and_takes_it_off() {
+    let stub = Stub::start("");
+    let uid = stub.inbound("Lunch?")["uid"].as_str().unwrap().to_string();
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let react = |args: &[&str]| {
+        let mut all = vec!["chat", "react", CHAT, uid.as_str()];
+        all.extend_from_slice(args);
+        plow(&token, &all, "")
+    };
+
+    let eyes = answer(react(&["--emoji", "👀"]));
+    assert_eq!(eyes["chat_uid"], CHAT);
+    assert_eq!(eyes["message_uid"], uid.as_str());
+    assert_eq!(eyes["reactions"][0]["type"], "custom");
+    assert_eq!(eyes["reactions"][0]["custom_emoji"], "👀");
+    let done = answer(react(&["--emoji", "✅"]));
+    assert_eq!(done["reactions"].as_array().unwrap().len(), 1);
+    assert_eq!(done["reactions"][0]["custom_emoji"], "✅");
+    let removed = answer(react(&["--remove"]));
+    assert_eq!(removed["reactions"], json!([]));
+
+    let bodies: Vec<Value> = (stub.requests().into_iter())
+        .filter(|r| r.path.ends_with("/reactions"))
+        .map(|r| r.body)
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            json!({"operation": "add", "type": "custom", "custom_emoji": "👀"}),
+            json!({"operation": "add", "type": "custom", "custom_emoji": "✅"}),
+            json!({"operation": "remove", "type": "like"}),
+        ]
+    );
+
+    assert_eq!(error(react(&[]))["code"], "usage");
+    assert_eq!(
+        error(react(&["--emoji", "👀", "--remove"]))["code"],
+        "usage"
+    );
+    let gone = error(plow(
+        &token,
+        &["chat", "react", CHAT, "msg_9", "--emoji", "👀"],
+        "",
+    ));
+    assert_eq!(
+        (gone["code"].as_str(), gone["exit"].as_u64()),
+        (Some("no_such_message"), Some(2))
+    );
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];
