@@ -122,8 +122,10 @@ fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure>
             "PATH",
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
-        // Run from inside another kitchen, kitchen would pick that one.
+        // Run from inside a kitchen or an agent's session, kitchen would pick
+        // that kitchen and latch that session's state folder, not the owner's.
         .env_remove("KITCHEN_INSTANCE")
+        .env_remove("LATCH_STATE_DIR")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
