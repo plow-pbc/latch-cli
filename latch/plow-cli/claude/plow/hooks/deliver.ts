@@ -14,7 +14,7 @@ import { giveLatch } from './latch.ts'
 // asking.
 
 // The inbox exchange's version; the server's must be the same.
-const PROTOCOL = 1
+const PROTOCOL = 2
 const SERVER = 'plow'
 const INBOX = 'inbox'
 // How long one ask for the next turn may wait on the server, in seconds.

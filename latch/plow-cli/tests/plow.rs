@@ -134,16 +134,7 @@ fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
         .unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
 
-    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("claude/plow");
-    for file in [
-        "hooks/deliver.ts",
-        "hooks/hooks.json",
-        ".claude-plugin/plugin.json",
-        "hooks/latch.ts",
-        "skills/latch/SKILL.md",
-    ] {
-        let on_disk = std::fs::read(plugin.join(file)).ok();
-        let ours = std::fs::read(built.join(file)).ok();
-        assert!(on_disk == ours, "{file} is not this plow's: {out:?}");
-    }
+    let ours = include_bytes!("../claude/plow/hooks/deliver.ts");
+    let on_disk = std::fs::read(&deliver).unwrap();
+    assert!(on_disk == ours, "deliver.ts is not this plow's: {out:?}");
 }

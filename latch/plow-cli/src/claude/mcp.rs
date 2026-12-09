@@ -17,7 +17,8 @@ use super::source::{self, Source};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
-const PROTOCOL: u64 = 1;
+/// 2: the plugin sets up the session's latch as the agent.
+const PROTOCOL: u64 = 2;
 /// How a tool call's `_meta` id starts when a plugin made it; a model's
 /// call never does, and nothing the model can reach sets it.
 const PLUGIN_CALL: &str = "toolu_plugin_";
@@ -1032,16 +1033,20 @@ mod tests {
             .await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("usage"));
-        let (answer, failed) = session
-            .tool(
-                "inbox",
-                json!({"op": "next", "protocol": 99}),
-                "toolu_plugin_1",
-            )
-            .await;
-        assert!(failed);
-        assert_eq!(answer["error"]["code"], json!("needs_setup"));
-        assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+        // 1 is the plugin before its latch setup: a session that loaded it
+        // would run latch as the owner, so it gets no turns.
+        for old in [1, 99] {
+            let (answer, failed) = session
+                .tool(
+                    "inbox",
+                    json!({"op": "next", "protocol": old}),
+                    "toolu_plugin_1",
+                )
+                .await;
+            assert!(failed);
+            assert_eq!(answer["error"]["code"], json!("needs_setup"));
+            assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+        }
     }
 
     #[tokio::test]
