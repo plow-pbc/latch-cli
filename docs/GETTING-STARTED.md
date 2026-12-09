@@ -303,15 +303,18 @@ number into a Claude Code session, which answers them by text.
    curl -fsSLO https://releases.plow.co/latch-cli/releases/TAG/install.sh && sh install.sh TAG
    ```
 
-3. In the agent's folder, add plow to Claude Code for that folder only, so
-   your other Claude Code sessions don't get the agent's texts:
+3. Make the agent's folder, and add plow to Claude Code for that folder
+   only:
 
    ```sh
-   mkdir -p ~/my-agent && cd ~/my-agent
-   plow install claude --scope local
+   mkdir -p ~/agent && cd ~/agent && plow install claude --scope local
    ```
 
-4. Start Claude Code there and leave it running. The first time, it asks
+   The agent receives texts only in a Claude Code session started in
+   `~/agent`. Your other Claude Code sessions on the Mac don't load plow and
+   don't become the agent.
+
+4. Start Claude Code in `~/agent` and leave it running. The first time, it asks
    whether you trust the folder.
 
    ```sh
