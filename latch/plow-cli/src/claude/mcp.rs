@@ -626,24 +626,33 @@ mod tests {
         let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
         let message = &sent["message"]["uid"];
         let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        let cedar =
+            json!({"type": "agent", "relationship": "peer", "line": {"display_name": "Cedar"}});
         let frames = [
-            ("evt_1", "reaction_removed", "love"),
-            ("evt_2", "reaction_added", "like"),
-            ("evt_3", "reaction_added", "love"),
+            ("evt_1", "reaction_removed", "love", &pat),
+            ("evt_2", "reaction_added", "like", &pat),
+            ("evt_3", "reaction_added", "love", &pat),
+            ("evt_4", "reaction_added", "laugh", &cedar),
         ];
-        for (id, event, kind) in frames {
-            let reaction = json!({"uid": "rct_9", "type": kind, "actor": pat});
+        for (id, event, kind, actor) in frames {
+            let reaction = json!({"uid": "rct_9", "type": kind, "actor": actor});
             let data = json!({"chat_uid": CHAT, "message_uid": message, "reaction": reaction});
             stub.frame(&json!({"event_id": id, "event_type": event, "data": data}));
         }
         // A replaced reaction keeps its uid, and is a turn of its own.
         let uid = message.as_str().unwrap();
-        for (event, emoji) in [("evt_2", "👍"), ("evt_3", "❤️")] {
+        // An agent is named by its line.
+        let turns = [
+            ("evt_2", "owner\" name=\"Pat", "👍"),
+            ("evt_3", "owner\" name=\"Pat", "❤️"),
+            ("evt_4", "agent\" name=\"Cedar", "😂"),
+        ];
+        for (event, from, emoji) in turns {
             let turn = agent.offered().await;
             assert_eq!(turn["id"], format!("{CHAT}/{uid}/{event}"));
             assert!(
                 turn["text"].as_str().unwrap().starts_with(&format!(
-                    "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"owner\" name=\"Pat\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"
+                    "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"{from}\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"
                 )),
                 "{turn}"
             );

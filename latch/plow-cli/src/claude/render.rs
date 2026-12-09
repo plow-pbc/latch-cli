@@ -40,7 +40,7 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         false => (String::new(), "Reply with"),
     };
     let (reaction, ask) = match &message.reaction {
-        Some((_, emoji)) => (
+        Some(emoji) => (
             format!(" reaction=\"{}\"", escape(emoji)),
             "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use",
         ),

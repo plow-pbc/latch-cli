@@ -25,10 +25,9 @@ pub struct Message {
     /// Plow's record of each file on the message.
     #[serde(default)]
     pub attachments: Vec<serde_json::Value>,
-    /// On a reaction's turn, the reaction to this message: Plow's event id
-    /// for it, and its emoji.
+    /// On a reaction's turn, the emoji put on this message.
     #[serde(skip)]
-    pub reaction: Option<(String, String)>,
+    pub reaction: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -115,9 +114,9 @@ pub trait Source: Send + Sync + 'static {
     /// The id of the chat's newest message.
     fn newest(&self, chat: &str) -> impl Future<Output = Result<Option<String>, Failure>> + Send;
 
-    /// The reactions added since last asked, each on the message it is on,
-    /// sender as who reacted. A reaction keeps no cursor.
-    fn reactions(&self) -> impl Future<Output = Vec<Message>> + Send {
+    /// The reactions added since last asked: Plow's event id for each, and
+    /// the message it is on, sender as who reacted. They keep no cursor.
+    fn reactions(&self) -> impl Future<Output = Vec<(String, Message)>> + Send {
         async { Vec::new() }
     }
 

@@ -167,7 +167,7 @@ impl Source for Live {
 
     /// Each quoting the start of the message it is on, when that is among
     /// the chat's newest.
-    async fn reactions(&self) -> Vec<Message> {
+    async fn reactions(&self) -> Vec<(String, Message)> {
         let added = std::mem::take(&mut *self.reactions.lock().unwrap());
         let mut turns = Vec::new();
         for Reaction {
@@ -193,15 +193,16 @@ impl Source for Live {
                 "question" => "❓",
                 _ => reaction["custom_emoji"].as_str().unwrap_or("?"),
             };
-            turns.push(Message {
+            let message = Message {
                 uid: added.message_uid,
                 chat_uid: added.chat_uid,
                 direction: "inbound".into(),
                 body: quote,
                 sender: sender(reaction["actor"].clone()),
                 attachments: Vec::new(),
-                reaction: Some((event_id, emoji.to_owned())),
-            });
+                reaction: Some(emoji.to_owned()),
+            };
+            turns.push((event_id, message));
         }
         turns
     }
@@ -247,12 +248,18 @@ fn chat(chat: api::Chat) -> Chat {
     }
 }
 
+/// An agent is named by its line.
 fn sender(sender: serde_json::Value) -> Sender {
-    serde_json::from_value(sender).unwrap_or(Sender {
+    let line = sender["line"]["display_name"].as_str().map(str::to_owned);
+    let sender: Sender = serde_json::from_value(sender).unwrap_or(Sender {
         kind: "unknown".into(),
         role: None,
         name: None,
-    })
+    });
+    Sender {
+        name: sender.name.or(line),
+        ..sender
+    }
 }
 
 fn message(message: api::Message) -> Message {
