@@ -63,9 +63,7 @@ impl Mac {
         if brew {
             mac.write("brew", BREW);
         }
-        for tool in [
-            "bash", "cat", "cp", "mkdir", "mktemp", "mv", "rm", "rmdir", "sh",
-        ] {
+        for tool in ["bash", "cat", "cp", "mkdir", "mktemp", "mv", "rm", "sh"] {
             let system = ["/bin", "/usr/bin"].map(|dir| Path::new(dir).join(tool));
             let found = system.iter().find(|path| path.exists()).unwrap();
             symlink(found, mac.fakes.path().join(tool)).unwrap();

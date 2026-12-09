@@ -5,7 +5,7 @@
 //! setup with the one command that fixes it.
 
 use std::io::IsTerminal;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -19,24 +19,46 @@ use crate::{logo, output, paint, signature};
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
-    tool("tmux", || Ok("brew install tmux".into()), false)?;
-    let claude = "https://claude.ai/install.sh";
-    let claude = tool("claude", || Ok(fetched(claude, "bash \"$f\"")), false)?;
-    // Its own setup and login are left to plow's.
+    tool(
+        "tmux",
+        || Ok(installs(Command::new("brew").args(["install", "tmux"]))),
+        false,
+    )?;
+    let claude = fetched("https://claude.ai/install.sh", "bash \"$f\"");
+    let claude = tool(
+        "claude",
+        || Ok(installs(Command::new("/bin/sh").args(["-c", &claude]))),
+        false,
+    )?;
+    // Its own setup and login are left to plow's; the folder holding its
+    // checked installer goes when `dir` does.
     let latch = || {
         let (dir, tag) = latch_installer()?;
-        let (dir, tag) = (quoted(&dir), quoted(Path::new(&tag)));
-        let clean = "rm -f \"$d/install.sh\"; rmdir \"$d\"";
-        Ok(format!(
-            "d={dir} && trap '{clean}' EXIT && sh \"$d/install.sh\" {tag} --non-interactive"
+        let script = dir.path().join("install.sh");
+        Ok(installs(
+            Command::new("/bin/sh")
+                .arg(script)
+                .args([&tag, "--non-interactive"]),
         ))
     };
     tool("latch", latch, true)?;
     let kitchen = "https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh";
-    tool("kitchen", || Ok(fetched(kitchen, "sh \"$f\"")), true)?;
+    let kitchen = fetched(kitchen, "sh \"$f\"");
+    tool(
+        "kitchen",
+        || Ok(installs(Command::new("/bin/sh").args(["-c", &kitchen]))),
+        true,
+    )?;
     claude_signed_in(&claude)?;
     say("Done. Run plow setup again any time.");
     Ok(())
+}
+
+/// Whether an installer ran and succeeded. stderr is plow's own error line,
+/// so the installer's goes to the transcript on stdout.
+fn installs(command: &mut Command) -> bool {
+    let status = command.stderr(std::io::stdout()).status();
+    status.is_ok_and(|status| status.success())
 }
 
 /// A shell command that downloads the installer at `url` to `$f`, then
@@ -50,12 +72,12 @@ fn fetched(url: &str, run: &str) -> String {
 const LATCH_RELEASES: &str = "https://releases.plow.co/latch-cli";
 const RELEASE_KEY: &str = "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu";
 
-/// The newest latch release's tag, and its install.sh, saved as
-/// `install.sh` in a new folder only this user can open, once it checks
+/// The newest latch release's tag, and a folder only this user can open
+/// holding its install.sh, once that checks
 /// out: `latest.json` names the release and `SHA256SUMS` lists the
 /// installer's hash, each signed with the release key as `latch <tag>`. The
 /// installer then checks everything it downloads in turn.
-fn latch_installer() -> Result<(PathBuf, String), Failure> {
+fn latch_installer() -> Result<(tempfile::TempDir, String), Failure> {
     let test_key = std::env::var("PLOW_TEST_RELEASE_KEY").ok();
     let key = test_key.filter(|_| cfg!(debug_assertions));
     let key = key.as_deref().unwrap_or(RELEASE_KEY);
@@ -70,7 +92,7 @@ fn latch_installer() -> Result<(PathBuf, String), Failure> {
     let refused = |why: String| {
         Failure::new(
             BAD_SIGNATURE,
-            format!("latch's installer did not check out, so nothing ran: {why}"),
+            format!("skipped installing latch because its installer failed verification ({why})"),
         )
     };
     let signed = |path: &str, bytes: &[u8], tag: &str| {
@@ -100,28 +122,24 @@ fn latch_installer() -> Result<(PathBuf, String), Failure> {
             "its install.sh is not the one {tag}'s SHA256SUMS lists"
         )));
     }
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-    let name = format!(
-        "plow-latch-{}-{}",
-        std::process::id(),
-        nanos.unwrap_or_default().as_nanos()
-    );
-    let dir = std::env::temp_dir().join(name);
-    // A new folder, never one that was there: no one else can change the file.
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&dir)
-        .and_then(|()| std::fs::write(dir.join("install.sh"), script))
-        .map_err(|e| Failure::new(FAILED, format!("{}: {e}", dir.display())))?;
+    let staging =
+        |e: std::io::Error| Failure::new(FAILED, format!("could not stage latch's installer: {e}"));
+    // A new folder only this user can open, so no one can change the file.
+    let dir = tempfile::Builder::new()
+        .prefix("plow-latch-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir()
+        .map_err(staging)?;
+    std::fs::write(dir.path().join("install.sh"), script).map_err(staging)?;
     Ok((dir, tag))
 }
 
-/// `name` where it is, else installed by the shell command `install`. With
+/// `name` where it is, else installed by `install`. With
 /// `update`, one already there is updated by its own `NAME update`, which
 /// installs only a newer release: setup never installs over one.
 fn tool(
     name: &str,
-    install: impl FnOnce() -> Result<String, Failure>,
+    install: impl FnOnce() -> Result<bool, Failure>,
     update: bool,
 ) -> Result<PathBuf, Failure> {
     if let Some(path) = find(name) {
@@ -174,13 +192,8 @@ fn tool(
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(fix));
     }
     say(&format!("Installing {name}…"));
-    let install = install()?;
-    // stderr is plow's own error line; the installer's goes to the transcript.
-    let ran = Command::new("/bin/sh")
-        .args(["-c", &install])
-        .stderr(std::io::stdout())
-        .status();
-    let path = find(name).filter(|_| ran.is_ok_and(|status| status.success()));
+    let installed = install()?;
+    let path = find(name).filter(|_| installed);
     let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
     let failed =
         || Failure::new(FAILED, format!("{name} did not install")).next(&format!("{plow} setup"));
@@ -214,15 +227,18 @@ fn version(program: &Path) -> String {
         .unwrap_or(text)
 }
 
-/// Claude Code signed in, through its own sign-in in the browser if it was not.
+/// Claude Code signed in, through its own sign-in in the browser if it was
+/// not. `auth status` can accept a stored login Claude can no longer use, so
+/// a one-line request proves it; what Claude says is not shown.
 fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
-    let signed_in = || {
-        let status = Command::new(claude)
-            .args(["auth", "status"])
+    let works = |args: &[&str]| {
+        let out = Command::new(claude)
+            .args(args)
             .stdin(Stdio::null())
             .output();
-        status.is_ok_and(|out| out.status.success())
+        out.is_ok_and(|out| out.status.success())
     };
+    let signed_in = || works(&["auth", "status"]) && works(&["-p", "Reply with OK."]);
     if !signed_in() {
         say("Claude Code: signing in, in your browser…");
         let _ = Command::new(claude).args(["auth", "login"]).status();
