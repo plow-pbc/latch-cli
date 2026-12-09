@@ -65,7 +65,7 @@ const PLUGIN: [(&str, &str); 7] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const INSTALLED: &str = "Run claude in this folder, with the PLOW_HOME this agent uses, if any: plow's server takes it from the session. If Claude Code is already open here, use /exit, then run claude --resume.";
+const INSTALLED: &str = "Run claude in this folder, with plow on its PATH and the PLOW_HOME this agent uses, if any: plow's server takes both from the session. If Claude Code is already open here, use /exit, then run claude --resume.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     install_with(Path::new("claude"), &super::home(), scope)
@@ -80,7 +80,7 @@ pub fn write_files() -> Result<Value, Failure> {
     Ok(json!({
         "target": "claude",
         "plugin_dir": plugin,
-        "next": "Start Claude Code with --plugin-dir and plugin_dir.",
+        "next": "Start Claude Code with --plugin-dir and plugin_dir, plow on its PATH, and this PLOW_HOME, if set, as an absolute path.",
     }))
 }
 

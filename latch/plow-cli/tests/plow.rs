@@ -141,35 +141,28 @@ fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
 
 #[test]
 fn install_files_only_writes_the_plugin_and_runs_no_claude() {
-    let home = tempfile::tempdir().unwrap();
-    // No `claude` on PATH: nothing is registered with Claude Code.
-    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
-        .args(["install", "claude", "--files-only"])
-        .env("PLOW_HOME", home.path())
-        .env("PATH", "/usr/bin:/bin")
-        .output()
-        .unwrap();
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-    let done: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let plugin = home.path().join("claude/plugin/plow");
-    assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
-    let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
-    let ours = include_bytes!("../claude/plow/.claude-plugin/plugin.json");
-    assert!(manifest == ours);
-}
-
-#[test]
-fn install_files_only_gives_the_plugin_dir_whole_for_a_relative_plow_home() {
     let dir = tempfile::tempdir().unwrap();
     let dir = dir.path().canonicalize().unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
-        .args(["install", "claude", "--files-only"])
-        .env("PLOW_HOME", "agent")
-        .current_dir(&dir)
-        .output()
-        .unwrap();
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-    let done: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let plugin = dir.join("agent/claude/plugin/plow");
-    assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
+    // The home as given, and the plugin_dir it must come out as: whole,
+    // for a harness that starts Claude Code from another folder.
+    let absolute = dir.join("home");
+    for (home, plugin) in [
+        (absolute.clone(), absolute.join("claude/plugin/plow")),
+        ("agent".into(), dir.join("agent/claude/plugin/plow")),
+    ] {
+        // No `claude` on PATH: nothing is registered with Claude Code.
+        let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+            .args(["install", "claude", "--files-only"])
+            .env("PLOW_HOME", &home)
+            .env("PATH", &dir)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        let done: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
+        let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
+        let ours = include_bytes!("../claude/plow/.claude-plugin/plugin.json");
+        assert!(manifest == ours);
+    }
 }

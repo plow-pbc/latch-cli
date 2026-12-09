@@ -111,3 +111,5 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
+# Claude Code starts plow's server by the name plow, on the session's PATH.
+case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to PATH: Claude Code starts plow by that name" >&2 ;; esac
