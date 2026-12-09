@@ -44,16 +44,8 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
 /// `latch` never acts as the owner.
 fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Failure> {
     let pinned = |home: &Path| {
-        let mut env = json!({"PLOW_HOME": home});
-        for name in [
-            "PLOW_AGENT_TOKEN",
-            "PLOW_TOKEN_FILE",
-            "PLOW_API_BASE",
-            "PLOW_API_URL",
-        ] {
-            env[name] = json!("");
-        }
-        env
+        json!({"PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "",
+               "PLOW_API_BASE": "", "PLOW_API_URL": ""})
     };
     let env = pinned(home);
     let cooks = home.join("cooks");
