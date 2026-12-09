@@ -171,7 +171,7 @@ const ENTRIES: &[Entry] = &[
         side_effects: Some(
             "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin); latch's runs only once its release's signed SHA256SUMS lists it. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
         ),
-        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release.",
+        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release or, for latch, reinstalls the same one to repair it. When an update stops a latch host running in a terminal, it prints the command that starts it again.",
         examples: &[Example {
             what: "Set up this Mac",
             args: &["setup"],

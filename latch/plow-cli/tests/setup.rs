@@ -9,13 +9,14 @@ use sha2::Digest;
 
 /// Every program setup finds or installs: it notes the call, says
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
-/// and signs Claude in.
+/// and signs Claude in; its requests fail while `~/key-overrides-login` is there.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
 case "$1" in
   --version) cat "$0.version" ;;
   update) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
-  auth) [ "$2" = status ] || : > "$HOME/signed-in"; [ -e "$HOME/signed-in" ] ;;
+  auth) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
+  -p) [ ! -e "$HOME/key-overrides-login" ] ;;
 esac
 "#;
 
@@ -63,7 +64,7 @@ impl Mac {
         if brew {
             mac.write("brew", BREW);
         }
-        for tool in ["bash", "cat", "cp", "mkdir", "mktemp", "mv", "rm", "sh"] {
+        for tool in ["bash", "cat", "cp", "mkdir", "mv", "sh"] {
             let system = ["/bin", "/usr/bin"].map(|dir| Path::new(dir).join(tool));
             let found = system.iter().find(|path| path.exists()).unwrap();
             symlink(found, mac.fakes.path().join(tool)).unwrap();
@@ -104,15 +105,21 @@ impl Mac {
     }
 
     fn setup(&self) -> Output {
+        self.command().output().unwrap()
+    }
+
+    fn command(&self) -> Command {
         let _ = std::fs::remove_file(self.home.path().join("calls"));
-        Command::new(env!("CARGO_BIN_EXE_plow"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plow"));
+        command
             .arg("setup")
             .env("HOME", self.home.path())
             .env("PATH", self.fakes.path())
             .env("FAKES", self.fakes.path())
             .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
-            .output()
-            .unwrap()
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN");
+        command
     }
 
     fn calls(&self) -> String {
@@ -226,4 +233,21 @@ fn setup_without_tmux_or_homebrew_stops_with_the_fix() {
             .contains("https://brew.sh")
     );
     assert_eq!(mac.calls(), "");
+}
+
+#[test]
+fn a_key_that_overrides_claudes_login_is_named_not_logged_in_again() {
+    let mac = Mac::new(true);
+    said(&mac.setup());
+    std::fs::write(mac.home.path().join("key-overrides-login"), "").unwrap();
+    let out = mac
+        .command()
+        .env("ANTHROPIC_API_KEY", "stale")
+        .output()
+        .unwrap();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["code"], "needs_setup");
+    let next = line["error"]["next"].as_str().unwrap();
+    assert_eq!(next, "unset ANTHROPIC_API_KEY, then run plow setup again");
+    assert!(!mac.calls().contains("auth login"), "{}", mac.calls());
 }

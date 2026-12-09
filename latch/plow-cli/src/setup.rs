@@ -24,14 +24,12 @@ pub fn run() -> Result<(), Failure> {
         || Ok(installs(Command::new("brew").args(["install", "tmux"]))),
         false,
     )?;
-    let claude = fetched("https://claude.ai/install.sh", "bash \"$f\"");
     let claude = tool(
         "claude",
-        || Ok(installs(Command::new("/bin/sh").args(["-c", &claude]))),
+        || fetched("https://claude.ai/install.sh", "bash"),
         false,
     )?;
-    // Its own setup and login are left to plow's; the folder holding its
-    // checked installer goes when `dir` does.
+    // Its own setup and login are left to plow's.
     let latch = || {
         let (dir, tag) = latch_installer()?;
         let script = dir.path().join("install.sh");
@@ -43,12 +41,7 @@ pub fn run() -> Result<(), Failure> {
     };
     tool("latch", latch, true)?;
     let kitchen = "https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh";
-    let kitchen = fetched(kitchen, "sh \"$f\"");
-    tool(
-        "kitchen",
-        || Ok(installs(Command::new("/bin/sh").args(["-c", &kitchen]))),
-        true,
-    )?;
+    tool("kitchen", || fetched(kitchen, "/bin/sh"), true)?;
     claude_signed_in(&claude)?;
     say("Done. Run plow setup again any time.");
     Ok(())
@@ -61,10 +54,28 @@ fn installs(command: &mut Command) -> bool {
     status.is_ok_and(|status| status.success())
 }
 
-/// A shell command that downloads the installer at `url` to `$f`, then
-/// runs `run`: none of the installer runs unless all of it arrived.
-fn fetched(url: &str, run: &str) -> String {
-    format!("f=$(mktemp) && trap 'rm -f \"$f\"' EXIT && curl -fsSL {url} -o \"$f\" && {run}")
+/// Downloads the installer at `url` into a private folder, then runs it
+/// with `shell`: none of it runs unless all of it arrived.
+fn fetched(url: &str, shell: &str) -> Result<bool, Failure> {
+    let dir = private_folder()?;
+    let script = dir.path().join("install.sh");
+    let downloaded = installs(Command::new("curl").args(["-fsSL", url, "-o"]).arg(&script));
+    Ok(downloaded && installs(Command::new(shell).arg(&script)))
+}
+
+/// A new folder only this user can open, so no one else can change an
+/// installer in it; it goes when the value does.
+fn private_folder() -> Result<tempfile::TempDir, Failure> {
+    let dir = tempfile::Builder::new()
+        .prefix("plow-setup-")
+        .permissions(std::fs::Permissions::from_mode(0o700))
+        .tempdir();
+    dir.map_err(|e| {
+        Failure::new(
+            FAILED,
+            format!("could not make a folder for an installer: {e}"),
+        )
+    })
 }
 
 /// latch's releases, and the minisign key (id DA695E5C4D2D36B9) they are
@@ -122,15 +133,9 @@ fn latch_installer() -> Result<(tempfile::TempDir, String), Failure> {
             "its install.sh is not the one {tag}'s SHA256SUMS lists"
         )));
     }
-    let staging =
-        |e: std::io::Error| Failure::new(FAILED, format!("could not stage latch's installer: {e}"));
-    // A new folder only this user can open, so no one can change the file.
-    let dir = tempfile::Builder::new()
-        .prefix("plow-latch-")
-        .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir()
-        .map_err(staging)?;
-    std::fs::write(dir.path().join("install.sh"), script).map_err(staging)?;
+    let dir = private_folder()?;
+    let saved = std::fs::write(dir.path().join("install.sh"), script);
+    saved.map_err(|e| Failure::new(FAILED, format!("could not save latch's installer: {e}")))?;
     Ok((dir, tag))
 }
 
@@ -174,7 +179,7 @@ fn tool(
                 after if after == before => format!("{name}: {before}, repaired"),
                 after => format!("{name}: updated from {before} to {after}"),
             },
-            (true, _) => format!("{name}: {before}, the newest"),
+            (true, _) => format!("{name}: {before}, unchanged"),
         });
         if let Some(next) = answer["host"]["next"].as_str() {
             let program = next.strip_prefix(name).unwrap_or(next);
@@ -228,25 +233,44 @@ fn version(program: &Path) -> String {
 }
 
 /// Claude Code signed in, through its own sign-in in the browser if it was
-/// not. `auth status` can accept a stored login Claude can no longer use, so
-/// a one-line request proves it; what Claude says is not shown.
+/// not. `auth status` can accept a login Claude cannot use, so a one-line
+/// request, from an empty folder so no project's settings or hooks load,
+/// proves it; what Claude says is not shown.
 fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
-    let works = |args: &[&str]| {
+    let status = || {
         let out = Command::new(claude)
-            .args(args)
+            .args(["auth", "status"])
             .stdin(Stdio::null())
             .output();
         out.is_ok_and(|out| out.status.success())
     };
-    let signed_in = || works(&["auth", "status"]) && works(&["-p", "Reply with OK."]);
-    if !signed_in() {
+    let login = format!("{} auth login", quoted(claude));
+    if !status() {
         say("Claude Code: signing in, in your browser…");
-        let _ = Command::new(claude).args(["auth", "login"]).status();
-        if !signed_in() {
+        let _ = Command::new(claude)
+            .args(["auth", "login"])
+            .stderr(std::io::stdout())
+            .status();
+        if !status() {
             let message = "Claude Code is not signed in, and kitchen needs it to start the agent";
-            let fix = format!("{} auth login", quoted(claude));
-            return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
+            return Err(Failure::new(NEEDS_SETUP, message.into()).next(&login));
         }
+    }
+    let empty = private_folder()?;
+    let answered = Command::new(claude)
+        .args(["-p", "Reply with OK."])
+        .current_dir(empty.path())
+        .stdin(Stdio::null())
+        .output();
+    if !answered.is_ok_and(|out| out.status.success()) {
+        // A key in the environment wins over the login; a new login cannot fix it.
+        let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
+        let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());
+        let fix = key.map_or(login, |key| {
+            format!("unset {key}, then run plow setup again")
+        });
+        let message = "Claude Code is signed in but could not answer a request";
+        return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
     }
     say("Claude Code: signed in");
     Ok(())
