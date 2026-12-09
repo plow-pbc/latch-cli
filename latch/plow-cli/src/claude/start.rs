@@ -9,10 +9,10 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::install::{Scope, claude_not_found, install, list_plugins, write_plugin};
-use crate::failure::{FAILED, Failure};
+use crate::failure::{FAILED, Failure, NOT_CONFIGURED};
 
 /// Becomes `claude` in `dir` (default `~/plow`, made if missing), passing
 /// it `args`; returns only if that fails.
@@ -28,13 +28,14 @@ pub fn start(dir: Option<PathBuf>, args: Vec<OsString>) -> Failure {
 
 fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     let home = std::env::home_dir().expect("a home folder");
+    let installed = plow_installed(Path::new("claude"))?;
     let dir = dir.unwrap_or_else(|| home.join("plow"));
     let dir = fs::create_dir_all(&dir)
         .and_then(|()| fs::canonicalize(&dir))
         .map_err(|e| cant("make", &dir, e))?;
     // An update replaces plow but not the plugin it wrote; the two must match.
     write_plugin(&super::home())?;
-    if !plow_installed(Path::new("claude"))? {
+    if !installed {
         install(Scope::User)?;
     }
     // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
@@ -44,12 +45,31 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     Ok(dir)
 }
 
-/// Whether plow's plugin is installed for every folder.
+/// Whether plow's plugin is installed for every folder. Installed only for
+/// some folders, as on an exe.dev VM, where only `~/work`'s session is to
+/// receive the agent's chats, it is refused: installing it for every
+/// folder would have each session there receive them too.
 fn plow_installed(claude: &Path) -> Result<bool, Failure> {
     let plugins = list_plugins(claude)?;
-    Ok(plugins
-        .iter()
-        .any(|plugin| plugin["id"] == "plow@plow" && plugin["scope"] == "user"))
+    let plow: Vec<&Value> = (plugins.iter())
+        .filter(|plugin| plugin["id"] == "plow@plow")
+        .collect();
+    if plow.iter().any(|plugin| plugin["scope"] == "user") {
+        return Ok(true);
+    }
+    let folders: Vec<&str> = (plow.iter())
+        .filter_map(|plugin| plugin["projectPath"].as_str())
+        .collect();
+    let Some(folder) = folders.first() else {
+        return Ok(false);
+    };
+    let message = format!(
+        "plow is installed in Claude Code only for {}, so plow claude starts nothing.",
+        folders.join(", ")
+    );
+    Err(Failure::new(NOT_CONFIGURED, message)
+        .next(&format!("Start Claude Code there: cd {folder} && claude"))
+        .detail("folders", folders))
 }
 
 /// Record in Claude Code's config that `dir`'s trust dialog was accepted,

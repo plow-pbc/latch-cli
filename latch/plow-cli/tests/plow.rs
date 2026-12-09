@@ -225,6 +225,34 @@ fn plow_claude_installs_plow_first_when_claude_lacks_it() {
     assert!(!home.path().join(".claude.json").exists());
 }
 
+/// On an exe.dev VM plow is installed for ~/work alone, so only that
+/// folder's session receives the agent's chats.
+#[test]
+fn plow_claude_installed_only_for_one_folder_refuses_and_names_it() {
+    let home = tempfile::tempdir().unwrap();
+    let bin =
+        fake_claude(r#"[{"id":"plow@plow","scope":"local","projectPath":"/home/kitchen/work"}]"#);
+    let out = plow_claude(home.path(), bin.path(), &[]);
+    assert!(out.stdout.is_empty(), "{out:?}");
+    let line: Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["code"], "not_configured", "{line}");
+    assert_eq!(
+        line["error"]["folders"],
+        serde_json::json!(["/home/kitchen/work"])
+    );
+    assert!(
+        line["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("cd /home/kitchen/work"),
+        "{line}"
+    );
+    // Nothing was made or changed.
+    assert!(!home.path().join("plow").exists());
+    assert!(!home.path().join(".plow").exists());
+    assert!(!home.path().join(".claude.json").exists());
+}
+
 #[test]
 fn plow_claude_without_claude_says_so() {
     let home = tempfile::tempdir().unwrap();
