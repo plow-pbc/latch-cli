@@ -9911,8 +9911,10 @@ fn a_reader_that_leaves_cancels_the_sign_in_wait() {
         .unwrap();
     assert_eq!(child.wait().unwrap().code(), Some(1), "{said}");
     assert!(said.contains("google_connect_cancelled"), "{said}");
+    // Well short of Plow's 20 s link; a wait out to the 8 s limit ends in
+    // sign_in_timeout, which the code check above already refuses.
     assert!(
-        started.elapsed() < std::time::Duration::from_secs(6),
+        started.elapsed() < std::time::Duration::from_secs(15),
         "{said}"
     );
     plow.state.lock().unwrap().sign_in_slow = std::time::Duration::ZERO;

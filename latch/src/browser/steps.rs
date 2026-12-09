@@ -1496,7 +1496,7 @@ fn reviewed_json(id: &str, reviewed: &Value) -> Value {
 
 /// The tab an action's page opened, from its events: a new tab with an
 /// opener (the driver reports one only to the session whose tab opened it).
-fn popup_of(result: &Value) -> Option<String> {
+pub(super) fn popup_of(result: &Value) -> Option<String> {
     result["events"]
         .as_array()?
         .iter()
