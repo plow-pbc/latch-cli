@@ -67,6 +67,7 @@ fn help_json_describes_every_command_and_every_error() {
             "chat.download",
             "chat.react",
             "claude",
+            "setup",
             "status",
             "install.claude",
             "uninstall.claude",

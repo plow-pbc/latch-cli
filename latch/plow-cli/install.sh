@@ -111,3 +111,4 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
+echo "next: run $bin/plow setup"

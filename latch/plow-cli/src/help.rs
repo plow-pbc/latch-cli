@@ -166,6 +166,18 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "setup",
+        output: "Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
+        side_effects: Some(
+            "Installs what is missing into ~/.local/bin: tmux (with Homebrew), Claude Code, latch and kitchen, each with its own installer. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
+        ),
+        retry: "Safe to run again: each step does only what is missing.",
+        examples: &[Example {
+            what: "Set up this Mac",
+            args: &["setup"],
+        }],
+    },
+    Entry {
         id: "status",
         output: "`version`, and `receiving`: each Claude Code session's server that holds a folder's lock on this machine, as `folder`, `agent`, `api_base`, `pid` and `since`. That session receives every chat of the agent.",
         side_effects: None,
