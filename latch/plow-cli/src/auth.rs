@@ -24,14 +24,7 @@ const SECRETS_FILE: &str = "/config/secrets/plow-api-token";
 /// What a proxied request carries for the proxy to replace.
 const PROXIED_BEARER: &str = "proxied";
 
-#[cfg(target_os = "macos")]
-const NEXT: &str = r#"Make the agent and save its credential, in your own terminal (where latch is signed in as you, not in the agent's Claude Code session), with the agent's PLOW_HOME if it has its own: mkdir -p "${PLOW_HOME:-$HOME/.plow}" && latch agents new --own --name NAME --line LINE --credential-file "${PLOW_HOME:-$HOME/.plow}/agent.env""#;
-/// On an exe.dev VM, Plow's proxy adds the credential instead.
-#[cfg(not(target_os = "macos"))]
-const NEXT: &str = r#"Make the agent and save its credential, in your own terminal (where latch is signed in as you, not in the agent's Claude Code session), with the agent's PLOW_HOME if it has its own: mkdir -p "${PLOW_HOME:-$HOME/.plow}" && latch agents new --own --name NAME --line LINE --credential-file "${PLOW_HOME:-$HOME/.plow}/agent.env"; or, on a VM, set PLOW_API_BASE to its Plow proxy"#;
-
-/// A credential file that is there but can't be used.
-const REPAIR: &str = "Restore the agent's credential in that file, in your own terminal, not in the agent's Claude Code session";
+const NEXT: &str = "Put the agent's credential in $PLOW_HOME/agent.env (default ~/.plow/agent.env); each agent's session has its own PLOW_HOME. Or set PLOW_API_BASE to the VM's Plow proxy";
 
 /// Where a credential can be found: the environment, read once, and the
 /// files it names. No `Debug`: it holds the environment's token.
@@ -163,7 +156,7 @@ fn base(mut base: String) -> String {
 fn read_token(path: &Path) -> Result<String, Failure> {
     let token = std::fs::read_to_string(path).map_err(|err| {
         let message = format!("cannot read the Plow credential {}: {err}", path.display());
-        Failure::new(code::no_credential, message).next(REPAIR)
+        Failure::new(code::no_credential, message).next(NEXT)
     })?;
     nonempty(token.trim(), path)
 }
@@ -174,7 +167,7 @@ fn read_home(path: &Path) -> Result<HomeFile, Failure> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(HomeFile::default()),
         Err(err) => {
             let message = format!("cannot read {}: {err}", path.display());
-            return Err(Failure::new(code::no_credential, message).next(REPAIR));
+            return Err(Failure::new(code::no_credential, message).next(NEXT));
         }
     };
     let mut home = HomeFile::default();
@@ -196,7 +189,7 @@ fn read_home(path: &Path) -> Result<HomeFile, Failure> {
 fn nonempty(token: &str, path: &Path) -> Result<String, Failure> {
     if token.is_empty() {
         let message = format!("the Plow credential {} is empty", path.display());
-        return Err(Failure::new(code::no_credential, message).next(REPAIR));
+        return Err(Failure::new(code::no_credential, message).next(NEXT));
     }
     Ok(token.to_string())
 }

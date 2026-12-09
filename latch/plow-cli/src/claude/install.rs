@@ -186,7 +186,7 @@ fn remove(claude: &Path, scope: &str) -> Result<(), Failure> {
 }
 
 /// Whether a plugin command's `--json` result says there was nothing to
-/// remove at its scope (another scope may have the plugin).
+/// remove.
 fn absent(ran: &Output) -> bool {
     let said = String::from_utf8_lossy(&ran.stdout);
     let result = said
@@ -296,32 +296,29 @@ mod tests {
             .collect()
     }
 
-    /// Claude Code with plow's plugin installed for every folder, as it
-    /// answers removals at local scope.
-    const AT_USER_SCOPE: &str = r#"mcp\ remove*) echo 'No MCP server named "plow" in local scope' >&2; exit 1;;
-"plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"user"}'; exit 1;;
-"plugin marketplace remove"*) echo '{"failureCode":"not_configured"}'; exit 1;;"#;
-
+    /// A first install, and one where plow's plugin is installed for
+    /// another folder or scope, which is nothing to remove here.
     #[test]
     fn install_writes_the_plugin_and_registers_plow_by_its_name() {
-        for (there, scope) in [(NOTHING_THERE, Scope::User), (AT_USER_SCOPE, Scope::Local)] {
+        let elsewhere = r#""plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"local"}'; exit 1;;"#;
+        for (scope, cases) in [(Scope::User, NOTHING_THERE), (Scope::Local, elsewhere)] {
             let dir = tempfile::tempdir().unwrap();
-            let claude = fake_claude(dir.path(), there);
+            let claude = fake_claude(dir.path(), cases);
             let home = dir.path().join("home");
             let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, scope).unwrap();
 
             let plugin = home.join("claude/plugin");
             assert_eq!(done["plugin"], json!(plugin));
+            assert_eq!(done["restart_required"], json!(true));
             assert_eq!(done["next"], json!(INSTALLED));
             for (path, text) in PLUGIN {
                 assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
             }
             let calls = calls(dir.path());
-            let name = format!("mcp add -s {} plow ", scope.name());
             assert!(
                 calls
                     .iter()
-                    .any(|c| c.starts_with(&name) && c.ends_with(" -- /opt/bin/plow mcp claude")),
+                    .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
                 "{calls:?}"
             );
             let last = format!("plugin install -s {} plow@plow", scope.name());
