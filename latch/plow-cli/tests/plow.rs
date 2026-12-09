@@ -200,6 +200,7 @@ fn plow_claude_trusts_a_folders_real_path_in_claudes_config_dir() {
         .env("HOME", home.path())
         .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
         .env("CLAUDE_CONFIG_DIR", &config_dir)
+        .env_remove("PLOW_HOME")
         .output()
         .unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
