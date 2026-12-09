@@ -55,7 +55,7 @@ const PLUGIN: [(&str, &str); 5] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const INSTALLED: &str = "Then run claude in your agent's folder. A Claude Code session already running takes plow up once restarted (/exit, then claude --resume).";
+const INSTALLED: &str = "If Claude Code is open in your agent's folder, use /exit, then run claude --resume. If it's closed, run claude in that folder.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {
