@@ -11,7 +11,9 @@ use std::process::Command;
 
 use serde_json::json;
 
-use super::install::{Scope, claude_not_found, install, list_plugins, write_plugin};
+use super::install::{
+    Scope, claude_not_found, install, list_plugins, plugin_version, update_plugin, write_plugin,
+};
 use crate::failure::{FAILED, Failure};
 
 /// Becomes `claude` in `dir` (default `~/plow`, made if missing), passing
@@ -32,10 +34,14 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     let dir = fs::create_dir_all(&dir)
         .and_then(|()| fs::canonicalize(&dir))
         .map_err(|e| cant("make", &dir, e))?;
-    // An update replaces plow but not the plugin it wrote; the two must match.
+    // An update replaces plow but not the plugin it wrote; the two must
+    // match, in plow's folder and in Claude Code's copy of it.
     write_plugin(&super::home())?;
-    if !plow_installed(Path::new("claude"))? {
-        install(Scope::User)?;
+    let claude = Path::new("claude");
+    match installed_version(claude)? {
+        None => drop(install(Scope::User)?),
+        Some(version) if version != plugin_version() => update_plugin(claude, Scope::User)?,
+        Some(_) => {}
     }
     // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
     let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
@@ -44,12 +50,13 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     Ok(dir)
 }
 
-/// Whether plow's plugin is installed for every folder.
-fn plow_installed(claude: &Path) -> Result<bool, Failure> {
+/// The version of plow's plugin Claude Code has installed for every
+/// folder, `unknown` when it has none; none when it isn't installed.
+fn installed_version(claude: &Path) -> Result<Option<String>, Failure> {
     let plugins = list_plugins(claude)?;
-    Ok(plugins
-        .iter()
-        .any(|plugin| plugin["id"] == "plow@plow" && plugin["scope"] == "user"))
+    let plow =
+        (plugins.iter()).find(|plugin| plugin["id"] == "plow@plow" && plugin["scope"] == "user");
+    Ok(plow.map(|plugin| plugin["version"].as_str().unwrap_or("unknown").to_string()))
 }
 
 /// Record in Claude Code's config that `dir`'s trust dialog was accepted,

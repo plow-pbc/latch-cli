@@ -40,8 +40,9 @@ test("the session's first Bash command runs with latch set up as the agent, once
   ])
 })
 
-test('without plow\'s server, Bash runs and nothing is set', async ($, on) => {
+test("without plow's server, latch still gets the agent's folder in plow's, never the owner's", async ($, on) => {
   const seen = session(on, false, {})
+  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
   await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['run ls'])
+  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
 })

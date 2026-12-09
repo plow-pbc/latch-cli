@@ -12,12 +12,13 @@ browser: the host opens pages, reads them and acts on them for you.
   on this machine: tell whoever asked, and do the work some other way.
 - `latch skill` prints latch's full guide. Read it before your first
   latch command in a session.
-- `plow claude` set `LATCH_STATE_DIR` for this session, so latch signs
-  in as you, this machine's Plow agent. Leave it set, and never pass
+- plow set `LATCH_STATE_DIR` for this session, so latch signs in as
+  you, this machine's Plow agent. Leave it set, and never pass
   `--state-dir` or point latch at `~/.latch`: that folder belongs to
   your owner.
 - Find the host with `latch status`, and name it on every command with
-  `--host NAME`. Tell your owner which host you used.
+  `--host NAME`. Any host on your owner's Plow account works. Tell your
+  owner which host you used.
 - When you act on something someone asked for in a Plow chat, cite that
   message with `--intent CHAT/MESSAGE`. Take `CHAT` and `MESSAGE` from the
   `chat` and `message` attributes of its `<plow-message>` tag; for

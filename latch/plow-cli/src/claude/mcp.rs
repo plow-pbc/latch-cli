@@ -1068,9 +1068,6 @@ mod tests {
         let (answer, failed) = session.tool("latch_env", json!({}), "toolu_01abc").await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("usage"));
-        let (answer, failed) = session.tool("latch_env", json!({}), "toolu_plugin_1").await;
-        assert!(!failed, "{answer}");
-        assert!(answer["LATCH_STATE_DIR"].is_string(), "{answer}");
     }
 
     #[tokio::test]

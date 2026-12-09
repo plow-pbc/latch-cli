@@ -122,7 +122,7 @@ fn status_says_who_receives() {
 fn fake_claude(plugins: &str) -> tempfile::TempDir {
     let bin = tempfile::tempdir().unwrap();
     let script = format!(
-        "#!/bin/sh\nif [ \"$*\" = 'plugin list --json' ]; then echo '{plugins}'; exit; fi\necho \"in $(pwd -P)\"\necho \"args $*\"\n"
+        "#!/bin/sh\necho \"$*\" >> \"$(dirname \"$0\")/calls\"\nif [ \"$*\" = 'plugin list --json' ]; then echo '{plugins}'; exit; fi\necho \"in $(pwd -P)\"\necho \"args $*\"\n"
     );
     let path = bin.path().join("claude");
     std::fs::write(&path, script).unwrap();
@@ -179,13 +179,44 @@ fn plow_claude_brings_an_installed_plugin_up_to_this_plow() {
     for file in [
         "hooks/deliver.ts",
         "hooks/hooks.json",
-        ".claude-plugin/plugin.json",
         "hooks/latch.ts",
         "skills/latch/SKILL.md",
     ] {
         let on_disk = std::fs::read(plugin.join(file)).unwrap();
         assert_eq!(on_disk, std::fs::read(built.join(file)).unwrap(), "{file}");
     }
+}
+
+/// The command lines the fake `claude` in `bin` ran.
+fn claude_calls(bin: &std::path::Path) -> Vec<String> {
+    let calls = std::fs::read_to_string(bin.join("calls")).unwrap();
+    calls.lines().map(str::to_owned).collect()
+}
+
+const UPDATE: &str = "plugin update plow@plow -s user";
+
+/// Claude Code copies the plugin when it installs it and keeps that copy
+/// until the version changes: a plugin installed with no version, or an
+/// older plow's, is updated, so the copy matches the files plow wrote.
+#[test]
+fn plow_claude_has_claude_copy_a_plugin_of_another_version_again() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = fake_claude(PLOW_INSTALLED);
+    let out = plow_claude(home.path(), bin.path(), &[]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert!(claude_calls(bin.path()).contains(&UPDATE.to_string()));
+
+    let manifest = home
+        .path()
+        .join(".plow/claude/plugin/plow/.claude-plugin/plugin.json");
+    let manifest: Value = serde_json::from_slice(&std::fs::read(manifest).unwrap()).unwrap();
+    let version = manifest["version"].as_str().unwrap();
+    assert!(version.starts_with(env!("CARGO_PKG_VERSION")), "{version}");
+    let current = format!(r#"[{{"id":"plow@plow","scope":"user","version":"{version}"}}]"#);
+    let bin = fake_claude(&current);
+    let out = plow_claude(home.path(), bin.path(), &[]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert!(!claude_calls(bin.path()).contains(&UPDATE.to_string()));
 }
 
 #[test]

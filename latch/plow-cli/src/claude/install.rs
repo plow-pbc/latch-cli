@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 use clap::ValueEnum;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::failure::{CLAUDE_NOT_FOUND, DEBUG_BUILD, FAILED, Failure};
 
@@ -196,19 +197,59 @@ fn absent(ran: &Output) -> bool {
     matches!(code, Some("not_installed" | "not_configured"))
 }
 
+const MANIFEST: &str = "plow/.claude-plugin/plugin.json";
+
+/// The plugin's version: plow's, and a digest of the plugin's other files,
+/// so it changes whenever they do. Claude Code keeps its own copy of the
+/// plugin under that version, and copies it again only for a new one.
+pub(super) fn plugin_version() -> String {
+    let mut digest = Sha256::new();
+    for (path, text) in PLUGIN.iter().filter(|(path, _)| *path != MANIFEST) {
+        digest.update(path.as_bytes());
+        digest.update([0]);
+        digest.update(text.as_bytes());
+        digest.update([0]);
+    }
+    let digest: String = (digest.finalize().iter().take(6))
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{}+{digest}", env!("CARGO_PKG_VERSION"))
+}
+
+/// The plugin's files as written: the manifest with its version.
+fn plugin_files() -> Vec<(&'static str, String)> {
+    let files = PLUGIN.iter().map(|&(path, text)| match path {
+        MANIFEST => {
+            let mut manifest: Value = serde_json::from_str(text).expect("the manifest is JSON");
+            manifest["version"] = plugin_version().into();
+            (path, format!("{manifest}\n"))
+        }
+        _ => (path, text.to_string()),
+    });
+    files.collect()
+}
+
 /// Writes plow's plugin under `home` as this plow has it, and returns its
-/// folder. Claude Code reads the plugin from there, so this is all an
-/// installed plugin needs to match an updated plow. A file that already
-/// matches is left alone.
+/// folder. Claude Code reads the plugin from there, and copies it when it
+/// installs or updates it. A file that already matches is left alone.
 pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
-    for (path, text) in PLUGIN {
+    for (path, text) in plugin_files() {
         let path = plugin.join(path);
         if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
-            write(&path, text)?;
+            write(&path, &text)?;
         }
     }
     Ok(plugin)
+}
+
+/// Has Claude Code take the plugin's files again, at `scope`, as
+/// `write_plugin` left them.
+pub(super) fn update_plugin(claude: &Path, scope: Scope) -> Result<(), Failure> {
+    run(
+        claude,
+        &["plugin", "update", "plow@plow", "-s", scope.name()],
+    )
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
@@ -310,9 +351,12 @@ mod tests {
         let plugin = home.join("claude/plugin");
         assert_eq!(done["plugin"], json!(plugin));
         assert_eq!(done["restart_required"], json!(true));
-        for (path, text) in PLUGIN {
+        for (path, text) in plugin_files() {
             assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
         }
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(plugin.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(manifest["version"], json!(plugin_version()));
         let calls = calls(dir.path());
         assert!(
             calls

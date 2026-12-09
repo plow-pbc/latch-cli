@@ -49,11 +49,13 @@ mod tests {
 
     use super::*;
 
-    fn sources(vars: &[(&str, &str)]) -> auth::Sources {
+    /// Sources with only `vars` and no secrets mount, whatever this machine has.
+    fn sources(home: &Path, vars: &[(&str, &str)]) -> auth::Sources {
         let vars: HashMap<String, String> = (vars.iter())
             .map(|(name, value)| (name.to_string(), value.to_string()))
             .collect();
         auth::Sources::from_vars(|name| vars.get(name).cloned())
+            .with_secrets_file(home.join("no-secrets"))
     }
 
     #[test]
@@ -63,7 +65,7 @@ mod tests {
         fs::create_dir_all(&plow_home).unwrap();
         let agent_env = "PLOW_API_BASE=http://plow.test/\nPLOW_AGENT_TOKEN=tok_agent\n";
         fs::write(plow_home.join("agent.env"), agent_env).unwrap();
-        let sources = sources(&[("HOME", home.path().to_str().unwrap())]);
+        let sources = sources(home.path(), &[("HOME", home.path().to_str().unwrap())]);
 
         let env = latch_env(
             &sources,
@@ -88,10 +90,13 @@ mod tests {
     fn behind_a_proxy_latch_has_the_base_and_no_token() {
         let home = tempfile::tempdir().unwrap();
         let plow_home = home.path().join(".plow");
-        let sources = sources(&[
-            ("HOME", home.path().to_str().unwrap()),
-            ("PLOW_API_BASE", "https://plow-vm.int.exe.xyz"),
-        ]);
+        let sources = sources(
+            home.path(),
+            &[
+                ("HOME", home.path().to_str().unwrap()),
+                ("PLOW_API_BASE", "https://plow-vm.int.exe.xyz"),
+            ],
+        );
         let local_bin = home.path().join(".local/bin");
         let path = format!("{}:/usr/bin", local_bin.display());
 
@@ -111,7 +116,7 @@ mod tests {
     fn without_a_credential_latch_still_gets_its_own_folder() {
         let home = tempfile::tempdir().unwrap();
         let plow_home = home.path().join(".plow");
-        let sources = sources(&[("HOME", home.path().to_str().unwrap())]);
+        let sources = sources(home.path(), &[("HOME", home.path().to_str().unwrap())]);
 
         let env = latch_env(&sources, &plow_home, home.path(), None);
 

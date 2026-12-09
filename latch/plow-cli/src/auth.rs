@@ -58,6 +58,16 @@ impl Sources {
             secrets_file: PathBuf::from(SECRETS_FILE),
         }
     }
+
+    /// The same, with `file` in place of the cloud agent's secrets mount,
+    /// so a test never reads the machine's own.
+    #[cfg(test)]
+    pub fn with_secrets_file(self, file: PathBuf) -> Sources {
+        Sources {
+            secrets_file: file,
+            ..self
+        }
+    }
 }
 
 /// Where the token came from.
