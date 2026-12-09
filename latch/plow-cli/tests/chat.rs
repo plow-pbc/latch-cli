@@ -625,3 +625,100 @@ async fn a_refused_credential_ends_receiving() {
     let failure = listen(&sources(&stub), Vec::new, |_| {}).await;
     assert_eq!(failure.code.name, "plow_denied");
 }
+
+#[test]
+fn send_uploads_each_file_then_sends_them_with_the_text() {
+    let stub = Stub::start("/plow");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let photo = folder.path().join("View.JPG");
+    std::fs::write(&photo, [0xff, 0xd8, 0xff, 0x00]).unwrap();
+    let notes = folder.path().join("notes.txt");
+    std::fs::write(&notes, "a_b").unwrap();
+    let (photo, notes) = (photo.to_str().unwrap(), notes.to_str().unwrap());
+
+    let sent = answer(plow(
+        &token,
+        &[
+            "chat", "send", CHAT, "The view", "--file", photo, "--file", notes,
+        ],
+        "",
+    ));
+    let attachments = &sent["message"]["attachments"];
+    assert_eq!(sent["message"]["body"], "The view");
+    assert_eq!(attachments[0]["filename"], "View.JPG");
+    assert_eq!(attachments[0]["content_type"], "image/jpeg");
+    assert_eq!(attachments[1]["content_type"], "text/plain");
+    assert_eq!(attachments[1]["size_bytes"], 3);
+    let requests = stub.requests();
+    let uploads: Vec<_> = requests.iter().filter(|r| r.method == "PUT").collect();
+    assert_eq!(uploads.len(), 2);
+    assert_eq!(uploads[0].raw, [0xff, 0xd8, 0xff, 0x00]);
+    // The signed URL is the credential; the agent's token stays home.
+    assert!(uploads.iter().all(|r| r.authorization.is_none()));
+    let send = requests.last().unwrap();
+    assert_eq!(send.body["attachment_uids"], json!(["att_1", "att_2"]));
+
+    let alone = answer(plow(&token, &["chat", "send", CHAT, "--file", photo], ""));
+    assert_eq!(alone["message"]["body"], "");
+    assert_eq!(alone["message"]["attachments"][0]["uid"], "att_3");
+}
+
+#[test]
+fn a_file_plow_cant_take_or_cant_upload_sends_nothing() {
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let file = |name: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, "x").unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let (odd, photo) = (file("run.exe"), file("a.png"));
+    let sends = || {
+        (stub.requests().iter())
+            .filter(|r| r.path == format!("/v1/chats/{CHAT}/messages"))
+            .count()
+    };
+
+    let refused = error(plow(
+        &token,
+        &["chat", "send", CHAT, "hi", "--file", &odd],
+        "",
+    ));
+    assert_eq!(refused["code"], "usage");
+    assert!(refused["message"].as_str().unwrap().contains("run.exe"));
+    let mut five = vec!["chat", "send", CHAT, "hi"];
+    for _ in 0..5 {
+        five.extend(["--file", photo.as_str()]);
+    }
+    assert_eq!(error(plow(&token, &five, ""))["code"], "usage");
+    let missing = folder.path().join("gone.png");
+    let missing = missing.to_str().unwrap();
+    assert_eq!(
+        error(plow(&token, &["chat", "send", CHAT, "--file", missing], ""))["code"],
+        "usage"
+    );
+    assert_eq!(
+        error(plow(&token, &["chat", "send", CHAT], ""))["code"],
+        "usage"
+    );
+
+    stub.answer("PUT", "/upload/", 403, json!({}));
+    let lost = error(plow(
+        &token,
+        &["chat", "send", CHAT, "hi", "--file", &photo],
+        "",
+    ));
+    assert_eq!(
+        (lost["code"].as_str(), lost["exit"].as_u64()),
+        (Some("failed"), Some(1))
+    );
+    assert_eq!(sends(), 0);
+}

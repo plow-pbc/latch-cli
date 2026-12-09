@@ -74,12 +74,20 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "chat.send",
         output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
-        side_effects: Some("Texts everyone in the chat."),
+        side_effects: Some(
+            "Texts everyone in the chat. Each --file is uploaded to Plow first; when one fails, nothing is sent.",
+        ),
         retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
-        examples: &[Example {
-            what: "Send what stdin holds",
-            args: &["chat", "send", "cht_x", "-"],
-        }],
+        examples: &[
+            Example {
+                what: "Send what stdin holds",
+                args: &["chat", "send", "cht_x", "-"],
+            },
+            Example {
+                what: "Send a photo with a caption",
+                args: &["chat", "send", "cht_x", "The view", "--file", "view.jpg"],
+            },
+        ],
     },
     Entry {
         id: "chat.create",

@@ -112,7 +112,7 @@ pub enum ChatCommand {
     List,
     /// Read one page of a chat, newest first
     Read(ReadArgs),
-    /// Send one message to a chat as the agent, with one attempt
+    /// Send one message to a chat as the agent, files too, with one attempt
     Send(SendArgs),
     /// Start a chat on the agent's line by texting its members; Plow adds the owner
     Create(CreateArgs),
@@ -177,9 +177,13 @@ pub struct SendArgs {
     #[arg(value_name = "CHAT")]
     pub chat: String,
 
-    /// What to send; `-` reads it from stdin
-    #[arg(value_name = "TEXT")]
-    pub text: String,
+    /// What to send; `-` reads it from stdin. May be left out with --file
+    #[arg(value_name = "TEXT", required_unless_present = "files")]
+    pub text: Option<String>,
+
+    /// A file to send with it, up to four: a photo, video, audio or document
+    #[arg(long = "file", value_name = "PATH")]
+    pub files: Vec<PathBuf>,
 }
 
 #[derive(Args, Debug)]

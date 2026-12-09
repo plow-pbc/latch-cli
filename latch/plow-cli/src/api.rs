@@ -1,7 +1,8 @@
 //! Plow's chat API, as the agent: who it is, its chats, their messages, a
 //! send, and a new chat. Every call goes to the credential's base and
-//! nowhere else but for a file's bytes at a link Plow gives elsewhere,
-//! which never carries the credential. Redirects are off.
+//! nowhere else but for a file's bytes: an upload goes to the signed URL
+//! Plow gives, and a download from a link Plow gives elsewhere, neither
+//! carrying the credential. Redirects are off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,7 +18,7 @@ use crate::failure::{Code, Failure, code};
 /// How long one call may take.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
-/// How long one file's bytes may take.
+/// How long one file's bytes may take, up or down.
 const FILE_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// The agent a credential belongs to, and the line it speaks on.
@@ -99,6 +100,97 @@ pub struct Reacted {
     pub reactions: Vec<Value>,
 }
 
+/// How many files one message takes.
+pub const MAX_FILES: usize = 4;
+
+/// The MIME types Plow takes for a file, by its extension.
+const CONTENT_TYPES: &[(&str, &str)] = &[
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("png", "image/png"),
+    ("gif", "image/gif"),
+    ("heic", "image/heic"),
+    ("heif", "image/heif"),
+    ("tif", "image/tiff"),
+    ("tiff", "image/tiff"),
+    ("bmp", "image/bmp"),
+    ("svg", "image/svg+xml"),
+    ("webp", "image/webp"),
+    ("ico", "image/x-icon"),
+    ("mp4", "video/mp4"),
+    ("mov", "video/quicktime"),
+    ("mpg", "video/mpeg"),
+    ("mpeg", "video/mpeg"),
+    ("m4v", "video/x-m4v"),
+    ("avi", "video/x-msvideo"),
+    ("3gp", "video/3gpp"),
+    ("mp3", "audio/mpeg"),
+    ("m4a", "audio/x-m4a"),
+    ("caf", "audio/x-caf"),
+    ("wav", "audio/x-wav"),
+    ("aif", "audio/aiff"),
+    ("aiff", "audio/aiff"),
+    ("aac", "audio/aac"),
+    ("mid", "audio/midi"),
+    ("midi", "audio/midi"),
+    ("amr", "audio/amr"),
+    ("pdf", "application/pdf"),
+    ("pkpass", "application/vnd.apple.pkpass"),
+    ("txt", "text/plain"),
+    ("md", "text/markdown"),
+    ("vcf", "text/vcard"),
+    ("rtf", "text/rtf"),
+    ("csv", "text/csv"),
+    ("html", "text/html"),
+    ("htm", "text/html"),
+    ("ics", "text/calendar"),
+    ("doc", "application/msword"),
+    (
+        "docx",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ),
+    ("xls", "application/vnd.ms-excel"),
+    (
+        "xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    ("ppt", "application/vnd.ms-powerpoint"),
+    (
+        "pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    ("pages", "application/x-iwork-pages-sffpages"),
+    ("numbers", "application/x-iwork-numbers-sffnumbers"),
+    ("key", "application/x-iwork-keynote-sffkey"),
+    ("epub", "application/epub+zip"),
+    ("xml", "text/xml"),
+    ("json", "application/json"),
+    ("zip", "application/zip"),
+    ("gz", "application/x-gzip"),
+];
+
+/// The MIME type Plow takes for `file`, by its extension.
+fn content_type(file: &Path) -> Result<&'static str, Failure> {
+    let extension = (file.extension())
+        .map(|extension| extension.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    match CONTENT_TYPES.iter().find(|(known, _)| *known == extension) {
+        Some((_, content_type)) => Ok(content_type),
+        None => {
+            let known: Vec<&str> = CONTENT_TYPES
+                .iter()
+                .map(|(extension, _)| *extension)
+                .collect();
+            let message = format!(
+                "Plow can't send {}: its extension is none of {}",
+                file.display(),
+                known.join(", ")
+            );
+            Err(Failure::new(code::usage, message))
+        }
+    }
+}
+
 /// What a call that fails mid-way means: a read can be repeated, a send
 /// may already have happened.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,8 +202,8 @@ pub(crate) enum Kind {
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
     http: reqwest::Client,
-    /// For a file's bytes: time for a large file, and the credential only
-    /// when the request names it.
+    /// For a file's bytes, up or down: time for a large file, and the
+    /// credential only when the request names it.
     files: reqwest::Client,
     credential: Credential,
     agent: Agent,
@@ -215,9 +307,16 @@ impl Client {
         })
     }
 
-    /// Sends `text` to `chat`, once. Plow holds a repeat of this agent's
-    /// last message: that is `repeat`, with the earlier message's `uid`.
-    pub async fn send(&self, chat: &str, text: &str) -> Result<Message, Failure> {
+    /// Sends `text` and `files` to `chat`, once: each file is uploaded
+    /// first, and nothing is sent if one fails. Plow holds a repeat of this
+    /// agent's last message: that is `repeat`, with the earlier message's
+    /// `uid`.
+    pub async fn send(
+        &self,
+        chat: &str,
+        text: &str,
+        files: &[PathBuf],
+    ) -> Result<Message, Failure> {
         #[derive(Deserialize)]
         struct Sent {
             #[serde(default)]
@@ -225,11 +324,20 @@ impl Client {
             #[serde(flatten)]
             message: Message,
         }
-        let path = format!("/chats/{}/messages", uid(chat)?);
+        let chat_uid = uid(chat)?;
+        if files.len() > MAX_FILES {
+            let message = format!("a message takes at most {MAX_FILES} files");
+            return Err(Failure::new(code::usage, message));
+        }
+        let mut attachments = Vec::new();
+        for file in files {
+            attachments.push(self.upload(chat_uid, file).await?);
+        }
+        let path = format!("/chats/{chat_uid}/messages");
         let request = self
             .request(Method::POST, &path)
             // Exactly as written: Plow's default reads `_a_` as italics.
-            .json(&json!({ "body": text, "format": "none" }));
+            .json(&json!({ "body": text, "format": "none", "attachment_uids": attachments }));
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await
@@ -344,6 +452,53 @@ impl Client {
             Failure::new(code::failed, message)
         })?;
         Ok((path, size_bytes))
+    }
+
+    /// Declares `file` on `chat` and puts its bytes where Plow says: the
+    /// attachment's uid, for a send. Nothing is sent to the chat yet.
+    async fn upload(&self, chat: &str, file: &Path) -> Result<String, Failure> {
+        let unreadable = |err: std::io::Error| {
+            let message = format!("cannot read {}: {err}", file.display());
+            Failure::new(code::usage, message)
+        };
+        let path = file.to_path_buf();
+        let read = tokio::task::spawn_blocking(move || std::fs::read(path));
+        let bytes = (read.await.expect("the read does not panic")).map_err(unreadable)?;
+        let filename = (file.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let content_type = content_type(file)?;
+        #[derive(Deserialize)]
+        struct Declared {
+            uid: String,
+            upload_url: String,
+            #[serde(default)]
+            upload_headers: std::collections::BTreeMap<String, String>,
+        }
+        let path = format!("/chats/{chat}/attachments");
+        let request = self.request(Method::POST, &path).json(&json!({
+            "filename": filename,
+            "content_type": content_type,
+            "size_bytes": bytes.len(),
+        }));
+        let declared: Declared = call(request, Kind::Read, code::no_such_chat).await?;
+        // A signed URL, the provider's or Plow's: it carries no credential.
+        let mut put = self.files.put(&declared.upload_url).body(bytes);
+        for (name, value) in &declared.upload_headers {
+            put = put.header(name, value);
+        }
+        let failed = |why: String| {
+            let message = format!("the upload of {} failed: {why}", file.display());
+            Failure::new(code::failed, message)
+        };
+        let response = put
+            .send()
+            .await
+            .map_err(|err| failed(err.without_url().to_string()))?;
+        if !response.status().is_success() {
+            return Err(failed(format!("it answered {}", response.status())));
+        }
+        Ok(declared.uid)
     }
 
     /// Shows (`start`) or clears (`stop`) the agent's typing indicator in

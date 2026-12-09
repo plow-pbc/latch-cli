@@ -213,9 +213,20 @@ impl<S: Source> Server<S> {
                 Ok(json!(page))
             }
             "send_message" => {
+                let files: Vec<PathBuf> = match &args["files"] {
+                    Value::Null => Vec::new(),
+                    files => serde_json::from_value(files.clone()).map_err(|_| {
+                        Failure::new(USAGE, "`files` is a list of file paths.".into())
+                    })?,
+                };
+                let body = match (args["text"].as_str(), files.is_empty()) {
+                    (Some(body), _) => body,
+                    (None, false) => "",
+                    (None, true) => text("text")?,
+                };
                 let client = self.source.client().await?;
                 let chat = text("chat")?;
-                let message = client.send(chat, text("text")?).await?;
+                let message = client.send(chat, body, &files).await?;
                 self.typing.sent(chat);
                 Ok(json!({"message": message}))
             }
@@ -341,10 +352,11 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` to a chat as the agent, once. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
-            "inputSchema": {"type": "object", "required": ["chat", "text"], "properties": {
+            "description": "Send `text` and `files` to a chat as the agent, once. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
-                "text": {"type": "string"},
+                "text": {"type": "string", "description": "Required unless `files` is given."},
+                "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
         },
         {
@@ -570,6 +582,13 @@ mod tests {
         .await;
         assert!(failed);
         assert_eq!(unsaid["error"]["code"], "usage");
+        let photo = home.path().join("photo.png");
+        fs::write(&photo, "png").unwrap();
+        let send = json!({"chat": CHAT, "files": [photo]});
+        let (sent, failed) = agent.tool("send_message", send, "toolu_7").await;
+        assert!(!failed, "{sent}");
+        assert_eq!(sent["message"]["attachments"][0]["filename"], "photo.png");
+        stub.push(&sent["message"]);
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
 
