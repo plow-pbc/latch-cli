@@ -38,10 +38,13 @@ pub fn sign_in(latch: &Path) -> Result<String, Failure> {
     }
     let _ = login.wait();
     if ended["type"] != "verified" {
-        let why = ended["error"]["message"]
+        // latch's own way out (another name, say) where it gives one.
+        let error = &ended["error"];
+        let why = error["message"]
             .as_str()
             .unwrap_or("the sign-in by text did not finish");
-        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next("plow setup"));
+        let next = error["next"].as_str().unwrap_or("plow setup");
+        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(next));
     }
     let peer = &ended["peer"];
     let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");
