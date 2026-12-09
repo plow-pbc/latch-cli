@@ -162,12 +162,14 @@ fn messages_sent_at_the_same_moment_keep_plows_order() {
     let mut second = message(CHAT, "msg_a", agent_sender("self"), "Or for 8?", 2);
     first["created_at"] = json!(at);
     second["created_at"] = json!(at);
-    let yes = owner("msg_yes", "yes", 1);
+    let mut yes = owner("msg_yes", "yes", 1);
+    yes["created_at"] = json!("2026-12-09T12:01:00Z");
+    let now: Timestamp = "2026-12-09T12:02:00Z".parse().unwrap();
     let thread = thread(
         &chat(&[member("Patrick", true)]),
         &read(vec![first, second]),
         &read(vec![yes]),
-        Timestamp::now(),
+        now,
     );
     let ids: Vec<&str> = thread
         .context
