@@ -523,12 +523,10 @@ async fn new(
 }
 
 /// How an own agent starts answering texts, as Claude Code on this computer.
-const OWN_NEXT: &str = "With the credential written to plow's agent.env (~/.plow/agent.env, \
-    or $PLOW_HOME/agent.env), run the agent in Claude Code on this computer: install plow, run \
-    `mkdir -p ~/agent && cd ~/agent && plow install claude --scope local`, and start \
-    `claude --permission-mode auto` in ~/agent. The agent receives texts only in that folder, \
-    unless plow is also installed for every folder (`plow uninstall claude --scope user` takes \
-    that out)";
+const OWN_NEXT: &str = "To run it in Claude Code on this Mac, follow \"Run your agent on your \
+    Mac\" in https://github.com/plow-pbc/latch-cli/blob/main/docs/GETTING-STARTED.md: the agent's \
+    folder holds its credential at .plow/agent.env (~/Plow/agents/NAME/.plow/agent.env), and \
+    `claude` started in that folder is the agent. It receives texts only there";
 
 /// The phone line `named` names, as `lines` lists it: by its uid, or its
 /// number.

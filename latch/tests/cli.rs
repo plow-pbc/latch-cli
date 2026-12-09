@@ -4709,7 +4709,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         assert!(
             made["next"]
                 .as_str()
-                .is_some_and(|next| next.contains("plow install claude")),
+                .is_some_and(|next| next.contains("GETTING-STARTED.md")),
             "{made}"
         );
         for printed in [&output.stdout, &output.stderr] {
