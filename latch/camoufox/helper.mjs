@@ -83,7 +83,7 @@ let nextFrame = 0;
 let nextDocument = 0;
 // Filled vault values no GET request may carry as a query parameter
 // (`guard`); the session's `stopped` names the last one stopped: its host
-// and parameter, never the value. Line breaks
+// and parameter name as the page wrote them, not the value. Line breaks
 // count alike however written: a form sends a field's as CRLF. A value
 // counts as a formatted field holds it (`reader.js`'s `keepsFormatted`),
 // for every value: the same characters in order, the separators either

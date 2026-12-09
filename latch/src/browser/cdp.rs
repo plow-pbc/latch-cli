@@ -36,8 +36,8 @@ const NO_PASSKEYS: &str = "for (const name of ['get', 'create']) {
   };
 }";
 
-/// The host and parameter name, never the value, of `url`'s query
-/// parameter that holds one of `values` as a fill takes a field to hold it
+/// The host and name, as the page wrote them, of `url`'s query parameter
+/// (not its value) that holds one of `values` as a fill takes a field to hold it
 /// (`keeps`). Line breaks count alike however they are written: a form
 /// sends a field's as CRLF.
 pub fn carries(url: &str, values: &[String]) -> Option<Value> {

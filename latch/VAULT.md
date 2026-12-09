@@ -215,7 +215,8 @@ as a form sent by GET would, or carries a part of it typed so far that is
 at least four characters long (a shorter one, like `v=1`, is in many an
 ordinary address); the press, or the agent's own click, then fails
 `get_form`, and nothing was sent. The failure and its audit record name the
-stopped request's host and parameter (`blocked_get`), never the value. A
+stopped request's host and parameter as the page wrote them (`blocked_get`),
+not the parameter's value. A
 username is no secret: an email-first sign-in may carry it to the password
 page in the address.
 
