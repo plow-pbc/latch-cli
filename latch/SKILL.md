@@ -22,9 +22,9 @@ as `latch status` lists it. Branch on
   login of your own. They reach this host as its owner, through its
   gatekeeper and audit. That is how latch is meant to be used here.
 - **An agent with a state folder of its own** (your session sets
-  `LATCH_STATE_DIR`, as `plow claude` does): you are not the owner, even
-  on the host itself. Keep that folder and work as from another machine,
-  below; never point latch at `~/.latch`.
+  `LATCH_STATE_DIR`, as plow's Claude Code plugin does): you are not the
+  owner, even on the host itself. Keep that folder and work as from
+  another machine, below; never point latch at your owner's state folder.
 - **From another machine:** log in with your own credential (`latch login`
   with no flags finds it; your first command that needs a host logs in
   the same way if you haven't). `latch status` shows your account, this machine
