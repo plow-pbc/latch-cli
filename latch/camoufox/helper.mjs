@@ -83,7 +83,8 @@ let nextFrame = 0;
 let nextDocument = 0;
 // Filled vault values no GET request may carry as a query parameter
 // (`guard`); the session's `stopped` names the last one stopped: its host
-// and parameter name as the page wrote them, not the value. Line breaks
+// and parameter name, each null where it holds a guarded value, never the
+// value. Line breaks
 // count alike however written: a form sends a field's as CRLF. A value
 // counts as a formatted field holds it (`reader.js`'s `keepsFormatted`),
 // for every value: the same characters in order, the separators either
@@ -108,7 +109,9 @@ const guardRoute = (route, request) => {
     const params = url ? [...url.searchParams] : [];
     const carried = params.find(([, param]) => session?.guard?.some((v) => same(v, param)));
     if (carried) {
-      session.stopped = { host: url.hostname, param: carried[0] };
+      const named = (text) =>
+        session.guard.some((v) => bare(v, SEPARATORS) !== "" && bare(text, SEPARATORS).includes(bare(v, SEPARATORS))) ? null : text;
+      session.stopped = { host: named(url.hostname), param: named(carried[0]) };
       // Aborted, so no error page keeps the address as the tab's.
       return route.abort("aborted");
     }

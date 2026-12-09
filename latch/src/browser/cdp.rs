@@ -36,10 +36,11 @@ const NO_PASSKEYS: &str = "for (const name of ['get', 'create']) {
   };
 }";
 
-/// The host and name, as the page wrote them, of `url`'s query parameter
-/// (not its value) that holds one of `values` as a fill takes a field to hold it
-/// (`keeps`). Line breaks count alike however they are written: a form
-/// sends a field's as CRLF.
+/// The host and name of `url`'s query parameter that holds one of
+/// `values` as a fill takes a field to hold it (`keeps`), never its value.
+/// The page writes both, so either is null where it holds one of `values`
+/// too. Line breaks count alike however they are written: a form sends a
+/// field's as CRLF.
 pub fn carries(url: &str, values: &[String]) -> Option<Value> {
     let lines = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
     let url = url::Url::parse(url).ok()?;
@@ -48,7 +49,14 @@ pub fn carries(url: &str, values: &[String]) -> Option<Value> {
             .iter()
             .any(|guarded| keeps(&lines(value), &lines(guarded)))
     })?;
-    Some(json!({"host": url.host_str(), "param": param}))
+    let named = |text: &str| {
+        (!values.iter().any(|guarded| {
+            let guarded = bare(guarded, SEPARATORS);
+            !guarded.is_empty() && bare(text, SEPARATORS).contains(&guarded)
+        }))
+        .then(|| text.to_string())
+    };
+    Some(json!({"host": url.host_str().and_then(named), "param": named(&param)}))
 }
 
 /// The characters a field may add between a value's own as it formats it,
@@ -60,9 +68,6 @@ const SEPARATORS: &[char] = &[' ', '\u{a0}', '-', '/', '.', '(', ')', '+'];
 /// `keepsFormatted` takes a formatted field to hold its value, for every
 /// value here: a guard would rather stop more requests than fewer.
 fn keeps(held: &str, wanted: &str) -> bool {
-    let bare = |text: &str, set: &[char]| -> String {
-        text.chars().filter(|c| !set.contains(c)).collect()
-    };
     // A value of separators alone is its own characters: only spaces go.
     let set: &[char] = if bare(wanted, SEPARATORS).is_empty() {
         &[' ', '\u{a0}']
@@ -70,6 +75,11 @@ fn keeps(held: &str, wanted: &str) -> bool {
         SEPARATORS
     };
     held == wanted || (!bare(wanted, set).is_empty() && bare(held, set) == bare(wanted, set))
+}
+
+/// `text` without the characters in `set`.
+fn bare(text: &str, set: &[char]) -> String {
+    text.chars().filter(|c| !set.contains(c)).collect()
 }
 
 pub struct Cdp {
@@ -617,6 +627,14 @@ mod tests {
         assert_eq!(
             cdp.stopped,
             Some(json!({"host": "shop.example", "param": "pw"}))
+        );
+        // The page writes the host and the name: neither shows a guarded value.
+        assert_eq!(
+            carries(
+                "https://secret-a.shop.example/x?secret%2Da=secret-a",
+                &cdp.guards
+            ),
+            Some(json!({"host": null, "param": null}))
         );
     }
 
