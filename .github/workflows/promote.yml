@@ -103,10 +103,12 @@ jobs:
             exit 1
           fi
           echo "TAG=$tag" >> "$GITHUB_ENV"
+      # The key reaches only the step that signs with it.
       - name: Load the release key
+        id: key
         uses: 1password/load-secrets-action@v2
         with:
-          export-env: true
+          export-env: false
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
@@ -117,6 +119,8 @@ jobs:
       # Promote only what the plow release workflow uploaded and signed.
       - name: Check the release
         shell: bash
+        env:
+          LATCH_MINISIGN_SECRET_KEY: ${{ steps.key.outputs.LATCH_MINISIGN_SECRET_KEY }}
         run: |
           sudo apt-get install -y minisign
           key="$RUNNER_TEMP/minisign.key"

@@ -7,7 +7,7 @@ name: plow-release
 # stapled ticket, and Gatekeeper finds its notarization online. SHA256SUMS,
 # over the archives and plow's install.sh, is signed with latch's release key
 # as `plow <tag>`, and all of it is uploaded to
-# releases.plow.co/latch-cli/releases/<tag>/ and added to a draft release
+# releases.plow.co/latch-cli/releases/<tag>/, then made a draft release
 # that is never marked latest. Publishing the draft promotes it (the promote
 # workflow): plow/latest.json names it, and plow/install.sh with no tag
 # installs it.
@@ -23,8 +23,6 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     outputs:
       tag: ${{ steps.mint.outputs.tag }}
     steps:
@@ -50,15 +48,6 @@ jobs:
           [[ "$tag" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Version: $tag"
-      # A draft has no tag until a person publishes it, and promote.yml skips
-      # plow's tags.
-      - name: Create draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.mint.outputs.tag }}
-        run: |
-          gh release create "$TAG" --draft --latest=false --target "$GITHUB_SHA" --title "plow $TAG" \
-            --notes "Built from \`main\` @ \`$GITHUB_SHA\`."
   linux:
     needs: version
     strategy:
@@ -234,5 +223,10 @@ jobs:
         run: |
           aws s3 cp dist "s3://releases.plow.co/latch-cli/releases/$TAG/" --recursive \
             --cache-control 'public, max-age=31536000, immutable'
-      - name: Add the files to the draft
-        run: gh release upload "$TAG" dist/*
+      # The draft is made only now, with every file already uploaded, so
+      # publishing it can never promote a release that is not all there. A
+      # draft has no tag until a person publishes it.
+      - name: Create the draft
+        run: |
+          gh release create "$TAG" --draft --latest=false --target "$GITHUB_SHA" --title "plow $TAG" \
+            --notes "Built from \`main\` @ \`$GITHUB_SHA\`." dist/*
