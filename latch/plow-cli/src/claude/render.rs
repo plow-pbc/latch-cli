@@ -24,7 +24,11 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         ("member", Some("owner")) => "owner",
         (kind, _) => kind,
     };
-    let name = match &sender.name {
+    let line = sender
+        .line
+        .as_ref()
+        .and_then(|line| line.display_name.as_deref());
+    let name = match sender.name.as_deref().or(line) {
         Some(name) => format!(" name=\"{}\"", escape(name)),
         None => String::new(),
     };
@@ -38,6 +42,13 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
             "This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use",
         ),
         false => (String::new(), "Reply with"),
+    };
+    let (reaction, ask) = match &message.reaction {
+        Some(emoji) => (
+            format!(" reaction=\"{}\"", escape(emoji)),
+            "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use",
+        ),
+        None => (String::new(), ask),
     };
     let saved: Vec<String> = (files.iter())
         .filter_map(|file| match file {
@@ -61,7 +72,7 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         .collect();
     let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.",
+        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.",
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
@@ -111,8 +122,10 @@ mod tests {
                 kind: kind.into(),
                 role: role.map(str::to_owned),
                 name: Some(name.into()),
+                line: None,
             },
             attachments: Vec::new(),
+            reaction: None,
         }
     }
 

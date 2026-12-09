@@ -46,6 +46,9 @@ pub struct Message {
     /// Plow's attachment records; a media-only message has an empty body.
     #[serde(default)]
     pub attachments: Vec<Value>,
+    /// Every reaction on the message now, each with its `actor`.
+    #[serde(default)]
+    pub reactions: Vec<Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
