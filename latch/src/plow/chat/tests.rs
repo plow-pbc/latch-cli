@@ -198,37 +198,30 @@ async fn pages_back_from_the_oldest_message_read() {
     );
 }
 
+/// A message not in the chat is looked for to the end of its history, or
+/// until the page limit, whichever comes first.
 #[tokio::test]
-async fn a_message_not_in_the_whole_history_is_exhausted() {
-    let plow = plow_with(filler(150));
-    let client = plow.client();
-    let history = Read::new(&client, WITHIN)
-        .back_to(CHAT, "msg_cited")
-        .await
-        .unwrap();
-    assert!(matches!(history, History::Exhausted), "{history:?}");
-    assert_eq!(pages(&plow).len(), 2);
-}
-
-#[tokio::test]
-async fn a_read_stops_at_the_page_limit() {
-    let plow = plow_with(filler(PAGES * PAGE + 1));
-    let client = plow.client();
-    let history = Read::new(&client, WITHIN)
-        .back_to(CHAT, "msg_cited")
-        .await
-        .unwrap();
-    assert!(matches!(history, History::PageLimit), "{history:?}");
-    assert_eq!(pages(&plow).len(), PAGES);
-
-    // The same history one page shorter is read to its end.
-    let plow = plow_with(filler(PAGES * PAGE));
-    let client = plow.client();
-    let history = Read::new(&client, WITHIN)
-        .back_to(CHAT, "msg_cited")
-        .await
-        .unwrap();
-    assert!(matches!(history, History::Exhausted), "{history:?}");
+async fn a_missing_message_is_read_for_to_the_history_end_or_page_limit() {
+    for (count, limited, requests) in [
+        (150, false, 2),
+        (PAGES * PAGE, false, PAGES),
+        (PAGES * PAGE + 1, true, PAGES),
+    ] {
+        let plow = plow_with(filler(count));
+        let client = plow.client();
+        let history = Read::new(&client, WITHIN)
+            .back_to(CHAT, "msg_cited")
+            .await
+            .unwrap();
+        assert!(
+            matches!(
+                (&history, limited),
+                (History::Exhausted, false) | (History::PageLimit, true)
+            ),
+            "{count}: {history:?}"
+        );
+        assert_eq!(pages(&plow).len(), requests, "{count}");
+    }
 }
 
 #[tokio::test]
