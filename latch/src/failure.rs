@@ -35,7 +35,7 @@ impl Exit {
                 "The host could not be reached, or could not judge the call. Its message says what fixes it: often a retry later. A browser plan may have run steps before it stopped: read its `steps` and `stop` and send only what is left."
             }
             Exit::Denied => {
-                "Refused; don't retry, except: gatekeeper_denied with reason unconnected or exfiltration (the refusal names the check: ask the owner in chat, in your own words, what you will do, and cite their answer as its `next` says; never ask them to retype an exact approval phrase; refused again, stop and tell them); confirm_needed (if the task needs it, carry it out with `latch browser do --confirm C`); calendar_conflict (ask the owner; once they agree, resend with --confirm-conflict)."
+                "Refused; don't retry, except: gatekeeper_denied with reason unconnected or exfiltration (the refusal names the check: ask the owner in chat, in your own words, what you will do, and cite their answer as its `next` says; never ask them to retype an exact approval phrase; refused again, stop and tell them); gatekeeper_denied with reason intent_required on `vault create` (ask the owner in chat to make the account, then retry citing their reply); confirm_needed (if the task needs it, carry it out with `latch browser do --confirm C`); calendar_conflict (ask the owner; once they agree, resend with --confirm-conflict)."
             }
             Exit::Unknown => {
                 "The connection was lost after the request was sent; check before resending."
