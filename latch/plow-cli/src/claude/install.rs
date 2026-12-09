@@ -99,10 +99,7 @@ fn plow_named(exe: &Path) -> Result<PathBuf, Failure> {
 }
 
 fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result<Value, Failure> {
-    let plugin = home.join("claude").join("plugin");
-    for (path, text) in PLUGIN {
-        write(&plugin.join(path), text)?;
-    }
+    let plugin = write_plugin(home)?;
     let scope = scope.name();
     // What an earlier install registered goes first, and Claude Code reads
     // the plugin's files afresh.
@@ -189,6 +186,21 @@ fn absent(ran: &Output) -> bool {
         .as_ref()
         .and_then(|result| result["failureCode"].as_str());
     matches!(code, Some("not_installed" | "not_configured"))
+}
+
+/// Writes plow's plugin under `home` as this plow has it, and returns its
+/// folder. Claude Code reads the plugin from there, so this is all an
+/// installed plugin needs to match an updated plow. A file that already
+/// matches is left alone.
+pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+    let plugin = home.join("claude").join("plugin");
+    for (path, text) in PLUGIN {
+        let path = plugin.join(path);
+        if fs::read(&path).ok().as_deref() != Some(text.as_bytes()) {
+            write(&path, text)?;
+        }
+    }
+    Ok(plugin)
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
