@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
+import { giveLatch } from './latch.ts'
 
 // Hands this session its Plow chat messages when it is the one in its folder
 // that receives them. `plow mcp claude`, this session's own MCP server,
@@ -42,6 +43,7 @@ class Refused extends Error {
 const REFUSALS = ['folder_in_use', 'receiving_off']
 
 export const register: Register = on => {
+  giveLatch(on)
   on('tool.offer', { tool: `mcp__${SERVER}__${INBOX}` }, () => ({ isOffered: false }))
 
   on('session.start', async ($, e, next) => {

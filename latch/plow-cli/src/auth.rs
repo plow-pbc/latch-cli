@@ -24,7 +24,7 @@ const SECRETS_FILE: &str = "/config/secrets/plow-api-token";
 /// What a proxied request carries for the proxy to replace.
 const PROXIED_BEARER: &str = "proxied";
 
-const NEXT: &str = "Put the agent's credential in ~/.plow/agent.env (`latch agents new --own --credential-file ~/.plow/agent.env`), or set PLOW_API_BASE to the VM's Plow proxy";
+const NEXT: &str = "Put the agent's credential in $PLOW_HOME/agent.env (default ~/.plow/agent.env); each agent's session has its own PLOW_HOME. Or set PLOW_API_BASE to the VM's Plow proxy";
 
 /// Where a credential can be found: the environment, read once, and the
 /// files it names. No `Debug`: it holds the environment's token.

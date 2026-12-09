@@ -17,10 +17,14 @@ as `latch status` lists it. Branch on
 
 ## Start
 
-- **On the host itself** (this machine runs `latch serve`): just run latch
-  commands, with no `--host` and no login of your own. They reach this
-  host as its owner, through its gatekeeper and audit. That is how latch
-  is meant to be used here.
+- **On the host itself** (this machine runs `latch serve`), in your
+  owner's own session: just run latch commands, with no `--host` and no
+  login of your own. They reach this host as its owner, through its
+  gatekeeper and audit. That is how latch is meant to be used here.
+- **An agent with a state folder of its own** (your session sets
+  `LATCH_STATE_DIR`, as plow's Claude Code plugin does): you are not the
+  owner, even on the host itself. Keep that folder and work as from
+  another machine, below; never point latch at your owner's state folder.
 - **From another machine:** log in with your own credential (`latch login`
   with no flags finds it; your first command that needs a host logs in
   the same way if you haven't). `latch status` shows your account, this machine
@@ -283,7 +287,7 @@ the one thing to do:
 
 - `gatekeeper_denied` with reason `unconnected` or `exfiltration`: ask the
   owner in chat, saying in your own words what you will do, and cite their
-  answer. Refused again, stop and tell them. Its `details.chat`, when
+  answer. Refused again, stop and tell them. Its `error.chat`, when
   present, says why your citation gave no conversation (`none`,
   `thread_closed`, `agent_unmapped`: the owner runs `latch agents map` on
   the host, …).
@@ -293,6 +297,10 @@ the one thing to do:
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
+- `gatekeeper_denied` with reason `intent_required` on `vault create`:
+  ask the owner in chat whether you should create the account, naming the
+  site (if `error.chat` says `agent_unmapped`, they map you first, as
+  above), then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use the login only
   on its saved sites; the model is never asked to approve it elsewhere.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
