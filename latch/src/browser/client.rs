@@ -131,10 +131,10 @@ pub async fn run(state: &StateDir, args: BrowserArgs) -> Result<Value, Failure> 
                 .map_err(|why| Failure::new(code::bad_arguments, why))?;
             Some(plan)
         }
-        // A first launch can take the browser's whole startup limit before
-        // the first page loads.
+        // A first launch can take the browser's whole startup limit, then
+        // the first page has its own call limit.
         BrowserCommand::Open { .. } => {
-            answer_within = super::camoufox::STARTUP + ANSWER_MARGIN;
+            answer_within = super::camoufox::STARTUP + super::core::CALL + ANSWER_MARGIN;
             None
         }
         BrowserCommand::Wait { within, .. } => {
