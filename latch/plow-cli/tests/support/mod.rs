@@ -26,6 +26,8 @@ pub struct Request {
     pub path: String,
     pub authorization: Option<String>,
     pub body: Value,
+    /// The body's bytes, as sent.
+    pub raw: Vec<u8>,
 }
 
 #[derive(Clone)]
@@ -44,6 +46,10 @@ struct State {
     tickets: usize,
     /// While set, a new socket waits before Plow's `connected` frame.
     hold_connected: bool,
+    /// The stub's own base, for the upload URLs it gives.
+    base: String,
+    /// Each declared attachment, uploaded or not.
+    attachments: Vec<Value>,
     /// Each file sent in `cht_1`, by attachment uid: its bytes.
     files: Vec<(String, Vec<u8>)>,
     /// `cht_1`'s trust and participants, once a test sets them.
@@ -64,7 +70,10 @@ impl Stub {
         let std_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         std_listener.set_nonblocking(true).unwrap();
         let base = format!("http://{}{prefix}", std_listener.local_addr().unwrap());
-        let state = Arc::new(Mutex::new(State::default()));
+        let state = Arc::new(Mutex::new(State {
+            base: base.clone(),
+            ..State::default()
+        }));
         let (serving, prefix) = ((state.clone(), push.clone()), prefix.to_string());
         std::thread::spawn(move || {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -233,6 +242,7 @@ async fn read_request(stream: &mut TcpStream, prefix: &str) -> Option<Request> {
         path: path.strip_prefix(prefix)?.to_string(),
         authorization: header("authorization"),
         body: serde_json::from_slice(&bytes[head_end..]).unwrap_or(Value::Null),
+        raw: bytes[head_end..].to_vec(),
     })
 }
 
@@ -333,7 +343,25 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
                 return (200, held);
             }
             let sender = json!({"type": "agent", "relationship": "self", "line": {"uid": LINE}});
-            let sent = message(state.messages.len() + 1, "outbound", body, sender);
+            let mut sent = message(state.messages.len() + 1, "outbound", body, sender);
+            let uids = request.body["attachment_uids"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            for uid in uids {
+                let Some(attachment) = state.attachments.iter().find(|a| a["uid"] == uid) else {
+                    return (400, json!({"error": {"message": "unknown attachment"}}));
+                };
+                if attachment["uploaded"] != true {
+                    return (
+                        409,
+                        json!({"error": {"message": "attachment not uploaded"}}),
+                    );
+                }
+                let mut attachment = attachment.clone();
+                attachment.as_object_mut().unwrap().remove("uploaded");
+                sent["attachments"].as_array_mut().unwrap().push(attachment);
+            }
             state.messages.push(sent.clone());
             // The answer is the markdown representation, escaped.
             let mut echo = sent;
@@ -341,6 +369,31 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
             (201, echo)
         }
         ("POST", path) if path == typing => (200, json!({"ok": true})),
+        ("POST", path) if path == format!("/v1/chats/{CHAT}/attachments") => {
+            let uid = format!("att_{}", state.attachments.len() + 1);
+            let mut attachment = request.body.clone();
+            attachment["uid"] = uid.clone().into();
+            attachment["uploaded"] = false.into();
+            state.attachments.push(attachment);
+            (
+                201,
+                json!({"uid": uid, "object": "attachment",
+                    "upload_url": format!("{}/upload/{uid}?sig=1", state.base),
+                    "upload_headers": {"content-type": request.body["content_type"]},
+                    "upload_expires_at": "2026-12-07T12:05:00Z"}),
+            )
+        }
+        ("PUT", path) if path.starts_with("/upload/") => {
+            let uid = path.trim_start_matches("/upload/");
+            let Some(attachment) = state.attachments.iter_mut().find(|a| a["uid"] == uid) else {
+                return (404, json!({}));
+            };
+            if request.raw.len() as u64 != attachment["size_bytes"].as_u64().unwrap() {
+                return (400, json!({}));
+            }
+            attachment["uploaded"] = true.into();
+            (200, json!({}))
+        }
         ("POST", path) if path.starts_with(&messages) && path.ends_with("/reactions") => {
             let uid = path[messages.len()..]
                 .trim_matches('/')
@@ -401,6 +454,7 @@ async fn socket(
         authorization: (request.headers().get("authorization"))
             .map(|value| value.to_str().unwrap().to_string()),
         body: Value::Null,
+        raw: Vec::new(),
     });
     while state.lock().unwrap().hold_connected {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
