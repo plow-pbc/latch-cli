@@ -4586,6 +4586,9 @@ fn cited_on(host: &Path, asked: &str) -> PathBuf {
     program
 }
 
+/// The way on for a keyed create whose answer or credential was lost.
+const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours (with a new --credential-file if that one now exists)";
+
 #[test]
 fn agents_are_shown_created_and_removed_by_their_owner() {
     use std::os::unix::fs::PermissionsExt;
@@ -4931,7 +4934,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         ),
         (
             &["--line", "ln_free", "--idempotency-key", "k2"][..],
-            "run the same command again, with its --idempotency-key, within 24 hours".to_string(),
+            AGAIN.to_string(),
         ),
     ] {
         let (code, error, _) = run(&[&tokenless[..], extra].concat());
@@ -4972,6 +4975,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             .contains("PLOW_AGENT_TOKEN=")
     );
     assert!(!dir.path().join(".busy.env.latch-new").exists());
+    // The leftover was readable by anyone; the credential is not.
+    assert_eq!(
+        fs::metadata(&busy).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 
     // A held line, a line that can't send, an owner with no phone to greet,
     // a key whose first create is still greeting, then a lost answer: the
@@ -4995,42 +5003,70 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         );
         assert!(!taken.exists());
     }
-    // A lost answer is sent once, never resent; an unknown kind or line is
-    // refused before anything is sent.
-    for (kind, line, exit, code, sent) in [
-        ("exe:hermes", "ln_lost", 5, "outcome_unknown", 1),
-        ("self_hosted", "ln_free", 2, "unknown_cloud_kind", 0),
-        ("exe:hermes", "+1999", 2, "no_such_line", 0),
-        ("exe:hermes", "ln_mail", 2, "no_such_line", 0),
+    // A lost answer is sent once, never resent, and for a keyed create the
+    // way on is the same create again; an unknown kind or line is refused
+    // before anything is sent.
+    for (kind, line, key, exit, code, sent, next) in [
+        (
+            "exe:hermes",
+            "ln_lost",
+            None,
+            5,
+            "outcome_unknown",
+            1,
+            json!("latch agents"),
+        ),
+        (
+            "exe:hermes",
+            "ln_lost",
+            Some("k3"),
+            5,
+            "outcome_unknown",
+            1,
+            json!(AGAIN),
+        ),
+        (
+            "self_hosted",
+            "ln_free",
+            None,
+            2,
+            "unknown_cloud_kind",
+            0,
+            json!("latch agents catalog"),
+        ),
+        (
+            "exe:hermes",
+            "+1999",
+            None,
+            2,
+            "no_such_line",
+            0,
+            json!("latch agents lines"),
+        ),
+        (
+            "exe:hermes",
+            "ln_mail",
+            None,
+            2,
+            "no_such_line",
+            0,
+            json!("latch agents lines"),
+        ),
     ] {
         let before = posts();
-        let new_cloud = [
+        let mut new_cloud = vec![
             "agents", "new", "--cloud", kind, "--name", "H", "--line", line,
         ];
+        new_cloud.extend(key.map(|key| ["--idempotency-key", key]).iter().flatten());
         let (exit_code, error, _) = run(&new_cloud);
         assert_eq!(
             (exit_code, &error["error"]["code"]),
             (Some(exit), &json!(code)),
             "{error}"
         );
+        assert_eq!(error["error"]["next"], next);
         assert_eq!(posts(), before + sent, "{code}");
     }
-    // A keyed create whose answer was lost is the same create again.
-    let keyed_lost = [
-        "agents",
-        "new",
-        "--cloud",
-        "exe:hermes",
-        "--name",
-        "H",
-        "--line",
-        "ln_lost",
-    ];
-    let (_, error, _) = run(&[&keyed_lost[..], &["--idempotency-key", "k3"]].concat());
-    assert_eq!(
-        error["error"]["next"],
-        "run the same command again, with its --idempotency-key, within 24 hours"
-    );
     let (code, cloud, _) = run(&[
         "agents",
         "new",

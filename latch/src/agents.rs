@@ -544,7 +544,7 @@ async fn line_named(plow: &Plow, named: &str) -> Result<PlowLine, Failure> {
 }
 
 /// The way on for a keyed create whose answer or credential was lost.
-const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours";
+const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours (with a new --credential-file if that one now exists)";
 
 /// Why Plow made no agent, or that it may have made one.
 fn not_created(failure: Failure, line: &str, image: bool, keyed: bool) -> Failure {
@@ -781,8 +781,21 @@ impl CredentialFile {
         if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return taken("is being written by another create");
         }
-        // What an interrupted create left there.
-        let _ = file.set_len(0);
+        // Looked for again under the lock: a create that held it may have
+        // just published its file from this very reservation.
+        if path.symlink_metadata().is_ok() {
+            return taken("already exists");
+        }
+        // What an interrupted create left there, private again.
+        let cleared = file.set_len(0);
+        let private = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
+        if let Err(err) = cleared.and(private) {
+            let message = format!(
+                "couldn't reserve credential file {} ({err})",
+                path.display()
+            );
+            return Err(Failure::new(code::credential_file_unwritable, message));
+        }
         Ok(CredentialFile {
             path,
             reserved,
