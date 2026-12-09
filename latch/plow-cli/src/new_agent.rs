@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::io::{BufRead, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -65,11 +66,6 @@ pub fn make(
     let home = folder.join(".plow");
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
-    // latch reserves the file empty before it creates: an empty one beside a
-    // pending create held no credential yet, and the replay fills it.
-    if pending(&folder).is_some() && fs::metadata(&env).is_ok_and(|file| file.len() == 0) {
-        fs::remove_file(&env).map_err(|err| failed(&env, err))?;
-    }
     if env.exists() {
         return existing(latch, folder, &env);
     }
@@ -88,7 +84,13 @@ pub fn make(
                 let json = serde_json::to_vec(&pending).expect("serializes");
                 // A new file, never one a link there points to.
                 let _ = fs::remove_file(&pending_file);
-                fs::write(&pending_file, json).map_err(|err| failed(&pending_file, err))?;
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(&pending_file)
+                    .and_then(|mut file| file.write_all(&json))
+                    .map_err(|err| failed(&pending_file, err))?;
                 pending
             }
         };
@@ -372,9 +374,7 @@ esac
         fs::write(dir.path().join("lose"), "").unwrap();
         let (made, _) = run(dir.path(), "Robin\n\n");
         assert_eq!(made.unwrap_err().details["latch_code"], "outcome_unknown");
-        // The file latch reserved before it was cut off, still empty, and
-        // no number asked again: the same create, the same key.
-        fs::write(dir.path().join("agents/robin/.plow/agent.env"), "").unwrap();
+        // No number asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
         let creates = creates(dir.path());
         assert_eq!(creates[0], creates[1]);
