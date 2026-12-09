@@ -185,7 +185,11 @@ fn absent(ran: &Output) -> bool {
     let code = result
         .as_ref()
         .and_then(|result| result["failureCode"].as_str());
-    matches!(code, Some("not_installed" | "not_configured"))
+    // `not_installed_at_scope`: installed, but for another folder or scope.
+    matches!(
+        code,
+        Some("not_installed" | "not_installed_at_scope" | "not_configured")
+    )
 }
 
 /// Writes plow's plugin under `home` as this plow has it, and returns its
@@ -313,6 +317,21 @@ mod tests {
             "{calls:?}"
         );
         assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
+    }
+
+    /// A second folder's local install, or one at another scope, finds
+    /// plow's plugin installed elsewhere, which is nothing to remove here.
+    #[test]
+    fn install_where_the_plugin_is_installed_only_elsewhere_succeeds() {
+        let dir = tempfile::tempdir().unwrap();
+        let elsewhere = r#""plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"local"}'; exit 1;;"#;
+        let claude = fake_claude(dir.path(), elsewhere);
+        let home = dir.path().join("home");
+        install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::Local).unwrap();
+        assert_eq!(
+            calls(dir.path()).last().unwrap(),
+            "plugin install -s local plow@plow"
+        );
     }
 
     #[test]
