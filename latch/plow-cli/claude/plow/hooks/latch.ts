@@ -4,14 +4,13 @@ import type { On } from 'claude-code'
 // Plow agent, before the session's first Bash command. The variables go in the
 // session's environment, which every command started after inherits.
 //
-// On an exe.dev VM (a `PLOW_API_BASE`, no token of plow's own, and the image's
-// client-only `~/.latch`), that folder is already the agent's own: nothing
-// changes. Anywhere else, as
-// on the owner's Mac, latch gets a state folder of the agent's own beside
-// plow's, never the owner's `~/.latch`, with the agent's token from
-// `$PLOW_HOME/agent.env` when the environment has none, and the folder
-// latch installs to on PATH. Without any credential latch can't sign in,
-// and still never acts as the owner.
+// Behind exe.dev's proxy plow holds no token, and the image's client-only
+// `~/.latch` is already the agent's own: nothing changes. On the owner's Mac
+// plow holds the agent's token (`$PLOW_HOME/agent.env` or the environment):
+// latch gets a state folder of the agent's own beside plow's, never the
+// owner's `~/.latch`, that token, and the folder latch installs to on PATH.
+// A Mac session with no credential gets the folder too: latch can't sign
+// in there, but never acts as the owner.
 
 export function giveLatch(on: On): void {
   // Once per session: every Bash call waits on the first one's setup.

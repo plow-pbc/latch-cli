@@ -151,7 +151,7 @@ const ENTRIES: &[Entry] = &[
         id: "claude",
         output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
         side_effects: Some(
-            "Makes DIR (default ~/plow) if missing. Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's, then runs plow install claude for every folder unless Claude Code already has the plugin there, or `claude plugin update` when Claude Code has another version of it. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
+            "Makes DIR (default ~/plow) if missing. Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's, then runs plow install claude for every folder unless Claude Code already has the plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
         ),
         retry: "Safe to run again: each step is skipped once done.",
         examples: &[
@@ -179,7 +179,7 @@ const ENTRIES: &[Entry] = &[
         id: "install.claude",
         output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
         side_effects: Some(
-            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. After plow is updated, run it again with the same scope from the same folder (plow claude does it for a user-scope install) so Claude Code takes the new plugin.",
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted.",
         ),
         retry: "Safe to run again: it replaces what an earlier install registered.",
         examples: &[
