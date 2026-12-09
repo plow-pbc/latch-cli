@@ -104,6 +104,24 @@ const ENTRIES: &[Entry] = &[
         }],
     },
     Entry {
+        id: "chat.download",
+        output: "`path` (where it was saved, as `<uid><ext>`, the extension of the sender's filename), `size_bytes`, `uid`, `message_uid`, `filename` and `content_type` (null when the sender's provider gave none).",
+        side_effects: Some(
+            "Writes the file in DIR, made if missing, replacing one of the same name.",
+        ),
+        retry: "Safe to resend: it saves the same file again. Plow keeps a file only as long as its provider does.",
+        examples: &[
+            Example {
+                what: "Save a photo someone sent",
+                args: &["chat", "download", "cht_x", "att_y"],
+            },
+            Example {
+                what: "Into this folder",
+                args: &["chat", "download", "cht_x", "att_y", "--to", "."],
+            },
+        ],
+    },
+    Entry {
         id: "claude",
         output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
         side_effects: Some(
@@ -163,7 +181,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message` and `create_chat`, answering as `plow chat list|read|send|create`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat` and `get_attachment`, answering as `plow chat list|read|send|create|download`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),

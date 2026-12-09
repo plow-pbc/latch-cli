@@ -94,6 +94,142 @@ fn a_token_agent_lists_reads_and_sends() {
 }
 
 #[test]
+fn download_saves_a_files_bytes_by_its_attachments_uid() {
+    let stub = Stub::start("/plow");
+    let photo = stub.inbound_file(Some("IMG 1.JPG"), &[0xff, 0xd8, 0x00, 0x01]);
+    let sneaky = stub.inbound_file(Some("../../outside.jpg"), b"x");
+    let nameless = stub.inbound_file(None, b"y");
+    stub.inbound("after the files");
+    let home = tempfile::tempdir().unwrap();
+    let vars = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+        ("PLOW_HOME", home.path().to_str().unwrap()),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let to = folder.path().to_str().unwrap();
+
+    let saved = answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_1", "--to", to],
+        "",
+    ));
+    let path = folder.path().join("att_1.JPG");
+    assert_eq!(saved["path"], path.to_str().unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), [0xff, 0xd8, 0x00, 0x01]);
+    assert_eq!(saved["size_bytes"], 4);
+    assert_eq!(saved["uid"], "att_1");
+    assert_eq!(saved["message_uid"], photo["uid"]);
+    assert_eq!(saved["filename"], "IMG 1.JPG");
+    assert_eq!(saved["content_type"], "image/jpeg");
+
+    // A sender's filename gives only its extension.
+    let kept = answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_2", "--to", to],
+        "",
+    ));
+    assert_eq!(
+        kept["path"],
+        folder.path().join("att_2.jpg").to_str().unwrap()
+    );
+    assert_eq!(kept["message_uid"], sneaky["uid"]);
+    // Without --to, plow's own folder; without a filename, the uid alone.
+    let plain = answer(plow(&vars, &["chat", "download", CHAT, "att_3"], ""));
+    let default = home.path().join("files/att_3");
+    assert_eq!(plain["path"], default.to_str().unwrap());
+    assert_eq!(plain["message_uid"], nameless["uid"]);
+    assert_eq!(std::fs::read(default).unwrap(), b"y");
+}
+
+#[test]
+fn the_credential_goes_with_a_file_link_only_to_plows_own_origin() {
+    let stub = Stub::start("/plow");
+    let elsewhere = Stub::start("");
+    let mut message = elsewhere.inbound_file(Some("a.png"), b"png");
+    stub.inbound_file(Some("b.png"), b"home");
+    let link = message["attachments"][0]["url"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    message["attachments"][0]["url"] = format!("{}{link}", elsewhere.base).into();
+    message["attachments"][0]["uid"] = "att_9".into();
+    let page =
+        |messages: Value| json!({"object": "list", "data": messages, "has_more": false, "url": ""});
+    let mut home_message = stub.inbound("x");
+    home_message["attachments"] = json!([{"uid": "att_1", "filename": "b.png", "status": "received",
+        "url": format!("/v1/chats/{CHAT}/attachments/att_1/content?exp=1&sig=s")}]);
+    stub.answer(
+        "GET",
+        &format!("/v1/chats/{CHAT}/messages"),
+        200,
+        page(json!([message, home_message])),
+    );
+    let vars = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let to = folder.path().to_str().unwrap();
+
+    answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_9", "--to", to],
+        "",
+    ));
+    answer(plow(
+        &vars,
+        &["chat", "download", CHAT, "att_1", "--to", to],
+        "",
+    ));
+    assert_eq!(
+        std::fs::read(folder.path().join("att_9.png")).unwrap(),
+        b"png"
+    );
+    assert_eq!(
+        std::fs::read(folder.path().join("att_1.png")).unwrap(),
+        b"home"
+    );
+    let fetched = |stub: &Stub| {
+        (stub.requests().into_iter())
+            .find(|r| r.path.contains("/content?"))
+            .unwrap()
+            .authorization
+    };
+    assert_eq!(fetched(&elsewhere), None);
+    assert_eq!(fetched(&stub).as_deref(), Some("Bearer tok"));
+}
+
+#[test]
+fn a_file_plow_has_no_link_to_is_an_error() {
+    let stub = Stub::start("");
+    let vars = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let folder = tempfile::tempdir().unwrap();
+    let to = folder.path().to_str().unwrap();
+    let download = |uid: &str| plow(&vars, &["chat", "download", CHAT, uid, "--to", to], "");
+
+    let unknown = error(download("att_9"));
+    assert_eq!(
+        (unknown["code"].as_str(), unknown["exit"].as_u64()),
+        (Some("no_such_attachment"), Some(2))
+    );
+    let mut failed = stub.inbound_file(Some("a.jpg"), b"x");
+    failed["attachments"][0]["url"] = Value::Null;
+    failed["attachments"][0]["status"] = "failed".into();
+    let page = json!({"object": "list", "data": [failed], "has_more": false, "url": ""});
+    stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 200, page);
+    let unlinked = error(download("att_1"));
+    assert_eq!(
+        (unlinked["code"].as_str(), unlinked["status"].as_str()),
+        (Some("failed"), Some("failed"))
+    );
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
+}
+
+#[test]
 fn proxied_with_only_a_base_sends_the_placeholder_and_keeps_the_path() {
     let stub = Stub::start("/plow");
     let proxied = [("PLOW_API_BASE", stub.base.as_str())];

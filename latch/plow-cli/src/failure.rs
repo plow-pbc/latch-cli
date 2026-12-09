@@ -52,6 +52,7 @@ pub mod code {
         no_credential: 2,
         not_an_agent: 2,
         no_such_chat: 2,
+        no_such_attachment: 2,
         not_configured: 2,
         plow_denied: 4,
         bad_signature: 4,
