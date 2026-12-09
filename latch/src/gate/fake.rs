@@ -323,7 +323,7 @@ pub const AGENT_SWARM: &str = "@agent:test";
 
 /// A thread reader answering every citation with `read`: by default the
 /// owner's `asked`, in the agent's own DM, nothing after it.
-pub struct Reader(pub Result<Option<crate::gate::thread::Thread>, String>);
+pub struct Reader(pub Result<Option<crate::gate::thread::Thread>, crate::gate::thread::Unread>);
 
 impl Reader {
     pub fn asked(text: &str) -> Reader {
@@ -333,6 +333,8 @@ impl Reader {
             cited: crate::gate::thread::Said {
                 text: text.into(),
                 at: Timestamp::now() - SignedDuration::from_mins(30),
+                id: None,
+                replies_to: None,
             },
             sender_is_owner: true,
             later_owner: vec![],

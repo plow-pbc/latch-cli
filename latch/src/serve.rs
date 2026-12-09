@@ -530,7 +530,10 @@ async fn run_host(
     let gatekeeper = Gatekeeper::new(
         Gatekeeper::provider_for_host(&state.path)
             .map_err(|why| Failure::new(code::not_logged_in, why))?,
-        Box::new(crate::gate::swarm::SwarmReader::new(&state.path)),
+        Box::new(crate::gate::thread::ByFormat {
+            swarm: Box::new(crate::gate::swarm::SwarmReader::new(&state.path)),
+            plow: Box::new(crate::gate::plow::PlowReader::new(plow.clone())),
+        }),
         &state.path,
     )
     .keeping_requests(&state.path)

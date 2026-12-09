@@ -98,9 +98,13 @@ Agents:
   (exfiltration), has nothing to do with what the owner has been saying to
   you (unconnected), or falls under the owner's device rule
   (denied_by_rule). When you act on something the owner asked for, pass
-  --intent ROOM/EVENT citing that message, from any chat you share with
-  them (your 1:1, a group or an iMessage chat), so the host reads that
-  conversation too. A refusal names the check and its next step. On
+  --intent CHAT/MESSAGE citing that message, the `chat` and `message` of
+  its <plow-message> tag, from any chat you share with them (your 1:1 or a
+  group), so the host reads that conversation too; a Swarm message is
+  cited as ROOM/EVENT. A later stop counts only in the chat you cite, read
+  by the host: not on an uncited call, a citation of another chat or one
+  the host can't use, nor on an unjudged read. A refusal names the check
+  and its next step. On
   exfiltration or unconnected, ask the owner in chat, in your own words,
   what you will do, and cite their answer; never ask them to retype an
   exact approval phrase. Refused again, stop and tell them. denied_by_rule and
@@ -360,11 +364,11 @@ pub struct BrowserArgs {
     /// The session to use: the id `open` answered
     #[arg(long, env = "LATCH_BROWSER_SESSION", global = true)]
     pub session: Option<String>,
-    /// The owner's message this agent acts on, as <room>/<event>, from a
-    /// room it shares with the owner: the host's gatekeeper reads it and
-    /// what the owner said after it, as context. Optional. Refused on owner
-    /// calls and local modes
-    #[arg(long, value_name = "ROOM/EVENT", global = true)]
+    /// The owner's message this agent acts on, as <chat>/<message> from a
+    /// Plow chat (or a Swarm <room>/<event>) it shares with the owner: the
+    /// host's gatekeeper reads it and what the owner said after it, as
+    /// context. Optional. Refused on owner calls and local modes
+    #[arg(long, value_name = "CHAT/MESSAGE", global = true)]
     pub intent: Option<String>,
     #[command(subcommand)]
     pub command: BrowserCommand,
@@ -704,10 +708,10 @@ pub struct VaultArgs {
     #[arg(long, env = "LATCH_HOST", global = true)]
     pub host: Option<String>,
     /// The owner's message an agent's `link` or `create` acts on, as
-    /// <room>/<event>, from a room it shares with the owner: context for a
-    /// link, required for a create. Refused on owner calls, local modes and
-    /// every other command
-    #[arg(long, value_name = "ROOM/EVENT", global = true)]
+    /// <chat>/<message> from a Plow chat (or a Swarm <room>/<event>) it
+    /// shares with the owner: context for a link, required for a create.
+    /// Refused on owner calls, local modes and every other command
+    #[arg(long, value_name = "CHAT/MESSAGE", global = true)]
     pub intent: Option<String>,
     #[command(subcommand)]
     pub command: VaultCommand,
@@ -1193,9 +1197,10 @@ pub enum AgentsAction {
     Show { agent: String },
     /// Map an agent to its Swarm account, on a host
     ///
-    /// The host's gatekeeper reads an agent's --intent as that account, from
-    /// any room it shares with you; an unmapped agent's actions are judged
-    /// without the conversation.
+    /// The host's gatekeeper reads an agent's Swarm --intent as that
+    /// account, from any room it shares with you; an unmapped agent's Swarm
+    /// citations are judged without the conversation. A Plow citation needs
+    /// no mapping.
     /// AGENT is its name, the peer name of the latch it calls from, or its
     /// uid; SWARM_ID is like @name:server
     Map {
@@ -1622,11 +1627,11 @@ pub struct HostArg {
     /// saved
     #[arg(long, env = "LATCH_HOST")]
     pub host: Option<String>,
-    /// The owner's message this agent acts on, as <room>/<event>, from a
-    /// room it shares with the owner: the host's gatekeeper reads it and
-    /// what the owner said after it, as context. Optional. Refused on owner
-    /// calls and local modes
-    #[arg(long, value_name = "ROOM/EVENT")]
+    /// The owner's message this agent acts on, as <chat>/<message> from a
+    /// Plow chat (or a Swarm <room>/<event>) it shares with the owner: the
+    /// host's gatekeeper reads it and what the owner said after it, as
+    /// context. Optional. Refused on owner calls and local modes
+    #[arg(long, value_name = "CHAT/MESSAGE")]
     pub intent: Option<String>,
 }
 

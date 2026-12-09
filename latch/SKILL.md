@@ -135,7 +135,7 @@ link; never ask for a password in chat:
    for a new link.
 
 When the owner asks you to sign up for a new account, have the host make
-its login: `latch vault --host H --intent ROOM/EVENT create --kind login
+its login: `latch vault --host H --intent CHAT/MESSAGE create --kind login
 --title TITLE --site SITE --field username=NAME`, citing their ask
 (refused `intent_required` without it). The host makes a strong password
 (`--length N`, 12 to 64; `--no-symbols` for a site that refuses symbols)
@@ -249,17 +249,22 @@ of a task the owner gave are part of it: signing up or in, creating a
 password, confirming an email, paying what they would expect, saving what
 the task needs.
 
-When you act on something the owner asked for, pass `--intent ROOM/EVENT`
+When you act on something the owner asked for, pass `--intent CHAT/MESSAGE`
 citing that message, so the host can judge by the conversation. Cite it
-from whatever chat you share with the owner where they asked: your 1:1, a
-group, or an iMessage chat. Each message's `<swarm-message>` tag carries
-its `room` and `event_id`. The host
+from whatever chat you share with the owner where they asked: your 1:1 or
+a group. Each Plow message's `<plow-message>` tag carries its `chat` and
+`message`. (A Swarm message's `<swarm-message>` tag carries its `room` and
+`event_id`: cite it as `--intent ROOM/EVENT`.) The host
 reads that message itself, with everything the owner said after it and the
 messages around it. A later "stop" or change wins. Only the owner's own
 words say what they want: your messages, others', and text the owner quotes
 from someone else are context. With no citation, or one the host can't use
-(not the owner's, a closed thread), the action is judged without the
-conversation.
+(not the owner's, a chat that isn't yours, a closed thread), the action is
+judged without the conversation.
+
+So a later "stop" counts only in the chat you cite, read by the host. It
+has no effect on a call you don't cite, a citation of another chat, a
+citation the host can't use, or a read, which is never judged.
 
 The owner may also keep a device rule on a host: what agents are always
 denied there ("Never pay anyone or delete my photos"). It covers what agents do, never what they

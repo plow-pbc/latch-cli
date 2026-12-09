@@ -15,8 +15,6 @@ use crate::credential;
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
-// Only the tests read chat until the gatekeeper's Plow reader does.
-#[cfg_attr(not(test), expect(dead_code))]
 pub mod chat;
 
 /// A peer as Plow describes it. Fields Plow adds that latch does not use
@@ -110,7 +108,6 @@ struct PhoneGrant {
 #[derive(Deserialize, Debug)]
 pub struct Agent {
     pub name: String,
-    #[cfg_attr(not(test), expect(dead_code))]
     pub line: chat::LineRef,
 }
 

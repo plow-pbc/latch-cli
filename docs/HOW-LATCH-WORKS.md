@@ -156,19 +156,31 @@ signing up or in, creating a password, confirming an email, paying what
 you'd expect, saving what the task needs.
 
 **An agent cites your message.** When it acts on something you asked for,
-it passes `--intent ROOM/EVENT`: the id of that message, from any chat you
-share with it (its Swarm DM with you, a group, or an iMessage chat). The host reads that message itself,
-as one of your own devices, plus your later messages in its thread (or
-room) and the messages around it. A later “stop” wins. Only your own words
+it passes `--intent CHAT/MESSAGE`: the ids of that message and its Plow
+chat, from any chat on the agent's line (your 1:1 with it or a group). A
+Swarm message is cited as `--intent ROOM/EVENT`, from any room you share
+with it. Each citation is read from where its form says, Plow or Swarm,
+never both. The host reads that message itself,
+as one of your own devices, plus your later messages in its chat (or
+thread, or room) and the messages around it. What a Plow message may
+answer is shown with it: up to three messages just before it from the
+past day, when they can be read within the chat-read limits, and what it
+replies to when Plow still has that (a reply to a photo or file
+answers that attachment). A later “stop” wins. Only your own words
 say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
-room you share with the agent may be cited, a group's included: a
-conversation can only add a reason to refuse. A citation gives no
+room you share with the agent may be cited, a group's included. A
+conversation can add a reason to refuse, and your own words in it can
+also clear one, as when you named who to send something to. A citation gives no
 conversation, and the action is judged on the other two checks alone, when
 there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
 reaction, not all readable, or the host maps the agent to no Swarm account
-(`latch agents map`). The audit's `gate.chat` says which. Latch has no
+(`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
+agent's line. The audit's `gate.chat` says which. A later “stop”
+therefore counts only in the chat the agent cites, read by the host: it
+has no effect on an uncited call, a citation of another chat, a citation
+the host can't use, or a read, which is never judged. Latch has no
 approval prompt: on a refusal the agent asks you in chat, saying what it
 will do, and cites your answer; your ordinary reply is enough.
 

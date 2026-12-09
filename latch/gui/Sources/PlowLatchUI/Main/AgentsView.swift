@@ -292,7 +292,8 @@ extension AgentsList.Agent {
     func isOffline(_ host: HostEntry) -> Bool { !host.isThisMac && host.online == false }
 
     /// Its standing on a host, in words: offline, not read yet, or whether
-    /// its Swarm account is mapped there (so it may cite your messages) and
+    /// its Swarm account is mapped there (so it may cite your Swarm messages
+    /// as well as Plow ones) and
     /// whether it may run programs.
     func standing(on host: HostEntry, _ read: Result<[String: Standing], LatchError>?) -> String {
         if isOffline(host) { return "Offline, so its standing there can't be checked" }
@@ -302,7 +303,7 @@ extension AgentsList.Agent {
         case let .success(byAgent)?:
             let standing = byAgent[uid]
             let blocked = standing?.execBlocked == true
-            let cites = standing?.swarmId == nil ? "No Swarm account mapped, so it can't cite your messages" : "Acts on your messages it cites"
+            let cites = standing?.swarmId == nil ? "No Swarm account mapped, so it can cite only your Plow messages" : "Acts on your messages it cites"
             return blocked ? "\(cites) · can't run programs" : cites
         }
     }
