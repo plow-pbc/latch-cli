@@ -5,7 +5,7 @@
 //! replayed with its key, and an agent's credential is never overwritten.
 
 use std::fs;
-use std::io::{BufRead, Read, Write};
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -53,7 +53,7 @@ pub fn make(
         let folder = root.join(slug(&name));
         if folder == root {
             writeln!(out, "A name needs a letter or a digit.").ok();
-        } else if !folder.exists() || pending(&folder).is_some() {
+        } else if !folder.exists() {
             break (name, folder);
         } else {
             let question = format!("{} already exists. Use it? [Y/n] ", folder.display());
@@ -64,17 +64,22 @@ pub fn make(
     };
     let home = folder.join(".plow");
     let env = home.join("agent.env");
+    let pending_file = home.join("setup.json");
+    // latch reserves the file empty before it creates: an empty one beside a
+    // pending create held no credential yet, and the replay fills it.
+    if pending(&folder).is_some() && fs::metadata(&env).is_ok_and(|file| file.len() == 0) {
+        fs::remove_file(&env).map_err(|err| failed(&env, err))?;
+    }
     if env.exists() {
         return existing(latch, folder, &env);
     }
-    let pending_file = home.join("setup.json");
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
     loop {
         let pending = match pending(&folder) {
             Some(pending) => pending,
             None => {
                 let line = choose_line(latch, input, out)?;
-                let key = format!("{:032x}", random());
+                let key = format!("{:032x}", rand::random::<u128>());
                 let pending = Pending {
                     key,
                     line,
@@ -113,7 +118,7 @@ pub fn make(
             code.as_str(),
             "line_taken" | "line_restricted" | "no_such_line"
         );
-        if made.is_ok() || relist || code == "no_text_handle" {
+        if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
             let _ = fs::remove_file(&pending_file);
         }
         match made {
@@ -169,7 +174,7 @@ fn choose_line(
             "Plow has no free number for an agent right now; try again later",
         ));
     }
-    let picked = (random() % free.len() as u128) as usize;
+    let picked = rand::random_range(0..free.len());
     for (i, line) in free.iter().enumerate() {
         let mark = if i == picked { '*' } else { ' ' };
         writeln!(out, "{mark} {}) {}", i + 1, text(line, "/number")).ok();
@@ -252,13 +257,6 @@ fn fail(message: impl Into<String>) -> Failure {
 
 fn failed(path: &Path, err: std::io::Error) -> Failure {
     fail(format!("{}: {err}", path.display()))
-}
-
-fn random() -> u128 {
-    let mut bytes = [0; 16];
-    let mut urandom = fs::File::open("/dev/urandom").expect("/dev/urandom opens");
-    urandom.read_exact(&mut bytes).expect("/dev/urandom reads");
-    u128::from_le_bytes(bytes)
 }
 
 #[cfg(test)]
@@ -345,8 +343,12 @@ esac
             "{create}"
         );
         assert!(!made.folder.join(".plow/setup.json").exists());
-        let picks: std::collections::HashSet<u128> = (0..64).map(|_| random() % 3).collect();
-        assert!(picks.len() > 1, "always {picks:?}");
+        // The preselected number, taken by Enter, isn't always the same.
+        let latch = fake_latch(dir.path());
+        let picks: std::collections::HashSet<String> = (0..32)
+            .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
+            .collect();
+        assert_eq!(picks.len(), 2, "{picks:?}");
     }
 
     #[test]
@@ -367,8 +369,10 @@ esac
         fs::write(dir.path().join("lose"), "").unwrap();
         let (made, _) = run(dir.path(), "Robin\n\n");
         assert_eq!(made.unwrap_err().details["latch_code"], "outcome_unknown");
-        // No number asked again: the same create, the same key.
-        run(dir.path(), "robin\n").0.unwrap();
+        // The file latch reserved before it was cut off, still empty, and
+        // no number asked again: the same create, the same key.
+        fs::write(dir.path().join("agents/robin/.plow/agent.env"), "").unwrap();
+        run(dir.path(), "robin\ny\n").0.unwrap();
         let creates = creates(dir.path());
         assert_eq!(creates[0], creates[1]);
     }
