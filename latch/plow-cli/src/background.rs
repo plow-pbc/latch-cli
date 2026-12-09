@@ -34,23 +34,31 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     Ok(said)
 }
 
-/// What setup says last, `name` the agent's.
-pub fn ending(name: &str, folder: &Path) -> String {
-    let home = std::env::home_dir().unwrap_or_default();
-    let shown = match folder.strip_prefix(&home) {
-        Ok(inside) => format!("~/{}", inside.display()),
-        Err(_) => folder.display().to_string(),
-    };
-    format!(
-        "Done. {name} is running and just texted you. Check your phone.\n\
-         {name} runs in the background. To watch it work:\n   cd {shown} && kitchen attach"
-    )
-}
-
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
 /// cooks' lack of it in case plow is installed for every folder.
+///
+/// Each role's plow and latch are pinned to a folder here, over whatever
+/// credential the person's shell or tmux carries: the sous's to the agent's
+/// `.plow`, whose plugin also gives its latch the agent's own state folder;
+/// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
+/// `latch` never acts as the owner.
 fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Failure> {
-    let env = json!({"PLOW_HOME": home});
+    let pinned = |home: &Path| {
+        let mut env = json!({"PLOW_HOME": home});
+        for name in [
+            "PLOW_AGENT_TOKEN",
+            "PLOW_TOKEN_FILE",
+            "PLOW_API_BASE",
+            "PLOW_API_URL",
+        ] {
+            env[name] = json!("");
+        }
+        env
+    };
+    let env = pinned(home);
+    let cooks = home.join("cooks");
+    let mut cooks_env = pinned(&cooks);
+    cooks_env["LATCH_STATE_DIR"] = json!(cooks.join("latch"));
     let file = json!({
         "sous": {"claude": {
             "pluginDirs": [crate::claude::write_plugin(home)?.join("plow")],
@@ -60,6 +68,7 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
         "cooks": {"claude": {"settings": {
             "enabledPlugins": {"plow@plow": false},
             "deniedMcpServers": [{"serverName": "plow"}],
+            "env": cooks_env,
         }}},
     });
     let path = folder.join(".kitchen.json");
@@ -177,7 +186,12 @@ mod tests {
         assert!(plugin.join(".claude-plugin/plugin.json").is_file());
         let file = fs::read_to_string(folder.join(".kitchen.json")).unwrap();
         let file: Value = serde_json::from_str(&file).unwrap();
-        let env = json!({"PLOW_HOME": home});
+        let unset = json!({"PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""});
+        let mut env = unset.clone();
+        env["PLOW_HOME"] = json!(home);
+        let mut cooks = unset;
+        cooks["PLOW_HOME"] = json!(home.join("cooks"));
+        cooks["LATCH_STATE_DIR"] = json!(home.join("cooks/latch"));
         let plow = json!({"command": "/opt/bin/plow", "args": ["mcp", "claude"], "env": env});
         assert_eq!(
             file,
@@ -190,51 +204,38 @@ mod tests {
                 "cooks": {"claude": {"settings": {
                     "enabledPlugins": {"plow@plow": false},
                     "deniedMcpServers": [{"serverName": "plow"}],
+                    "env": cooks,
                 }}},
             })
         );
     }
 
-    /// After a restart both are stopped: setup starts each, the kitchen in
-    /// the agent's folder.
+    /// After a restart either may have stopped: a rerun starts only that,
+    /// the kitchen in the agent's folder.
     #[test]
-    fn a_rerun_starts_a_stopped_agent_and_host() {
-        let (dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_STOPPED);
-        let said = run(&folder, &tools).unwrap();
-
-        assert_eq!(
-            said,
-            [
-                "Your agent is running in the background.",
-                "latch is running."
-            ]
-        );
-        let open = format!("{}: open --detach --resume", folder.display());
-        assert_eq!(calls(dir.path(), "kitchen"), [open]);
-        let latch: Vec<_> = calls(dir.path(), "latch")
-            .into_iter()
-            .map(|c| c.split_once(": ").unwrap().1.to_string())
-            .collect();
-        assert_eq!(latch, ["status --local", "serve -d --again"]);
-    }
-
-    #[test]
-    fn a_rerun_with_both_running_starts_neither_again() {
-        let (dir, folder, tools) = setup(KITCHEN_RUNNING, LATCH_RUNNING);
-        let said = run(&folder, &tools).unwrap();
-
-        assert_eq!(
-            said,
-            [
-                "Your agent is already running.",
-                "latch is already running."
-            ]
-        );
-        let latch = calls(dir.path(), "latch");
-        assert!(
-            latch.len() == 1 && latch[0].ends_with(": status --local"),
-            "{latch:?}"
-        );
+    fn a_rerun_starts_only_what_stopped() {
+        let opening = "Your agent is running in the background.";
+        let opened = "Your agent is already running.";
+        let (starting, started) = ("latch is running.", "latch is already running.");
+        let status = ["status --local"].as_slice();
+        let restart = ["status --local", "serve -d --again"].as_slice();
+        for (kitchen, latch, said, args) in [
+            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], restart),
+            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], status),
+            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], status),
+            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], restart),
+        ] {
+            let (dir, folder, tools) = setup(kitchen, latch);
+            assert_eq!(run(&folder, &tools).unwrap(), said);
+            let open = format!("{}: open --detach --resume", folder.display());
+            assert_eq!(calls(dir.path(), "kitchen"), [open]);
+            let latch = calls(dir.path(), "latch");
+            let latch: Vec<_> = latch
+                .iter()
+                .map(|c| c.split_once(": ").unwrap().1)
+                .collect();
+            assert_eq!(latch, args);
+        }
     }
 
     #[test]
@@ -275,20 +276,6 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("tmux not found")
-        );
-    }
-
-    #[test]
-    fn the_ending_says_how_to_watch_the_agent() {
-        let folder = std::env::home_dir().unwrap().join("Plow/agents/robin");
-        let ending = ending("Robin", &folder);
-        assert!(
-            ending.starts_with("Done. Robin is running and just texted you."),
-            "{ending}"
-        );
-        assert!(
-            ending.ends_with("\n   cd ~/Plow/agents/robin && kitchen attach"),
-            "{ending}"
         );
     }
 }
