@@ -13,6 +13,7 @@ mod cli;
 pub mod failure;
 mod help;
 pub mod listen;
+pub mod new_agent;
 mod output;
 mod signature;
 

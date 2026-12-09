@@ -1,0 +1,396 @@
+//! Setup's agent step: the person picks a free number and names their agent;
+//! latch creates it with their owner login (plow never holds that login), the
+//! agent's line greets them, and its credential lands in
+//! `ROOT/<slug>/.plow/agent.env`. Safe to rerun: an unfinished create is
+//! replayed with its key, and an agent's credential is never overwritten.
+
+use std::fs;
+use std::io::{BufRead, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::failure::{FAILED, Failure, NEEDS_SETUP};
+
+/// An agent with its folder ready.
+#[derive(Debug)]
+pub struct Agent {
+    pub folder: PathBuf,
+    pub name: String,
+    pub number: String,
+    /// What became of this run's greeting (`sent`, `unconfirmed`, `failed`);
+    /// none when the folder already held the agent.
+    pub greeting: Option<String>,
+}
+
+/// A create sent but not known to have finished, kept until the credential
+/// is saved: Plow answers its key again with the same agent and no second
+/// greeting.
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    key: String,
+    line: String,
+    name: String,
+}
+
+/// Asks for a name and a free number, and has `latch` create the agent in a
+/// folder under `root`, talking to the person over `input` and `out`.
+pub fn make(
+    latch: &Path,
+    root: &Path,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<Agent, Failure> {
+    let (name, folder) = loop {
+        let name = ask(input, out, "Name your agent [Agent]: ")?;
+        let name = if name.is_empty() {
+            "Agent".into()
+        } else {
+            name
+        };
+        let folder = root.join(slug(&name));
+        if folder == root {
+            writeln!(out, "A name needs a letter or a digit.").ok();
+        } else if !folder.exists() || pending(&folder).is_some() {
+            break (name, folder);
+        } else {
+            let question = format!("{} already exists. Use it? [Y/n] ", folder.display());
+            if !ask(input, out, &question)?.to_lowercase().starts_with('n') {
+                break (name, folder);
+            }
+        }
+    };
+    let home = folder.join(".plow");
+    let env = home.join("agent.env");
+    if env.exists() {
+        return existing(latch, folder, &env);
+    }
+    let pending_file = home.join("setup.json");
+    fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
+    loop {
+        let pending = match pending(&folder) {
+            Some(pending) => pending,
+            None => {
+                let line = choose_line(latch, input, out)?;
+                let key = format!("{:032x}", random());
+                let pending = Pending {
+                    key,
+                    line,
+                    name: name.clone(),
+                };
+                let json = serde_json::to_vec(&pending).expect("serializes");
+                fs::write(&pending_file, json).map_err(|err| failed(&pending_file, err))?;
+                pending
+            }
+        };
+        let greeting = format!(
+            "Hey, I'm {}, your agent. Text me here anytime.",
+            pending.name
+        );
+        let made = latch_json(
+            latch,
+            &[
+                "agents",
+                "new",
+                "--own",
+                "--credential-file",
+                env.to_str().expect("a UTF-8 home"),
+                "--name",
+                &pending.name,
+                "--line",
+                &pending.line,
+                "--greeting",
+                &greeting,
+                "--idempotency-key",
+                &pending.key,
+            ],
+        );
+        let code = made.as_ref().err().map_or("", latch_code).to_string();
+        // Refused before anything was made: the next try is a new choice.
+        let relist = matches!(
+            code.as_str(),
+            "line_taken" | "line_restricted" | "no_such_line"
+        );
+        if made.is_ok() || relist || code == "no_text_handle" {
+            let _ = fs::remove_file(&pending_file);
+        }
+        match made {
+            Ok(made) => {
+                return Ok(Agent {
+                    folder,
+                    name: pending.name,
+                    number: text(&made, "/agent/line/number"),
+                    greeting: made["greeting"].as_str().map(Into::into),
+                });
+            }
+            Err(_) if code == "no_text_handle" => {
+                let message = "Your Plow account has no phone number or Apple ID for your agent to text. Add one in Plow, then run plow setup again.";
+                return Err(Failure::new(NEEDS_SETUP, message.into()));
+            }
+            Err(_) if relist => {
+                writeln!(out, "That number can't take your agent now; pick another.").ok();
+            }
+            Err(failure) => return Err(failure),
+        }
+    }
+}
+
+/// The folder's agent, already made: shown by latch from the uid its file
+/// keeps.
+fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
+    let file = fs::read_to_string(env).map_err(|err| failed(env, err))?;
+    let uid = file
+        .lines()
+        .find_map(|line| line.strip_prefix("# plow-agent-uid: "));
+    let uid = uid.ok_or_else(|| fail(format!("{} names no agent", env.display())))?;
+    let shown = latch_json(latch, &["agents", "show", uid.trim()])?;
+    Ok(Agent {
+        folder,
+        name: text(&shown, "/agent/name"),
+        number: text(&shown, "/agent/line/number"),
+        greeting: None,
+    })
+}
+
+/// Lists the free numbers with one picked at random, so not everyone lands
+/// on the first, and returns the uid of the line the person takes.
+fn choose_line(
+    latch: &Path,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<String, Failure> {
+    let listed = latch_json(latch, &["agents", "lines"])?;
+    let lines = listed["lines"].as_array().into_iter().flatten();
+    let free: Vec<&Value> = lines.filter(|line| line["available"] == true).collect();
+    if free.is_empty() {
+        return Err(fail(
+            "Plow has no free number for an agent right now; try again later",
+        ));
+    }
+    let picked = (random() % free.len() as u128) as usize;
+    for (i, line) in free.iter().enumerate() {
+        let mark = if i == picked { '*' } else { ' ' };
+        writeln!(out, "{mark} {}) {}", i + 1, text(line, "/number")).ok();
+    }
+    loop {
+        let answer = ask(
+            input,
+            out,
+            &format!("Your agent's number [{}]: ", picked + 1),
+        )?;
+        let chosen = match answer.as_str() {
+            "" => Some(picked),
+            number => number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)),
+        };
+        if let Some(line) = chosen.and_then(|i| free.get(i)) {
+            return Ok(text(line, "/uid"));
+        }
+    }
+}
+
+/// The name in lowercase, with a `-` for each run of anything but letters
+/// and digits: a folder name on any filesystem.
+fn slug(name: &str) -> String {
+    let lowered = name.to_lowercase();
+    let words = lowered
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty());
+    words.collect::<Vec<_>>().join("-")
+}
+
+fn pending(folder: &Path) -> Option<Pending> {
+    serde_json::from_slice(&fs::read(folder.join(".plow/setup.json")).ok()?).ok()
+}
+
+/// One line of the person's answer, trimmed; their input ending stops setup.
+fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result<String, Failure> {
+    write!(out, "{question}").and_then(|()| out.flush()).ok();
+    let mut answer = String::new();
+    match input.read_line(&mut answer) {
+        Ok(read) if read > 0 => Ok(answer.trim().to_string()),
+        _ => Err(fail("setup needs answers on its input")),
+    }
+}
+
+/// Runs latch and reads its JSON answer, or its error line as a failure
+/// with latch's code in `latch_code`.
+fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
+    let output = Command::new(latch)
+        .args(args)
+        .output()
+        .map_err(|err| failed(latch, err))?;
+    if output.status.success() {
+        return serde_json::from_slice(&output.stdout)
+            .map_err(|_| fail("latch's answer was not JSON"));
+    }
+    let said: Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
+    let message = said["error"]["message"].as_str().unwrap_or("latch failed");
+    Err(fail(message).detail("latch_code", said["error"]["code"].clone()))
+}
+
+fn latch_code(failure: &Failure) -> &str {
+    failure
+        .details
+        .get("latch_code")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+fn text(value: &Value, pointer: &str) -> String {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .into()
+}
+
+fn fail(message: impl Into<String>) -> Failure {
+    Failure::new(FAILED, message.into())
+}
+
+fn failed(path: &Path, err: std::io::Error) -> Failure {
+    fail(format!("{}: {err}", path.display()))
+}
+
+fn random() -> u128 {
+    let mut bytes = [0; 16];
+    let mut urandom = fs::File::open("/dev/urandom").expect("/dev/urandom opens");
+    urandom.read_exact(&mut bytes).expect("/dev/urandom reads");
+    u128::from_le_bytes(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// A stand-in latch with three lines, the middle one held. `agents new`
+    /// writes the credential file as latch does, unless a `refuse` or `lose`
+    /// file in its folder says to refuse the number or lose the answer once.
+    fn fake_latch(dir: &Path) -> PathBuf {
+        let path = dir.join("latch");
+        let d = dir.display();
+        let script = format!(
+            r#"#!/bin/sh
+echo "$*" >> '{d}/calls'
+case "$1 $2" in
+"agents lines") echo '{{"lines": [{{"uid": "ln_1", "number": "+15550000001", "available": true}},
+  {{"uid": "ln_2", "number": "+15550000002", "available": false}},
+  {{"uid": "ln_3", "number": "+15550000003", "available": true}}]}}';;
+"agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
+"agents new")
+  [ -e '{d}/refuse' ] && rm '{d}/refuse' && echo '{{"error": {{"code": "line_taken"}}}}' >&2 && exit 2
+  [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
+  while [ "$1" != --credential-file ]; do shift; done
+  printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
+  echo '{{"agent": {{"line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
+esac
+"#
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    fn run(dir: &Path, answers: &str) -> (Result<Agent, Failure>, String) {
+        let mut out = Vec::new();
+        let made = make(
+            &fake_latch(dir),
+            &dir.join("agents"),
+            &mut answers.as_bytes(),
+            &mut out,
+        );
+        (made, String::from_utf8(out).unwrap())
+    }
+
+    /// The `agents new` command lines latch was given.
+    fn creates(dir: &Path) -> Vec<String> {
+        let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
+        calls
+            .lines()
+            .filter(|c| c.starts_with("agents new"))
+            .map(String::from)
+            .collect()
+    }
+
+    fn key(create: &str) -> &str {
+        create.split("--idempotency-key ").nth(1).unwrap()
+    }
+
+    #[test]
+    fn only_free_numbers_are_offered_one_picked_at_random_and_the_agent_greets() {
+        let dir = tempfile::tempdir().unwrap();
+        let (made, said) = run(dir.path(), "Robin Hood\n\n");
+        let made = made.unwrap();
+        assert!(
+            said.contains("+15550000001") && said.contains("+15550000003"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("+15550000002") && !said.contains("secret"),
+            "{said}"
+        );
+        assert_eq!(made.folder, dir.path().join("agents/robin-hood"));
+        assert_eq!(
+            (made.greeting.as_deref(), made.number.as_str()),
+            (Some("sent"), "+15550000003")
+        );
+        let create = &creates(dir.path())[0];
+        assert!(create.contains("--name Robin Hood --line ln_"), "{create}");
+        assert!(
+            create.contains("--greeting Hey, I'm Robin Hood, your agent."),
+            "{create}"
+        );
+        assert!(!made.folder.join(".plow/setup.json").exists());
+        let picks: std::collections::HashSet<u128> = (0..64).map(|_| random() % 3).collect();
+        assert!(picks.len() > 1, "always {picks:?}");
+    }
+
+    #[test]
+    fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("refuse"), "").unwrap();
+        let (made, said) = run(dir.path(), "Robin\n1\n2\n");
+        made.unwrap();
+        assert!(said.contains("pick another"), "{said}");
+        let creates = creates(dir.path());
+        assert!(creates[0].contains("--line ln_1") && creates[1].contains("--line ln_3"));
+        assert_ne!(key(&creates[0]), key(&creates[1]));
+    }
+
+    #[test]
+    fn a_lost_create_is_sent_again_with_its_key_on_the_next_run() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("lose"), "").unwrap();
+        let (made, _) = run(dir.path(), "Robin\n\n");
+        assert_eq!(made.unwrap_err().details["latch_code"], "outcome_unknown");
+        // No number asked again: the same create, the same key.
+        run(dir.path(), "robin\n").0.unwrap();
+        let creates = creates(dir.path());
+        assert_eq!(creates[0], creates[1]);
+    }
+
+    #[test]
+    fn an_existing_folder_is_asked_about_and_its_credential_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join("agents/robin/.plow/agent.env");
+        fs::create_dir_all(env.parent().unwrap()).unwrap();
+        fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();
+
+        let (made, said) = run(dir.path(), "Robin\nn\nSam\n\n");
+        assert!(said.contains("robin already exists. Use it?"), "{said}");
+        assert_eq!(made.unwrap().folder, dir.path().join("agents/sam"));
+
+        let (made, _) = run(dir.path(), "Robin\ny\n");
+        let made = made.unwrap();
+        assert_eq!((made.name.as_str(), made.greeting), ("Robin", None));
+        assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
+        assert_eq!(
+            fs::read_to_string(&env).unwrap(),
+            "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
+        );
+    }
+}
