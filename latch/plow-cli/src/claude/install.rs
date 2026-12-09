@@ -55,6 +55,7 @@ const PLUGIN: [(&str, &str); 5] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
+const RUN: &str = "Then run claude in your agent's folder. Restart Claude Code sessions already running (/exit, then claude --resume).";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {
@@ -131,7 +132,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
         "scope": scope,
         "plugin": plugin,
         "restart_required": true,
-        "next": RESTART,
+        "next": RUN,
     }))
 }
 
@@ -191,7 +192,8 @@ fn absent(ran: &Output) -> bool {
 /// Writes plow's plugin under `home` as this plow has it, and returns its
 /// folder. Claude Code reads the plugin from there, so this is all an
 /// installed plugin needs to match an updated plow. A file that already
-/// matches is left alone.
+/// matches is left alone; one that doesn't is replaced whole, so a session
+/// starting meanwhile never reads half of it.
 pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
@@ -204,8 +206,11 @@ pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
+    let name = path.file_name().expect("a file").to_string_lossy();
+    let staged = path.with_file_name(format!(".{name}.plow-{}", std::process::id()));
     let written = fs::create_dir_all(path.parent().expect("each file is in a folder"))
-        .and_then(|()| fs::write(path, text));
+        .and_then(|()| fs::write(&staged, text))
+        .and_then(|()| fs::rename(&staged, path));
     written.map_err(|e| {
         Failure::new(FAILED, format!("Can't write {}.", path.display()))
             .detail("cause", e.to_string())
@@ -231,18 +236,6 @@ fn failed(args: &[&str], ran: &Output) -> Failure {
         .detail("said", String::from_utf8_lossy(said).trim())
 }
 
-/// The plugins Claude Code has installed, as `claude plugin list --json`
-/// lists them.
-pub(super) fn list_plugins(claude: &Path) -> Result<Vec<Value>, Failure> {
-    let args = ["plugin", "list", "--json"];
-    let ran = start(claude, &args)?;
-    let plugins = ran
-        .status
-        .success()
-        .then(|| serde_json::from_slice(&ran.stdout).ok());
-    plugins.flatten().ok_or_else(|| failed(&args, &ran))
-}
-
 fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
     Command::new(claude)
         .args(args)
@@ -250,7 +243,7 @@ fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
         .map_err(claude_not_found)
 }
 
-pub(super) fn claude_not_found(e: std::io::Error) -> Failure {
+fn claude_not_found(e: std::io::Error) -> Failure {
     Failure::new(
         CLAUDE_NOT_FOUND,
         "Can't run Claude Code's `claude` command.".into(),

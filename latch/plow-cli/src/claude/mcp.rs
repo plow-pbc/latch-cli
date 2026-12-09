@@ -36,6 +36,10 @@ pub fn serve() -> Result<(), Failure> {
         )
         .next("plow install claude"));
     }
+    // An update replaces plow but not the plugin it wrote; the two must match.
+    // Claude Code has read this session's copy by now: the next session reads
+    // this one.
+    super::install::write_plugin(&super::home())?;
     let source = source::configured()?;
     // The folder Claude Code runs this session in, as one name for it.
     let folder = std::env::current_dir()
