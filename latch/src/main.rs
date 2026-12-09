@@ -146,7 +146,7 @@ fn main() -> ExitCode {
         Command::Worker(args) => return worker::run(args),
         // At a terminal, running other latch commands; no runtime of its own.
         Command::Setup(args) if !args.status && term::interactive() => {
-            return setup::run(cli.state_dir);
+            return setup::run(cli.state_dir, args.step.is_some());
         }
         // A browser worker drives its engine on plain threads, no runtime.
         Command::BrowserWorker(args) => {

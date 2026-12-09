@@ -9169,11 +9169,12 @@ fn setup_sets_up_every_connector_with_no_host_running() {
     let env = [("LATCH_TEST_ACCESS", Path::new("granted"))];
     let (mut setup, mut typing, shown) = at_its_own_terminal(&host, &["setup"], &env);
     // Google: yes, and Enter at the offer of another account; on macOS,
-    // Messages and Contacts: yes; rules: none; start latch: no.
+    // Messages and Contacts: yes; rules: none; start latch: no; an agent:
+    // Enter, no.
     let typed: &[u8] = if cfg!(target_os = "macos") {
-        b"y\n\ny\n3\nn\n"
+        b"y\n\ny\n3\nn\n\n"
     } else {
-        b"y\n\n3\nn\n"
+        b"y\n\n3\nn\n\n"
     };
     typing.write_all(typed).unwrap();
     let all = shows(&shown, "Done. Run `latch setup` again any time.");
@@ -9226,13 +9227,13 @@ const SETUP_WAITS: &str = "Press Ctrl-C to stop setup.";
 const SETUP_STOPPED: &str = "Setup stopped. Run `latch setup` again to pick up where you left off.";
 
 /// The answers after Google's step: on macOS Messages and Contacts no;
-/// the device rule blank; start latch no.
+/// the device rule blank; start latch no; an agent no.
 #[cfg(feature = "fake-gog")]
 fn after_google() -> &'static [u8] {
     if cfg!(target_os = "macos") {
-        b"n\n\nn\n"
+        b"n\n\nn\nn\n"
     } else {
-        b"\nn\n"
+        b"\nn\nn\n"
     }
 }
 

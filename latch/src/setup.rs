@@ -1,22 +1,24 @@
 //! `latch setup`: one pass, at a terminal, through what a new machine
 //! needs: a login, Google, on macOS Messages and Contacts, the device rule
-//! (what its agents are always denied), and a running host. None of the steps before the last needs a host running; the last
-//! offers to start one. It is thin: every step runs an existing latch command (and says
-//! which), so a person can do any step by hand later. Each step first looks
+//! (what its agents are always denied), a running host, and last, if the
+//! owner wants one, an agent of theirs that answers texts in Claude Code on
+//! this machine. None of the steps before the host needs one running. It is
+//! thin: every step runs an existing command (and says which), so a person
+//! can do any step by hand later. Each step first looks
 //! whether it is done already and then skips it, so setup can be run again
 //! at any time. Skipping or failing a step never stops the next one;
 //! Ctrl-C stops setup, at any step.
 
 use std::io::BufRead;
-use std::path::PathBuf;
-use std::process::{Command, ExitCode, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Output, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::Duration;
 #[cfg(target_os = "macos")]
 use std::time::Instant;
 
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
 use crate::failure::{Failure, code};
 use crate::gate::rules::Store;
@@ -31,20 +33,27 @@ const RECHECK_FOR: Duration = Duration::from_secs(180);
 /// How often a Google sign-in's wait looks at what was typed.
 const TYPED_EVERY: Duration = Duration::from_millis(100);
 
-pub fn run(state_dir: Option<PathBuf>) -> ExitCode {
+/// The whole setup, or with `agent_only` its last step alone
+/// (`latch setup agent`).
+pub fn run(state_dir: Option<PathBuf>, agent_only: bool) -> ExitCode {
     let mut setup = Setup {
         latch: latch_program(),
         state_dir,
         input: None,
     };
     stop_on_ctrl_c();
-    say("Setting up latch. Each step runs a latch command; you can run it yourself later.");
+    if agent_only {
+        setup.agent(true);
+        return ExitCode::SUCCESS;
+    }
+    say("Setting up latch. Each step runs a command; you can run it yourself later.");
     if setup.log_in() {
         setup.google();
         #[cfg(target_os = "macos")]
         setup.messages_and_contacts();
         setup.rules();
         setup.start();
+        setup.agent(false);
     }
     say("Done. Run `latch setup` again any time.");
     ExitCode::SUCCESS
@@ -87,20 +96,10 @@ struct Ran {
     json: Value,
 }
 
-/// How a Google sign-in at this terminal ended.
-enum SignIn {
-    /// The enable printed its result: Google is on.
-    On,
-    /// The wait was stopped (`s`) before the enable was sent.
-    Skipped,
-    /// Anything else: the `error` line, if the command printed one.
-    Failed(Value),
-}
-
-impl Setup {
-    /// `latch ARGS…` on this state folder, for its JSON answer.
-    fn latch(&self, args: &[&str]) -> Ran {
-        let output = self.command(args).stdin(Stdio::null()).output();
+impl Ran {
+    /// A command that answers as latch does: JSON, on stdout if it worked,
+    /// its error on stderr if it did not.
+    fn read(output: std::io::Result<Output>) -> Ran {
         match output {
             Ok(output) => {
                 let printed = if output.status.success() {
@@ -121,9 +120,26 @@ impl Setup {
             }
             Err(err) => Ran {
                 ok: false,
-                json: serde_json::json!({"error": {"message": err.to_string()}}),
+                json: json!({"error": {"message": err.to_string()}}),
             },
         }
+    }
+}
+
+/// How a Google sign-in at this terminal ended.
+enum SignIn {
+    /// The enable printed its result: Google is on.
+    On,
+    /// The wait was stopped (`s`) before the enable was sent.
+    Skipped,
+    /// Anything else: the `error` line, if the command printed one.
+    Failed(Value),
+}
+
+impl Setup {
+    /// `latch ARGS…` on this state folder, for its JSON answer.
+    fn latch(&self, args: &[&str]) -> Ran {
+        Ran::read(self.command(args).stdin(Stdio::null()).output())
     }
 
     fn input(&mut self) -> &Input {
@@ -447,6 +463,291 @@ impl Setup {
             failed(&started.json, &command);
         }
     }
+
+    /// Step 6, last: an agent of the owner's that answers their texts in
+    /// Claude Code on this machine. Offered once, while it has no
+    /// credential in `~/.plow/agent.env`; `latch setup agent` (`asked`) goes
+    /// on to its folder either way. Only the owner's own login makes one.
+    fn agent(&mut self, asked: bool) {
+        if self.local()["login"]["kind"] != "device" {
+            if asked {
+                say("An agent is made by the owner's own login: run `latch setup` first.");
+            }
+            return;
+        }
+        let credential = plow_home().join("agent.env");
+        let number = if credential.exists() {
+            done("Your agent's credential is in ~/.plow/agent.env.");
+            if !asked {
+                return;
+            }
+            None
+        } else {
+            let question = "Set up an agent that answers your texts in Claude Code here? [y/N] ";
+            if !asked && !self.input().yes(question, false) {
+                say("Skipped; later: `latch setup agent`.");
+                return;
+            }
+            let Some(number) = self.new_agent(&credential) else {
+                return;
+            };
+            Some(number)
+        };
+        let Some(plow) = self.plow() else { return };
+        if on_path("claude").is_none() {
+            say("Claude Code isn't installed: install it, then run `latch setup agent` to finish.");
+            return;
+        }
+        let answer = self.input().answer("The agent's folder [~/agent]: ");
+        let folder = match answer.as_str() {
+            "" => home().join("agent"),
+            typed => match typed.strip_prefix("~/") {
+                Some(under) => home().join(under),
+                None => PathBuf::from(typed),
+            },
+        };
+        if let Err(err) = std::fs::create_dir_all(&folder) {
+            eprintln!("✗ Can't make {}: {err}", folder.display());
+            return;
+        }
+        let shown = folder.display();
+        let kitchen = on_path("kitchen").is_some()
+            && self
+                .input()
+                .yes("Run the agent as kitchen's sous there? [y/N] ", false);
+        let start = if kitchen {
+            if !self.plow_for_kitchen(&plow, &folder) {
+                return;
+            }
+            format!("cd {shown} && kitchen open")
+        } else {
+            let install = "plow install claude --scope local";
+            step("Add plow to Claude Code in that folder", install);
+            let ran = Ran::read(
+                Command::new(&plow)
+                    .args(["install", "claude", "--scope", "local"])
+                    .current_dir(&folder)
+                    .stdin(Stdio::null())
+                    .output(),
+            );
+            if !ran.ok {
+                failed(&ran.json, &format!("cd {shown} && {install}"));
+                return;
+            }
+            done("plow is in Claude Code in that folder, and only there.");
+            format!("cd {shown} && claude")
+        };
+        let line = number.unwrap_or_else(|| "its line".into());
+        say(&format!(
+            "Start your agent: {start}, and leave it running. Then text {line} from your phone."
+        ));
+    }
+
+    /// The agent itself, on a free line the owner picks, with the name they
+    /// give it: its phone number once made.
+    fn new_agent(&mut self, credential: &Path) -> Option<String> {
+        let lines = self.latch(&["agents", "lines"]);
+        if !lines.ok {
+            failed(&lines.json, "latch agents lines");
+            return None;
+        }
+        let free: Vec<&Value> = lines.json["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|line| line["available"] == true)
+            .collect();
+        if free.is_empty() {
+            say("No phone line is free for a new agent: `latch agents lines` lists them.");
+            return None;
+        }
+        say("Free lines:");
+        for (n, line) in free.iter().enumerate() {
+            let number = line["number"].as_str().unwrap_or_default();
+            match line["name"].as_str() {
+                Some(name) => say(&format!("  {}) {number} ({name})", n + 1)),
+                None => say(&format!("  {}) {number}", n + 1)),
+            }
+        }
+        let picked = self.input().answer("Line [1]: ");
+        let line = match picked.as_str() {
+            "" => Some(free[0]),
+            typed => typed
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| free.get(n.checked_sub(1)?).copied()),
+        };
+        let Some(line) = line else {
+            say(&format!(
+                "There's no line {picked}; run `latch setup agent` to pick again."
+            ));
+            return None;
+        };
+        let name = self.input().answer("The agent's name: ");
+        if name.is_empty() {
+            say("No name, so no agent; later: `latch setup agent`.");
+            return None;
+        }
+        let number = line["number"].as_str().unwrap_or_default().to_string();
+        let uid = line["uid"].as_str().unwrap_or_default();
+        let file = credential.to_string_lossy();
+        step(
+            "Create the agent",
+            "latch agents new --own --name NAME --line LINE --credential-file ~/.plow/agent.env",
+        );
+        let args = [
+            "agents",
+            "new",
+            "--own",
+            "--name",
+            &name,
+            "--line",
+            uid,
+            "--credential-file",
+            &file,
+        ];
+        let created = self.latch(&args);
+        if !created.ok {
+            failed(&created.json, "latch setup agent");
+            return None;
+        }
+        done(&format!("{name} answers texts on {number}."));
+        Some(number)
+    }
+
+    /// The installed plow, installed now if it isn't yet.
+    fn plow(&self) -> Option<PathBuf> {
+        if let Some(plow) = installed_plow() {
+            return Some(plow);
+        }
+        step("Install plow", PLOW_INSTALL);
+        let ran = Command::new("sh")
+            .args(["-c", PLOW_INSTALL])
+            .stdin(Stdio::null())
+            .status();
+        match installed_plow() {
+            Some(plow) if ran.is_ok_and(|status| status.success()) => {
+                done("plow is installed.");
+                Some(plow)
+            }
+            _ => {
+                eprintln!("✗ plow didn't install.\n  Try again later: {PLOW_INSTALL}");
+                None
+            }
+        }
+    }
+
+    /// plow for kitchen's sous in `folder` and no other session there: its
+    /// plugin and MCP server in the sous's block of the folder's
+    /// `.kitchen.json`, and nothing registered with Claude Code, so a cook
+    /// hired there never has plow, whenever it was hired.
+    fn plow_for_kitchen(&self, plow: &Path, folder: &Path) -> bool {
+        step(
+            "Add plow to kitchen's sous there",
+            "plow install claude --scope none, then .kitchen.json",
+        );
+        if let Err(json) = write_plow_plugin(plow) {
+            failed(&json, "latch setup agent");
+            return false;
+        }
+        let plugin = plow_home().join("claude").join("plugin").join("plow");
+        if let Err(why) = sous_gets_plow(folder, &plugin, plow) {
+            eprintln!("✗ {why}\n  Try again later: latch setup agent");
+            return false;
+        }
+        done("plow is in .kitchen.json for kitchen's sous there; cooks don't get it.");
+        true
+    }
+}
+
+/// Installs the newest plow into ~/.local/bin, checking its signature.
+const PLOW_INSTALL: &str = "curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | sh";
+
+fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_default()
+}
+
+/// plow's own folder, where it reads the agent's credential and keeps its
+/// plugin for Claude Code.
+fn plow_home() -> PathBuf {
+    home().join(".plow")
+}
+
+/// The program `name` resolves to on PATH.
+fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+/// plow on PATH, or where its installer puts it.
+fn installed_plow() -> Option<PathBuf> {
+    on_path("plow").or_else(|| {
+        let installed = home().join(".local/bin/plow");
+        installed.is_file().then_some(installed)
+    })
+}
+
+/// Writes plow's plugin into `~/.plow/claude/plugin`, registering nothing.
+// TODO: run `plow install claude --scope none`, which writes the plugin and
+// registers nothing, once plow has it. Until then a local-scope install in
+// a throwaway folder, taken out again, leaves the same files behind.
+fn write_plow_plugin(plow: &Path) -> Result<(), Value> {
+    let scratch =
+        tempfile::tempdir().map_err(|err| json!({"error": {"message": err.to_string()}}))?;
+    for action in ["install", "uninstall"] {
+        let ran = Ran::read(
+            Command::new(plow)
+                .args([action, "claude", "--scope", "local"])
+                .current_dir(scratch.path())
+                .stdin(Stdio::null())
+                .output(),
+        );
+        if !ran.ok {
+            return Err(ran.json);
+        }
+    }
+    Ok(())
+}
+
+/// Puts plow's plugin and MCP server in the sous's Claude block of
+/// `folder/.kitchen.json`, keeping everything else the file says.
+fn sous_gets_plow(folder: &Path, plugin: &Path, plow: &Path) -> Result<(), String> {
+    let path = folder.join(".kitchen.json");
+    let mut file: Value = match std::fs::read_to_string(&path) {
+        Ok(text) => {
+            serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))?
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    let not_kitchens = || format!("{} isn't a .kitchen.json kitchen reads", path.display());
+    let claude = file
+        .as_object_mut()
+        .and_then(|file| object(file, "sous"))
+        .and_then(|sous| object(sous, "claude"))
+        .ok_or_else(not_kitchens)?;
+    let servers = object(claude, "mcpServers").ok_or_else(not_kitchens)?;
+    servers.insert(
+        "plow".into(),
+        json!({"command": plow, "args": ["mcp", "claude"]}),
+    );
+    let dirs = claude
+        .entry("pluginDirs")
+        .or_insert(json!([]))
+        .as_array_mut()
+        .ok_or_else(not_kitchens)?;
+    let plugin = json!(plugin);
+    if !dirs.contains(&plugin) {
+        dirs.push(plugin);
+    }
+    let text = serde_json::to_string_pretty(&file).expect("JSON") + "\n";
+    std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// `map[key]`, made an empty object if missing; none if it isn't one.
+fn object<'a>(map: &'a mut Map<String, Value>, key: &str) -> Option<&'a mut Map<String, Value>> {
+    map.entry(key).or_insert(json!({})).as_object_mut()
 }
 
 /// What starts this state folder's host in the background: with `--again`

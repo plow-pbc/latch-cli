@@ -120,6 +120,19 @@ each is skipped once done, so you can run setup again at any time:
    tell them (`latch rules set TEXT`). Enter leaves it empty: nothing
    denied.
 5. **Start the host** (`latch serve -d`), if you say yes.
+6. **Set up an agent** that answers your texts in Claude Code on this
+   machine, if you say yes (`latch setup agent` does this step alone, any
+   time). Pick a free line and name the agent: setup makes it with
+   `latch agents new --own --credential-file ~/.plow/agent.env`, installs
+   plow, and asks for the agent's folder (`~/agent` by default). It then
+   adds plow to Claude Code for that folder only
+   (`plow install claude --scope local`). If kitchen is installed and you
+   say the agent runs as kitchen's sous, it instead adds plow's plugin and
+   MCP server to the sous's block of the folder's `.kitchen.json`, so cooks
+   hired there never get plow. Last, it says how to start the agent:
+   `claude` (or `kitchen open`) in that folder. Nobody is at the terminal
+   when a text comes in, so start Claude Code in the permission mode you
+   want the agent to run in unattended, such as `claude --permission-mode auto`.
 
 Ctrl-C stops setup at any step. Run `latch setup` again to pick up where
 you left off.

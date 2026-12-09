@@ -1644,7 +1644,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Local,
         output: "At a terminal, each step and the latch command it ran; skipped steps say so. With Google on, it asks whether to add another Google account (`plugins enable google --add-account`), again after each one added. While waiting for Google sign-in, type s and press Enter to stop waiting and continue setup. Nothing typed during the wait answers a later question. Ctrl-C stops setup at any step (exit 130). Run `latch setup` again to pick up where you left off. Without a terminal, `no_terminal`, whose `next` is the first step not done. With --status, at a terminal or not, `steps`: each step's `step` (login, each connector, rules, host), `state` (done, needed or blocked), `reason`, `args` (the words after `latch` that do it, null once done, or while something else must happen first) and, for a connector, `enabled` and `ready` (enabled and served by a running host). For the owner, the Google step asks Plow (read only) whether Google is connected there: it adds `accounts`, and `connect_url` (where to connect one) while none is; it is blocked when Plow cannot be asked. With an account connected it also asks Plow for their credentials, for up to 5 s, to add `needs_sign_in`: the accounts Google wants the owner to sign in with again (the step is needed when none works); said only when there are some. With --check-access, on a Mac, the Messages and Contacts steps add `access` (granted, not_granted or unknown): whether Plow Latch has Full Disk Access, checked once as the host would and saving nothing.",
         effect: Repeatable(
-            "logs in, enables connectors (and adds the Google accounts the owner chooses to) and, when there are none, sets rules for agents from the preset the owner picks, with no host running, then starts the host if the owner says so; done steps are skipped. --status changes nothing",
+            "logs in, enables connectors (and adds the Google accounts the owner chooses to) and, when there are none, sets rules for agents from the preset the owner picks, with no host running, then starts the host if the owner says so, and offers to set up an agent (as `setup agent`) while there is none; done steps are skipped. --status changes nothing",
         ),
         owner_only: false,
         connector: None,
@@ -1656,6 +1656,20 @@ const ENTRIES: &[Entry] = &[
                 &["setup", "--status", "--check-access"],
             ),
         ],
+    },
+    Entry {
+        id: "setup.agent",
+        runs_on: |_| RunsOn::Local,
+        output: "At a terminal, each step and the command it ran. Without an agent credential in ~/.plow/agent.env, it lists the free lines, asks which one and the agent's name, and runs `agents new --own --credential-file ~/.plow/agent.env`. Then it installs plow if it isn't installed, asks for the agent's folder (~/agent by default) and runs `plow install claude --scope local` there. If kitchen is installed and the owner says the agent runs as kitchen's sous, it instead adds plow's plugin and MCP server to the sous's block of that folder's .kitchen.json, so cooks hired there don't get plow. Last, it says how to start the agent. Without a terminal, `no_terminal`.",
+        effect: Repeatable(
+            "creates an agent on a line in Plow and writes its credential (once), installs plow, and adds plow to the agent's folder in Claude Code or in its .kitchen.json",
+        ),
+        owner_only: true,
+        connector: None,
+        examples: &[ex(
+            "Set up an agent that answers your texts here",
+            &["setup", "agent"],
+        )],
     },
     Entry {
         id: "skill",

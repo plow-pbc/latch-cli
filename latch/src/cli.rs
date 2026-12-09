@@ -273,8 +273,9 @@ pub enum Command {
     ///
     /// Log in, connect Google, on a Mac turn on Messages and Contacts, rules
     /// for agents from a preset when there are none, all with no host
-    /// running, then offer to start latch. Each step runs a latch command and
-    /// is skipped once done, so it can be run again any time; `--status` only
+    /// running, then offer to start latch, and last an agent of yours that
+    /// answers texts in Claude Code here. Each step runs a command and is
+    /// skipped once done, so it can be run again any time; `--status` only
     /// lists the steps
     Setup(SetupArgs),
     /// Internal: the sandboxed process a host starts for each file read or write, exec, Google call and startup probe
@@ -330,6 +331,7 @@ pub struct UpdateArgs {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct SetupArgs {
     /// Only list each step as JSON: done, needed or blocked, why, and the
     /// command that does it. Changes nothing and needs no terminal or host
@@ -340,6 +342,18 @@ pub struct SetupArgs {
     /// `access`. Turns nothing on and saves nothing; takes a second or two
     #[arg(long, requires = "status")]
     pub check_access: bool,
+    #[command(subcommand)]
+    pub step: Option<SetupStep>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SetupStep {
+    /// Set up an agent of yours that answers texts in Claude Code here
+    ///
+    /// Setup's last step alone: create the agent on a free line (its
+    /// credential in ~/.plow/agent.env), install plow, and add plow to the
+    /// agent's folder: for `claude` there, or for kitchen's sous there
+    Agent,
 }
 
 #[derive(Args, Debug)]

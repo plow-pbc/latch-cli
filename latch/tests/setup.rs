@@ -20,6 +20,8 @@ use std::thread;
 /// else for a new name; it keeps the answers in `login-answers`. With
 /// `agent`, the login is an agent's. A device rule is set unless
 /// `no-rules`; a `rules set --revision none TEXT` keeps TEXT in `rules`.
+/// `agents lines` lists a held line and two free ones, and `agents new`
+/// writes the credential file it is given.
 const STUB: &str = r#"#!/bin/sh
 [ "$1" = --state-dir ] && shift 2
 echo "${LATCH_HOST:+LATCH_HOST=$LATCH_HOST }$*" >> "$STUB/calls"
@@ -55,6 +57,10 @@ case "$*" in
     else echo "Logged in as mac." >&2; fi
     touch "$STUB/peer" ;;
   "serve -d"|"serve -d --again") touch "$STUB/ready"; echo '{"pid":4242}' ;;
+  "agents lines")
+    echo '{"lines":[{"uid":"ln_held","number":"+15550000001","name":"Held","available":false,"agent_uid":"ag_0"},{"uid":"ln_a","number":"+15550000002","name":"Robin","available":true,"agent_uid":null},{"uid":"ln_b","number":"+15550000003","name":null,"available":true,"agent_uid":null}]}' ;;
+  "agents new --own "*)
+    mkdir -p "$(dirname "$9")" && echo 'PLOW_AGENT_TOKEN=t' > "$9"; echo '{"agent":{"uid":"ag_1"}}' ;;
   "rules show")
     if [ -f "$STUB/no-rules" ] && [ ! -f "$STUB/rules" ]; then echo '{"device_rule":null,"agents":{}}'
     else echo '{"device_rule":{"text":"Never pay.","revision":"r"},"agents":{}}'; fi ;;
@@ -102,10 +108,24 @@ impl Stub {
             ("latch-stub", STUB),
             // `open` only records what it was asked to open.
             ("bin/open", "#!/bin/sh\necho \"$*\" >> \"$STUB/opened\"\n"),
+            ("bin/claude", "#!/bin/sh\nexit 0\n"),
+            // plow's installer, as `curl … | sh` runs it: it puts plow in
+            // ~/.local/bin. That plow records each call and where it ran.
+            (
+                "bin/curl",
+                "#!/bin/sh\necho 'mkdir -p \"$HOME/.local/bin\" && cp \"$STUB/../plow-stub\" \"$HOME/.local/bin/plow\"'\n",
+            ),
+            (
+                "plow-stub",
+                "#!/bin/sh\necho \"$PWD: $*\" >> \"$STUB/plow-calls\"\necho '{\"target\":\"claude\"}'\n",
+            ),
         ] {
             fs::write(root.join(name), body).unwrap();
             fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // This machine has its agent already, unless a test takes it away.
+        fs::create_dir_all(root.join(".plow")).unwrap();
+        fs::write(root.join(".plow/agent.env"), "PLOW_AGENT_TOKEN=t\n").unwrap();
         Stub { _dir: dir, root }
     }
 
@@ -130,6 +150,11 @@ impl Stub {
     /// `latch setup` at a terminal with `typed` already typed: its exit
     /// code and everything the terminal showed.
     fn setup(&self, typed: &str) -> (Option<i32>, String) {
+        self.at_terminal(&["setup"], typed)
+    }
+
+    /// `latch ARGS…` at a terminal, as `setup` runs it.
+    fn at_terminal(&self, args: &[&str], typed: &str) -> (Option<i32>, String) {
         use std::os::fd::FromRawFd;
         let (mut main, mut side) = (0, 0);
         // SAFETY: openpty fills in two new descriptors, which we then own.
@@ -145,16 +170,14 @@ impl Stub {
         assert_eq!(opened, 0);
         let (mut main, side) =
             unsafe { (fs::File::from_raw_fd(main), fs::File::from_raw_fd(side)) };
-        let path = format!(
-            "{}:{}",
-            self.root.join("bin").display(),
-            std::env::var("PATH").unwrap()
-        );
+        // Only the stand-ins and the system's own programs: never the
+        // claude, plow or kitchen of the machine running the tests.
+        let path = format!("{}:/usr/bin:/bin", self.root.join("bin").display());
         let mut command = Command::new(env!("CARGO_BIN_EXE_latch"));
         command
             .args(["--state-dir"])
             .arg(self.root.join("state"))
-            .arg("setup")
+            .args(args)
             .env("LATCH_SETUP_LATCH", self.root.join("latch-stub"))
             .env("STUB", self.root.join("stub"))
             .env("HOME", &self.root)
@@ -779,4 +802,130 @@ fn status_says_the_device_rule_is_done_once_answered_even_blank() {
         assert_eq!(steps["rules"]["state"], "done", "{text:?}");
         assert_eq!(steps["rules"]["args"], serde_json::Value::Null, "{text:?}");
     }
+}
+
+/// A machine set up but for its agent: logged in, the host running, and
+/// every connector on.
+fn all_but_the_agent() -> Stub {
+    let stub = Stub::new();
+    for done in [
+        "peer",
+        "ready",
+        "enabled-google",
+        "enabled-messages",
+        "enabled-contacts",
+    ] {
+        stub.file(done, "");
+    }
+    fs::remove_file(stub.root.join(".plow/agent.env")).unwrap();
+    stub
+}
+
+#[test]
+fn setup_offers_an_agent_and_adds_plow_to_its_folder_only() {
+    let stub = all_but_the_agent();
+    // No other Google account; an agent, on the second free line, named
+    // Robin, in the default folder.
+    let (code, shown) = stub.setup("\ny\n2\nRobin\n\n");
+    assert_eq!(code, Some(0), "{shown}");
+    let credential = stub.root.join(".plow/agent.env");
+    let calls = stub.read("calls");
+    assert!(
+        calls.contains(&format!(
+            "agents new --own --name Robin --line ln_b --credential-file {}",
+            credential.display()
+        )),
+        "{calls}"
+    );
+    // The held line is never offered.
+    assert!(!shown.contains("+15550000001"), "{shown}");
+    let folder = stub.root.join("agent");
+    assert!(folder.is_dir());
+    assert!(stub.root.join(".local/bin/plow").is_file(), "{shown}");
+    assert_eq!(
+        stub.read("plow-calls"),
+        format!("{}: install claude --scope local\n", folder.display()),
+        "{shown}"
+    );
+    assert!(!folder.join(".kitchen.json").exists());
+    assert!(
+        shown.contains(&format!(
+            "Start your agent: cd {} && claude, and leave it running. Then text +15550000003",
+            folder.display()
+        )),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_agent_for_kitchen_goes_to_the_sous_only_and_registers_nothing_in_its_folder() {
+    let stub = all_but_the_agent();
+    fs::write(stub.root.join("bin/kitchen"), "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(
+        stub.root.join("bin/kitchen"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    let folder = stub.root.join("work");
+    fs::create_dir_all(&folder).unwrap();
+    // What the folder's .kitchen.json already says stays.
+    let cooks = serde_json::json!({"claude": {"settings": {"disableClaudeAiConnectors": true}}});
+    fs::write(
+        folder.join(".kitchen.json"),
+        serde_json::json!({"cooks": cooks}).to_string(),
+    )
+    .unwrap();
+    let (code, shown) = stub.at_terminal(
+        &["setup", "agent"],
+        &format!("\nRobin\n{}\ny\n", folder.display()),
+    );
+    assert_eq!(code, Some(0), "{shown}");
+    let kitchen: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(folder.join(".kitchen.json")).unwrap()).unwrap();
+    let plow = stub.root.join(".local/bin/plow");
+    let plugin = stub.root.join(".plow/claude/plugin/plow");
+    assert_eq!(
+        kitchen,
+        serde_json::json!({
+            "cooks": cooks,
+            "sous": {"claude": {
+                "pluginDirs": [plugin],
+                "mcpServers": {"plow": {"command": plow, "args": ["mcp", "claude"]}},
+            }},
+        }),
+        "{shown}"
+    );
+    // Claude Code is never told about plow in the agent's folder.
+    let plow_calls = stub.read("plow-calls");
+    assert!(
+        !plow_calls.contains(&format!("{}:", folder.display())),
+        "{plow_calls}"
+    );
+    assert!(
+        shown.contains(&format!(
+            "Start your agent: cd {} && kitchen open",
+            folder.display()
+        )),
+        "{shown}"
+    );
+}
+
+#[test]
+fn setup_agent_with_a_credential_already_goes_on_to_the_folder() {
+    let stub = Stub::new();
+    stub.file("peer", "");
+    let (code, shown) = stub.at_terminal(&["setup", "agent"], "\n");
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        shown.contains("✓ Your agent's credential is in ~/.plow/agent.env."),
+        "{shown}"
+    );
+    assert!(!stub.read("calls").contains("agents new"));
+    assert_eq!(
+        stub.read("plow-calls"),
+        format!(
+            "{}: install claude --scope local\n",
+            stub.root.join("agent").display()
+        ),
+    );
 }

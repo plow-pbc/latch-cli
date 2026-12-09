@@ -39,8 +39,9 @@ latch setup
 ```
 
 Setup logs this machine in to Plow: you text a code from your phone. It then
-connects Google, turns on Messages and Contacts on a Mac, and offers to start
-the host.
+connects Google, turns on Messages and Contacts on a Mac, offers to start
+the host, and last offers to set up an agent that answers your texts in
+Claude Code here (`latch setup agent` does that step alone).
 
 Then run `latch` alone to see this machine at a glance.
 

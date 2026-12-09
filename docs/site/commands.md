@@ -40,6 +40,7 @@ latch browser open --host my-mac https://example.com
 | Command | For | What it does, and an example |
 |---|---|---|
 | `latch setup` | Host | Set this machine up, step by step, at a terminal. |
+| `latch setup agent` | Host | Set up an agent of yours that answers texts in Claude Code here. Owner only. |
 | `latch login` | Host | Log this machine or agent in to Plow: create its key if missing and register it. |
 | `latch logout` | Host | Log this machine out of Plow. |
 | `latch status` | Host Agent | Print this machine, its login and account, and the account's hosts. |
