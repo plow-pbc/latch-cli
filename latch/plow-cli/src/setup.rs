@@ -5,6 +5,7 @@
 //! setup with the one command that fixes it.
 
 use std::io::IsTerminal;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -23,9 +24,11 @@ pub fn run() -> Result<(), Failure> {
     let claude = tool("claude", || Ok(fetched(claude, "bash \"$f\"")), false)?;
     // Its own setup and login are left to plow's.
     let latch = || {
-        let file = quoted(&latch_installer()?);
+        let (dir, tag) = latch_installer()?;
+        let (dir, tag) = (quoted(&dir), quoted(Path::new(&tag)));
+        let clean = "rm -f \"$d/install.sh\"; rmdir \"$d\"";
         Ok(format!(
-            "f={file} && trap 'rm -f \"$f\"' EXIT && sh \"$f\" --non-interactive"
+            "d={dir} && trap '{clean}' EXIT && sh \"$d/install.sh\" {tag} --non-interactive"
         ))
     };
     tool("latch", latch, true)?;
@@ -47,11 +50,12 @@ fn fetched(url: &str, run: &str) -> String {
 const LATCH_RELEASES: &str = "https://releases.plow.co/latch-cli";
 const RELEASE_KEY: &str = "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu";
 
-/// latch's install.sh, saved to a file once it checks out: `latest.json`
-/// names the newest release and `SHA256SUMS` lists its install.sh's hash,
-/// each signed with the release key as `latch <tag>`. The installer then
-/// checks everything it downloads in turn.
-fn latch_installer() -> Result<PathBuf, Failure> {
+/// The newest latch release's tag, and its install.sh, saved as
+/// `install.sh` in a new folder only this user can open, once it checks
+/// out: `latest.json` names the release and `SHA256SUMS` lists the
+/// installer's hash, each signed with the release key as `latch <tag>`. The
+/// installer then checks everything it downloads in turn.
+fn latch_installer() -> Result<(PathBuf, String), Failure> {
     let test_key = std::env::var("PLOW_TEST_RELEASE_KEY").ok();
     let key = test_key.filter(|_| cfg!(debug_assertions));
     let key = key.as_deref().unwrap_or(RELEASE_KEY);
@@ -96,10 +100,20 @@ fn latch_installer() -> Result<PathBuf, Failure> {
             "its install.sh is not the one {tag}'s SHA256SUMS lists"
         )));
     }
-    let file = std::env::temp_dir().join(format!("plow-latch-install-{}.sh", std::process::id()));
-    std::fs::write(&file, script)
-        .map_err(|e| Failure::new(FAILED, format!("{}: {e}", file.display())))?;
-    Ok(file)
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let name = format!(
+        "plow-latch-{}-{}",
+        std::process::id(),
+        nanos.unwrap_or_default().as_nanos()
+    );
+    let dir = std::env::temp_dir().join(name);
+    // A new folder, never one that was there: no one else can change the file.
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&dir)
+        .and_then(|()| std::fs::write(dir.join("install.sh"), script))
+        .map_err(|e| Failure::new(FAILED, format!("{}: {e}", dir.display())))?;
+    Ok((dir, tag))
 }
 
 /// `name` where it is, else installed by the shell command `install`. With
@@ -116,14 +130,16 @@ fn tool(
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
-        // Each updater answers one JSON object: `updated`, and latch's
-        // `host.next` when the update stopped a host that ran in a terminal;
-        // or, failing, its error.
-        let out = Command::new(&path)
+        let update = Command::new(&path)
             .arg("update")
             .stdin(Stdio::null())
             .output();
-        let out = out.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
+        // An update can move what the old path led to.
+        let path = find(name).unwrap_or(path);
+        // Each updater answers one JSON object: `updated`, and latch's
+        // `host.next` when the update stopped a host that ran in a terminal;
+        // or, failing, its error.
+        let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
         let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
         let (answer, error) = (json(&out.stdout), json(&out.stderr));
         say(&match (out.status.success(), &answer["updated"]) {
@@ -165,8 +181,10 @@ fn tool(
         .stderr(std::io::stdout())
         .status();
     let path = find(name).filter(|_| ran.is_ok_and(|status| status.success()));
-    let path =
-        path.ok_or_else(|| Failure::new(FAILED, format!("{name} did not install")).next(&install))?;
+    let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
+    let failed =
+        || Failure::new(FAILED, format!("{name} did not install")).next(&format!("{plow} setup"));
+    let path = path.ok_or_else(failed)?;
     say(&format!("{name}: installed {}", version(&path)));
     Ok(path)
 }

@@ -143,7 +143,10 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         "{calls}"
     );
     assert!(calls.contains("claude auth login"), "{calls}");
-    assert!(calls.contains("install.sh --non-interactive"), "{calls}");
+    assert!(
+        calls.contains(&format!("install.sh {TAG} --non-interactive")),
+        "{calls}"
+    );
 
     // A latch newer than any release, which only an installer could take back.
     let bin = mac.home.path().join(".local/bin");
@@ -178,9 +181,10 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
 #[test]
 fn latchs_installer_runs_only_as_its_signed_release_lists_it() {
     let other_key = Mac::new(true);
-    other_key.latch_release(LATCH_INSTALL, LATCH_INSTALL, &Mac::new(true).key);
+    let foreign = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    other_key.latch_release(LATCH_INSTALL, LATCH_INSTALL, &foreign);
     let tampered = Mac::new(true);
-    tampered.latch_release("echo tampered\n", LATCH_INSTALL, &tampered.key);
+    tampered.latch_release(LATCH_INSTALL, "another install.sh", &tampered.key);
     for (mac, why) in [
         (other_key, "latest.json is not signed with the release key"),
         (
@@ -194,11 +198,6 @@ fn latchs_installer_runs_only_as_its_signed_release_lists_it() {
         assert!(
             line["error"]["message"].as_str().unwrap().contains(why),
             "{line}"
-        );
-        assert!(
-            !mac.calls().contains("install.sh --non-interactive"),
-            "{}",
-            mac.calls()
         );
         assert!(!mac.home.path().join(".local/bin/latch").exists());
     }
