@@ -28,7 +28,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource};
+use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
@@ -141,11 +141,13 @@ impl ThreadSource for SwarmReader {
             };
             match answer {
                 Ok((read, earlier)) => {
-                    thread(&read, earlier.as_ref(), &owner, agent, Timestamp::now()).map(Some)
+                    thread(&read, earlier.as_ref(), &owner, agent, Timestamp::now())
+                        .map(Some)
+                        .map_err(Unread::from)
                 }
                 Err(Ran::Refused(code)) if code == "not_found" || code == "not_joined" => Ok(None),
-                Err(Ran::Refused(code)) => Err(format!("swarm read refused it: {code}")),
-                Err(Ran::Failed(why)) => Err(why),
+                Err(Ran::Refused(code)) => Err(format!("swarm read refused it: {code}").into()),
+                Err(Ran::Failed(why)) => Err(why.into()),
             }
         })
     }
@@ -356,6 +358,8 @@ fn thread(
     let said = |m: &Message| Said {
         text: m.text.clone(),
         at: at(m.created_at),
+        id: None,
+        replies_to: None,
     };
     Ok(Thread {
         room: read.room.clone(),
@@ -375,6 +379,9 @@ fn thread(
                 role: role(m, before),
                 text: m.text.clone(),
                 at: at(m.created_at),
+                id: None,
+                replies_to: None,
+                pinned: false,
             })
             .collect(),
         is_owner_dm,
@@ -821,7 +828,7 @@ mod tests {
         unsafe { std::env::set_var("LATCH_SWARM", &program) };
         let reader = SwarmReader::new(dir.path());
         let intent = IntentRef::parse("!dm:plow.co/$ask").unwrap();
-        let unsigned = reader.read(&intent, AGENT).await.unwrap_err();
+        let unsigned = reader.read(&intent, AGENT).await.unwrap_err().why;
         assert!(unsigned.contains("latch swarm signin"), "{unsigned}");
         std::fs::create_dir_all(dir.path().join("gatekeeper")).unwrap();
         std::fs::write(
@@ -843,7 +850,7 @@ mod tests {
         answering(r#"{"error": {"code": "not_joined"}}"#, 1);
         assert!(reader.read(&intent, AGENT).await.unwrap().is_none());
         answering(r#"{"error": {"code": "undecryptable"}}"#, 1);
-        let failed = reader.read(&intent, AGENT).await.unwrap_err();
+        let failed = reader.read(&intent, AGENT).await.unwrap_err().why;
         assert!(failed.contains("undecryptable"), "{failed}");
         answering(&read(&[OWNER, AGENT], vec![]).to_string(), 0);
         let read = reader.read(&intent, AGENT).await.unwrap().unwrap();
@@ -856,7 +863,8 @@ mod tests {
         let missing = SwarmReader::new(dir.path())
             .read(&intent, AGENT)
             .await
-            .unwrap_err();
+            .unwrap_err()
+            .why;
         assert!(missing.contains("could not run swarm"), "{missing}");
         // Named by neither, `swarm` is found on the owner's login PATH, as a
         // host the Mac app started has it.

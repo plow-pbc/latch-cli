@@ -13,11 +13,12 @@
 //!   lists only what is always denied.
 //!
 //! The conversation is optional context. An agent may cite the owner's
-//! message it acts on (`--intent <room>/<event>`); the host reads it itself,
-//! as one of the owner's own devices (`thread.rs`), with the owner's later
-//! messages and the messages around it: the agent never supplies owner
-//! text. Any room the owner and the agent have both joined may be cited, a
-//! group's included, since a conversation can only add a reason to refuse.
+//! message it acts on (`--intent <chat>/<message>` from Plow chat, or a
+//! Swarm `<room>/<event>`); the host reads it itself, as one of the owner's
+//! own devices (`thread.rs`), with the owner's later messages and the
+//! messages around it: the agent never supplies owner text. Any Plow chat
+//! on the agent's line, or any Swarm room the owner and the agent have
+//! both joined, may be cited, a group's included.
 //! A citation that is missing, unreadable, not the owner's, in a room they
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
@@ -38,6 +39,7 @@ pub mod client;
 #[cfg(test)]
 pub mod fake;
 pub(crate) mod owner;
+pub mod plow;
 pub mod requests;
 pub mod rules;
 pub mod suggest;
@@ -323,6 +325,8 @@ impl Gatekeeper {
                 cited: thread::Said {
                     text: text.into(),
                     at: now.timestamp(),
+                    id: None,
+                    replies_to: None,
                 },
                 sender_is_owner: true,
                 later_owner: vec![],
@@ -433,23 +437,29 @@ impl Gatekeeper {
     ) -> Result<Thread, &'static str> {
         let intent = IntentRef::parse(cited.ok_or("none")?).ok_or("bad_intent")?;
         gate["cited"] = json!(format!("{}/{}", intent.room, intent.event));
-        let unread = |reason: &'static str| {
-            move |why: String| {
-                crate::log::log(&format!("gatekeeper: {reason}: {why}"));
-                reason
+        let unread = |unread: thread::Unread| {
+            crate::log::log(&format!("gatekeeper: {}: {}", unread.reason, unread.why));
+            unread.reason
+        };
+        // A Plow message is read for the agent's Plow uid, a Swarm one for
+        // the Swarm account the owner mapped it to.
+        let agents;
+        let agent = match intent.is_plow() {
+            true => uid,
+            false => {
+                agents = self.store.agents().map_err(|why| {
+                    unread(thread::Unread {
+                        reason: "agent_map_unreadable",
+                        why,
+                    })
+                })?;
+                agents.get(uid).ok_or("agent_unmapped")?.as_str()
             }
         };
-        let agents = self
-            .store
-            .agents()
-            .map_err(unread("agent_map_unreadable"))?;
-        let swarm = agents.get(uid).ok_or("agent_unmapped")?;
         let reading = Instant::now();
-        let thread = self.threads.read(&intent, swarm).await;
+        let thread = self.threads.read(&intent, agent).await;
         gate["thread_read_ms"] = json!(reading.elapsed().as_millis() as u64);
-        let thread = thread
-            .map_err(unread("thread_unreadable"))?
-            .ok_or("intent_not_found")?;
+        let thread = thread.map_err(unread)?.ok_or("intent_not_found")?;
         match unusable(&thread) {
             Some(unread) => Err(unread),
             None => Ok(thread),
@@ -624,7 +634,7 @@ fn unavailable(reason: &str, why: &str) -> Failure {
 }
 
 /// How to cite the owner's message.
-const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them (your 1:1, a group or an iMessage chat): its <swarm-message> tag carries `room` and `event_id`. Pass them as --intent <room>/<event_id>";
+const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them (your 1:1 or a group): its <plow-message> tag carries `chat` and `message`. Pass them as --intent <chat>/<message> (from Swarm, a <swarm-message> tag's `room` and `event_id`, as --intent <room>/<event_id>)";
 
 /// The one thing an agent does next about each refusal, so a refusal
 /// teaches it how to get an action through, or that it can't.
@@ -709,21 +719,31 @@ struct State<'a> {
     proposed_action: &'a RawValue,
 }
 
+/// A message the judge is shown. A Plow message has a short `id` the
+/// state's other messages can name in `replies_to`.
 #[derive(Serialize)]
 struct Entry<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     when: String,
     text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replies_to: Option<String>,
 }
 
 #[derive(Serialize)]
 struct ContextShown<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
     from: &'a str,
     when: String,
     text: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    replies_to: Option<String>,
 }
 
-/// The judge's state with the newest `context` messages of the thread's
-/// context.
+/// The judge's state with the thread's pinned context and the newest
+/// `context` messages of the rest.
 fn state<'a>(
     asked: &Asked<'a>,
     context: usize,
@@ -754,10 +774,6 @@ fn state<'a>(
     if shown["kind"] == "run_script" {
         rules_of_judgment.push(RUN_SCRIPT);
     }
-    let entry = |m: &'a thread::Said| Entry {
-        when: ago(now, m.at),
-        text: &m.text,
-    };
     let mut state = State {
         rules_of_judgment,
         now: clock,
@@ -768,16 +784,48 @@ fn state<'a>(
         proposed_action: action,
     };
     if let Some(thread) = asked.chat {
+        let mut skip = unpinned(thread) - context;
+        let shown: Vec<&thread::Context> = thread
+            .context
+            .iter()
+            .filter(|c| match c.pinned || skip == 0 {
+                true => true,
+                false => {
+                    skip -= 1;
+                    false
+                }
+            })
+            .collect();
+        // Each shown message with a uid is named m1, m2, … in the order
+        // shown; a reply names its target only when that is shown too.
+        let ids: Vec<&str> = std::iter::once(&thread.cited)
+            .chain(&thread.later_owner)
+            .filter_map(|m| m.id.as_deref())
+            .chain(shown.iter().filter_map(|c| c.id.as_deref()))
+            .collect();
+        let short = |uid: Option<&String>| {
+            let at = ids
+                .iter()
+                .position(|id| Some(*id) == uid.map(String::as_str))?;
+            Some(format!("m{}", at + 1))
+        };
+        let entry = |m: &'a thread::Said| Entry {
+            id: short(m.id.as_ref()),
+            when: ago(now, m.at),
+            text: &m.text,
+            replies_to: short(m.replies_to.as_ref()),
+        };
         state.cited_message = Some(entry(&thread.cited));
         state.later_owner_messages = Some(thread.later_owner.iter().map(entry).collect());
-        let skip = thread.context.len() - context;
         state.context = Some(
-            thread.context[skip..]
-                .iter()
+            shown
+                .into_iter()
                 .map(|c| ContextShown {
+                    id: short(c.id.as_ref()),
                     from: &c.role,
                     when: ago(now, c.at),
                     text: &c.text,
+                    replies_to: short(c.replies_to.as_ref()),
                 })
                 .collect(),
         );
@@ -786,8 +834,8 @@ fn state<'a>(
 }
 
 /// The state with as much of the newest context as fits Plow's decision
-/// route, and how many context messages that is. The owner's messages are
-/// never cut: if they don't fit, nothing is judged.
+/// route, and how many context messages that is. The owner's messages and
+/// the pinned context are never cut: if they don't fit, nothing is judged.
 fn fit(
     asked: &Asked,
     questions: &[Question],
@@ -795,12 +843,13 @@ fn fit(
     clock: &str,
     action: &RawValue,
 ) -> Result<(Box<RawValue>, usize), Failure> {
-    let mut shown = asked.chat.map_or(0, |thread| thread.context.len());
+    let mut shown = asked.chat.map_or(0, unpinned);
+    let pinned = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
     let rest = request_size(&Value::Null, questions);
     loop {
         let state = state(asked, shown, now, clock, action);
         if rest + state.get().len() <= REQUEST_BUDGET {
-            return Ok((state, shown));
+            return Ok((state, pinned + shown));
         }
         if shown == 0 {
             return Err(unavailable(
@@ -810,6 +859,11 @@ fn fit(
         }
         shown -= (shown / 10).max(1);
     }
+}
+
+/// How many of the thread's context messages may be left out.
+fn unpinned(thread: &Thread) -> usize {
+    thread.context.iter().filter(|c| !c.pinned).count()
 }
 
 /// Whether the browser action the judge is shown fills from the vault: a

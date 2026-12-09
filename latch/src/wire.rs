@@ -60,7 +60,8 @@ pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 pub struct Request {
     pub op: String,
     pub args: Value,
-    /// The owner's message an agent acts on, `<room>/<event>`. Absent
+    /// The owner's message an agent acts on, `<chat>/<message>` (or a
+    /// Swarm `<room>/<event>`). Absent
     /// from an older client, whose `chat` is ignored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,

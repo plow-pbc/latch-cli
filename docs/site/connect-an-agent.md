@@ -133,8 +133,8 @@ drafts without asking. Everything else is judged, and runs unless it
 clearly sends your data somewhere unrelated to the work, has nothing to do
 with what you've been saying to the agent, or your device rule denies it.
 When an agent acts on something you asked for, it cites your message with
-`--intent ROOM/EVENT`, from any chat you share with it (your 1:1, a group
-or an iMessage chat). The host reads
+`--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
+group), or `--intent ROOM/EVENT` from Swarm. The host reads
 that message and your later ones itself: a later “stop” wins. A task you
 give includes its ordinary steps, such as using a site's saved login there.
 An agent quoting you is not you.

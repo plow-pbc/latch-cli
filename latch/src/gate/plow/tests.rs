@@ -1,0 +1,101 @@
+use serde_json::{Value, json};
+
+use super::*;
+use crate::gate::fake::{LINE, agent_sender, member, message};
+
+const CHAT: &str = "cht_group";
+
+fn read(values: Vec<Value>) -> Vec<Message> {
+    values
+        .into_iter()
+        .map(|m| serde_json::from_value(m).unwrap())
+        .collect()
+}
+
+fn chat(members: &[Value]) -> Chat {
+    serde_json::from_value(crate::gate::fake::chat(CHAT, LINE, members)).unwrap()
+}
+
+fn owner(uid: &str, text: &str, minutes_ago: i64) -> Value {
+    message(CHAT, uid, member("Patrick", true), text, minutes_ago)
+}
+
+#[test]
+fn others_are_labelled_by_who_they_are_to_the_chat() {
+    let mut plow_said = message(CHAT, "msg_sys", Value::Null, "Dana joined", 1);
+    plow_said["sender"] = json!({"type": "system", "name": "Plow"});
+    let messages = read(vec![
+        owner("msg_ask", "Book the table", 9),
+        message(CHAT, "msg_me", agent_sender("self"), "Booking", 8),
+        message(CHAT, "msg_max", agent_sender("peer"), "Max is in", 7),
+        message(CHAT, "msg_dana", member("Dana", false), "Me too", 6),
+        owner("msg_more", "for four", 5),
+        plow_said,
+    ]);
+    let group = chat(&[member("Patrick", true), member("Dana", false)]);
+    let thread = thread(&group, &messages, Timestamp::now());
+    assert!(thread.sender_is_owner && !thread.is_owner_dm);
+    assert_eq!(thread.cited.id.as_deref(), Some("msg_ask"));
+    assert_eq!(thread.later_owner.len(), 1);
+    let roles: Vec<&str> = thread.context.iter().map(|c| c.role.as_str()).collect();
+    assert_eq!(
+        roles,
+        ["THIS AGENT", "ANOTHER AGENT", "SOMEONE ELSE (Dana)", "PLOW"]
+    );
+    assert!(thread.context.iter().all(|c| !c.pinned));
+    assert!(thread.complete && thread.shared && !thread.closed && !thread.redacted);
+
+    let dm = chat(&[member("Patrick", true)]);
+    assert!(thread_of(&dm, &messages).is_owner_dm);
+}
+
+fn thread_of(chat: &Chat, messages: &[Message]) -> Thread {
+    thread(chat, messages, Timestamp::now())
+}
+
+/// Others' later messages are the past day's, newest 50; what an owner
+/// message replies to is kept beside them whatever its age, once, and
+/// labelled as before the cited message when it is.
+#[test]
+fn context_is_the_recent_window_plus_every_owner_reply_target() {
+    let earlier = message(CHAT, "msg_offer", agent_sender("self"), "Book it?", 3000);
+    let mut ask = owner("msg_ask", "Book the table", 2900);
+    ask["reply_to"] = json!({"message": earlier.clone()});
+    let stale = message(CHAT, "msg_stale", member("Dana", false), "old news", 2000);
+    let mut values = vec![ask, stale.clone()];
+    values.extend((0..60).map(|n| {
+        message(
+            CHAT,
+            &format!("msg_{n}"),
+            member("Dana", false),
+            "hi",
+            60 - n,
+        )
+    }));
+    let mut yes = owner("msg_yes", "yes", 0);
+    yes["reply_to"] = json!({"message": stale});
+    let mut again = owner("msg_again", "and that", 0);
+    again["reply_to"] = json!({"message": earlier});
+    values.extend([yes, again]);
+    let thread = thread_of(&chat(&[member("Patrick", true)]), &read(values));
+    let ids: Vec<&str> = thread
+        .context
+        .iter()
+        .map(|c| c.id.as_deref().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 1 + 1 + 50);
+    assert_eq!(&ids[..2], ["msg_offer", "msg_stale"]);
+    assert_eq!(ids[2], "msg_10");
+    assert_eq!(
+        thread.context[0].role,
+        "THIS AGENT, BEFORE THE CITED MESSAGE"
+    );
+    assert_eq!(thread.context[1].role, "SOMEONE ELSE (Dana)");
+    assert!(thread.context[0].pinned && thread.context[1].pinned);
+    assert!(!thread.context[2].pinned);
+    assert_eq!(thread.cited.replies_to.as_deref(), Some("msg_offer"));
+    assert_eq!(
+        thread.later_owner[0].replies_to.as_deref(),
+        Some("msg_stale")
+    );
+}
