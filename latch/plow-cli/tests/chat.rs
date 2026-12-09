@@ -307,13 +307,20 @@ fn the_home_file_holds_the_token_and_its_base() {
         "PLOW_API_BASE={}\nPLOW_AGENT_TOKEN=from-file\n# plow-agent-uid: agt_1\n",
         stub.base
     );
-    std::fs::write(home.path().join("agent.env"), file).unwrap();
-    let vars = [("PLOW_HOME", home.path().to_str().unwrap())];
-    answer(plow(&vars, &["chat", "list"], ""));
-    assert_eq!(
-        stub.requests()[0].authorization.as_deref(),
-        Some("Bearer from-file")
-    );
+    let named = home.path().join("agent.env");
+    std::fs::write(&named, file).unwrap();
+    // The home file, and the same file named by PLOW_TOKEN_FILE.
+    for vars in [
+        [("PLOW_HOME", home.path().to_str().unwrap())],
+        [("PLOW_TOKEN_FILE", named.to_str().unwrap())],
+    ] {
+        let before = stub.requests().len();
+        answer(plow(&vars, &["chat", "list"], ""));
+        assert_eq!(
+            stub.requests()[before].authorization.as_deref(),
+            Some("Bearer from-file")
+        );
+    }
 }
 
 #[test]
@@ -330,6 +337,16 @@ fn each_failure_is_one_error_line_with_its_code_and_exit() {
     drop(closed);
     let unreachable = error(plow(&[("PLOW_API_BASE", &gone)], &["chat", "list"], ""));
     assert_eq!(unreachable["code"], "plow_unreachable");
+
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), "two\nlines\n").unwrap();
+    let malformed = [
+        ("PLOW_API_BASE", gone.as_str()),
+        ("PLOW_TOKEN_FILE", file.path().to_str().unwrap()),
+    ];
+    let malformed = error(plow(&malformed, &["chat", "list"], ""));
+    assert_eq!(malformed["code"], "no_credential");
+    assert!(!malformed["message"].as_str().unwrap().contains("lines"));
 
     let stub = Stub::start("");
     let token = [

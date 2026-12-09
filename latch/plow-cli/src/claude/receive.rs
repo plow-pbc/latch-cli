@@ -1,7 +1,8 @@
 //! Once this server holds its folder's lock, hands the session each new
 //! inbound message of every chat, in order, one at a time, moving the chat's
 //! cursor once the plugin acknowledged it. Outbound messages move the
-//! cursor without a turn.
+//! cursor without a turn. A reaction someone adds is a turn too, past
+//! the cursor.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -36,7 +37,11 @@ pub async fn run(
 
 /// Each new message of every chat, as it comes.
 async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
+    let mut reactions = Vec::new();
     loop {
+        // Taken before the chats are, so each reaction's chat is among them,
+        // and kept until they are.
+        reactions.extend(source.reactions().await);
         let cursors = receiving.cursors();
         let chats = match source.chats().await {
             Ok(chats) => chats,
@@ -51,7 +56,7 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
         for chat in chats.iter().filter(|chat| !cursors.contains_key(&chat.uid)) {
             until_ok(|| std::future::ready(receiving.advance(&chat.uid, None))).await;
         }
-        for chat in chats {
+        for chat in &chats {
             let cursor = cursors.get(&chat.uid).cloned().flatten();
             let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
                 continue;
@@ -63,7 +68,7 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
                     // by this server or the next, is known as taken.
                     let turn = Turn {
                         id: format!("{}/{}", message.chat_uid, message.uid),
-                        text: render::prompt(&message, &chat, &files),
+                        text: render::prompt(&message, chat, &files),
                     };
                     inbox.deliver(turn).await;
                 }
@@ -72,6 +77,15 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
                 until_ok(|| std::future::ready(receiving.advance(&chat.uid, Some(&message.uid))))
                     .await;
             }
+        }
+        // After the messages, so a reaction comes after the one it is on.
+        for (event, message) in reactions.drain(..) {
+            let Some(chat) = chats.iter().find(|chat| chat.uid == message.chat_uid) else {
+                continue;
+            };
+            let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
+            let text = render::prompt(&message, chat, &[]);
+            inbox.deliver(Turn { id, text }).await;
         }
         source.changed().await;
     }
