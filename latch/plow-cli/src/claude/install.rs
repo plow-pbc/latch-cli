@@ -196,6 +196,7 @@ fn absent(ran: &Output) -> bool {
     let code = result
         .as_ref()
         .and_then(|result| result["failureCode"].as_str());
+    // `not_installed_at_scope`: installed, but for another folder or scope.
     matches!(
         code,
         Some("not_installed" | "not_installed_at_scope" | "not_configured")
