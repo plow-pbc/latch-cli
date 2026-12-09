@@ -4934,6 +4934,27 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         format!("latch agents remove {MADE}")
     );
     assert!(!lost.exists());
+    // A keyed create's way on is the same create again, into a new file.
+    let lost_path = lost.to_str().unwrap();
+    let keyed = [
+        "agents",
+        "new",
+        "--own",
+        "--credential-file",
+        lost_path,
+        "--name",
+        "Tokenless",
+    ];
+    let (_, error, _) = run(&[
+        &keyed[..],
+        &["--line", "ln_free", "--idempotency-key", "k2"],
+    ]
+    .concat());
+    let next = error["error"]["next"].as_str().unwrap();
+    assert!(
+        next.contains("--idempotency-key and a new --credential-file"),
+        "{error}"
+    );
 
     // A held line, a line that can't send, an owner with no phone to greet,
     // a key whose first create is still greeting, then a lost answer: the

@@ -501,7 +501,18 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
     };
     let uid = created.agent.uid.clone();
     let credential_file = match reserved {
-        Some(reserved) => Some(reserved.keep(&agent_api_url, created.token.as_deref(), &uid)?),
+        Some(reserved) => Some(
+            reserved
+                .keep(&agent_api_url, created.token.as_deref(), &uid)
+                .map_err(|mut failure| {
+                    // Plow answers a keyed create again with a fresh
+                    // credential while the lost one is unused.
+                    if idempotency_key.is_some() {
+                        failure.details["next"] = json!("run the same command again, with its --idempotency-key and a new --credential-file");
+                    }
+                    failure
+                })?,
+        ),
         None => None,
     };
     let own = credential_file.is_some();
