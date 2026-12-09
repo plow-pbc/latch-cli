@@ -180,12 +180,37 @@ fn read_token(path: &Path) -> Result<String, Failure> {
 /// the bare token.
 fn read_token_file(path: &Path) -> Result<(String, Option<String>), Failure> {
     let text = std::fs::read_to_string(path).map_err(|err| unreadable(path, err))?;
-    let file = parse_home(&text, path)?;
-    let token = match (file.token, &file.api_base) {
-        (Some(token), _) => token,
-        (None, Some(_)) => checked("", &path.display())?,
-        (None, None) => checked(text.trim(), &path.display())?,
+    let from = path.display();
+    let lines =
+        (text.lines().map(str::trim)).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    fn assignment(line: &str) -> Option<(&str, &str)> {
+        line.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
+    }
+    let ours = |line: &str| {
+        matches!(
+            assignment(line),
+            Some(("PLOW_AGENT_TOKEN" | "PLOW_API_BASE", _))
+        )
     };
+    if !lines.clone().any(ours) {
+        return Ok((checked(text.trim(), &from)?, None));
+    }
+    // An agent.env says all it means: a line dropped here would send the
+    // token somewhere else, or cut short.
+    for line in lines {
+        let wrong = match assignment(line) {
+            Some(("PLOW_API_BASE", "")) => "an empty PLOW_API_BASE",
+            None => "a line that is not KEY=VALUE",
+            Some(_) => continue,
+        };
+        let message = format!("the Plow credential {from} has {wrong}");
+        let next = format!(
+            "Write {from} as `latch agents new --own --credential-file` does: one KEY=VALUE per line"
+        );
+        return Err(Failure::new(code::not_configured, message).next(&next));
+    }
+    let file = parse_home(&text, path)?;
+    let token = checked(file.token.as_deref().unwrap_or(""), &from)?;
     Ok((token, file.api_base))
 }
 
@@ -424,6 +449,19 @@ mod tests {
         assert_eq!(empty_home.refused(), "no_credential");
         let empty_secret = Machine::new().file("secret", "");
         assert_eq!(empty_secret.refused(), "no_credential");
+        // A named agent.env with a blank base, or a token wrapped onto a
+        // second line.
+        for text in [
+            "PLOW_API_BASE=\nPLOW_AGENT_TOKEN=t\n",
+            "PLOW_AGENT_TOKEN=ab\ncd\n",
+        ] {
+            let named = Machine::new().file("agent.env", text);
+            let path = named.path("agent.env");
+            assert_eq!(
+                named.var("PLOW_TOKEN_FILE", &path).refused(),
+                "not_configured"
+            );
+        }
         let spaced = Machine::new().var("PLOW_AGENT_TOKEN", "a b");
         assert_eq!(spaced.refused(), "no_credential");
 
