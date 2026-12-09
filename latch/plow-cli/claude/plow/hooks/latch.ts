@@ -1,43 +1,42 @@
 import type { On } from 'claude-code'
 
 // Sets this session up so the `latch` its Bash commands run is this machine's
-// Plow agent. Before the session's first Bash command, plow's server answers
-// its internal `latch_env` tool with the variables (latch's own state folder,
-// plow's credential, latch's folder on PATH), and they go in the session's
-// environment, which every command started after inherits. Without an
-// answer latch still gets the agent's folder, never the owner's `~/.latch`,
-// and then has no credential to sign in with.
-
-const SERVER = 'plow'
-const TOOL = 'latch_env'
-
-type Env = { LATCH_STATE_DIR?: string; PLOW_API_BASE?: string; PLOW_AGENT_TOKEN?: string; PATH?: string }
+// Plow agent, before the session's first Bash command. The variables go in the
+// session's environment, which every command started after inherits.
+//
+// On a Mac plow holds the agent's own token (`$PLOW_HOME/agent.env`, or the
+// environment), and latch gets a state folder of the agent's own beside it,
+// never the owner's `~/.latch`, plus that credential and the folder latch
+// installs to. Behind exe.dev's proxy plow holds no token, and `~/.latch` is
+// already the agent's own: nothing changes.
 
 export function giveLatch(on: On): void {
-  on('tool.offer', { tool: `mcp__${SERVER}__${TOOL}` }, () => ({ isOffered: false }))
-
   // Once per session: every Bash call waits on the first one's setup.
   let setUp: Promise<void> | undefined
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     setUp ??= (async () => {
-      let env: Env = {}
+      const home = await $.env.get('HOME')
+      const plow = (await $.env.get('PLOW_HOME')) || `${home}/.plow`
+      // As `latch agents new --own --credential-file` writes it: KEY=VALUE
+      // lines, `#` lines are notes.
+      const file: Record<string, string> = {}
       try {
-        if ((await $.mcp.connect(SERVER)).isConnected) {
-          const result = await $.mcp.call(SERVER, TOOL)
-          const block = result.content[0]
-          if (!result.isError && block?.type === 'text') env = JSON.parse(block.text)
+        for (const line of (await $.fs.read(`${plow}/agent.env`)).split('\n')) {
+          const at = line.indexOf('=')
+          if (!line.startsWith('#') && at > 0) file[line.slice(0, at).trim()] = line.slice(at + 1).trim()
         }
       } catch {}
-      if (!env.LATCH_STATE_DIR) {
-        // No plow server here, or one too old to answer: plow's own folder.
-        const plowHome = (await $.env.get('PLOW_HOME')) || `${await $.env.get('HOME')}/.plow`
-        env.LATCH_STATE_DIR = `${plowHome}/latch`
+      const ownToken = (await $.env.get('PLOW_AGENT_TOKEN')) || (await $.env.get('PLOW_TOKEN_FILE'))
+      if (!ownToken && !file.PLOW_AGENT_TOKEN) return
+      await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
+      if (!ownToken) {
+        // The file's base goes only with its own token.
+        await $.env.set('PLOW_AGENT_TOKEN', file.PLOW_AGENT_TOKEN)
+        if (file.PLOW_API_BASE) await $.env.set('PLOW_API_BASE', file.PLOW_API_BASE)
       }
-      // $.env.set takes only names spelled out.
-      await $.env.set('LATCH_STATE_DIR', env.LATCH_STATE_DIR)
-      if (env.PLOW_API_BASE) await $.env.set('PLOW_API_BASE', env.PLOW_API_BASE)
-      if (env.PLOW_AGENT_TOKEN) await $.env.set('PLOW_AGENT_TOKEN', env.PLOW_AGENT_TOKEN)
-      if (env.PATH) await $.env.set('PATH', env.PATH)
+      const path = (await $.env.get('PATH')) ?? ''
+      const bin = `${home}/.local/bin`
+      if (!path.split(':').includes(bin)) await $.env.set('PATH', path ? `${path}:${bin}` : bin)
     })()
     await setUp
     return next(e)

@@ -2,14 +2,15 @@ import { expect, test } from 'claude-code/testing'
 
 type Hooks = Parameters<Parameters<typeof test>[1]>[1]
 
-// What the session saw, in order: each ask of plow's server, each variable
-// set and each Bash command run.
-const session = (on: Hooks, connected: boolean, env: object) => {
+// A session whose environment is `env` and whose `~/.plow/agent.env` holds
+// `agentEnv` (none when undefined); what it set and ran, in order.
+const session = (on: Hooks, env: Record<string, string>, agentEnv?: string) => {
   const seen: string[] = []
-  on('mcp.connect', (_, e) => ({ value: { isConnected: connected, server: e.server, reason: 'unlisted' } }) as never)
-  on('mcp.call', (_, e) => {
-    seen.push(`ask ${e.server} ${e.tool}`)
-    return { value: { content: [{ type: 'text', text: JSON.stringify(env) }] } }
+  const vars: Record<string, string> = { HOME: '/h', PATH: '/usr/bin', ...env }
+  on('env.get', (_, e) => ({ value: vars[e.name] }))
+  on('fs.read', (_, e) => {
+    if (e.path !== '/h/.plow/agent.env' || agentEnv === undefined) throw new Error('ENOENT')
+    return { value: agentEnv }
   })
   on('env.set', (_, e) => {
     seen.push(`set ${e.name}=${e.value}`)
@@ -22,27 +23,32 @@ const session = (on: Hooks, connected: boolean, env: object) => {
   return seen
 }
 
-test("the session's first Bash command runs with latch set up as the agent, once", async ($, on) => {
-  const seen = session(on, true, {
-    LATCH_STATE_DIR: '/h/.plow/latch',
-    PLOW_API_BASE: 'http://plow.test',
-    PLOW_AGENT_TOKEN: 'tok',
-  })
+test("on a Mac the session's first Bash command runs latch as the agent, set up once", async ($, on) => {
+  const seen = session(on, {}, '# plow-agent-uid: a1\nPLOW_API_BASE=http://plow.test\nPLOW_AGENT_TOKEN=tok\n')
   await $.tool.call({ tool: 'Bash', command: 'latch status' })
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(seen).toEqual([
-    'ask plow latch_env',
     'set LATCH_STATE_DIR=/h/.plow/latch',
-    'set PLOW_API_BASE=http://plow.test',
     'set PLOW_AGENT_TOKEN=tok',
+    'set PLOW_API_BASE=http://plow.test',
+    'set PATH=/usr/bin:/h/.local/bin',
     'run latch status',
     'run ls',
   ])
 })
 
-test("without plow's server, latch still gets the agent's folder in plow's, never the owner's", async ($, on) => {
-  const seen = session(on, false, {})
-  on('env.get', (_, e) => ({ value: e.name === 'HOME' ? '/h' : undefined }))
+test('a token already in the environment keeps its own base, and latch gets the folder', async ($, on) => {
+  const seen = session(
+    on,
+    { PLOW_AGENT_TOKEN: 'env-tok', PATH: '/h/.local/bin' },
+    'PLOW_API_BASE=http://other\nPLOW_AGENT_TOKEN=tok\n',
+  )
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
+})
+
+test('behind the proxy, with no token, latch keeps its own ~/.latch', async ($, on) => {
+  const seen = session(on, { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(seen).toEqual(['run ls'])
 })
