@@ -40,15 +40,17 @@ pub fn sign_in(latch: &Path) -> Result<String, Failure> {
     if ended["type"] != "verified" {
         let why = ended["error"]["message"]
             .as_str()
-            .unwrap_or("no text arrived in time");
+            .unwrap_or("the sign-in by text did not finish");
         return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next("plow setup"));
     }
-    let name = owner(latch)?.ok_or_else(|| {
+    let peer = &ended["peer"];
+    let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");
+    let name = name.ok_or_else(|| {
         let message = "latch signed in, but not with your own Plow login".to_string();
         Failure::new(FAILED, message).next("latch status --local")
     })?;
     eprintln!("Signed in to Plow as {name}.");
-    Ok(name)
+    Ok(name.to_string())
 }
 
 /// The machine's name, when `latch status --local` says latch holds the
@@ -130,28 +132,25 @@ mod tests {
     #[test]
     fn signing_in_by_text_ends_with_the_owner_signed_in() {
         let dir = tempfile::tempdir().unwrap();
-        let d = dir.path().display();
-        let verified = format!(
-            "{CODE}; touch '{d}/owner'; echo '{{\"type\":\"verified\",\"peer\":{{\"kind\":\"device\"}}}}'"
-        );
-        let latch = fake_latch(dir.path(), &verified);
+        let verified = r#"echo '{"type":"verified","peer":{"name":"mac","kind":"device"}}'"#;
+        let latch = fake_latch(dir.path(), &format!("{CODE}; {verified}"));
         assert_eq!(sign_in(&latch).unwrap(), "mac");
-        let expected = "status --local\nlogin --events\nstatus --local\n";
-        assert_eq!(calls(dir.path()), expected);
+        assert_eq!(calls(dir.path()), "status --local\nlogin --events\n");
     }
 
+    /// An agent's credential in the environment logs latch in as that
+    /// agent, with no code.
     #[test]
     fn a_code_never_texted_or_a_login_not_the_owners_fails() {
-        let dir = tempfile::tempdir().unwrap();
         let expired = format!("{CODE}; echo '{{\"type\":\"expired\"}}'; exit 1");
-        let failure = sign_in(&fake_latch(dir.path(), &expired)).unwrap_err();
-        assert!(failure.message.contains("no text arrived"));
-
-        // An agent's credential in the environment logs latch in as that
-        // agent, with no code.
-        let dir = tempfile::tempdir().unwrap();
-        let agent = r#"echo '{"type":"verified","peer":{"kind":"agent"}}'"#;
-        let failure = sign_in(&fake_latch(dir.path(), agent)).unwrap_err();
-        assert!(failure.message.contains("not with your own"));
+        let agent = r#"echo '{"type":"verified","peer":{"name":"robin","kind":"agent"}}'"#;
+        for (events, expected) in [
+            (expired.as_str(), "did not finish"),
+            (agent, "not with your own"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let failure = sign_in(&fake_latch(dir.path(), events)).unwrap_err();
+            assert!(failure.message.contains(expected), "{}", failure.message);
+        }
     }
 }
