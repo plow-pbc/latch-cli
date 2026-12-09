@@ -93,10 +93,15 @@ const oneNewline = (text) => text.replace(/\r\n?/g, "\n");
 const SEPARATORS = new Set([" ", "\u00a0", "-", "/", ".", "(", ")", "+"]);
 const SPACES = new Set([" ", "\u00a0"]);
 const bare = (text, set) => Array.from(text).filter((ch) => !set.has(ch)).join("");
+// A value of separators alone is its own characters: then only spaces go.
+const plain = (text, wanted) => bare(text, bare(wanted, SEPARATORS) === "" ? SPACES : SEPARATORS);
 const keeps = (held, wanted) => {
-  // A value of separators alone is its own characters: only spaces go.
-  const set = bare(wanted, SEPARATORS) === "" ? SPACES : SEPARATORS;
-  return held === wanted || (bare(wanted, set) !== "" && bare(held, set) === bare(wanted, set));
+  const want = plain(wanted, wanted);
+  return held === wanted || (want !== "" && plain(held, wanted) === want);
+};
+const shows = (text, wanted) => {
+  const want = plain(wanted, wanted);
+  return text.includes(wanted) || (want !== "" && plain(text, wanted).includes(want));
 };
 const same = (guarded, param) => keeps(oneNewline(param), oneNewline(guarded));
 const guarding = () => Boolean(session?.guard?.length);
@@ -109,11 +114,7 @@ const guardRoute = (route, request) => {
     const params = url ? [...url.searchParams] : [];
     const carried = params.find(([, param]) => session?.guard?.some((v) => same(v, param)));
     if (carried) {
-      const named = (text) =>
-        session.guard.some((v) => {
-          const guarded = bare(oneNewline(v), SEPARATORS);
-          return guarded !== "" && bare(oneNewline(text), SEPARATORS).includes(guarded);
-        }) ? null : text;
+      const named = (text) => (session.guard.some((v) => shows(oneNewline(text), oneNewline(v))) ? null : text);
       session.stopped = { host: named(url.hostname), param: named(carried[0]) };
       // Aborted, so no error page keeps the address as the tab's.
       return route.abort("aborted");

@@ -50,10 +50,9 @@ pub fn carries(url: &str, values: &[String]) -> Option<Value> {
             .any(|guarded| keeps(&lines(value), &lines(guarded)))
     })?;
     let named = |text: &str| {
-        (!values.iter().any(|guarded| {
-            let guarded = bare(&lines(guarded), SEPARATORS);
-            !guarded.is_empty() && bare(&lines(text), SEPARATORS).contains(&guarded)
-        }))
+        (!values
+            .iter()
+            .any(|guarded| shows(&lines(text), &lines(guarded))))
         .then(|| text.to_string())
     };
     Some(json!({"host": url.host_str().and_then(named), "param": named(&param)}))
@@ -68,18 +67,28 @@ const SEPARATORS: &[char] = &[' ', '\u{a0}', '-', '/', '.', '(', ')', '+'];
 /// `keepsFormatted` takes a formatted field to hold its value, for every
 /// value here: a guard would rather stop more requests than fewer.
 fn keeps(held: &str, wanted: &str) -> bool {
-    // A value of separators alone is its own characters: only spaces go.
+    let want = plain(wanted, wanted);
+    held == wanted || (!want.is_empty() && plain(held, wanted) == want)
+}
+
+/// Whether `text` has `wanted` in it, read as [`keeps`] reads a value.
+fn shows(text: &str, wanted: &str) -> bool {
+    let want = plain(wanted, wanted);
+    text.contains(wanted) || (!want.is_empty() && plain(text, wanted).contains(&want))
+}
+
+/// `text` without the [`SEPARATORS`] a field may put in `wanted`; a value
+/// of separators alone is its own characters, so then only spaces go.
+fn plain(text: &str, wanted: &str) -> String {
+    let bare = |text: &str, set: &[char]| -> String {
+        text.chars().filter(|c| !set.contains(c)).collect()
+    };
     let set: &[char] = if bare(wanted, SEPARATORS).is_empty() {
         &[' ', '\u{a0}']
     } else {
         SEPARATORS
     };
-    held == wanted || (!bare(wanted, set).is_empty() && bare(held, set) == bare(wanted, set))
-}
-
-/// `text` without the characters in `set`.
-fn bare(text: &str, set: &[char]) -> String {
-    text.chars().filter(|c| !set.contains(c)).collect()
+    bare(text, set)
 }
 
 pub struct Cdp {
@@ -636,6 +645,10 @@ mod tests {
                 &cdp.guards
             ),
             Some(json!({"host": null, "param": null}))
+        );
+        assert_eq!(
+            carries("https://shop.example/?----=----", &["----".to_string()]),
+            Some(json!({"host": "shop.example", "param": null}))
         );
         let lines = ["line one\nline two".to_string()];
         assert_eq!(
