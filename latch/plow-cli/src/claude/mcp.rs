@@ -3,7 +3,7 @@
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -17,14 +17,14 @@ use super::source::{self, Source};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
-const PROTOCOL: u64 = 1;
+/// 2: the plugin sets up the session's latch as the agent.
+const PROTOCOL: u64 = 2;
 /// How a tool call's `_meta` id starts when a plugin made it; a model's
 /// call never does, and nothing the model can reach sets it.
 const PLUGIN_CALL: &str = "toolu_plugin_";
 /// The longest an ask for the next turn is held open.
 const LONGEST_ASK: u64 = 25;
-const INSTALL: &str =
-    "Run plow install claude, then restart this session (/exit, then claude --resume).";
+const RESTART: &str = "Restart this session (/exit, then claude --resume). If that doesn't help, run plow install claude again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents).";
 
 const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
@@ -62,6 +62,7 @@ pub fn serve() -> Result<(), Failure> {
         folder,
         // Only ever a way out: no value turns receiving on.
         off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
+        outdated: Mutex::new(None),
     });
     let served = runtime.block_on(async {
         tokio::spawn(server.clone().receive());
@@ -86,6 +87,9 @@ pub struct Server<S> {
     pub folder: PathBuf,
     /// `PLOW_RECEIVE=off`: never receive, nor take the folder's lock.
     pub off: bool,
+    /// Why the session's plugin, once it called at another protocol, gets
+    /// no turns and no chats: it may lack what the server relies on.
+    pub outdated: Mutex<Option<Failure>>,
 }
 
 impl<S: Source> Server<S> {
@@ -283,6 +287,9 @@ impl<S: Source> Server<S> {
             )
             .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
         }
+        if let Some(outdated) = self.outdated.lock().unwrap().clone() {
+            return Err(outdated);
+        }
         match self.receiving.refused() {
             Some(refused) => Err(refused),
             None => Ok(()),
@@ -305,12 +312,14 @@ impl<S: Source> Server<S> {
         let args = &params["arguments"];
         if args["protocol"].as_u64() != Some(PROTOCOL) {
             let message = format!(
-                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}.",
+                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}. {RESTART}",
                 args["protocol"]
             );
-            return Err(Failure::new(NEEDS_SETUP, message)
-                .next(INSTALL)
-                .detail("protocol", PROTOCOL));
+            let outdated = Failure::new(NEEDS_SETUP, message)
+                .next(RESTART)
+                .detail("protocol", PROTOCOL);
+            *self.outdated.lock().unwrap() = Some(outdated.clone());
+            return Err(outdated);
         }
         self.standing()?;
         match args["op"].as_str() {
@@ -439,6 +448,7 @@ mod tests {
                 inbox: Arc::new(Inbox::new()),
                 folder: FOLDER.into(),
                 off,
+                outdated: Mutex::new(None),
             });
             let receiving = tokio::spawn(server.clone().receive());
             let (to, server_in) = tokio::io::duplex(1 << 16);
@@ -950,10 +960,11 @@ mod tests {
         let (answer, failed) = refused.plugin(json!({"op": "next", "wait": 20})).await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("folder_in_use"));
-        // Only a server started now takes it.
+        // Only a server started now takes it, from the chat's first message.
         let mut next = Session::start(home.path(), chats.path());
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "again");
+        assert!(next.take().await.unwrap().contains(">hello<"));
         assert!(next.take().await.unwrap().contains(">again<"));
     }
 
@@ -1005,6 +1016,26 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn a_chat_that_appeared_while_a_turn_waited_is_delivered_by_the_next_session() {
+        let (home, chats) = folders();
+        say(chats.path(), "c1", "m0", "inbound", "zero");
+        let mut first = Session::start(home.path(), chats.path());
+        settle().await;
+        say(chats.path(), "c1", "m1", "inbound", "one");
+        // Offered and never taken, as by a plugin that can't take turns.
+        assert_eq!(first.offered().await["id"], json!("c1/m1"));
+        say(chats.path(), "c2", "n1", "inbound", "a new chat");
+        settle().await;
+        first.end().await;
+
+        let mut next = Session::start(home.path(), chats.path());
+        settle().await;
+        assert!(next.take().await.unwrap().contains(">one<"));
+        assert!(next.take().await.unwrap().contains(">a new chat<"));
+        assert_eq!(next.take().await, None);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn a_session_with_receiving_off_never_receives_nor_takes_the_lock() {
         let (home, chats) = folders();
         let mut off = Session::start_with(home.path(), chats.path(), true);
@@ -1032,16 +1063,36 @@ mod tests {
             .await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("usage"));
-        let (answer, failed) = session
-            .tool(
-                "inbox",
-                json!({"op": "next", "protocol": 99}),
-                "toolu_plugin_1",
-            )
-            .await;
+        // 1 is the plugin before its latch setup: a session that loaded it
+        // would run latch as the owner, so it gets no turns, nor chats.
+        for old in [1, 99] {
+            let (answer, failed) = session
+                .tool(
+                    "inbox",
+                    json!({"op": "next", "protocol": old}),
+                    "toolu_plugin_1",
+                )
+                .await;
+            assert!(failed);
+            assert_eq!(answer["error"]["code"], json!("needs_setup"));
+            assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+        }
+        let (chats, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
         assert!(failed);
-        assert_eq!(answer["error"]["code"], json!("needs_setup"));
-        assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+        assert_eq!(chats["error"]["code"], json!("needs_setup"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_first_chat_that_began_while_no_one_received_is_delivered() {
+        let (home, chats) = folders();
+        let first = Session::start(home.path(), chats.path());
+        settle().await;
+        first.end().await;
+        say(chats.path(), "c1", "m1", "inbound", "the first message");
+
+        let mut next = Session::start(home.path(), chats.path());
+        settle().await;
+        assert!(next.take().await.unwrap().contains(">the first message<"));
     }
 
     #[tokio::test]
@@ -1053,6 +1104,7 @@ mod tests {
             inbox: Arc::new(Inbox::new()),
             folder: FOLDER.into(),
             off: false,
+            outdated: Mutex::new(None),
         });
         let input = (1..=3)
             .map(|id| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}\n"))

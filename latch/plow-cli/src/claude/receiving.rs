@@ -40,6 +40,8 @@ struct Held {
     _lock: File,
     file: PathBuf,
     cursors: Cursors,
+    /// No record was kept yet: this agent never received in this folder.
+    fresh: bool,
 }
 
 pub struct Receiving {
@@ -115,11 +117,12 @@ impl Receiving {
             .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
             .map_err(|e| broken(&path, e))?;
         let file = self.home.join(format!("{key}.json"));
-        let cursors = read(&file)?.cursors;
+        let record = read(&file)?;
         *self.held.lock().unwrap() = Some(Held {
             _lock: lock,
             file,
-            cursors,
+            fresh: record.is_none(),
+            cursors: record.unwrap_or_default().cursors,
         });
         Ok(true)
     }
@@ -129,10 +132,26 @@ impl Receiving {
         self.refused.lock().unwrap().clone()
     }
 
+    /// Whether no record was kept before this server took the lock.
+    pub fn fresh(&self) -> bool {
+        let held = self.held.lock().unwrap();
+        held.as_ref().expect("the lock taken").fresh
+    }
+
     /// The chats' cursors; only once this server took the lock.
     pub fn cursors(&self) -> Cursors {
         let held = self.held.lock().unwrap();
         held.as_ref().expect("the lock taken").cursors.clone()
+    }
+
+    /// Keep `cursors` as the first record, whole, even with no chats.
+    pub fn begin(&self, cursors: Cursors) -> Result<(), Failure> {
+        let mut held = self.held.lock().unwrap();
+        let held = held.as_mut().expect("the lock taken");
+        let record = Record { cursors };
+        write(&held.file, &record)?;
+        held.cursors = record.cursors;
+        Ok(())
     }
 
     /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
@@ -210,10 +229,12 @@ fn key(folder: &Path, base: &str, agent: &str) -> String {
         .collect()
 }
 
-fn read(file: &Path) -> Result<Record, Failure> {
+fn read(file: &Path) -> Result<Option<Record>, Failure> {
     match std::fs::read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| broken(file, e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Record::default()),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| broken(file, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(broken(file, e)),
     }
 }

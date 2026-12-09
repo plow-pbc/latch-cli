@@ -14,7 +14,7 @@ import { giveLatch } from './latch.ts'
 // asking.
 
 // The inbox exchange's version; the server's must be the same.
-const PROTOCOL = 1
+const PROTOCOL = 2
 const SERVER = 'plow'
 const INBOX = 'inbox'
 // How long one ask for the next turn may wait on the server, in seconds.
@@ -22,7 +22,7 @@ const ASK = 20
 const RETRY = 5_000
 // Failed calls in a row before the session is told.
 const FAILED = 3
-const FIX = 'Run `plow install claude`, then restart this session (/exit, then claude --resume).'
+const FIX = "Restart this session (/exit, then claude --resume). If that doesn't help, run `plow install claude` again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents)."
 
 // The id of the last turn this session took. A turn's id is its message's,
 // so it is the same however often it is offered. Shaped: a change of what is
