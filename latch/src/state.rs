@@ -374,15 +374,13 @@ impl StateDir {
         Ok(Some(text.trim().to_string()))
     }
 
-    /// The saved token, if `api_url` issued it: the Plow saved with it, or
-    /// in a state folder older than that, the one its config names.
+    /// The saved token, if `api_url` is the Plow saved with it.
     pub fn load_token_for(&self, api_url: &str) -> Result<Option<String>, Failure> {
-        let issuer = match self.load_plow_url()? {
-            Some(url) => Some(url),
-            None => self.load_config()?.map(|config| config.api_url),
-        };
         let base = |url: &str| url.trim_end_matches('/').to_string();
-        match issuer.is_some_and(|issuer| base(&issuer) == base(api_url)) {
+        match self
+            .load_plow_url()?
+            .is_some_and(|issuer| base(&issuer) == base(api_url))
+        {
             true => self.load_token(),
             false => Ok(None),
         }
@@ -541,20 +539,6 @@ mod tests {
             Some("owner-login")
         );
         assert_eq!(state.load_token_for("http://plow-b").unwrap(), None);
-
-        // A state folder older than `plow-url`: its config names the Plow.
-        fs::remove_file(dir.path().join("plow-url")).unwrap();
-        assert_eq!(state.load_token_for("http://plow-a").unwrap(), None);
-        let peer: crate::plow::Peer = serde_json::from_value(
-            serde_json::json!({"key": "k", "kind": "device", "name": "mac"}),
-        )
-        .unwrap();
-        let api_url = "http://plow-a".to_string();
-        state.save_config(&Config { api_url, peer }).unwrap();
-        assert_eq!(
-            state.load_token_for("http://plow-a").unwrap().as_deref(),
-            Some("owner-login")
-        );
     }
 
     #[test]

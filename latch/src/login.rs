@@ -112,9 +112,9 @@ pub async fn run(state: &StateDir, args: LoginArgs) -> Result<LoginOutput, Failu
         return Err(failure);
     };
     let owner = !matches!(source, Source::Agent(_));
-    // A login by text in place of a saved one keeps the saved token until
-    // Plow accepts the new one; a first one is saved as soon as it arrives.
-    let save_now = saved.is_none();
+    // A login by text in place of a completed one keeps its saved token
+    // until Plow accepts the new one; any other is saved as it arrives.
+    let save_now = saved.is_none() || state.load_token()?.is_none();
     let given = matches!(source, Source::Given(_));
     let save_token = match source {
         Source::Given(_) => true,
