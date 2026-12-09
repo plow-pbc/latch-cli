@@ -248,18 +248,13 @@ fn chat(chat: api::Chat) -> Chat {
     }
 }
 
-/// An agent is named by its line.
 fn sender(sender: serde_json::Value) -> Sender {
-    let line = sender["line"]["display_name"].as_str().map(str::to_owned);
-    let sender: Sender = serde_json::from_value(sender).unwrap_or(Sender {
+    serde_json::from_value(sender).unwrap_or(Sender {
         kind: "unknown".into(),
         role: None,
         name: None,
-    });
-    Sender {
-        name: sender.name.or(line),
-        ..sender
-    }
+        line: None,
+    })
 }
 
 fn message(message: api::Message) -> Message {

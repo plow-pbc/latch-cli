@@ -24,7 +24,11 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         ("member", Some("owner")) => "owner",
         (kind, _) => kind,
     };
-    let name = match &sender.name {
+    let line = sender
+        .line
+        .as_ref()
+        .and_then(|line| line.display_name.as_deref());
+    let name = match sender.name.as_deref().or(line) {
         Some(name) => format!(" name=\"{}\"", escape(name)),
         None => String::new(),
     };
@@ -118,6 +122,7 @@ mod tests {
                 kind: kind.into(),
                 role: role.map(str::to_owned),
                 name: Some(name.into()),
+                line: None,
             },
             attachments: Vec::new(),
             reaction: None,

@@ -40,6 +40,9 @@ pub struct Sender {
     pub role: Option<String>,
     #[serde(default, alias = "display_name")]
     pub name: Option<String>,
+    /// An agent's line, which names it.
+    #[serde(default)]
+    pub line: Option<Line>,
 }
 
 /// A chat of the agent, as much of it as delivery reads.
