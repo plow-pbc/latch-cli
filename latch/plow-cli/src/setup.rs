@@ -1,6 +1,6 @@
 //! `plow setup`: at a terminal, from nothing to a Plow agent running on this
-//! Mac. It shows the Plow logo, installs what the agent runs on, then runs
-//! its steps in order. Each step looks first and does only what is missing,
+//! Mac. It shows the Plow logo, installs what the agent runs on, and signs
+//! in to Claude Code. Each step looks first and does only what is missing,
 //! so setup can run again at any time. A step that cannot finish stops
 //! setup with the one command that fixes it.
 
@@ -11,48 +11,34 @@ use std::process::{Command, Stdio};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP};
 use crate::{logo, output, paint};
 
-/// What setup has in hand for its steps: the programs the agent runs on,
-/// where setup found or installed them. Not every step runs every one.
-#[allow(dead_code)]
-pub struct Setup {
-    pub plow: PathBuf,
-    pub tmux: PathBuf,
-    pub claude: PathBuf,
-    pub latch: PathBuf,
-    pub kitchen: PathBuf,
-}
-
-type Step = fn(&mut Setup) -> Result<(), Failure>;
-
-/// Setup's steps after the installs, in order; the first failure stops it.
-const STEPS: &[Step] = &[claude_signed_in];
-
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
-    let mut setup = Setup {
-        plow: std::env::current_exe().map_err(|e| Failure::new(FAILED, e.to_string()))?,
-        tmux: tool("tmux", "brew install tmux", false)?,
-        claude: tool(
-            "claude",
-            "curl -fsSL https://claude.ai/install.sh | bash",
-            false,
-        )?,
-        latch: tool("latch", LATCH, true)?,
-        kitchen: tool("kitchen", KITCHEN, true)?,
-    };
-    for step in STEPS {
-        step(&mut setup)?;
-    }
+    tool("tmux", "brew install tmux", false)?;
+    let claude = tool(
+        "claude",
+        &fetched("https://claude.ai/install.sh", "bash \"$f\""),
+        false,
+    )?;
+    let latch = "https://releases.plow.co/latch-cli/install.sh";
+    // Its own setup and login are left to plow's.
+    tool(
+        "latch",
+        &fetched(latch, "sh \"$f\" --non-interactive"),
+        true,
+    )?;
+    let kitchen = "https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh";
+    tool("kitchen", &fetched(kitchen, "sh \"$f\""), true)?;
+    claude_signed_in(&claude)?;
     say("Done. Run plow setup again any time.");
     Ok(())
 }
 
-/// latch's installer, leaving its own setup and login to plow's steps.
-const LATCH: &str =
-    "curl -fsSL https://releases.plow.co/latch-cli/install.sh | sh -s -- --non-interactive";
-const KITCHEN: &str =
-    "curl -fsSL https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh | sh";
+/// A shell command that downloads the installer at `url` to `$f`, then
+/// runs `run`: none of the installer runs unless all of it arrived.
+fn fetched(url: &str, run: &str) -> String {
+    format!("f=$(mktemp) && curl -fsSL {url} -o \"$f\" && {run}")
+}
 
 /// `name` where it is, else installed by the shell command `install`. With
 /// `update`, one already there is updated by its own `NAME update`, which
@@ -60,33 +46,53 @@ const KITCHEN: &str =
 fn tool(name: &str, install: &str, update: bool) -> Result<PathBuf, Failure> {
     if let Some(path) = find(name) {
         let before = version(&path);
-        let updated = update && succeeds(Command::new(&path).arg("update"));
-        say(&match (update, updated, version(&path)) {
-            (false, _, _) => format!("{name}: already installed {before}"),
-            (true, false, _) => format!("{name}: {before}; `{name} update` did not work"),
-            (true, true, after) if after == before => format!("{name}: {before}, the newest"),
-            (true, true, after) => format!("{name}: updated from {before} to {after}"),
+        if !update {
+            say(&format!("{name}: already installed {before}"));
+            return Ok(path);
+        }
+        let out = Command::new(&path)
+            .arg("update")
+            .stdin(Stdio::null())
+            .output();
+        let worked = out.as_ref().is_ok_and(|out| out.status.success());
+        say(&match (worked, version(&path)) {
+            (false, after) => format!("{name}: {after}; `{name} update` did not work"),
+            (true, after) if after == before => format!("{name}: {before}, unchanged"),
+            (true, after) => format!("{name}: updated from {before} to {after}"),
         });
+        // An update stops a host that runs in a terminal, and its last line,
+        // JSON, says how to start it again.
+        let printed = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
+        let answer: Option<serde_json::Value> = printed.ok().and_then(|printed| {
+            (printed.lines().rev()).find_map(|line| serde_json::from_str(line).ok())
+        });
+        if let Some(next) = answer
+            .as_ref()
+            .and_then(|answer| answer["host"]["next"].as_str())
+        {
+            say(&format!(
+                "{name}: its host stopped for the update; start it again with `{next}`"
+            ));
+        }
         return Ok(path);
     }
     if name == "tmux" && find("brew").is_none() {
-        let message = "kitchen runs the agent in tmux, which setup installs with Homebrew";
-        let fix = "install Homebrew from https://brew.sh, then run plow setup again";
+        let message = "kitchen runs the agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH";
+        let fix =
+            "install Homebrew from https://brew.sh (or add it to PATH), then run plow setup again";
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(fix));
     }
     say(&format!("Installing {name}…"));
-    let ran = Command::new("/bin/sh").args(["-c", install]).status();
+    // stderr is plow's own error line; the installer's goes to the transcript.
+    let ran = Command::new("/bin/sh")
+        .args(["-c", install])
+        .stderr(std::io::stdout())
+        .status();
     let path = find(name).filter(|_| ran.is_ok_and(|status| status.success()));
     let path =
         path.ok_or_else(|| Failure::new(FAILED, format!("{name} did not install")).next(install))?;
     say(&format!("{name}: installed {}", version(&path)));
     Ok(path)
-}
-
-/// Whether `command` exits 0; what it prints is not shown.
-fn succeeds(command: &mut Command) -> bool {
-    let out = command.stdin(Stdio::null()).output();
-    out.is_ok_and(|out| out.status.success())
 }
 
 /// `name` in a folder on PATH, else in ~/.local/bin, where the installers
@@ -115,14 +121,22 @@ fn version(program: &Path) -> String {
 }
 
 /// Claude Code signed in, through its own sign-in in the browser if it was not.
-fn claude_signed_in(setup: &mut Setup) -> Result<(), Failure> {
-    let signed_in = || succeeds(Command::new(&setup.claude).args(["auth", "status"]));
+fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
+    let signed_in = || {
+        let status = Command::new(claude)
+            .args(["auth", "status"])
+            .stdin(Stdio::null())
+            .output();
+        status.is_ok_and(|out| out.status.success())
+    };
     if !signed_in() {
         say("Claude Code: signing in, in your browser…");
-        let _ = Command::new(&setup.claude).args(["auth", "login"]).status();
+        let _ = Command::new(claude).args(["auth", "login"]).status();
         if !signed_in() {
             let message = "Claude Code is not signed in, and kitchen needs it to start the agent";
-            return Err(Failure::new(NEEDS_SETUP, message.into()).next("claude auth login"));
+            let quoted = claude.display().to_string().replace('\'', r"'\''");
+            let fix = format!("'{quoted}' auth login");
+            return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
         }
     }
     say("Claude Code: signed in");

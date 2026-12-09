@@ -169,9 +169,9 @@ const ENTRIES: &[Entry] = &[
         id: "setup",
         output: "Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
         side_effects: Some(
-            "Installs what is missing into ~/.local/bin: tmux (with Homebrew), Claude Code, latch and kitchen, each with its own installer. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
+            "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin). Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
         ),
-        retry: "Safe to run again: each step does only what is missing.",
+        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release.",
         examples: &[Example {
             what: "Set up this Mac",
             args: &["setup"],

@@ -6,21 +6,25 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// Every program setup finds or installs: it notes the call, says
-/// `$0.version`, takes `$0.newer` as its update, and signs Claude in.
+/// `$0.version`, takes `$0.newer` as its update (printing `$0.answer`), and
+/// signs Claude in.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
 case "$1" in
   --version) cat "$0.version" ;;
-  update) [ ! -e "$0.newer" ] || mv "$0.newer" "$0.version" ;;
+  update) [ ! -e "$0.newer" ] || mv "$0.newer" "$0.version"; [ ! -e "$0.answer" ] || cat "$0.answer" ;;
   auth) [ "$2" = status ] || : > "$HOME/signed-in"; [ -e "$HOME/signed-in" ] ;;
 esac
 "#;
 
-/// The installers: each prints a script that installs the program, at 1.0.
+/// `curl -fsSL URL -o FILE` for the installers: each a script that installs
+/// the program, at 1.0. With `$FAKES/cut`, the download breaks off after a
+/// first line that would run.
 const CURL: &str = r#"#!/bin/sh
 echo "curl $*" >> "$HOME/calls"
-case "$*" in *claude.ai*) t=claude ;; *latch-cli*) t=latch ;; *) t=kitchen ;; esac
-echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/$t; echo '$t 1.0' > ~/.local/bin/$t.version"
+case "$2" in *claude.ai*) t=claude ;; *latch-cli*) t=latch ;; *) t=kitchen ;; esac
+if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; exit 18; fi
+echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/$t; echo '$t 1.0' > ~/.local/bin/$t.version" > "$4"
 "#;
 
 const BREW: &str = r#"#!/bin/sh
@@ -46,7 +50,7 @@ impl Mac {
         if brew {
             mac.write("brew", BREW);
         }
-        for tool in ["bash", "cat", "cp", "mkdir", "mv", "sh"] {
+        for tool in ["bash", "cat", "cp", "mkdir", "mktemp", "mv", "sh"] {
             let system = ["/bin", "/usr/bin"].map(|dir| Path::new(dir).join(tool));
             let found = system.iter().find(|path| path.exists()).unwrap();
             symlink(found, mac.fakes.path().join(tool)).unwrap();
@@ -58,17 +62,6 @@ impl Mac {
         let path = self.fakes.path().join(name);
         std::fs::write(&path, script).unwrap();
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
-    }
-
-    /// `NAME` installed in ~/.local/bin at `version`, updating to `newer`.
-    fn installed(&self, name: &str, version: &str, newer: Option<&str>) {
-        let bin = self.home.path().join(".local/bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::copy(self.fakes.path().join("fake"), bin.join(name)).unwrap();
-        std::fs::write(bin.join(format!("{name}.version")), version).unwrap();
-        if let Some(newer) = newer {
-            std::fs::write(bin.join(format!("{name}.newer")), newer).unwrap();
-        }
     }
 
     fn setup(&self) -> Output {
@@ -93,7 +86,7 @@ fn said(out: &Output) -> String {
 }
 
 #[test]
-fn setup_installs_what_is_missing_signs_claude_in_and_then_changes_nothing() {
+fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater() {
     let mac = Mac::new(true);
     let first = said(&mac.setup());
     assert!(first.starts_with("   ▄▄▄██▄▄ "), "the logo first: {first}");
@@ -111,10 +104,18 @@ fn setup_installs_what_is_missing_signs_claude_in_and_then_changes_nothing() {
     );
     assert!(calls.contains("claude auth login"), "{calls}");
 
+    // A latch newer than any release, which only an installer could take back.
+    let bin = mac.home.path().join(".local/bin");
+    std::fs::write(bin.join("latch.version"), "latch 9.0").unwrap();
+    let answer = r#"{"updated":true,"host":{"running":false,"next":"latch serve"}}"#;
+    std::fs::write(bin.join("latch.answer"), answer).unwrap();
+    std::fs::write(bin.join("kitchen.newer"), "kitchen 1.1").unwrap();
     let again = said(&mac.setup());
     for line in [
-        "latch: latch 1.0, the newest",
-        "kitchen: kitchen 1.0, the newest",
+        "latch: latch 9.0, unchanged",
+        "start it again with `latch serve`",
+        "kitchen: updated from kitchen 1.0 to kitchen 1.1",
+        "Claude Code: signed in",
     ] {
         assert!(again.contains(line), "{again}");
     }
@@ -129,22 +130,13 @@ fn setup_installs_what_is_missing_signs_claude_in_and_then_changes_nothing() {
 }
 
 #[test]
-fn setup_updates_only_through_each_tools_updater_and_never_installs_over_one() {
-    let mac = Mac::new(false);
-    mac.installed("tmux", "", None);
-    mac.installed("claude", "2.0 (Claude Code)", None);
-    // Newer than any release: only installing over it could take it back.
-    mac.installed("latch", "latch 9.0", None);
-    mac.installed("kitchen", "kitchen 1.0", Some("kitchen 1.1"));
-    std::fs::write(mac.home.path().join("signed-in"), "").unwrap();
-    let said = said(&mac.setup());
-    assert!(said.contains("latch: latch 9.0, the newest"), "{said}");
-    assert!(
-        said.contains("kitchen: updated from kitchen 1.0 to kitchen 1.1"),
-        "{said}"
-    );
-    assert!(said.contains("Claude Code: signed in"), "{said}");
-    assert!(!mac.calls().contains("curl"), "{}", mac.calls());
+fn an_installer_that_did_not_all_arrive_never_runs() {
+    let mac = Mac::new(true);
+    mac.write("cut", "");
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["message"], "claude did not install");
+    assert!(!mac.home.path().join("ran").exists());
 }
 
 #[test]
