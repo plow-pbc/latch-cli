@@ -2,6 +2,7 @@
 //! own CLI, which edits its own config.
 
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -55,7 +56,6 @@ const PLUGIN: [(&str, &str); 5] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const RUN: &str = "Then run claude in your agent's folder. Restart Claude Code sessions already running (/exit, then claude --resume).";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {
@@ -108,9 +108,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     // The name goes before `-e`, which takes every word up to `--`.
     let mut add = vec!["mcp", "add", "-s", scope, "plow"];
     let home_env = format!("PLOW_HOME={}", home.display());
-    if std::env::var_os("PLOW_HOME").is_some() {
-        add.extend(["-e", &home_env]);
-    }
+    add.extend(["-e", &home_env]);
     let plow = plow.to_string_lossy();
     add.extend(["--", &plow, "mcp", "claude"]);
     run(claude, &add)?;
@@ -132,7 +130,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
         "scope": scope,
         "plugin": plugin,
         "restart_required": true,
-        "next": RUN,
+        "next": format!("Then run claude in your agent's folder. {RESTART}"),
     }))
 }
 
@@ -206,11 +204,13 @@ pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
 }
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
-    let name = path.file_name().expect("a file").to_string_lossy();
-    let staged = path.with_file_name(format!(".{name}.plow-{}", std::process::id()));
-    let written = fs::create_dir_all(path.parent().expect("each file is in a folder"))
-        .and_then(|()| fs::write(&staged, text))
-        .and_then(|()| fs::rename(&staged, path));
+    let folder = path.parent().expect("each file is in a folder");
+    let written = fs::create_dir_all(folder)
+        .and_then(|()| tempfile::NamedTempFile::new_in(folder))
+        .and_then(|mut staged| {
+            staged.write_all(text.as_bytes())?;
+            staged.persist(path).map(drop).map_err(|e| e.error)
+        });
     written.map_err(|e| {
         Failure::new(FAILED, format!("Can't write {}.", path.display()))
             .detail("cause", e.to_string())
@@ -298,13 +298,14 @@ mod tests {
         for (path, text) in PLUGIN {
             assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
         }
+        // The server writes the plugin where this install registered it,
+        // whatever PLOW_HOME a later session has.
         let calls = calls(dir.path());
-        assert!(
-            calls
-                .iter()
-                .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
-            "{calls:?}"
+        let server = format!(
+            "plow -e PLOW_HOME={} -- /opt/bin/plow mcp claude",
+            home.display()
         );
+        assert!(calls.iter().any(|c| c.ends_with(&server)), "{calls:?}");
         assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
     }
 

@@ -31,6 +31,8 @@ jiff = "0.2.38"
 libc = "0.2.190"
 # Names a receiver's files by its folder, API base and agent.
 sha2 = "0.11.1"
+# Replaces each file of the plugin whole.
+tempfile = "3.27.0"
 # `plow mcp claude` serves MCP on stdio from one thread; the chat commands
 # run on a multi-thread runtime.
 tokio = { version = "1.53.3", features = ["io-std", "io-util", "macros", "rt", "rt-multi-thread", "sync", "time"] }
@@ -40,7 +42,6 @@ tokio-websockets = { version = "0.13", features = ["client", "getrandom", "rand"
 
 [dev-dependencies]
 minisign = "0.10.0"
-tempfile = "3.27.0"
 # A stub Plow for the tests: a few routes over plain HTTP, and its socket.
 tokio = { version = "1.53.3", features = ["io-util", "net", "sync", "test-util"] }
 tokio-websockets = { version = "0.13", features = ["server"] }
