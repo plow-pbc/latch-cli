@@ -233,9 +233,7 @@ fn checked(token: &str, from: &dyn fmt::Display) -> Result<String, Failure> {
     } else {
         return Ok(token.to_string());
     };
-    let next = format!(
-        "Correct {from}: it holds the agent's token, as `latch agents new --own --credential-file` writes it"
-    );
+    let next = format!("Put the agent's token in {from}");
     Err(Failure::new(code::no_credential, message).next(&next))
 }
 
