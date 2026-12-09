@@ -207,7 +207,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
