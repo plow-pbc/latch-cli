@@ -38,7 +38,7 @@ pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
 }
 
 /// plow's own folder: `$PLOW_HOME`, else `~/.plow`.
-fn home() -> std::path::PathBuf {
+pub(crate) fn home() -> std::path::PathBuf {
     match std::env::var_os("PLOW_HOME").filter(|home| !home.is_empty()) {
         Some(home) => home.into(),
         None => std::env::home_dir().expect("a home folder").join(".plow"),

@@ -47,7 +47,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.list",
-        output: "`chats`: each with its `uid`, `display_name` (null when it has none) and `participants`, as Plow has them.",
+        output: "`chats`: each with its `uid`, `display_name` (null when it has none), `trusted` (the chat's trusted setting in Plow) and `participants`, as Plow has them.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[Example {
@@ -83,7 +83,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.create",
-        output: "`chat` (its `uid`, `display_name` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
+        output: "`chat` (its `uid`, `display_name`, `trusted` and `participants`, as Plow has them) and `created`: false when these people already had a chat on this line and the text went there.",
         side_effects: Some(
             "Texts every member; the receiving session gets the new chat like any other.",
         ),
@@ -102,6 +102,24 @@ const ENTRIES: &[Entry] = &[
                 "intro-1",
             ],
         }],
+    },
+    Entry {
+        id: "chat.download",
+        output: "`path` (where it was saved, as `<uid><ext>`, the extension of the sender's filename), `size_bytes`, `uid`, `message_uid`, `filename` and `content_type` (null when the sender's provider gave none).",
+        side_effects: Some(
+            "Writes the file in DIR, made if missing, replacing one of the same name.",
+        ),
+        retry: "Safe to resend: it saves the same file again. Plow keeps a file only as long as its provider does.",
+        examples: &[
+            Example {
+                what: "Save a photo someone sent",
+                args: &["chat", "download", "cht_x", "att_y"],
+            },
+            Example {
+                what: "Into this folder",
+                args: &["chat", "download", "cht_x", "att_y", "--to", "."],
+            },
+        ],
     },
     Entry {
         id: "chat.react",
@@ -181,7 +199,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat` and `react`, answering as `plow chat list|read|send|create|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. While that prompt's turn runs, the agent shows as typing in the message's chat. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
