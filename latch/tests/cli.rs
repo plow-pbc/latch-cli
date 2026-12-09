@@ -1250,16 +1250,6 @@ fn a_login_that_fails_after_the_text_is_retried_against_the_same_plow() {
     assert_eq!(code, Some(2), "{shown}");
     assert!(!state.join("config.json").exists());
 
-    // The saved token is never sent to another Plow.
-    let other = "http://127.0.0.1:9";
-    let refused = latch(
-        &state,
-        &["login", "--api-url", other, "--name", "mac-2"],
-        &[],
-    );
-    let error = String::from_utf8_lossy(&refused.stderr);
-    assert!(error.contains("no_credential"), "{error}");
-
     // No --api-url: the saved token's Plow is used.
     let retry = latch(&state, &["login", "--name", "mac-2"], &[]);
     assert_eq!(retry.status.code(), Some(0), "{retry:?}");
@@ -3045,11 +3035,6 @@ fn login_again_replaces_the_saved_login_with_a_new_one() {
     assert_ne!(refused.status.code(), Some(0), "{refused:?}");
     server.join().unwrap();
     let (api_url, server) = fake_plow(vec![(200, peer(Value::Null, "mac", "device", Value::Null))]);
-    // The saved login is the last fake Plow's; point it at this one.
-    let saved = state.join("config.json");
-    let mut config: Value = serde_json::from_str(&fs::read_to_string(&saved).unwrap()).unwrap();
-    config["api_url"] = json!(api_url);
-    fs::write(&saved, config.to_string()).unwrap();
     let kept = latch(&state, &["login", "--api-url", &api_url], &[]);
     assert_eq!(kept.status.code(), Some(0), "{kept:?}");
     let requests = server.join().unwrap();

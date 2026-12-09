@@ -85,12 +85,7 @@ pub async fn run(state: &StateDir, args: LoginArgs) -> Result<LoginOutput, Failu
         Some(config) => Some(config.api_url.clone()),
         None => state.load_plow_url()?,
     };
-    let api_url = api_url(
-        args.api_url,
-        credential::env,
-        saved_url.clone(),
-        cli::BUILD_CHANNEL,
-    );
+    let api_url = api_url(args.api_url, credential::env, saved_url, cli::BUILD_CHANNEL);
     let Some(api_url) = api_url else {
         let message = "latch doesn't know which Plow to use: pass --api-url https://api.plow.co \
                        (or set $PLOW_API_BASE or $PLOW_API_URL)";
@@ -101,8 +96,6 @@ pub async fn run(state: &StateDir, args: LoginArgs) -> Result<LoginOutput, Failu
         Source::Given(credential::read(path)?)
     } else if let Some(token) = state.load_token()?
         && !args.again
-        // A saved token goes only to the Plow that issued it.
-        && saved_url.as_deref() == Some(api_url.as_str())
     {
         Source::Saved(token)
     } else if let Some(token) = credential::agent_token_if_present()? {

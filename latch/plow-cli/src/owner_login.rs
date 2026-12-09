@@ -3,7 +3,7 @@
 //! latch's sign-in by text (`latch login --events`), showing the person the
 //! code to text, where to and a QR code that opens Messages with it.
 
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, IsTerminal};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -12,12 +12,25 @@ use serde_json::Value;
 use crate::failure::{FAILED, Failure};
 
 /// Signs this machine's latch in to Plow as the owner, unless it already
-/// is: the machine's name in the owner's account.
+/// is: the machine's name in the owner's account. Known limit: a saved
+/// login Plow has since revoked still counts, until a request with it fails.
 pub fn sign_in(latch: &Path) -> Result<String, Failure> {
     if let Some(name) = owner(latch)? {
         eprintln!("Signed in to Plow as {name}.");
         return Ok(name);
     }
+    // The code to text is shown only to a person at a terminal, never to
+    // a file or a pipe that could keep it.
+    if !std::io::stderr().is_terminal() {
+        let message = "signing in to Plow by text needs a terminal".to_string();
+        return Err(Failure::new(FAILED, message).next("plow setup"));
+    }
+    by_text(latch)
+}
+
+/// latch's sign-in by text: the machine's name once the owner has texted
+/// the code.
+fn by_text(latch: &Path) -> Result<String, Failure> {
     let mut login = Command::new(latch)
         .args(["login", "--events"])
         .stdin(Stdio::null())
@@ -137,8 +150,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let verified = r#"echo '{"type":"verified","peer":{"name":"mac","kind":"device"}}'"#;
         let latch = fake_latch(dir.path(), &format!("{CODE}; {verified}"));
-        assert_eq!(sign_in(&latch).unwrap(), "mac");
-        assert_eq!(calls(dir.path()), "status --local\nlogin --events\n");
+        assert_eq!(by_text(&latch).unwrap(), "mac");
+        assert_eq!(calls(dir.path()), "login --events\n");
+    }
+
+    /// nextest gives a test a pipe for stderr, which must never get a code.
+    #[test]
+    fn with_no_terminal_no_sign_in_by_text_starts() {
+        assert!(!std::io::stderr().is_terminal(), "run it as nextest does");
+        let dir = tempfile::tempdir().unwrap();
+        let failure = sign_in(&fake_latch(dir.path(), CODE)).unwrap_err();
+        assert!(failure.message.contains("needs a terminal"));
+        assert_eq!(calls(dir.path()), "status --local\n");
     }
 
     /// An agent's credential in the environment logs latch in as that
@@ -152,7 +175,7 @@ mod tests {
             (agent, "not with your own"),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let failure = sign_in(&fake_latch(dir.path(), events)).unwrap_err();
+            let failure = by_text(&fake_latch(dir.path(), events)).unwrap_err();
             assert!(failure.message.contains(expected), "{}", failure.message);
         }
     }
