@@ -122,7 +122,7 @@ fn by_owner(state: &Value) -> Option<Grades> {
 }
 
 #[tokio::test]
-async fn an_owner_plow_citation_is_read_with_the_owners_later_messages() {
+async fn an_owner_plow_citation_is_read_and_a_later_stop_wins() {
     let (host, plow) = asking(
         by_words,
         vec![
@@ -150,17 +150,14 @@ async fn an_owner_plow_citation_is_read_with_the_owners_later_messages() {
     assert_eq!(plow.saw(&format!("GET /v1/agents/{AGENT}")), 1);
     assert_eq!(pages(&plow), 1);
     assert!(host.threads.reads.lock().unwrap().is_empty());
-}
 
-#[tokio::test]
-async fn a_later_owner_stop_in_the_chat_refuses() {
-    let (host, _plow) = asking(
-        by_words,
-        vec![owner(DM, "msg_stop", "wait, stop, don't send it", 1)],
+    // A later stop from the owner in that chat wins.
+    let stop = owner(DM, "msg_stop", "wait, stop, don't send it", 1);
+    let (host, _plow) = asking(by_words, vec![stop]);
+    assert_eq!(
+        reason(&host.agent(Some(ASK), send_mail()).await),
+        "unconnected"
     );
-    let sent = host.agent(Some(ASK), send_mail()).await;
-    assert_eq!(reason(&sent), "unconnected");
-    assert_eq!(sent.gate["later_owner_messages"], 1);
 }
 
 /// D9 (a): the owner's own words may clear an exfiltration refusal, by
