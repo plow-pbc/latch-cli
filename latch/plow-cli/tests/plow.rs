@@ -139,6 +139,8 @@ fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
         "hooks/deliver.ts",
         "hooks/hooks.json",
         ".claude-plugin/plugin.json",
+        "hooks/latch.ts",
+        "skills/latch/SKILL.md",
     ] {
         let on_disk = std::fs::read(plugin.join(file)).ok();
         let ours = std::fs::read(built.join(file)).ok();
