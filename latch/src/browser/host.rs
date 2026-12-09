@@ -716,6 +716,9 @@ async fn run_command(
     let (result, bytes) = match result {
         Ok(done) => done,
         Err(failure) => {
+            if !failure.details["blocked_get"].is_null() {
+                audit.insert("blocked_get".into(), failure.details["blocked_get"].clone());
+            }
             return Done {
                 response: Response::error(&failure),
                 audit_args: Value::Object(audit),

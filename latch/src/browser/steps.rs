@@ -222,6 +222,9 @@ async fn check_sentences(sentences: &[(usize, String)], model: &mut Model) -> Re
 /// Never a failure's details, which can hold sentences.
 fn stopped_at(step: usize, failure: &Failure, model: &Model) -> Value {
     let mut stop = json!({"step": step, "code": failure.code});
+    if !failure.details["blocked_get"].is_null() {
+        stop["blocked_get"] = failure.details["blocked_get"].clone();
+    }
     if let Some(reason) = model_failed(failure, model) {
         stop["model_failed"] = json!(reason);
     }

@@ -198,9 +198,10 @@ pub trait Driver {
         let _ = values;
         Ok(())
     }
-    /// Whether the guard stopped a request since this was last asked.
-    fn guard_stopped(&mut self) -> bool {
-        false
+    /// The host and parameter name of a request the guard stopped since
+    /// this was last asked.
+    fn guard_stopped(&mut self) -> Option<Value> {
+        None
     }
     /// Closes the browser and reaps every process it started.
     fn close(&mut self) -> Value;

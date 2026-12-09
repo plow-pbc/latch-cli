@@ -71,6 +71,10 @@ struct Target {
 /// of a password, a code or a card number.
 const TYPED_KEYS: usize = 64;
 
+/// The fewest characters a part of a typed secret has to be guarded; the
+/// whole secret is guarded however short.
+const GUARDED_PART: usize = 4;
+
 #[derive(Default)]
 pub struct State {
     /// The snapshot the fill was prepared on.
@@ -337,9 +341,10 @@ impl<D: Driver> Core<D> {
         }
         // A secret is guarded before it reaches the page, as stored and as
         // a single-line field holds it, without its line breaks; and each
-        // part of it the field holds as the keys arrive. A code split
-        // across boxes is guarded whole too, but not one character of it,
-        // which many an address holds (`page=3`).
+        // part of it the field holds as the keys arrive, from its fourth
+        // character on: a shorter part is in many an ordinary address
+        // (`v=1`, `page=12`), so guarding it stops pages that carry
+        // nothing filled.
         if secret {
             let forms = [value, whole.unwrap_or(value)];
             let unbroken = forms.map(|form| form.replace(['\r', '\n'], ""));
@@ -350,7 +355,10 @@ impl<D: Driver> Core<D> {
                     form.char_indices()
                         .map(|(at, ch)| form[..at + ch.len_utf8()].to_string())
                 })
-                .filter(|part| whole.is_none() || part.chars().count() > 1)
+                .filter(|part| {
+                    part.chars().count() >= GUARDED_PART
+                        || unbroken[1] == part.replace(['\r', '\n'], "")
+                })
                 .collect();
             let mut added = false;
             for form in parts {
@@ -625,11 +633,13 @@ impl<D: Driver> Core<D> {
     /// Refused when the page just tried to send a filled secret in a GET
     /// request's address: the browser stopped it, and nothing was sent.
     pub(super) fn no_secret_sent(&mut self) -> Result<(), Failure> {
-        if self.driver.guard_stopped() {
-            return Err(Failure::new(
+        if let Some(request) = self.driver.guard_stopped() {
+            let mut failure = Failure::new(
                 code::get_form,
                 "the page tried to send a value latch filled from the vault in an address (a GET request); latch stopped it, and nothing was sent".into(),
-            ));
+            );
+            failure.details = json!({"blocked_get": request});
+            return Err(failure);
         }
         Ok(())
     }
@@ -812,7 +822,7 @@ mod tests {
             }
         }
         fn call(&mut self, _: &Frame, _: &str, _: Vec<Value>) -> Result<Value, Failure> {
-            unreachable!()
+            Ok(json!({"refused": "this browser takes no keys"}))
         }
         fn holds_focus(&mut self, _: &Frame) -> Result<bool, Failure> {
             unreachable!()
@@ -896,6 +906,55 @@ mod tests {
         core.lift_guard();
         assert!(core.fill.filled.is_empty());
         assert!(core.driver.guarded.is_empty());
+    }
+
+    /// A typed card stops a GET carrying its number, code or expiry, or
+    /// a part of one four characters long, and no ordinary address whose
+    /// short value happens to start one of them.
+    #[test]
+    fn a_typed_card_stops_only_the_addresses_that_carry_it() {
+        let mut core = Core::new(Fake {
+            shown: Shown::Held,
+            guarded: Vec::new(),
+        });
+        for (field, value) in [("e1", "4242424242424242"), ("e2", "123"), ("e3", "12/28")] {
+            core.fill.targets.push(Target {
+                reference: field.into(),
+                frame: Frame {
+                    id: "f1".into(),
+                    parent: Some("f0".into()),
+                    document: "d1".into(),
+                },
+                snapshot: "s1".into(),
+                index: 0,
+                origin: "https://shop.example".into(),
+                token: "t".into(),
+            });
+            let typed = core.set_value(field, value, None, true, false);
+            assert_eq!(typed.unwrap_err().code, "fill_refused");
+        }
+        let stops = |url: &str| crate::browser::cdp::carries(url, &core.driver.guarded);
+        for url in [
+            "https://www.google-analytics.com/collect?v=1&tid=UA-1&t=pageview",
+            "https://www.facebook.com/tr?id=99&ev=PageView&noscript=1",
+            "https://cdn.example.com/app.js?v=4",
+            "https://api.example.com/x?page=12",
+        ] {
+            assert_eq!(stops(url), None, "{url}");
+        }
+        for (url, param) in [
+            ("https://shop.example/pay?n=4242424242424242", "n"),
+            ("https://shop.example/pay?n=4242", "n"),
+            ("https://shop.example/pay?n=424242", "n"),
+            ("https://shop.example/pay?cvc=123", "cvc"),
+            ("https://shop.example/pay?exp=12%2F28", "exp"),
+        ] {
+            assert_eq!(
+                stops(url),
+                Some(json!({"host": "shop.example", "param": param})),
+                "{url}"
+            );
+        }
     }
 
     #[test]

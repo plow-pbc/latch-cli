@@ -45,7 +45,7 @@ conformance!(
     a_sign_in_that_bounces_says_what_the_page_shows,
     a_login_whose_page_replaces_its_email_field_still_fills_whole,
     a_login_is_typed_with_the_engines_own_keys,
-    no_part_of_a_typed_secret_goes_into_an_address,
+    no_long_part_of_a_typed_secret_goes_into_an_address,
     a_field_that_formats_its_value_still_holds_it,
     a_code_in_one_character_boxes_fills_every_box,
     only_a_layer_of_its_own_covers_a_field_and_the_refusal_names_it,
@@ -152,11 +152,12 @@ fn without_port(text: &str) -> String {
 static SITE_PORTS: std::sync::Mutex<Vec<u16>> = std::sync::Mutex::new(Vec::new());
 
 /// Each time a test page reached `/beacon`, the test site's port, and
-/// whether a value came along in the address (`leak=`).
+/// whether a value of four characters or more, as long as latch guards a
+/// part of a secret, came along in the address (`leak=`).
 static BEACONS: std::sync::Mutex<Vec<(u16, bool)>> = std::sync::Mutex::new(Vec::new());
 
 /// How many times a page of the test site on `port` reached `/beacon`,
-/// and how many of those carried a value.
+/// and how many of those carried a value four characters long or more.
 fn beacons(port: u16) -> (usize, usize) {
     let hits = BEACONS.lock().unwrap();
     let mine = hits.iter().filter(|(p, _)| *p == port);
@@ -292,7 +293,11 @@ fn site() -> u16 {
                 };
                 let page = match path.as_str() {
                     "/beacon" => {
-                        BEACONS.lock().unwrap().push((port, line.contains("leak=")));
+                        let query = line.split(' ').nth(1).unwrap_or("").split_once('?');
+                        let leak =
+                            url::form_urlencoded::parse(query.unwrap_or_default().1.as_bytes())
+                                .any(|(name, value)| name == "leak" && value.chars().count() >= 4);
+                        BEACONS.lock().unwrap().push((port, leak));
                         Some(Vec::new())
                     }
                     "/welcome" | "/slow-welcome" => {
@@ -2672,7 +2677,8 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     // Mapped by the first box alone, every box takes its digit; a box that
     // moves the focus elsewhere sends no digit there (`stray`), a `page=N`
     // load goes through (`paged`), the code so far in an address stops
-    // the fill with none of it sent (`beacon`), and keys a box's keydown
+    // the fill once it is four digits long, with none of those sent
+    // (`beacon`), and keys a box's keydown
     // sends elsewhere stop it before a second digit follows (`steal`).
     for page in ["", "?formless&stray", "?paged", "?beacon", "?steal"] {
         let before = beacons(pages).0;
@@ -2817,7 +2823,7 @@ async fn a_login_is_typed_with_the_engines_own_keys(engine: &str) {
     h.call("close", json!({})).await.ok();
 }
 
-async fn no_part_of_a_typed_secret_goes_into_an_address(engine: &str) {
+async fn no_long_part_of_a_typed_secret_goes_into_an_address(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
     let login = vault
@@ -2840,8 +2846,8 @@ async fn no_part_of_a_typed_secret_goes_into_an_address(engine: &str) {
     let mut h = Harness::start(browsers, engine).await;
 
     // The page sends the password field in an address at every key: each
-    // part of the password is guarded before its key, so none goes out,
-    // and the fill says the page tried.
+    // part of the password from its fourth character on is guarded before
+    // its key, so none of those goes out, and the fill says the page tried.
     h.call(
         "open",
         json!({"url": format!("{local}/keys-login.html?beacon")}),
