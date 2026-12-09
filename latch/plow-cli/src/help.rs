@@ -159,7 +159,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "install.claude",
-        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` (true when it replaced an earlier install, which running sessions still use) and `next`.",
+        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
         side_effects: Some(
             "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted.",
         ),
@@ -191,7 +191,7 @@ const ENTRIES: &[Entry] = &[
         id: "mcp.claude",
         output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
-            "Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's, which the next Claude Code session reads. Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
+            "Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's; the next Claude Code session reads it when its PLOW_HOME is the one plow install claude had. Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
         retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],

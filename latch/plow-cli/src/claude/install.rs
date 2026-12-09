@@ -55,6 +55,7 @@ const PLUGIN: [(&str, &str); 5] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
+const INSTALLED: &str = "Then run claude in your agent's folder. A Claude Code session already running takes plow up once restarted (/exit, then claude --resume).";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {
@@ -103,7 +104,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     let scope = scope.name();
     // What an earlier install registered goes first, and Claude Code reads
     // the plugin's files afresh.
-    let earlier = remove(claude, scope)?;
+    remove(claude, scope)?;
     // The name goes before `-e`, which takes every word up to `--`.
     let mut add = vec!["mcp", "add", "-s", scope, "plow"];
     let home_env = format!("PLOW_HOME={}", home.display());
@@ -130,12 +131,8 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
         "target": "claude",
         "scope": scope,
         "plugin": plugin,
-        // Sessions started with an earlier install still run it.
-        "restart_required": earlier,
-        "next": match earlier {
-            true => format!("Then run claude in your agent's folder. {RESTART}"),
-            false => "Then run claude in your agent's folder.".into(),
-        },
+        "restart_required": true,
+        "next": INSTALLED,
     }))
 }
 
@@ -149,10 +146,9 @@ fn uninstall_with(claude: &Path, scope: Scope) -> Result<Value, Failure> {
     }))
 }
 
-/// Take plow's MCP entry, plugin and marketplace out of `scope`, and say
-/// whether any was there. A removal fails unless it worked or there was
-/// nothing there.
-fn remove(claude: &Path, scope: &str) -> Result<bool, Failure> {
+/// Take plow's MCP entry, plugin and marketplace out of `scope`. A removal
+/// fails unless it worked or there was nothing there.
+fn remove(claude: &Path, scope: &str) -> Result<(), Failure> {
     let mcp = ["mcp", "remove", "-s", scope, "plow"];
     let ran = start(claude, &mcp)?;
     // `mcp remove` has no `--json`: nothing there is told only in words.
@@ -160,7 +156,6 @@ fn remove(claude: &Path, scope: &str) -> Result<bool, Failure> {
     if !ran.status.success() && !none {
         return Err(failed(&mcp, &ran));
     }
-    let mut found = ran.status.success();
     let plugin = ["plugin", "uninstall", "-s", scope, "plow@plow", "--json"];
     let marketplace = [
         "plugin",
@@ -176,9 +171,8 @@ fn remove(claude: &Path, scope: &str) -> Result<bool, Failure> {
         if !ran.status.success() && !absent(&ran) {
             return Err(failed(args, &ran));
         }
-        found |= ran.status.success();
     }
-    Ok(found)
+    Ok(())
 }
 
 /// Whether a plugin command's `--json` result says there was nothing to
@@ -291,56 +285,37 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn install_writes_the_plugin_and_registers_plow_by_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), NOTHING_THERE);
-        let home = dir.path().join("home");
-        let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::User).unwrap();
-
-        let plugin = home.join("claude/plugin");
-        assert_eq!(done["plugin"], json!(plugin));
-        // A first install has no running session to restart.
-        assert_eq!(done["restart_required"], json!(false));
-        assert_eq!(
-            done["next"],
-            json!("Then run claude in your agent's folder.")
-        );
-        for (path, text) in PLUGIN {
-            assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
-        }
-        let calls = calls(dir.path());
-        assert!(
-            calls
-                .iter()
-                .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
-            "{calls:?}"
-        );
-        assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
-    }
-
-    #[test]
-    fn reinstalling_over_an_earlier_install_asks_for_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        // Every removal finds something there.
-        let claude = fake_claude(dir.path(), "");
-        let home = dir.path().join("home");
-        let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::User).unwrap();
-        assert_eq!(done["restart_required"], json!(true));
-        assert!(done["next"].as_str().unwrap().contains(RESTART), "{done}");
-    }
-
-    #[test]
-    fn installing_for_one_folder_beside_an_install_for_every_folder_works() {
-        let dir = tempfile::tempdir().unwrap();
-        // As Claude Code answers when plow's plugin is installed at user scope.
-        let elsewhere = r#"mcp\ remove*) echo 'No MCP server named "plow" in local scope' >&2; exit 1;;
+    /// Claude Code with plow's plugin installed for every folder, as it
+    /// answers removals at local scope.
+    const AT_USER_SCOPE: &str = r#"mcp\ remove*) echo 'No MCP server named "plow" in local scope' >&2; exit 1;;
 "plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"user"}'; exit 1;;
 "plugin marketplace remove"*) echo '{"failureCode":"not_configured"}'; exit 1;;"#;
-        let claude = fake_claude(dir.path(), elsewhere);
-        let home = dir.path().join("home");
-        let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::Local).unwrap();
-        assert_eq!(done["scope"], json!("local"));
+
+    #[test]
+    fn install_writes_the_plugin_and_registers_plow_by_its_name() {
+        for (there, scope) in [(NOTHING_THERE, Scope::User), (AT_USER_SCOPE, Scope::Local)] {
+            let dir = tempfile::tempdir().unwrap();
+            let claude = fake_claude(dir.path(), there);
+            let home = dir.path().join("home");
+            let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, scope).unwrap();
+
+            let plugin = home.join("claude/plugin");
+            assert_eq!(done["plugin"], json!(plugin));
+            assert_eq!(done["next"], json!(INSTALLED));
+            for (path, text) in PLUGIN {
+                assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
+            }
+            let calls = calls(dir.path());
+            let name = format!("mcp add -s {} plow ", scope.name());
+            assert!(
+                calls
+                    .iter()
+                    .any(|c| c.starts_with(&name) && c.ends_with(" -- /opt/bin/plow mcp claude")),
+                "{calls:?}"
+            );
+            let last = format!("plugin install -s {} plow@plow", scope.name());
+            assert_eq!(calls.last().unwrap(), &last);
+        }
     }
 
     #[test]
