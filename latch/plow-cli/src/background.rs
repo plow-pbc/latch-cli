@@ -25,7 +25,18 @@ pub struct Tools {
 /// person, a line each.
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"), &tools.plow)?;
-    let opened = run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder)?;
+    // A kitchen whose sous runs answers `already_running`, or fails saying
+    // it is already open.
+    let opened = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+        Err(f)
+            if f.details["said"]
+                .as_str()
+                .is_some_and(|s| s.contains("kitchen already open")) =>
+        {
+            json!({"already_running": true})
+        }
+        opened => opened?,
+    };
     let mut said = vec![match opened["already_running"] == true {
         true => "Your agent is already running.".to_string(),
         false => "Your agent is running in the background.".to_string(),
@@ -163,6 +174,8 @@ mod tests {
 
     const KITCHEN_STOPPED: &str = r#"*) echo '{"agent":"sous"}';;"#;
     const KITCHEN_RUNNING: &str = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
+    const KITCHEN_OPEN: &str =
+        r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
     const LATCH_RUNNING: &str =
         r#""status --local") echo '{"this_machine":{"hosting":{"ready":true}}}';;"#;
     const LATCH_STOPPED: &str = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
@@ -203,7 +216,8 @@ mod tests {
     }
 
     /// After a restart either may have stopped: a rerun starts only that,
-    /// the kitchen in the agent's folder.
+    /// the kitchen in the agent's folder. A sous already open is running
+    /// however kitchen says so.
     #[test]
     fn a_rerun_starts_only_what_stopped() {
         let opening = "Your agent is running in the background.";
@@ -216,6 +230,7 @@ mod tests {
             (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], status),
             (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], status),
             (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], restart),
+            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], status),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
@@ -255,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_kitchen_that_fails_is_one_error_with_what_it_said() {
-        let broken = r#"*) echo '{"error":{"code":"x","message":"tmux not found"}}' >&2; exit 1;;"#;
+        let broken = r#"*) echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
         let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
         let failed = run(&folder, &tools).unwrap_err();
         assert!(
