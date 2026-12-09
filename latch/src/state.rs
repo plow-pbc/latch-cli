@@ -61,6 +61,9 @@ pub struct Config {
 /// converts older folders. Raise it with a change an older latch would misread.
 const FORMAT: u32 = 2;
 
+/// Set by an agent launcher in the sessions it starts.
+const AGENT_SESSION_ENV: [&str; 2] = ["KITCHEN_NAME", "AGENT_KITCHEN"];
+
 /// `latch.json`: the folder's format, and which latch first marked it.
 #[derive(Serialize, Deserialize)]
 struct Marker {
@@ -95,19 +98,42 @@ pub struct StateDir {
 }
 
 impl StateDir {
-    /// `--state-dir` if given, else `~/.latch`.
+    /// `--state-dir` if given, else `~/.latch`, except in an agent session:
+    /// one an agent launcher started, which has its own login and must never
+    /// fall back to the owner's in the home folder.
     pub fn new(flag: Option<PathBuf>) -> Result<StateDir, Failure> {
-        let path = match flag {
-            Some(path) => path,
-            None => match std::env::home_dir() {
-                Some(home) => home.join(".latch"),
-                None => {
-                    let message = "no home directory; pass --state-dir".to_string();
-                    return Err(Failure::new(code::no_state_dir, message));
-                }
-            },
-        };
-        Ok(StateDir { path })
+        if let Some(path) = flag {
+            return Ok(StateDir { path });
+        }
+        if let Some(var) = AGENT_SESSION_ENV
+            .into_iter()
+            .find(|var| std::env::var_os(var).is_some())
+        {
+            let message = format!(
+                "{var} is set, so this is an agent session, but no --state-dir or \
+                 LATCH_STATE_DIR names the agent's own latch login; refusing ~/.latch, \
+                 the owner's login"
+            );
+            let mut failure = Failure::new(code::no_state_dir, message);
+            failure.next = Some(
+                "log the agent in with its own state folder (LATCH_STATE_DIR=DIR latch login) \
+                 and set LATCH_STATE_DIR=DIR for its sessions"
+                    .into(),
+            );
+            return Err(failure);
+        }
+        StateDir::home().map(|path| StateDir { path })
+    }
+
+    /// `~/.latch`, the default state folder.
+    pub fn home() -> Result<PathBuf, Failure> {
+        match std::env::home_dir() {
+            Some(home) => Ok(home.join(".latch")),
+            None => {
+                let message = "no home directory; pass --state-dir".to_string();
+                Err(Failure::new(code::no_state_dir, message))
+            }
+        }
     }
 
     /// Creates the directory (owner-only) if it does not exist yet.
@@ -137,8 +163,10 @@ impl StateDir {
     /// it is moved into `leftovers/` (`move_aside`), never read or deleted,
     /// and the command goes on.
     pub fn check_format(&self) -> Result<(), Failure> {
-        let default = StateDir::new(crate::cli::BUILD_STATE_DIR.map(PathBuf::from))
-            .is_ok_and(|default| default.path == self.path);
+        let default = crate::cli::BUILD_STATE_DIR
+            .map(PathBuf::from)
+            .map_or_else(StateDir::home, Ok)
+            .is_ok_and(|default| default == self.path);
         self.check_format_moving(default)
     }
 
