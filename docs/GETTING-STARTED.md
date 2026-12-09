@@ -290,11 +290,14 @@ with plow, Plow's command for agents: it brings your texts to the agent's
 number into a Claude Code session, which answers them by text.
 
 1. Create the agent with its credential where plow reads it,
-   `~/.plow/agent.env` (Latch makes `~/.plow` if it is missing):
+   `~/.plow/agent.env`. Latch makes `~/.plow` if it is missing.
 
    ```sh
    latch agents new --own --name my-agent --line LINE --credential-file ~/.plow/agent.env
    ```
+
+   This replaces the `agents new` above. If you already ran that, move its
+   file to `~/.plow/agent.env` instead, when no file is there yet.
 
 2. Install plow. Its installer takes a plow release's tag, such as
    `plow-v0.1.0-7`:

@@ -523,12 +523,12 @@ async fn new(
 }
 
 /// How an own agent starts answering texts, as Claude Code on this computer.
-const OWN_NEXT: &str = "To run it in Claude Code on this computer, its credential file must be \
-    plow's agent.env (~/.plow/agent.env, or $PLOW_HOME/agent.env): move it there if you wrote it \
-    elsewhere. \
-    Then install plow, run `mkdir -p ~/agent && cd ~/agent && plow install claude --scope local`, \
-    and start `claude --permission-mode auto` in ~/agent. The agent receives texts only in that \
-    folder";
+const OWN_NEXT: &str = "With the credential written to plow's agent.env (~/.plow/agent.env, \
+    or $PLOW_HOME/agent.env), run the agent in Claude Code on this computer: install plow, run \
+    `mkdir -p ~/agent && cd ~/agent && plow install claude --scope local`, and start \
+    `claude --permission-mode auto` in ~/agent. The agent receives texts only in that folder, \
+    unless plow is also installed for every folder (`plow uninstall claude --scope user` takes \
+    that out)";
 
 /// The phone line `named` names, as `lines` lists it: by its uid, or its
 /// number.
