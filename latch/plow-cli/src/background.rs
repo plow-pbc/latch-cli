@@ -96,6 +96,20 @@ fn latch_host(latch: &Path) -> Result<String, Failure> {
     Ok("latch is running.".into())
 }
 
+/// This PATH with where installers put programs ahead of it: kitchen, and
+/// the sous it starts with its own PATH, need tmux and claude, which a
+/// shell whose profile was never edited may not find.
+fn with_installed(path: &str) -> String {
+    let home = std::env::home_dir().unwrap_or_default();
+    let local = home.join(".local/bin").to_string_lossy().into_owned();
+    let first = [local.as_str(), "/opt/homebrew/bin", "/usr/local/bin"];
+    let rest = path
+        .split(':')
+        .filter(|dir| !dir.is_empty() && !first.contains(dir));
+    let dirs: Vec<_> = first.into_iter().chain(rest).collect();
+    dirs.join(":")
+}
+
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
 /// carries the program's `error` and what it said.
 fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure> {
@@ -103,6 +117,10 @@ fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure>
     let ran = Command::new(program)
         .args(args)
         .current_dir(dir)
+        .env(
+            "PATH",
+            with_installed(&std::env::var("PATH").unwrap_or_default()),
+        )
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -265,6 +283,21 @@ mod tests {
             !calls(dir.path(), "latch")
                 .iter()
                 .any(|c| c.ends_with(": serve -d"))
+        );
+    }
+
+    #[test]
+    fn kitchen_finds_what_installers_put_off_the_shells_path() {
+        let path = r#"*) echo "$PATH" > "$(dirname "$0")/path"; echo '{}';;"#;
+        let (dir, folder, tools) = setup(path, LATCH_RUNNING);
+        run(&folder, &tools).unwrap();
+        let path = fs::read_to_string(dir.path().join("path")).unwrap();
+        let local = std::env::home_dir().unwrap().join(".local/bin");
+        let first = format!("{}:/opt/homebrew/bin:/usr/local/bin:", local.display());
+        assert!(path.starts_with(&first), "{path}");
+        assert_eq!(
+            with_installed("/usr/bin:/opt/homebrew/bin:"),
+            format!("{first}/usr/bin")
         );
     }
 
