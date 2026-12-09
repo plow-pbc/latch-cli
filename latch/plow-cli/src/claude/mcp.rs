@@ -14,7 +14,6 @@ use super::inbox::Inbox;
 use super::receive;
 use super::receiving::Receiving;
 use super::source::{self, Source};
-use super::typing::Typing;
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
@@ -27,7 +26,7 @@ const LONGEST_ASK: u64 = 25;
 const INSTALL: &str =
     "Run plow install claude, then restart this session (/exit, then claude --resume).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat only once you are about to reply there, so its people see you typing; skip it when you only react or stay silent. plow clears it when you send, react, or your turn ends. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -56,7 +55,6 @@ pub fn serve() -> Result<(), Failure> {
         source: Arc::new(source),
         receiving: Arc::new(Receiving::new(&super::home())),
         inbox: Arc::new(Inbox::new()),
-        typing: Arc::new(Typing::new()),
         folder,
         // Only ever a way out: no value turns receiving on.
         off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
@@ -80,7 +78,6 @@ pub struct Server<S> {
     pub source: Arc<S>,
     pub receiving: Arc<Receiving>,
     pub inbox: Arc<Inbox>,
-    pub typing: Arc<Typing>,
     /// The folder the session runs in: the agent's identity there.
     pub folder: PathBuf,
     /// `PLOW_RECEIVE=off`: never receive, nor take the folder's lock.
@@ -97,7 +94,6 @@ impl<S: Source> Server<S> {
             self.source.clone(),
             self.receiving.clone(),
             self.inbox.clone(),
-            self.typing.clone(),
             &self.folder,
         )
         .await
@@ -227,7 +223,8 @@ impl<S: Source> Server<S> {
                 let client = self.source.client().await?;
                 let chat = text("chat")?;
                 let message = client.send(chat, body, &files).await?;
-                self.typing.sent(chat);
+                // A courtesy: the message is sent either way.
+                let _ = client.typing(chat, "stop").await;
                 Ok(json!({"message": message}))
             }
             "create_chat" => {
@@ -260,13 +257,13 @@ impl<S: Source> Server<S> {
                 let chat = text("chat")?;
                 let reacted =
                     (client.react(chat, text("message")?, args["emoji"].as_str(), remove)).await?;
-                self.typing.reacted(chat);
+                let _ = client.typing(chat, "stop").await;
                 Ok(json!(reacted))
             }
             "typing" => {
-                let chat = crate::api::uid(text("chat")?)?;
-                self.typing.started(chat);
-                Ok(json!({"chat_uid": chat, "typing": true}))
+                let chat = text("chat")?;
+                self.source.client().await?.typing(chat, "start").await?;
+                Ok(json!({"chat_uid": chat}))
             }
             _ => Err(Failure::new(USAGE, format!("No tool is named {tool:?}."))),
         }
@@ -322,14 +319,7 @@ impl<S: Source> Server<S> {
                 self.inbox.ack(args["id"].as_str().unwrap_or_default());
                 Ok(json!({"protocol": PROTOCOL}))
             }
-            Some("idle") => {
-                self.typing.idle();
-                Ok(json!({"protocol": PROTOCOL}))
-            }
-            _ => Err(Failure::new(
-                USAGE,
-                "`op` is `next`, `ack` or `idle`.".into(),
-            )),
+            _ => Err(Failure::new(USAGE, "`op` is `next` or `ack`.".into())),
         }
     }
 }
@@ -381,7 +371,7 @@ fn tools() -> Value {
         },
         {
             "name": "typing",
-            "description": "Show the agent typing in a chat. Call it only once you are about to reply there; skip it when you only react or stay silent. plow keeps it up and clears it when you send or react there, when your turn ends, or after ten minutes; you never clear it.",
+            "description": "Show the agent typing in a chat. Call it once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. It lapses after about 90 seconds, and your send or reaction there clears it.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
@@ -443,7 +433,6 @@ mod tests {
                 source: Arc::new(source),
                 receiving: Arc::new(Receiving::new(home)),
                 inbox: Arc::new(Inbox::new()),
-                typing: Arc::new(Typing::new()),
                 folder: FOLDER.into(),
                 off,
             });
@@ -736,8 +725,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_agent_is_shown_typing_once_it_says_it_will_reply_and_until_it_reacts_or_its_turn_ends()
-     {
+    async fn the_agent_shows_typing_when_it_says_so_and_its_send_or_reaction_clears_it() {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
@@ -749,15 +737,6 @@ mod tests {
                 .map(|r| r.body["action"].as_str().unwrap().to_owned())
                 .collect::<Vec<_>>()
         };
-        let until = async |want: &[&str]| {
-            for _ in 0..500 {
-                if typing() == want {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            panic!("typing calls {:?}, not {want:?}", typing());
-        };
 
         let hello = stub.inbound("Hello");
         stub.push(&hello);
@@ -767,28 +746,23 @@ mod tests {
         // stays silent never shows typing.
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(typing(), Vec::<String>::new());
-        agent.plugin(json!({"op": "idle"})).await;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(typing(), Vec::<String>::new());
 
         let (shown, failed) = agent.tool("typing", json!({"chat": CHAT}), "toolu_1").await;
         assert!(!failed, "{shown}");
-        assert_eq!(shown, json!({"chat_uid": CHAT, "typing": true}));
-        until(&["start"]).await;
+        assert_eq!(shown, json!({"chat_uid": CHAT}));
+        assert_eq!(typing(), ["start"]);
         let react = json!({"chat": CHAT, "message": hello["uid"], "emoji": "👍"});
         let (reacted, failed) = agent.tool("react", react, "toolu_2").await;
         assert!(!failed, "{reacted}");
-        until(&["start", "stop"]).await;
+        assert_eq!(typing(), ["start", "stop"]);
 
         agent.tool("typing", json!({"chat": CHAT}), "toolu_3").await;
-        until(&["start", "stop", "start"]).await;
-        let (idle, failed) = agent.plugin(json!({"op": "idle"})).await;
-        assert!(!failed, "{idle}");
-        until(&["start", "stop", "start", "stop"]).await;
+        let send = json!({"chat": CHAT, "text": "Hi"});
+        let (sent, failed) = agent.tool("send_message", send, "toolu_4").await;
+        assert!(!failed, "{sent}");
+        assert_eq!(typing(), ["start", "stop", "start", "stop"]);
 
-        let (bad, failed) = agent
-            .tool("typing", json!({"chat": "../x"}), "toolu_4")
-            .await;
+        let (bad, failed) = (agent.tool("typing", json!({"chat": "../x"}), "toolu_5")).await;
         assert!(failed, "{bad}");
     }
 
@@ -1073,7 +1047,6 @@ mod tests {
             source: Arc::new(Dir::new(chats.path().to_path_buf())),
             receiving: Arc::new(Receiving::new(home.path())),
             inbox: Arc::new(Inbox::new()),
-            typing: Arc::new(Typing::new()),
             folder: FOLDER.into(),
             off: false,
         });

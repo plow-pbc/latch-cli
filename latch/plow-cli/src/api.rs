@@ -607,7 +607,7 @@ struct List<T> {
 }
 
 /// A chat's or message's uid, checked to be one before it goes in a URL.
-pub(crate) fn uid(uid: &str) -> Result<&str, Failure> {
+fn uid(uid: &str) -> Result<&str, Failure> {
     let ok = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
     match !uid.is_empty() && uid.chars().all(ok) {
         true => Ok(uid),

@@ -24,10 +24,6 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('mcp.call', (_, e) => {
     const args = e.args as { op: string; id?: string; protocol: number }
     expect([e.server, e.tool, args.protocol]).toEqual(['plow', 'inbox', 1])
-    if (args.op === 'idle') {
-      seen.order.push('idle')
-      return answer({})
-    }
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
@@ -80,54 +76,6 @@ test('a submit a hook drops is not acknowledged: the turn comes again and goes i
   await clock.advance(6_000)
   expect(seen.submitted.length).toBe(2)
   expect(seen.acked).toEqual(['t-1'])
-})
-
-const ended = (agentId?: string) => ({ answer: '', durationMs: 1, isAborted: false, turnId: 'turn-1', reason: 'answer' as const, agentId })
-
-test("the session's turn ending is told to the server, a subagent's is not", async ($, on) => {
-  const clock = mock.clock(on)
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  const seen = inbox(on, [{ id: 't-1', text: 'x' }])
-  await start($, on)
-  await clock.advance(1_000)
-  await $.turn.complete(ended('agt-sub'))
-  expect(seen.order).toEqual(['submit', 'record'])
-  await $.turn.complete(ended())
-  expect(seen.order).toEqual(['submit', 'record', 'idle'])
-})
-
-test("a turn end the server didn't take is told again, once", async ($, on) => {
-  const clock = mock.clock(on)
-  connected(on)
-  on('ui.status', () => ({ value: undefined }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  let idles = 0
-  on('mcp.call', (_, e) => {
-    if ((e.args as { op: string }).op !== 'idle') return answer({ turn: null })
-    idles += 1
-    return idles <= 2 ? { value: { isError: true, content: [{ type: 'text', text: '{}' }] } } : answer({})
-  })
-  await start($, on)
-  await clock.advance(1_000)
-  await $.turn.complete(ended())
-  expect(idles).toBe(2)
-  await $.turn.complete(ended())
-  expect(idles).toBe(3)
-})
-
-test('a session that does not receive tells no turn end', async ($, on) => {
-  const clock = mock.clock(on)
-  let calls = 0
-  connected(on)
-  on('turn.complete', (_, e) => ({ text: e.answer }))
-  const error = { code: 'folder_in_use', message: 'Not here.' }
-  on('mcp.call', () => (calls++, { value: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error }) }] } }))
-  on('ui.status', () => ({ value: undefined }))
-  on('ui.toast', () => ({ value: undefined }))
-  await start($, on)
-  await clock.advance(1_000)
-  await $.turn.complete(ended())
-  expect(calls).toBe(1)
 })
 
 test('the model is never offered the inbox tool', async ($, on) => {

@@ -1,7 +1,7 @@
 //! Once this server holds its folder's lock, hands the session each new
 //! inbound message of every chat, in order, one at a time, moving the chat's
-//! cursor once the plugin acknowledged it, and shows the agent typing in its
-//! chat. Outbound messages move the cursor without a turn.
+//! cursor once the plugin acknowledged it. Outbound messages move the
+//! cursor without a turn.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -11,7 +11,6 @@ use super::inbox::{Inbox, Turn};
 use super::receiving::Receiving;
 use super::render::{self, File};
 use super::source::{Message, Source};
-use super::typing::Typing;
 use crate::failure::Failure;
 
 /// After a source fails, how long until it is asked again.
@@ -21,7 +20,6 @@ pub async fn run(
     source: Arc<impl Source>,
     receiving: Arc<Receiving>,
     inbox: Arc<Inbox>,
-    typing: Arc<Typing>,
     folder: &Path,
 ) {
     let agent = until_ok(|| source.agent()).await;
@@ -29,23 +27,11 @@ pub async fn run(
         return;
     }
     until_ok(|| start_cursors(&*source, &receiving)).await;
-    let post = |chat: String, action| {
-        let source = source.clone();
-        async move {
-            if let Ok(client) = source.client().await {
-                let _ = client.typing(&chat, action).await;
-            }
-        }
-    };
-    tokio::join!(
-        source.watch(),
-        deliver(&*source, &receiving, &inbox, &typing),
-        typing.run(post),
-    );
+    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
 }
 
 /// Each new message of every chat, as it comes.
-async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typing: &Typing) {
+async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
     loop {
         let cursors = receiving.cursors();
         let chats = match source.chats().await {
@@ -75,7 +61,6 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
                         id: format!("{}/{}", message.chat_uid, message.uid),
                         text: render::prompt(&message, &chat, &files),
                     };
-                    typing.handed(&message.chat_uid);
                     inbox.deliver(turn).await;
                 }
                 // Nothing later is offered until the cursor is kept: the
