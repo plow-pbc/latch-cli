@@ -77,9 +77,8 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
     fs::write(&path, text).map_err(|e| cant(&path, e))
 }
 
-/// latch's host, started with its last flags (plainly when it has none)
-/// unless one runs. latch itself says which: a host of another version, or
-/// one still starting, is its error to report.
+/// Starts latch's host with its saved flags, or plainly if none ever ran
+/// here. A host that runs is left alone; other failures propagate.
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
     let code = |f: &Failure| f.details["error"]["code"].clone();
@@ -239,24 +238,22 @@ mod tests {
         let opening = "Your agent is running in the background.";
         let opened = "Your agent is already running.";
         let (starting, started) = ("latch is running.", "latch is already running.");
-        let again = ["serve -d --again"].as_slice();
-        for (kitchen, latch, said, args) in [
-            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], again),
-            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], again),
-            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], again),
-            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], again),
-            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], again),
+        for (kitchen, latch, said) in [
+            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting]),
+            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started]),
+            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started]),
+            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting]),
+            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started]),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
             let open = format!("{}: open --detach --resume", folder.display());
             assert_eq!(calls(dir.path(), "kitchen"), [open]);
             let latch = calls(dir.path(), "latch");
-            let latch: Vec<_> = latch
-                .iter()
-                .map(|c| c.split_once(": ").unwrap().1)
-                .collect();
-            assert_eq!(latch, args);
+            assert!(
+                latch.len() == 1 && latch[0].ends_with(": serve -d --again"),
+                "{latch:?}"
+            );
         }
     }
 
