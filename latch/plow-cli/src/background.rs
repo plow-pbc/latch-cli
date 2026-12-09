@@ -29,8 +29,7 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     // it is already open.
     let running = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
         Ok(opened) => opened["already_running"] == true,
-        Err(f) => f.details["said"]
-            .as_str()
+        Err(f) => (f.details.get("said").and_then(Value::as_str))
             .is_some_and(|s| s.contains("kitchen already open"))
             .then_some(true)
             .ok_or(f)?,
@@ -81,10 +80,14 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
 /// here. A host that runs is left alone; other failures propagate.
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    let code = |f: &Failure| f.details["error"]["code"].clone();
+    let code = |f: &Failure| f.details.get("error").map(|e| e["code"].clone());
     match run_json(latch, &["serve", "-d", "--again"], here) {
-        Err(f) if code(&f) == "already_serving" => return Ok("latch is already running.".into()),
-        Err(f) if code(&f) == "nothing_to_start_again" => run_json(latch, &["serve", "-d"], here)?,
+        Err(f) if code(&f) == Some(json!("already_serving")) => {
+            return Ok("latch is already running.".into());
+        }
+        Err(f) if code(&f) == Some(json!("nothing_to_start_again")) => {
+            run_json(latch, &["serve", "-d"], here)?
+        }
         again => again?,
     };
     Ok("latch is running.".into())
@@ -117,9 +120,13 @@ fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure>
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
         // Run from inside a kitchen or an agent's session, kitchen would pick
-        // that kitchen and latch that session's state folder, not the owner's.
+        // that kitchen and latch that session's state folder, not the owner's,
+        // and the owner's host would keep the agent's credential: a host's
+        // launchd job holds the environment it was started in.
         .env_remove("KITCHEN_INSTANCE")
         .env_remove("LATCH_STATE_DIR")
+        .env_remove("PLOW_AGENT_TOKEN")
+        .env_remove("PLOW_TOKEN_FILE")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -277,6 +284,24 @@ mod tests {
                 latch.last().unwrap().ends_with(": serve -d"),
                 plain,
                 "{latch:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_that_cannot_run_is_an_error_not_a_crash() {
+        for missing in ["kitchen", "latch"] {
+            let (dir, folder, mut tools) = setup(KITCHEN_STOPPED, LATCH_STOPPED);
+            let gone = dir.path().join("gone");
+            match missing {
+                "kitchen" => tools.kitchen = gone,
+                _ => tools.latch = gone,
+            }
+            let failed = run(&folder, &tools).unwrap_err();
+            assert!(
+                failed.message.starts_with("Can't run"),
+                "{}",
+                failed.message
             );
         }
     }
