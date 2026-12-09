@@ -27,17 +27,15 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"), &tools.plow)?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open.
-    let opened = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
-        Err(f)
-            if f.details["said"]
-                .as_str()
-                .is_some_and(|s| s.contains("kitchen already open")) =>
-        {
-            json!({"already_running": true})
-        }
-        opened => opened?,
+    let running = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+        Ok(opened) => opened["already_running"] == true,
+        Err(f) => f.details["said"]
+            .as_str()
+            .is_some_and(|s| s.contains("kitchen already open"))
+            .then_some(true)
+            .ok_or(f)?,
     };
-    let mut said = vec![match opened["already_running"] == true {
+    let mut said = vec![match running {
         true => "Your agent is already running.".to_string(),
         false => "Your agent is running in the background.".to_string(),
     }];
@@ -96,13 +94,14 @@ fn latch_host(latch: &Path) -> Result<String, Failure> {
     Ok("latch is running.".into())
 }
 
-/// This PATH with where installers put programs ahead of it: kitchen, and
-/// the sous it starts with its own PATH, need tmux and claude, which a
-/// shell whose profile was never edited may not find.
+/// This PATH with where installers put programs ahead of it (plow's own
+/// installer gets tmux from pixi on some Macs): kitchen, and the sous it
+/// starts with its own PATH, need tmux and claude, which a shell whose
+/// profile was never edited may not find.
 fn with_installed(path: &str) -> String {
     let home = std::env::home_dir().unwrap_or_default();
-    let local = home.join(".local/bin").to_string_lossy().into_owned();
-    let first = [local.as_str(), "/opt/homebrew/bin", "/usr/local/bin"];
+    let [local, pixi] = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir).display().to_string());
+    let first = [&local, &pixi, "/opt/homebrew/bin", "/usr/local/bin"];
     let rest = path
         .split(':')
         .filter(|dir| !dir.is_empty() && !first.contains(dir));
@@ -287,23 +286,8 @@ mod tests {
     }
 
     #[test]
-    fn kitchen_finds_what_installers_put_off_the_shells_path() {
-        let path = r#"*) echo "$PATH" > "$(dirname "$0")/path"; echo '{}';;"#;
-        let (dir, folder, tools) = setup(path, LATCH_RUNNING);
-        run(&folder, &tools).unwrap();
-        let path = fs::read_to_string(dir.path().join("path")).unwrap();
-        let local = std::env::home_dir().unwrap().join(".local/bin");
-        let first = format!("{}:/opt/homebrew/bin:/usr/local/bin:", local.display());
-        assert!(path.starts_with(&first), "{path}");
-        assert_eq!(
-            with_installed("/usr/bin:/opt/homebrew/bin:"),
-            format!("{first}/usr/bin")
-        );
-    }
-
-    #[test]
-    fn a_kitchen_that_fails_is_one_error_with_what_it_said() {
-        let broken = r#"*) echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
+    fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
+        let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
         let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
         let failed = run(&folder, &tools).unwrap_err();
         assert!(
@@ -317,5 +301,15 @@ mod tests {
                 .unwrap()
                 .contains("tmux not found")
         );
+        let home = std::env::home_dir().unwrap();
+        let first = format!(
+            "{}:{}:/opt/homebrew/bin:/usr/local/bin:",
+            home.join(".local/bin").display(),
+            home.join(".pixi/bin").display()
+        );
+        let said = failed.details["said"].as_str().unwrap();
+        assert!(said.starts_with(&first), "{said}");
+        let path = with_installed("/usr/bin:/opt/homebrew/bin:");
+        assert_eq!(path, format!("{first}/usr/bin"));
     }
 }
