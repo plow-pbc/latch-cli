@@ -21,6 +21,8 @@ fn minutes_ago(text: &str, minutes: i64) -> Said {
     Said {
         text: text.into(),
         at: now() - jiff::SignedDuration::from_mins(minutes),
+        id: None,
+        replies_to: None,
     }
 }
 
@@ -29,6 +31,9 @@ fn context(role: &str, text: &str, minutes: i64) -> Context {
         role: role.into(),
         text: text.into(),
         at: now() - jiff::SignedDuration::from_mins(minutes),
+        id: None,
+        replies_to: None,
+        pinned: false,
     }
 }
 

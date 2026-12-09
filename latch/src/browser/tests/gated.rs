@@ -59,6 +59,8 @@ impl Owner {
         self.0.lock().unwrap().later_owner.push(Said {
             text: text.into(),
             at,
+            id: None,
+            replies_to: None,
         });
     }
 }
