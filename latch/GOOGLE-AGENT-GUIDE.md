@@ -70,6 +70,8 @@ endLocal, allDay?, attendees?, transparency?, declined?, id, account}`:
   event on the calendar leaves the owner free.
 - Times are in the owner's zone (the host's) unless you pass `--timezone`,
   which then sets both the times and the day names.
+- An event you create or move at an exact time is set in the owner's zone
+  too, unless you pass `--timezone`, `--start-timezone` or `--end-timezone`.
 - When the answer carries `truncated: {omitted, after}`, events were cut to
   fit from `after` on (a local time, or a date meaning that whole day): read
   from there again with a narrower `--from`/`--to` before calling any of it

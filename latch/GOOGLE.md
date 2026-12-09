@@ -77,7 +77,10 @@ last whole event past 40,000 characters, with `truncated: {omitted, after}`.
 File arguments refer to the client's files. Downloads report client paths,
 sizes and SHA-256, and transfer the bytes separately. Calendar
 create/update/move/delete supply `--send-updates all` unless a mode was
-supplied. Upstream gog's `respond` verb has no notification-mode flag.
+supplied. A create or update at an exact time (`--from`/`--to` with an
+offset) is set in the host's zone (`--start-timezone`/`--end-timezone`)
+unless the agent named one; gog alone would give it a fixed-offset zone
+(`Etc/GMT+8`) that ignores daylight saving. Upstream gog's `respond` verb has no notification-mode flag.
 
 Timed creates (any create but `--all-day`) check busy time on every calendar
 the owner shows (`selected`) on every connected account with Calendar
