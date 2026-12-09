@@ -25,7 +25,8 @@ pub struct Message {
     /// Plow's record of each file on the message.
     #[serde(default)]
     pub attachments: Vec<serde_json::Value>,
-    /// On a reaction's turn, the reaction to this message: its uid and emoji.
+    /// On a reaction's turn, the reaction to this message: Plow's event id
+    /// for it, and its emoji.
     #[serde(skip)]
     pub reaction: Option<(String, String)>,
 }

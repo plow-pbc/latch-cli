@@ -26,7 +26,7 @@ const LONGEST_ASK: u64 = 25;
 const INSTALL: &str =
     "Run plow install claude, then restart this session (/exit, then claude --resume).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is instead a tapback by its sender on the message it names, whose words it quotes. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -626,24 +626,29 @@ mod tests {
         let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
         let message = &sent["message"]["uid"];
         let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
-        for (event, kind) in [("reaction_removed", "love"), ("reaction_added", "like")] {
+        let frames = [
+            ("evt_1", "reaction_removed", "love"),
+            ("evt_2", "reaction_added", "like"),
+            ("evt_3", "reaction_added", "love"),
+        ];
+        for (id, event, kind) in frames {
             let reaction = json!({"uid": "rct_9", "type": kind, "actor": pat});
             let data = json!({"chat_uid": CHAT, "message_uid": message, "reaction": reaction});
-            stub.frame(&json!({"event_type": event, "data": data}));
+            stub.frame(&json!({"event_id": id, "event_type": event, "data": data}));
         }
-        let turn = agent.offered().await;
-        assert_eq!(
-            turn["id"],
-            format!("{CHAT}/{}/rct_9", message.as_str().unwrap())
-        );
-        assert!(
-            turn["text"].as_str().unwrap().starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"{}\" from=\"owner\" name=\"Pat\" reaction=\"👍\">Shall I book it?</plow-message>\nThis is a reaction",
-                message.as_str().unwrap()
-            )),
-            "{turn}"
-        );
-        agent.take().await;
+        // A replaced reaction keeps its uid, and is a turn of its own.
+        let uid = message.as_str().unwrap();
+        for (event, emoji) in [("evt_2", "👍"), ("evt_3", "❤️")] {
+            let turn = agent.offered().await;
+            assert_eq!(turn["id"], format!("{CHAT}/{uid}/{event}"));
+            assert!(
+                turn["text"].as_str().unwrap().starts_with(&format!(
+                    "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"owner\" name=\"Pat\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"
+                )),
+                "{turn}"
+            );
+            agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        }
         let none = json!({"op": "next", "wait": 3});
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
     }

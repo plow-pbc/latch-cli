@@ -10,7 +10,6 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio_websockets::{ClientBuilder, Connector};
 
@@ -41,9 +40,17 @@ pub enum Event {
     Reaction(Reaction),
 }
 
-/// Plow's `reaction_added`: who reacted with what, to which message.
+/// Plow's `reaction_added`, its own event: a reaction replaced keeps its
+/// uid, but comes in a new event.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Reaction {
+    pub event_id: String,
+    pub data: Added,
+}
+
+/// Who reacted with what, to which message.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Added {
     pub chat_uid: String,
     pub message_uid: String,
     pub reaction: serde_json::Value,
@@ -143,11 +150,10 @@ async fn connected(
                 Some(Err(err)) => return Err(unreachable(err)),
                 Some(Ok(frame)) => {
                     heard = true;
-                    let text = frame.as_text().unwrap_or_default();
-                    if let Some(received) = data::<Received>(text, "message_received") {
-                        seen.pass(received.message, on);
-                    } else if let Some(added) = data(text, "reaction_added") {
-                        on(Event::Reaction(added));
+                    match frame.as_text().and_then(|text| serde_json::from_str(text).ok()) {
+                        Some(Frame::MessageReceived { data }) => seen.pass(data.message, on),
+                        Some(Frame::ReactionAdded(added)) => on(Event::Reaction(added)),
+                        None => {}
                     }
                 }
             },
@@ -167,15 +173,12 @@ fn connected_frame(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text).is_ok_and(|frame| frame["type"] == "connected")
 }
 
-/// The `data` of a `kind` event; none for any other frame.
-fn data<T: DeserializeOwned>(text: &str, kind: &str) -> Option<T> {
-    #[derive(Deserialize)]
-    struct Event<T> {
-        event_type: String,
-        data: T,
-    }
-    let event: Event<T> = serde_json::from_str(text).ok()?;
-    (event.event_type == kind).then_some(event.data)
+/// The events passed on; any other frame is none.
+#[derive(Deserialize)]
+#[serde(tag = "event_type", rename_all = "snake_case")]
+enum Frame {
+    MessageReceived { data: Received },
+    ReactionAdded(Reaction),
 }
 
 #[derive(Deserialize)]

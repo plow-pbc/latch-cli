@@ -170,7 +170,11 @@ impl Source for Live {
     async fn reactions(&self) -> Vec<Message> {
         let added = std::mem::take(&mut *self.reactions.lock().unwrap());
         let mut turns = Vec::new();
-        for added in added {
+        for Reaction {
+            event_id,
+            data: added,
+        } in added
+        {
             let page = match self.client().await {
                 Ok(client) => client.read(&added.chat_uid, Some(PAGE), None).await.ok(),
                 Err(_) => None,
@@ -189,7 +193,6 @@ impl Source for Live {
                 "question" => "❓",
                 _ => reaction["custom_emoji"].as_str().unwrap_or("?"),
             };
-            let uid = reaction["uid"].as_str().unwrap_or_default();
             turns.push(Message {
                 uid: added.message_uid,
                 chat_uid: added.chat_uid,
@@ -197,7 +200,7 @@ impl Source for Live {
                 body: quote,
                 sender: sender(reaction["actor"].clone()),
                 attachments: Vec::new(),
-                reaction: Some((uid.to_owned(), emoji.to_owned())),
+                reaction: Some((event_id, emoji.to_owned())),
             });
         }
         turns

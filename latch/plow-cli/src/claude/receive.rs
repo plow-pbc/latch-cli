@@ -33,7 +33,11 @@ pub async fn run(
 
 /// Each new message of every chat, as it comes.
 async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
+    let mut reactions = Vec::new();
     loop {
+        // Taken before the chats are, so each reaction's chat is among them,
+        // and kept until they are.
+        reactions.extend(source.reactions().await);
         let cursors = receiving.cursors();
         let chats = match source.chats().await {
             Ok(chats) => chats,
@@ -48,14 +52,14 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
         for chat in chats.iter().filter(|chat| !cursors.contains_key(&chat.uid)) {
             until_ok(|| std::future::ready(receiving.advance(&chat.uid, None))).await;
         }
-        for message in source.reactions().await {
-            let (Some(chat), Some((reaction, _))) = (
+        for message in reactions.drain(..) {
+            let (Some(chat), Some((event, _))) = (
                 chats.iter().find(|chat| chat.uid == message.chat_uid),
                 &message.reaction,
             ) else {
                 continue;
             };
-            let id = format!("{}/{}/{reaction}", message.chat_uid, message.uid);
+            let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
             let text = render::prompt(&message, chat, &[]);
             inbox.deliver(Turn { id, text }).await;
         }
