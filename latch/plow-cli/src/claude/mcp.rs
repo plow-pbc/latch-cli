@@ -371,7 +371,7 @@ fn tools() -> Value {
         },
         {
             "name": "get_attachment",
-            "description": "Save a file sent in a chat, by its attachment's `uid` from a message's `attachments`, and answer its `path`, `size_bytes`, `filename` and `content_type`. Nothing is downloaded until this is called.",
+            "description": "Save a file sent in a chat, by its attachment's `uid` from a message's `attachments`, and answer its `path`, `size_bytes`, `filename` and `content_type`.",
             "inputSchema": {"type": "object", "required": ["chat", "attachment"], "properties": {
                 "chat": chat,
                 "attachment": {"type": "string", "description": "The attachment's uid (`att_…`)."},
@@ -642,6 +642,89 @@ mod tests {
         );
         let (chats, _) = agent.tool("list_chats", json!({}), "toolu_1").await;
         assert_eq!(chats["chats"][0]["trusted"], true);
+    }
+
+    #[tokio::test]
+    async fn a_messages_files_are_saved_before_its_turn_and_named_in_it() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("/plow");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let photo = stub.inbound_file(Some("map.jpg"), b"jpg");
+        let odd = stub.inbound_file(Some("notes.t xt\""), b"txt");
+        let mut lost = stub.inbound_file(Some("scan.pdf"), b"pdf");
+        lost["attachments"][0]["url"] = Value::Null;
+        lost["attachments"][0]["status"] = "failed".into();
+        let page =
+            json!({"object": "list", "data": [lost, odd, photo], "has_more": false, "url": ""});
+        stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 200, page);
+        stub.push(&photo);
+
+        let files = home.path().join("files");
+        let text = agent.take().await.unwrap();
+        let path = files.join("att_1.jpg");
+        assert!(
+            text.starts_with(&format!(
+                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" file=\"{}\"></plow-message>\nReply with",
+                path.display()
+            )),
+            "{text}"
+        );
+        assert_eq!(fs::read(&path).unwrap(), b"jpg");
+        // A sender's filename can't put a space or a quote in the path.
+        let text = agent.take().await.unwrap();
+        assert!(
+            text.contains(&format!(" file=\"{}\">", files.join("att_2").display())),
+            "{text}"
+        );
+        assert_eq!(fs::read(files.join("att_2")).unwrap(), b"txt");
+        let text = agent.take().await.unwrap();
+        assert!(!text.contains(" file="), "{text}");
+        assert!(
+            text.contains(
+                "</plow-message>\nThe file att_3 wasn't saved: Plow has no link to att_3's bytes"
+            ),
+            "{text}"
+        );
+        assert!(!files.join("att_3.pdf").exists());
+
+        let fetches: Vec<_> = (stub.requests().into_iter())
+            .filter(|r| r.path.contains("/content?"))
+            .map(|r| r.authorization)
+            .collect();
+        assert_eq!(
+            fetches,
+            [
+                Some("Bearer tok".to_string()),
+                Some("Bearer tok".to_string())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_file_is_saved_by_a_fresh_link_when_its_turn_comes() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let first = stub.inbound_file(Some("a.jpg"), b"a");
+        stub.inbound_file(Some("b.jpg"), b"b");
+        stub.push(&first);
+
+        // Both messages were read together; the second's link expires while
+        // the first's turn waits to be taken.
+        let turn = agent.offered().await;
+        stub.expire_links();
+        agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        let text = agent.take().await.unwrap();
+        let path = home.path().join("files/att_2.jpg");
+        assert!(
+            text.contains(&format!(" file=\"{}\">", path.display())),
+            "{text}"
+        );
+        assert_eq!(fs::read(path).unwrap(), b"b");
     }
 
     #[tokio::test]

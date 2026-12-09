@@ -44,6 +44,8 @@ struct Held {
 
 pub struct Receiving {
     home: PathBuf,
+    /// Where the files of the messages it delivers are saved.
+    pub files: PathBuf,
     held: Mutex<Option<Held>>,
     /// Why this server doesn't receive, once it knows it won't.
     refused: Mutex<Option<Failure>>,
@@ -55,6 +57,7 @@ impl Receiving {
     pub fn new(home: &Path) -> Receiving {
         Receiving {
             home: home.join("claude").join("receive"),
+            files: home.join("files"),
             held: Mutex::new(None),
             refused: Mutex::new(None),
             decided: tokio::sync::watch::Sender::new(false),

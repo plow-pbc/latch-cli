@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use super::inbox::{Inbox, Turn};
 use super::receiving::Receiving;
-use super::render;
-use super::source::Source;
+use super::render::{self, File};
+use super::source::{Message, Source};
 use super::typing::Typing;
 use crate::failure::Failure;
 
@@ -68,11 +68,12 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
             };
             for message in messages {
                 if message.direction == "inbound" {
+                    let files = save(source, &message, &receiving.files).await;
                     // The message's own identity, so a turn offered again,
                     // by this server or the next, is known as taken.
                     let turn = Turn {
                         id: format!("{}/{}", message.chat_uid, message.uid),
-                        text: render::prompt(&message, &chat),
+                        text: render::prompt(&message, &chat, &files),
                     };
                     inbox.deliver(turn).await;
                     typing.started(&message.chat_uid);
@@ -85,6 +86,29 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
         }
         source.changed().await;
     }
+}
+
+/// Each file on `message`, saved in `folder`, or why it couldn't be: the
+/// turn is handed over either way. Each is downloaded by a link read now:
+/// Plow's links last five minutes, and the message may have waited longer
+/// for its turn.
+async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<File> {
+    let mut files = Vec::new();
+    for attachment in &message.attachments {
+        let uid = attachment["uid"].as_str().unwrap_or_default();
+        let saved = match source.client().await {
+            Ok(client) => client.download(&message.chat_uid, uid, folder).await,
+            Err(failure) => Err(failure),
+        };
+        files.push(match saved {
+            Ok(downloaded) => File::Saved(downloaded.path),
+            Err(failure) => File::Unsaved {
+                uid: uid.to_owned(),
+                why: failure.message,
+            },
+        });
+    }
+    files
 }
 
 /// A chat with no cursor yet starts after its newest message: what came

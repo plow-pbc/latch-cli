@@ -404,7 +404,7 @@ impl Client {
     /// filename has: the file's path and size. Plow's link to the bytes is
     /// a signed path below the API's base; the credential goes only to
     /// Plow's own origin, never to a link elsewhere.
-    pub async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
+    async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
         let uid = uid(attachment["uid"].as_str().unwrap_or_default())?;
         let Some(link) = attachment["url"].as_str() else {
             let message = format!(
@@ -432,9 +432,13 @@ impl Client {
         }
         let bytes =
             (response.bytes().await).map_err(|err| failed(err.without_url().to_string()))?;
+        // Letters and digits only, so a path holds no space or quote from a
+        // sender's filename.
         let extension = (attachment["filename"].as_str().map(Path::new))
             .and_then(Path::extension)
-            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .and_then(|extension| extension.to_str())
+            .filter(|extension| extension.chars().all(|c| c.is_ascii_alphanumeric()))
+            .map(|extension| format!(".{extension}"))
             .unwrap_or_default();
         let path = to.join(format!("{uid}{extension}"));
         let size_bytes = bytes.len();
