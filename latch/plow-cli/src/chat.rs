@@ -1,4 +1,4 @@
-//! `plow chat list|read|send|create`: the chat client's calls as commands.
+//! `plow chat list|read|send|create|download`: the chat client's calls as commands.
 
 use std::io::Read;
 
@@ -41,6 +41,11 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
             let started = (client.create_chat(&args.members, &text, args.trusted, key)).await?;
             print_json(&started, pretty);
         }
+        ChatCommand::Download(args) => {
+            let to = args.to.unwrap_or_else(files);
+            let saved = client.download(&args.chat, &args.attachment, &to).await?;
+            print_json(&saved, pretty);
+        }
     }
     Ok(())
 }
@@ -54,4 +59,9 @@ fn stdin() -> Result<String, Failure> {
         )
     })?;
     Ok(text)
+}
+
+/// Where a file from a chat is saved unless told: `$PLOW_HOME/files`.
+pub(crate) fn files() -> std::path::PathBuf {
+    crate::claude::home().join("files")
 }

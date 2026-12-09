@@ -1,7 +1,8 @@
 //! Plow's chat API, as the agent: who it is, its chats, their messages, a
 //! send, and a new chat. Every call goes to the credential's base and
-//! nowhere else, but a file's bytes, which go to the signed URL Plow gives
-//! for them; redirects are off.
+//! nowhere else but for a file's bytes: an upload goes to the signed URL
+//! Plow gives, and a download from a link Plow gives elsewhere, neither
+//! carrying the credential. Redirects are off.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,8 +18,8 @@ use crate::failure::{Code, Failure, code};
 /// How long one call may take.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
 const CONNECT_WITHIN: Duration = Duration::from_secs(10);
-/// How long one file's upload may take.
-const UPLOAD_WITHIN: Duration = Duration::from_secs(10 * 60);
+/// How long one file's bytes may take, up or down.
+const FILE_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// The agent a credential belongs to, and the line it speaks on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -71,6 +72,23 @@ pub struct NewChat {
     /// False when Plow found these people already had a chat on this line
     /// and the message went there.
     pub created: bool,
+}
+
+/// How many pages of 100 a download reads for its attachment.
+const SEARCHED_PAGES: usize = 10;
+
+/// A file saved from a chat.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Downloaded {
+    pub path: PathBuf,
+    pub size_bytes: usize,
+    /// The attachment's uid.
+    pub uid: String,
+    /// The message it came with.
+    pub message_uid: String,
+    /// Its sender's name for it; null when the provider gave none.
+    pub filename: Option<String>,
+    pub content_type: Option<String>,
 }
 
 /// How many files one message takes.
@@ -175,9 +193,9 @@ pub(crate) enum Kind {
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
     http: reqwest::Client,
-    /// For a file's bytes, to the signed URL Plow gives: no credential, and
-    /// time for a large file.
-    uploads: reqwest::Client,
+    /// For a file's bytes, up or down: time for a large file, and the
+    /// credential only when the request names it.
+    files: reqwest::Client,
     credential: Credential,
     agent: Agent,
 }
@@ -217,15 +235,15 @@ impl Client {
             name: me.agent.name,
             line_uid: line.uid,
         };
-        let uploads = reqwest::Client::builder()
-            .timeout(UPLOAD_WITHIN)
+        let files = reqwest::Client::builder()
+            .timeout(FILE_WITHIN)
             .connect_timeout(CONNECT_WITHIN)
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .expect("the HTTP client builds");
         Ok(Client {
             http,
-            uploads,
+            files,
             credential,
             agent,
         })
@@ -329,6 +347,100 @@ impl Client {
         })
     }
 
+    /// Saves the bytes of `attachment`, a file sent in `chat`, in the
+    /// folder `to` as `<uid><ext>`. Plow links them only from a
+    /// message, for five minutes, so the newest pages of the chat are read
+    /// for a fresh link.
+    pub async fn download(
+        &self,
+        chat: &str,
+        attachment: &str,
+        to: &Path,
+    ) -> Result<Downloaded, Failure> {
+        let attachment = uid(attachment)?;
+        let mut before: Option<String> = None;
+        let mut found = None;
+        for _ in 0..SEARCHED_PAGES {
+            let page = self.read(chat, Some(100), before.as_deref()).await?;
+            found = (page.messages.iter())
+                .flat_map(|message| message.attachments.iter().map(move |a| (message, a)))
+                .find(|(_, a)| a["uid"] == attachment)
+                .map(|(message, a)| (message.uid.clone(), a.clone()));
+            before = page.next_before;
+            if found.is_some() || before.is_none() {
+                break;
+            }
+        }
+        let Some((message_uid, record)) = found else {
+            let message = format!(
+                "no attachment {attachment} in the newest {} messages of {chat}",
+                SEARCHED_PAGES * 100
+            );
+            return Err(Failure::new(code::no_such_attachment, message));
+        };
+        let text = |name: &str| record[name].as_str().map(str::to_string);
+        let (path, size_bytes) = self.save(&record, to).await?;
+        Ok(Downloaded {
+            path,
+            size_bytes,
+            uid: attachment.to_string(),
+            message_uid,
+            filename: text("filename"),
+            content_type: text("content_type"),
+        })
+    }
+
+    /// Saves the bytes of `attachment`, Plow's record of a file on a
+    /// message, in the folder `to` as `<uid><ext>`, the extension its
+    /// filename has: the file's path and size. Plow's link to the bytes is
+    /// a signed path below the API's base; the credential goes only to
+    /// Plow's own origin, never to a link elsewhere.
+    pub async fn save(&self, attachment: &Value, to: &Path) -> Result<(PathBuf, usize), Failure> {
+        let uid = uid(attachment["uid"].as_str().unwrap_or_default())?;
+        let Some(link) = attachment["url"].as_str() else {
+            let message = format!(
+                "Plow has no link to {uid}'s bytes: the file failed, or was sent on WhatsApp"
+            );
+            let status = attachment["status"].clone();
+            return Err(Failure::new(code::failed, message).detail("status", status));
+        };
+        let failed = |why: String| {
+            Failure::new(code::failed, format!("the download of {uid} failed: {why}"))
+        };
+        let base = &self.credential.api_base;
+        let url = match link.starts_with('/') {
+            true => format!("{base}{link}"),
+            false => link.to_string(),
+        };
+        let request = match same_origin(&url, base) {
+            true => self.files.get(&url).bearer_auth(self.credential.bearer()),
+            false => self.files.get(&url),
+        };
+        let response =
+            (request.send().await).map_err(|err| failed(err.without_url().to_string()))?;
+        if !response.status().is_success() {
+            return Err(failed(format!("it answered {}", response.status())));
+        }
+        let bytes =
+            (response.bytes().await).map_err(|err| failed(err.without_url().to_string()))?;
+        let extension = (attachment["filename"].as_str().map(Path::new))
+            .and_then(Path::extension)
+            .map(|extension| format!(".{}", extension.to_string_lossy()))
+            .unwrap_or_default();
+        let path = to.join(format!("{uid}{extension}"));
+        let size_bytes = bytes.len();
+        let (folder, written) = (to.to_path_buf(), path.clone());
+        let write = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&folder)?;
+            std::fs::write(&written, bytes)
+        });
+        (write.await.expect("the write does not panic")).map_err(|err| {
+            let message = format!("cannot save {}: {err}", path.display());
+            Failure::new(code::failed, message)
+        })?;
+        Ok((path, size_bytes))
+    }
+
     /// Declares `file` on `chat` and puts its bytes where Plow says: the
     /// attachment's uid, for a send. Nothing is sent to the chat yet.
     async fn upload(&self, chat: &str, file: &Path) -> Result<String, Failure> {
@@ -358,7 +470,7 @@ impl Client {
         }));
         let declared: Declared = call(request, Kind::Read, code::no_such_chat).await?;
         // A signed URL, the provider's or Plow's: it carries no credential.
-        let mut put = self.uploads.put(&declared.upload_url).body(bytes);
+        let mut put = self.files.put(&declared.upload_url).body(bytes);
         for (name, value) in &declared.upload_headers {
             put = put.header(name, value);
         }
@@ -422,6 +534,19 @@ impl Client {
             created: created.created,
         })
     }
+}
+
+/// Whether `url` is at the scheme, host and port of `base`.
+fn same_origin(url: &str, base: &str) -> bool {
+    let origin = |url: &str| {
+        let url = reqwest::Url::parse(url).ok()?;
+        Some((
+            url.scheme().to_string(),
+            url.host_str()?.to_string(),
+            url.port_or_known_default(),
+        ))
+    };
+    origin(url).is_some_and(|url| Some(url) == origin(base))
 }
 
 /// Plow's list envelope.

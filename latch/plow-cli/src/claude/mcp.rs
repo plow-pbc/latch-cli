@@ -245,6 +245,15 @@ impl<S: Source> Server<S> {
                     client.create_chat(&members, body, trusted, key).await?
                 ))
             }
+            "get_attachment" => {
+                let to = match args["to"].as_str() {
+                    Some(to) => PathBuf::from(to),
+                    None => crate::chat::files(),
+                };
+                let client = self.source.client().await?;
+                let saved = (client.download(text("chat")?, text("attachment")?, &to)).await?;
+                Ok(json!(saved))
+            }
             _ => Err(Failure::new(USAGE, format!("No tool is named {tool:?}."))),
         }
     }
@@ -345,6 +354,15 @@ fn tools() -> Value {
                 "text": {"type": "string"},
                 "trusted": {"type": "boolean", "description": "Sets the chat's trusted setting in Plow; false when left out."},
                 "idempotency_key": {"type": "string"},
+            }},
+        },
+        {
+            "name": "get_attachment",
+            "description": "Save a file sent in a chat, by its attachment's `uid` from a message's `attachments`, and answer its `path`, `size_bytes`, `filename` and `content_type`. Nothing is downloaded until this is called.",
+            "inputSchema": {"type": "object", "required": ["chat", "attachment"], "properties": {
+                "chat": chat,
+                "attachment": {"type": "string", "description": "The attachment's uid (`att_…`)."},
+                "to": {"type": "string", "description": "The folder to save it in, made if missing; $PLOW_HOME/files (default ~/.plow/files) when left out."},
             }},
         },
         {
@@ -538,6 +556,13 @@ mod tests {
         stub.push(&sent["message"]);
         // Its own send starts no turn.
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
+
+        // A file someone sent, saved where the agent asks.
+        stub.inbound_file(Some("map.jpg"), b"jpg");
+        let get = json!({"chat": CHAT, "attachment": "att_1", "to": home.path()});
+        let (saved, failed) = agent.tool("get_attachment", get, "toolu_5").await;
+        assert!(!failed, "{saved}");
+        assert_eq!(fs::read(home.path().join("att_1.jpg")).unwrap(), b"jpg");
 
         // A later server's tools wait for its answer from the lock, even
         // one called before it has one.
@@ -936,6 +961,7 @@ mod tests {
                 "read_chat",
                 "send_message",
                 "create_chat",
+                "get_attachment",
                 "inbox"
             ]
         );

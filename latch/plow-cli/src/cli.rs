@@ -43,7 +43,7 @@ pub struct Cli {
 pub enum Command {
     /// Describe plow's commands: a command's --help, or with --json every command for a program
     Help(HelpArgs),
-    /// Plow chat as this machine's agent: list its chats, read one, send to one
+    /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one
     #[command(subcommand)]
     Chat(ChatCommand),
     /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
@@ -116,6 +116,23 @@ pub enum ChatCommand {
     Send(SendArgs),
     /// Start a chat on the agent's line by texting its members; Plow adds the owner
     Create(CreateArgs),
+    /// Save a file sent in a chat, by its attachment's uid
+    Download(DownloadArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DownloadArgs {
+    /// The chat's uid (`cht_…`)
+    #[arg(value_name = "CHAT")]
+    pub chat: String,
+
+    /// The attachment's uid (`att_…`), from a message's `attachments`
+    #[arg(value_name = "ATTACHMENT")]
+    pub attachment: String,
+
+    /// The folder to save it in, made if missing; $PLOW_HOME/files (default ~/.plow/files) if none
+    #[arg(long, value_name = "DIR")]
+    pub to: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

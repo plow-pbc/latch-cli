@@ -50,6 +50,8 @@ struct State {
     base: String,
     /// Each declared attachment, uploaded or not.
     attachments: Vec<Value>,
+    /// Each file sent in `cht_1`, by attachment uid: its bytes.
+    files: Vec<(String, Vec<u8>)>,
     /// `cht_1`'s trust and participants, once a test sets them.
     chat: Option<(bool, Value)>,
 }
@@ -105,6 +107,25 @@ impl Stub {
         let mut state = self.state.lock().unwrap();
         let sender = json!({"type": "member", "role": "owner", "display_name": "Pat"});
         let message = message(state.messages.len() + 1, "inbound", body, sender);
+        state.messages.push(message.clone());
+        message
+    }
+
+    /// Adds an inbound message from the owner to `cht_1`'s history with a
+    /// file, `name` holding `bytes`, linked as Plow links it: a signed path
+    /// below the API's base.
+    pub fn inbound_file(&self, name: Option<&str>, bytes: &[u8]) -> Value {
+        let mut state = self.state.lock().unwrap();
+        let uid = format!("att_{}", state.files.len() + 1);
+        state.files.push((uid.clone(), bytes.to_vec()));
+        let sender = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        let mut message = message(state.messages.len() + 1, "inbound", "", sender);
+        message["attachments"] = json!([{
+            "uid": uid, "filename": name, "content_type": "image/jpeg", "size_bytes": bytes.len(),
+            "status": "received", "part_index": 0,
+            "url": format!("/v1/chats/{CHAT}/attachments/{uid}/content?exp=1&sig=s"),
+            "url_expires_at": "2026-12-07T12:05:00Z",
+        }]);
         state.messages.push(message.clone());
         message
     }
@@ -169,14 +190,20 @@ async fn serve(
     let Some(request) = read_request(&mut stream, &prefix).await else {
         return;
     };
-    let (status, body) = route(&mut state.lock().unwrap(), &request);
+    let file = file(&state.lock().unwrap(), &request);
+    let (status, body) = match file {
+        Some(bytes) => (200, bytes),
+        None => {
+            let (status, body) = route(&mut state.lock().unwrap(), &request);
+            (status, body.to_string().into_bytes())
+        }
+    };
     state.lock().unwrap().requests.push(request);
-    let body = body.to_string();
-    let response = format!(
-        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+    let head = format!(
+        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(response.as_bytes()).await;
+    let _ = stream.write_all(&[head.into_bytes(), body].concat()).await;
 }
 
 async fn read_request(stream: &mut TcpStream, prefix: &str) -> Option<Request> {
@@ -217,6 +244,22 @@ async fn read_request(stream: &mut TcpStream, prefix: &str) -> Option<Request> {
         body: serde_json::from_slice(&bytes[head_end..]).unwrap_or(Value::Null),
         raw: bytes[head_end..].to_vec(),
     })
+}
+
+/// A file's bytes, for a signed link to one the stub holds; Plow's own
+/// answers come first, as for any route.
+fn file(state: &State, request: &Request) -> Option<Vec<u8>> {
+    let answered = (state.answers.iter())
+        .any(|(m, prefix, _, _)| *m == request.method && request.path.starts_with(prefix.as_str()));
+    let (path, query) = request.path.split_once('?')?;
+    let uid = path
+        .strip_prefix(&format!("/v1/chats/{CHAT}/attachments/"))?
+        .strip_suffix("/content")?;
+    let signed = query.contains("sig=");
+    let bytes = state.files.iter().find(|(known, _)| known == uid);
+    (request.method == "GET" && signed && !answered)
+        .then(|| bytes.map(|(_, bytes)| bytes.clone()))
+        .flatten()
 }
 
 fn route(state: &mut State, request: &Request) -> (u16, Value) {
