@@ -315,7 +315,8 @@ number into a Claude Code session, which answers them by text.
    don't become the agent. If you installed plow for every folder before
    (`plow install claude` without `--scope`), take that out with
    `plow uninstall claude --scope user`, and restart the Claude Code sessions
-   that are running.
+   that are running. When plow asks you to run `plow install claude` again,
+   run it in `~/agent` with `--scope local`, as above.
 
 4. Start Claude Code in `~/agent` and leave it running. The first time, it asks
    whether you trust the folder.
