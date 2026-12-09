@@ -2725,6 +2725,7 @@ impl LivePlow {
                     _ if sent["name"] == "Nohandle" && greeted => refused("TEXT_HANDLE_REQUIRED"),
                     _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
                     _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
+                    _ if sent["name"] == "Used" => refused("IDEMPOTENCY_KEY_USED"),
                     "ln_taken" => (409, json!({"detail": {"code": "AGENT_EXISTS",
                         "agent_uid": AGENT_UID, "message": "Delete the existing agent before creating another."}})),
                     "ln_lost" => (500, json!({})),
@@ -4910,51 +4911,67 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     assert!(!odd_file.exists());
 
     // Created, but its credential never came: the agent is named, and its
-    // removal is the way on; nothing is deleted for its owner.
+    // removal is the way on, or for a keyed create the same create again;
+    // nothing is deleted for its owner, and no file is left.
     let lost = dir.path().join("lost-credentials");
-    let (code, error, _) = run(&[
+    let file = lost.to_str().unwrap();
+    let tokenless = [
         "agents",
         "new",
         "--own",
         "--credential-file",
-        lost.to_str().unwrap(),
-        "--name",
-        "Tokenless",
-        "--line",
-        "ln_free",
-    ]);
-    assert_eq!(
-        (code, &error["error"]["code"]),
-        (Some(1), &json!("credential_not_saved")),
-        "{error}"
-    );
-    assert_eq!(error["error"]["agent_uid"], MADE);
-    assert_eq!(
-        error["error"]["next"],
-        format!("latch agents remove {MADE}")
-    );
-    assert!(!lost.exists());
-    // A keyed create's way on is the same create again, into a new file.
-    let lost_path = lost.to_str().unwrap();
-    let keyed = [
-        "agents",
-        "new",
-        "--own",
-        "--credential-file",
-        lost_path,
+        file,
         "--name",
         "Tokenless",
     ];
-    let (_, error, _) = run(&[
-        &keyed[..],
-        &["--line", "ln_free", "--idempotency-key", "k2"],
-    ]
-    .concat());
-    let next = error["error"]["next"].as_str().unwrap();
-    assert!(
-        next.contains("--idempotency-key and a new --credential-file"),
+    for (extra, next) in [
+        (
+            &["--line", "ln_free"][..],
+            format!("latch agents remove {MADE}"),
+        ),
+        (
+            &["--line", "ln_free", "--idempotency-key", "k2"][..],
+            "run the same command again, with its --idempotency-key, within 24 hours".to_string(),
+        ),
+    ] {
+        let (code, error, _) = run(&[&tokenless[..], extra].concat());
+        assert_eq!(
+            (code, &error["error"]["code"]),
+            (Some(1), &json!("credential_not_saved")),
+            "{error}"
+        );
+        assert_eq!(error["error"]["agent_uid"], MADE);
+        assert_eq!(error["error"]["next"], next);
+        assert!(!lost.exists());
+        assert!(!dir.path().join(".lost-credentials.latch-new").exists());
+    }
+
+    // A file another create is still writing is refused before Plow is
+    // asked; one an interrupted create left is taken over.
+    let reserved = fs::File::create(dir.path().join(".busy.env.latch-new")).unwrap();
+    // SAFETY: flock on a descriptor this test owns.
+    assert_eq!(
+        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&reserved), libc::LOCK_EX) },
+        0
+    );
+    let busy = dir.path().join("busy.env");
+    let before = posts();
+    let (code, error, _) = new_own(busy.to_str().unwrap(), &[]);
+    assert_eq!(
+        (code, &error["error"]["code"]),
+        (Some(2), &json!("credential_file_exists")),
         "{error}"
     );
+    assert_eq!(posts(), before);
+    drop(reserved);
+    let (code, made, _) = new_own(busy.to_str().unwrap(), &[]);
+    assert_eq!(code, Some(0), "{made}");
+    assert!(
+        fs::read_to_string(&busy)
+            .unwrap()
+            .contains("PLOW_AGENT_TOKEN=")
+    );
+    assert!(!dir.path().join(".busy.env.latch-new").exists());
 
     // A held line, a line that can't send, an owner with no phone to greet,
     // a key whose first create is still greeting, then a lost answer: the
@@ -4965,6 +4982,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         ("Restricted", "ln_free", 2, "line_restricted"),
         ("Nohandle", "ln_free", 2, "no_text_handle"),
         ("Inflight", "ln_free", 1, "create_in_flight"),
+        ("Used", "ln_free", 2, "conflict"),
     ] {
         let file = taken.to_str().unwrap();
         let args = ["agents", "new", "--own", "--credential-file", file];
@@ -4997,6 +5015,22 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         );
         assert_eq!(posts(), before + sent, "{code}");
     }
+    // A keyed create whose answer was lost is the same create again.
+    let keyed_lost = [
+        "agents",
+        "new",
+        "--cloud",
+        "exe:hermes",
+        "--name",
+        "H",
+        "--line",
+        "ln_lost",
+    ];
+    let (_, error, _) = run(&[&keyed_lost[..], &["--idempotency-key", "k3"]].concat());
+    assert_eq!(
+        error["error"]["next"],
+        "run the same command again, with its --idempotency-key, within 24 hours"
+    );
     let (code, cloud, _) = run(&[
         "agents",
         "new",

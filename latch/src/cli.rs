@@ -1316,8 +1316,8 @@ pub struct NewAgentArgs {
     #[arg(long, requires = "credential_file")]
     pub own: bool,
     /// Where to write your own agent's credential, as an environment file:
-    /// a new file in a folder that already exists, made private (mode 600)
-    /// before the agent is created, never overwritten
+    /// a new file in a folder that already exists, private (mode 600), that
+    /// appears whole once the agent is created and is never overwritten
     // clap drops a requirement on an argument that conflicts with one
     // given, so `requires = "own"` would let a cloud target through: each
     // own option conflicts with the cloud targets itself.
@@ -1340,8 +1340,9 @@ pub struct NewAgentArgs {
     /// `latch agents lines`
     #[arg(long)]
     pub line: String,
-    /// A first text your own agent's line sends your phone, opening your
-    /// chat with it; the output's `greeting` says whether it went
+    /// A first text to your linked phone number or Apple ID, from your own
+    /// agent's line, opening your chat with it; the output's `greeting`
+    /// reports the result
     #[arg(long, value_name = "TEXT", conflicts_with_all = ["cloud", "image"])]
     pub greeting: Option<String>,
     /// Names this create, so repeating it (same key, same request, its line

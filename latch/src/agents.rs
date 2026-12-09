@@ -496,6 +496,7 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
                 failure,
                 &line,
                 matches!(target, Target::Image(_)),
+                idempotency_key.is_some(),
             ));
         }
     };
@@ -507,9 +508,10 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
                 .map_err(|mut failure| {
                     // Plow answers a keyed create again with a fresh
                     // credential while the lost one is unused.
-                    if idempotency_key.is_some() {
-                        failure.details["next"] = json!("run the same command again, with its --idempotency-key and a new --credential-file");
-                    }
+                    failure.next = Some(match idempotency_key {
+                        Some(_) => AGAIN.into(),
+                        None => format!("latch agents remove {uid}").into(),
+                    });
                     failure
                 })?,
         ),
@@ -541,8 +543,11 @@ async fn line_named(plow: &Plow, named: &str) -> Result<PlowLine, Failure> {
     }
 }
 
+/// The way on for a keyed create whose answer or credential was lost.
+const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours";
+
 /// Why Plow made no agent, or that it may have made one.
-fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
+fn not_created(failure: Failure, line: &str, image: bool, keyed: bool) -> Failure {
     let lines = || Some("latch agents lines".to_string());
     let (refused, message, next) = match (
         failure.code.as_str(),
@@ -572,6 +577,11 @@ fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
         ),
         // The key's first create is still greeting: the same command, key
         // and all, answers once it has.
+        ("conflict", Some("IDEMPOTENCY_KEY_USED")) => (
+            code::conflict,
+            "this --idempotency-key already made an agent, and it can't be made again".to_string(),
+            Some("latch agents".to_string()),
+        ),
         ("conflict", Some("IDEMPOTENCY_KEY_IN_FLIGHT")) => (
             code::create_in_flight,
             "Plow is still finishing the create this key made; run the same command again in a moment".to_string(),
@@ -580,7 +590,7 @@ fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
         (code, _) if lost(code) => (
             code::outcome_unknown,
             "Plow may or may not have created the agent: its answer was lost; look before trying again".to_string(),
-            Some("latch agents".to_string()),
+            Some(if keyed { AGAIN } else { "latch agents" }.to_string()),
         ),
         _ => return failure,
     };
@@ -723,51 +733,71 @@ async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Fai
     }
 }
 
-/// An own agent's credential file: created empty, private and new before
-/// the agent is, then written once as an environment file.
+/// An own agent's credential file, reserved before the agent is made: a
+/// private file beside it, held locked while Plow is asked, then written and
+/// linked into place, so the file appears whole or not at all, and never
+/// over another.
 struct CredentialFile {
     path: PathBuf,
+    reserved: PathBuf,
     file: std::fs::File,
 }
 
 impl CredentialFile {
     fn reserve(path: &Path) -> Result<CredentialFile, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let reserved = path.with_file_name(format!(".{name}.latch-new"));
+        let taken = |why: &str| {
+            let message = format!(
+                "{} {why}; choose a new file for --credential-file",
+                path.display()
+            );
+            Err(Failure::new(code::credential_file_exists, message))
+        };
+        if path.symlink_metadata().is_ok() {
+            return taken("already exists");
+        }
         let opened = std::fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
             .mode(0o600)
-            // A link there is "already exists", never followed.
+            // A link there is refused, never followed.
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&path);
-        match opened {
-            Ok(file) => Ok(CredentialFile { path, file }),
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let message = format!(
-                    "{} already exists; choose a new file for --credential-file",
-                    path.display()
-                );
-                Err(Failure::new(code::credential_file_exists, message))
-            }
+            .open(&reserved);
+        let file = match opened {
+            Ok(file) => file,
             Err(err) => {
                 let message = format!(
                     "couldn't create credential file {} ({err}): its folder must exist and be writable",
                     path.display()
                 );
-                Err(Failure::new(code::credential_file_unwritable, message))
+                return Err(Failure::new(code::credential_file_unwritable, message));
             }
+        };
+        // SAFETY: flock on a descriptor this function owns.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return taken("is being written by another create");
         }
+        // What an interrupted create left there.
+        let _ = file.set_len(0);
+        Ok(CredentialFile {
+            path,
+            reserved,
+            file,
+        })
     }
 
-    /// Plow made no agent: the empty file goes.
+    /// Plow made no agent: the reservation goes.
     fn abandon(self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(&self.reserved);
     }
 
-    /// Writes the agent's Plow address, `token` and uid, and returns the
-    /// file's path. Plow made `agent_uid`, so a credential that cannot be
-    /// kept is said plainly, and the agent left for its owner to remove.
+    /// Writes the agent's Plow address, `token` and uid, links the file into
+    /// place, and returns its path. Plow made `agent_uid`, so a credential
+    /// that cannot be kept is said plainly.
     fn keep(
         mut self,
         api_base: &str,
@@ -784,20 +814,20 @@ impl CredentialFile {
                     .as_bytes(),
                 )
                 .and_then(|()| self.file.sync_all())
+                .and_then(|()| std::fs::hard_link(&self.reserved, &self.path))
                 .map_err(|err| err.to_string()),
             None => Err("Plow sent no credential".to_string()),
         };
+        let _ = std::fs::remove_file(&self.reserved);
         match written {
             Ok(()) => Ok(self.path),
             Err(why) => {
-                let file_removed = std::fs::remove_file(&self.path).is_ok();
                 let message = format!(
                     "agent {agent_uid} was created, but its credential couldn't be saved to {}: {why}. Without it the agent can't log in",
                     self.path.display()
                 );
                 let mut failure = Failure::new(code::credential_not_saved, message);
-                failure.details = json!({"agent_uid": agent_uid, "path": self.path,
-                    "file_removed": file_removed, "next": format!("latch agents remove {agent_uid}")});
+                failure.details = json!({"agent_uid": agent_uid, "path": self.path});
                 Err(failure)
             }
         }
