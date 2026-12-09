@@ -144,6 +144,16 @@ impl Receiving {
         held.as_ref().expect("the lock taken").cursors.clone()
     }
 
+    /// Keep `cursors` as the first record, whole, even with no chats.
+    pub fn begin(&self, cursors: Cursors) -> Result<(), Failure> {
+        let mut held = self.held.lock().unwrap();
+        let held = held.as_mut().expect("the lock taken");
+        let record = Record { cursors };
+        write(&held.file, &record)?;
+        held.cursors = record.cursors;
+        Ok(())
+    }
+
     /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
     /// where it was.
     pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {

@@ -103,14 +103,12 @@ async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<Fil
 /// The first time the agent receives here, each chat starts after its newest
 /// message: what came before is history, read with read_chat.
 async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
-    let cursors = receiving.cursors();
+    let mut cursors = std::collections::BTreeMap::new();
     for chat in source.chats().await? {
-        if !cursors.contains_key(&chat.uid) {
-            let newest = source.newest(&chat.uid).await?;
-            receiving.advance(&chat.uid, newest.as_deref())?;
-        }
+        let newest = source.newest(&chat.uid).await?;
+        cursors.insert(chat.uid, newest);
     }
-    Ok(())
+    receiving.begin(cursors)
 }
 
 /// What `attempt` gives once it succeeds, asked again after each failure.
