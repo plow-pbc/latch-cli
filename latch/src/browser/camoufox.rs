@@ -29,7 +29,7 @@ use crate::failure::{Failure, code};
 /// How long the helper has to start the browser (a profile's first launch
 /// also makes its fingerprint), and to answer one operation: its
 /// own deadlines are shorter, so this one only catches a helper that hangs.
-const STARTUP: Duration = Duration::from_secs(150);
+pub(crate) const STARTUP: Duration = Duration::from_secs(150);
 const COMMAND: Duration = Duration::from_secs(90);
 /// How long a closing browser has before its process groups are killed.
 const CLOSING: Duration = Duration::from_secs(10);
