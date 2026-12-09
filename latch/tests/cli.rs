@@ -4675,6 +4675,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     };
     // The default address, then another for the agent, its trailing slash
     // trimmed: only in the file, the create still going to the login's Plow.
+    // A missing folder is made, private.
     for (file, extra, api) in [
         ("plow-credentials", &[][..], plow.url.as_str()),
         (
@@ -4682,6 +4683,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             &["--agent-api-url", "http://host.docker.internal:18934/"],
             "http://host.docker.internal:18934",
         ),
+        ("new-folder/agent.env", &[][..], plow.url.as_str()),
     ] {
         let file = dir.path().join(file);
         let path = file.to_str().unwrap();
@@ -4704,18 +4706,32 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             fs::metadata(&file).unwrap().permissions().mode() & 0o777,
             0o600
         );
+        assert!(
+            made["next"]
+                .as_str()
+                .is_some_and(|next| next.contains("plow install claude")),
+            "{made}"
+        );
         for printed in [&output.stdout, &output.stderr] {
             assert!(!String::from_utf8_lossy(printed).contains("made-up-agent-credential"));
         }
     }
+    assert_eq!(
+        fs::metadata(dir.path().join("new-folder"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o700
+    );
 
     // Refused before Plow is asked: the same file again (left untouched), a
-    // missing folder, `-`, an address with a space, and the flags that
+    // folder that can't be made, `-`, an address with a space, and the flags that
     // don't go together.
     let credential_file = dir.path().join("plow-credentials");
     let path = credential_file.to_str().unwrap();
     let written = fs::read(&credential_file).unwrap();
-    let missing = dir.path().join("no-such-folder/plow-credentials");
+    let unmakeable = credential_file.join("agent.env");
     let free = ["--name", "S", "--line", "ln_free"];
     let with = |args: &[&'static str]| [&["agents", "new"], args, &free[..]].concat();
     let before = posts();
@@ -4736,7 +4752,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
                     "new",
                     "--own",
                     "--credential-file",
-                    missing.to_str().unwrap(),
+                    unmakeable.to_str().unwrap(),
                 ],
                 &free[..],
             ]

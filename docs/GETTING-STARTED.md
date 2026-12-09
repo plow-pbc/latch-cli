@@ -267,8 +267,8 @@ latch agents new --own --name my-agent --line LINE --credential-file my-agent.en
 ```
 
 - `LINE` is a line's number or uid from `latch agents lines`.
-- `my-agent.env` is a new file, in a folder that already exists. Latch makes
-  it private (mode 600) and never overwrites a file.
+- `my-agent.env` is a new file. Latch makes it private (mode 600), and its
+  folder too (mode 700) if it is missing. It never overwrites a file.
 
 Treat the file like a password. Give it to the agent. It sets
 `PLOW_API_BASE` and `PLOW_AGENT_TOKEN`; its program loads them and logs in,
@@ -284,6 +284,47 @@ latch --state-dir ~/latch-agent login
 
 Keep both variables set for every command the agent runs. Latch never copies
 the credential into its state folder.
+
+**Run your agent on your Mac.** Claude Code on your Mac can be the agent,
+with plow, Plow's command for agents: it brings your texts to the agent's
+number into a Claude Code session, which answers them by text.
+
+1. Create the agent with its credential where plow reads it,
+   `~/.plow/agent.env` (Latch makes `~/.plow` if it is missing):
+
+   ```sh
+   latch agents new --own --name my-agent --line LINE --credential-file ~/.plow/agent.env
+   ```
+
+2. Install plow. Its installer takes a plow release's tag, such as
+   `plow-v0.1.0-7`:
+
+   ```sh
+   curl -fsSLO https://releases.plow.co/latch-cli/releases/TAG/install.sh && sh install.sh TAG
+   ```
+
+3. In the agent's folder, add plow to Claude Code for that folder only, so
+   your other Claude Code sessions don't get the agent's texts:
+
+   ```sh
+   mkdir -p ~/my-agent && cd ~/my-agent
+   plow install claude --scope local
+   ```
+
+4. Start Claude Code there and leave it running. The first time, it asks
+   whether you trust the folder.
+
+   ```sh
+   claude --permission-mode auto
+   ```
+
+   Nobody is at that terminal when a text arrives. In Claude Code's default
+   mode, each command the agent runs and each text it sends would wait there
+   for your approval. In auto mode, which Plow's cloud agents run in, Claude
+   Code decides most steps itself instead of asking.
+
+5. Text the agent's number from your phone. Each `latch` command the session
+   runs logs in as the agent, so your hosts judge it as the agent's.
 
 To revoke the agent, run `latch agents remove my-agent`. It asks you to
 confirm (`--yes` skips the question). The agent's credential stops working at

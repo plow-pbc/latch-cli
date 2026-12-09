@@ -59,7 +59,9 @@ Then run `latch` alone to see this machine at a glance.
 
   Give `FILE` to the agent. It sets `PLOW_API_BASE` and `PLOW_AGENT_TOKEN`:
   load it into the agent's environment (Docker Compose's `env_file`, or
-  `set -a; . FILE; set +a`), then run `latch login` there.
+  `set -a; . FILE; set +a`), then run `latch login` there. To run the agent
+  in Claude Code on your Mac, see
+  [Run your agent on your Mac](docs/GETTING-STARTED.md#4-give-an-agent-its-own-login).
 - **Never copy your own login to an agent.** A host treats your login as
   you, so it would not judge the agent's calls as the agent's.
 
