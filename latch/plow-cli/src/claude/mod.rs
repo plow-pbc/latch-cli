@@ -1,7 +1,7 @@
 //! Plow chat in Claude Code.
 //!
-//! `plow install claude` installs plow's plugin, whose manifest declares
-//! `plow mcp claude` as its MCP server. Claude Code starts one server per
+//! `plow install claude` registers `plow mcp claude` as the MCP server
+//! `plow` and installs plow's plugin. Claude Code starts one server per
 //! session.
 //!
 //! In each folder, the first session's server takes the folder's lock and
@@ -25,7 +25,7 @@ pub mod source;
 #[path = "../../tests/support/mod.rs"]
 mod stub;
 
-pub use install::{Scope, install, uninstall, write_files};
+pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
 
 /// Who receives each agent's chats on this machine: each live lock.

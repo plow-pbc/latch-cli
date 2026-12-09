@@ -26,11 +26,7 @@ pub async fn run(
     if receiving.take(folder, source.base(), &agent.uid).is_err() {
         return;
     }
-    // Once kept, a record knows every chat there was: a chat it lacks came
-    // later, while no one received or before a waiting turn was taken.
-    if receiving.fresh() {
-        until_ok(|| start_cursors(&*source, &receiving)).await;
-    }
+    until_ok(|| start_cursors(&*source, &receiving)).await;
     tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
 }
 
@@ -100,15 +96,17 @@ async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<Fil
     files
 }
 
-/// The first time the agent receives here, each chat starts after its newest
-/// message: what came before is history, read with read_chat.
+/// A chat with no cursor yet starts after its newest message: what came
+/// before is history, read with read_chat.
 async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
-    let mut cursors = std::collections::BTreeMap::new();
+    let cursors = receiving.cursors();
     for chat in source.chats().await? {
-        let newest = source.newest(&chat.uid).await?;
-        cursors.insert(chat.uid, newest);
+        if !cursors.contains_key(&chat.uid) {
+            let newest = source.newest(&chat.uid).await?;
+            receiving.advance(&chat.uid, newest.as_deref())?;
+        }
     }
-    receiving.begin(cursors)
+    Ok(())
 }
 
 /// What `attempt` gives once it succeeds, asked again after each failure.

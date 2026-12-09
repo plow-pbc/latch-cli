@@ -48,6 +48,7 @@ pub mod code {
         folder_in_use: 1,
         receiving_off: 1,
         usage: 2,
+        debug_build: 2,
         no_credential: 2,
         not_an_agent: 2,
         no_such_chat: 2,
@@ -61,9 +62,10 @@ pub mod code {
 }
 
 pub use code::{
-    CODES, bad_signature as BAD_SIGNATURE, claude_not_found as CLAUDE_NOT_FOUND, failed as FAILED,
-    folder_in_use as FOLDER_IN_USE, needs_setup as NEEDS_SETUP, not_configured as NOT_CONFIGURED,
-    receiving_off as RECEIVING_OFF, usage as USAGE,
+    CODES, bad_signature as BAD_SIGNATURE, claude_not_found as CLAUDE_NOT_FOUND,
+    debug_build as DEBUG_BUILD, failed as FAILED, folder_in_use as FOLDER_IN_USE,
+    needs_setup as NEEDS_SETUP, not_configured as NOT_CONFIGURED, receiving_off as RECEIVING_OFF,
+    usage as USAGE,
 };
 
 #[derive(Clone, Debug)]

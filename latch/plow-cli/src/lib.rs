@@ -21,7 +21,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command, InstallTool, Server, Tool};
+use cli::{Cli, Command, Server, Tool};
 use failure::{Failure, USAGE};
 
 /// Runs the command line this process was given.
@@ -40,11 +40,9 @@ pub fn run() -> ExitCode {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
         }),
-        Command::Install(InstallTool::Claude(args)) => match args.files_only {
-            true => claude::write_files(),
-            false => claude::install(args.scope.scope),
+        Command::Install(Tool::Claude(args)) => {
+            claude::install(args.scope).map(|done| output::print_json(&done, cli.pretty))
         }
-        .map(|done| output::print_json(&done, cli.pretty)),
         Command::Uninstall(Tool::Claude(args)) => {
             claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
         }
