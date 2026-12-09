@@ -10,27 +10,27 @@ use std::process::{Command, Stdio};
 
 use serde_json::Value;
 
-use crate::failure::{FAILED, Failure, NEEDS_SETUP};
-use crate::{logo, output, paint};
+use sha2::{Digest, Sha256};
+
+use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
+use crate::{logo, output, paint, signature};
 
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
-    tool("tmux", "brew install tmux", false)?;
-    let claude = tool(
-        "claude",
-        &fetched("https://claude.ai/install.sh", "bash \"$f\""),
-        false,
-    )?;
-    let latch = "https://releases.plow.co/latch-cli/install.sh";
+    tool("tmux", || Ok("brew install tmux".into()), false)?;
+    let claude = "https://claude.ai/install.sh";
+    let claude = tool("claude", || Ok(fetched(claude, "bash \"$f\"")), false)?;
     // Its own setup and login are left to plow's.
-    tool(
-        "latch",
-        &fetched(latch, "sh \"$f\" --non-interactive"),
-        true,
-    )?;
+    let latch = || {
+        let file = quoted(&latch_installer()?);
+        Ok(format!(
+            "f={file} && trap 'rm -f \"$f\"' EXIT && sh \"$f\" --non-interactive"
+        ))
+    };
+    tool("latch", latch, true)?;
     let kitchen = "https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh";
-    tool("kitchen", &fetched(kitchen, "sh \"$f\""), true)?;
+    tool("kitchen", || Ok(fetched(kitchen, "sh \"$f\"")), true)?;
     claude_signed_in(&claude)?;
     say("Done. Run plow setup again any time.");
     Ok(())
@@ -42,10 +42,74 @@ fn fetched(url: &str, run: &str) -> String {
     format!("f=$(mktemp) && trap 'rm -f \"$f\"' EXIT && curl -fsSL {url} -o \"$f\" && {run}")
 }
 
+/// latch's releases, and the minisign key (id DA695E5C4D2D36B9) they are
+/// signed with; a debug build takes another from `PLOW_TEST_RELEASE_KEY`.
+const LATCH_RELEASES: &str = "https://releases.plow.co/latch-cli";
+const RELEASE_KEY: &str = "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu";
+
+/// latch's install.sh, saved to a file once it checks out: `latest.json`
+/// names the newest release and `SHA256SUMS` lists its install.sh's hash,
+/// each signed with the release key as `latch <tag>`. The installer then
+/// checks everything it downloads in turn.
+fn latch_installer() -> Result<PathBuf, Failure> {
+    let test_key = std::env::var("PLOW_TEST_RELEASE_KEY").ok();
+    let key = test_key.filter(|_| cfg!(debug_assertions));
+    let key = key.as_deref().unwrap_or(RELEASE_KEY);
+    let get = |path: &str| {
+        let out = Command::new("curl")
+            .args(["-fsSL", &format!("{LATCH_RELEASES}/{path}")])
+            .output();
+        let out = out.ok().filter(|out| out.status.success());
+        out.map(|out| out.stdout)
+            .ok_or_else(|| Failure::new(FAILED, format!("could not download latch's {path}")))
+    };
+    let refused = |why: String| {
+        Failure::new(
+            BAD_SIGNATURE,
+            format!("latch's installer did not check out, so nothing ran: {why}"),
+        )
+    };
+    let signed = |path: &str, bytes: &[u8], tag: &str| {
+        let signature = get(&format!("{path}.minisig"))?;
+        signature::check(key, "latch", tag, bytes, &signature)
+            .map_err(|why| refused(format!("{path} {why}")))
+    };
+    let latest = get("latest.json")?;
+    let tag = serde_json::from_slice::<Value>(&latest).unwrap_or_default()["tag"]
+        .as_str()
+        .map(String::from);
+    let tag = tag.ok_or_else(|| refused("latest.json names no release".into()))?;
+    signed("latest.json", &latest, &tag)?;
+    let sums_path = format!("releases/{tag}/SHA256SUMS");
+    let sums = get(&sums_path)?;
+    signed(&sums_path, &sums, &tag)?;
+    let script = get(&format!("releases/{tag}/install.sh"))?;
+    let hash: String = Sha256::digest(&script)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if !String::from_utf8_lossy(&sums)
+        .lines()
+        .any(|line| line == format!("{hash}  install.sh"))
+    {
+        return Err(refused(format!(
+            "its install.sh is not the one {tag}'s SHA256SUMS lists"
+        )));
+    }
+    let file = std::env::temp_dir().join(format!("plow-latch-install-{}.sh", std::process::id()));
+    std::fs::write(&file, script)
+        .map_err(|e| Failure::new(FAILED, format!("{}: {e}", file.display())))?;
+    Ok(file)
+}
+
 /// `name` where it is, else installed by the shell command `install`. With
 /// `update`, one already there is updated by its own `NAME update`, which
 /// installs only a newer release: setup never installs over one.
-fn tool(name: &str, install: &str, update: bool) -> Result<PathBuf, Failure> {
+fn tool(
+    name: &str,
+    install: impl FnOnce() -> Result<String, Failure>,
+    update: bool,
+) -> Result<PathBuf, Failure> {
     if let Some(path) = find(name) {
         let before = version(&path);
         if !update {
@@ -94,14 +158,15 @@ fn tool(name: &str, install: &str, update: bool) -> Result<PathBuf, Failure> {
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(fix));
     }
     say(&format!("Installing {name}…"));
+    let install = install()?;
     // stderr is plow's own error line; the installer's goes to the transcript.
     let ran = Command::new("/bin/sh")
-        .args(["-c", install])
+        .args(["-c", &install])
         .stderr(std::io::stdout())
         .status();
     let path = find(name).filter(|_| ran.is_ok_and(|status| status.success()));
     let path =
-        path.ok_or_else(|| Failure::new(FAILED, format!("{name} did not install")).next(install))?;
+        path.ok_or_else(|| Failure::new(FAILED, format!("{name} did not install")).next(&install))?;
     say(&format!("{name}: installed {}", version(&path)));
     Ok(path)
 }

@@ -5,6 +5,8 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::{Command, Output};
 
+use sha2::Digest;
+
 /// Every program setup finds or installs: it notes the call, says
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
 /// and signs Claude in.
@@ -17,12 +19,13 @@ case "$1" in
 esac
 "#;
 
-/// `curl -fsSL URL -o FILE` for the installers: each a script that installs
-/// the program, at 1.0. With `$FAKES/cut`, the download breaks off after a
-/// first line that would run.
+/// curl: latch's release files from `$FAKES/latch-cli`, and with `-o FILE`
+/// the other installers, each a script that installs the program at 1.0.
+/// With `$FAKES/cut`, a download breaks off after a first line that would run.
 const CURL: &str = r#"#!/bin/sh
 echo "curl $*" >> "$HOME/calls"
-case "$2" in *claude.ai*) t=claude ;; *latch-cli*) t=latch ;; *) t=kitchen ;; esac
+case "$2" in https://releases.plow.co/*) exec cat "$FAKES/${2#https://releases.plow.co/}" ;; esac
+case "$2" in *claude.ai*) t=claude ;; *) t=kitchen ;; esac
 if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; exit 18; fi
 echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/$t; echo '$t 1.0' > ~/.local/bin/$t.version" > "$4"
 "#;
@@ -32,9 +35,17 @@ echo "brew $*" >> "$HOME/calls"
 cp "$FAKES/fake" "$FAKES/$2"
 "#;
 
+/// latch's install.sh: it installs latch at 1.0.
+const LATCH_INSTALL: &str = "echo \"install.sh $*\" >> \"$HOME/calls\"
+mkdir -p ~/.local/bin; cp \"$FAKES/fake\" ~/.local/bin/latch; echo 'latch 1.0' > ~/.local/bin/latch.version
+";
+
+const TAG: &str = "v0.1.0-1";
+
 struct Mac {
     home: tempfile::TempDir,
     fakes: tempfile::TempDir,
+    key: minisign::KeyPair,
 }
 
 impl Mac {
@@ -44,7 +55,9 @@ impl Mac {
         let mac = Mac {
             home: tempfile::tempdir().unwrap(),
             fakes: tempfile::tempdir().unwrap(),
+            key: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
         };
+        mac.latch_release(LATCH_INSTALL, LATCH_INSTALL, &mac.key);
         mac.write("fake", FAKE);
         mac.write("curl", CURL);
         if brew {
@@ -56,6 +69,32 @@ impl Mac {
             symlink(found, mac.fakes.path().join(tool)).unwrap();
         }
         mac
+    }
+
+    /// latch's newest release, serving `script` as its install.sh, with a
+    /// SHA256SUMS that lists `listed`'s hash, signed by `signer`.
+    fn latch_release(&self, script: &str, listed: &str, signer: &minisign::KeyPair) {
+        let sign = |bytes: &[u8]| {
+            let comment = format!("latch {TAG}");
+            let signature = minisign::sign(None, &signer.sk, bytes, Some(&comment), None);
+            signature.unwrap().to_string()
+        };
+        let release = self.fakes.path().join(format!("latch-cli/releases/{TAG}"));
+        std::fs::create_dir_all(&release).unwrap();
+        let latest = format!(r#"{{"tag":"{TAG}","build":1}}"#);
+        let hash = sha2::Sha256::digest(listed.as_bytes());
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let sums = format!("{hash}  install.sh\n");
+        for (file, bytes) in [
+            (release.join("../../latest.json"), latest.as_bytes()),
+            (release.join("SHA256SUMS"), sums.as_bytes()),
+        ] {
+            std::fs::write(&file, bytes).unwrap();
+            let mut signature = file.into_os_string();
+            signature.push(".minisig");
+            std::fs::write(signature, sign(bytes)).unwrap();
+        }
+        std::fs::write(release.join("install.sh"), script).unwrap();
     }
 
     fn write(&self, name: &str, script: &str) {
@@ -71,6 +110,7 @@ impl Mac {
             .env("HOME", self.home.path())
             .env("PATH", self.fakes.path())
             .env("FAKES", self.fakes.path())
+            .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
             .output()
             .unwrap()
     }
@@ -103,6 +143,7 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         "{calls}"
     );
     assert!(calls.contains("claude auth login"), "{calls}");
+    assert!(calls.contains("install.sh --non-interactive"), "{calls}");
 
     // A latch newer than any release, which only an installer could take back.
     let bin = mac.home.path().join(".local/bin");
@@ -131,6 +172,35 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     );
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
+    }
+}
+
+#[test]
+fn latchs_installer_runs_only_as_its_signed_release_lists_it() {
+    let other_key = Mac::new(true);
+    other_key.latch_release(LATCH_INSTALL, LATCH_INSTALL, &Mac::new(true).key);
+    let tampered = Mac::new(true);
+    tampered.latch_release("echo tampered\n", LATCH_INSTALL, &tampered.key);
+    for (mac, why) in [
+        (other_key, "latest.json is not signed with the release key"),
+        (
+            tampered,
+            "its install.sh is not the one v0.1.0-1's SHA256SUMS lists",
+        ),
+    ] {
+        let out = mac.setup();
+        let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(line["error"]["code"], "bad_signature", "{line}");
+        assert!(
+            line["error"]["message"].as_str().unwrap().contains(why),
+            "{line}"
+        );
+        assert!(
+            !mac.calls().contains("install.sh --non-interactive"),
+            "{}",
+            mac.calls()
+        );
+        assert!(!mac.home.path().join(".local/bin/latch").exists());
     }
 }
 
