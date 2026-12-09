@@ -195,7 +195,11 @@ fn absent(ran: &Output) -> bool {
     let code = result
         .as_ref()
         .and_then(|result| result["failureCode"].as_str());
-    matches!(code, Some("not_installed" | "not_configured"))
+    // `not_installed_at_scope`: installed, but for another folder or scope.
+    matches!(
+        code,
+        Some("not_installed" | "not_installed_at_scope" | "not_configured")
+    )
 }
 
 /// Writes plow's plugin under `home` as this plow has it, and returns its
@@ -302,27 +306,33 @@ mod tests {
             .collect()
     }
 
+    /// A first install, and one where plow's plugin is installed for
+    /// another folder or scope, which is nothing to remove here.
     #[test]
     fn install_writes_the_plugin_and_registers_plow_by_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), NOTHING_THERE);
-        let home = dir.path().join("home");
-        let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::User).unwrap();
+        let elsewhere = r#""plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"local"}'; exit 1;;"#;
+        for (scope, cases) in [(Scope::User, NOTHING_THERE), (Scope::Local, elsewhere)] {
+            let dir = tempfile::tempdir().unwrap();
+            let claude = fake_claude(dir.path(), cases);
+            let home = dir.path().join("home");
+            let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, scope).unwrap();
 
-        let plugin = home.join("claude/plugin");
-        assert_eq!(done["plugin"], json!(plugin));
-        assert_eq!(done["restart_required"], json!(true));
-        for (path, text) in PLUGIN {
-            assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
+            let plugin = home.join("claude/plugin");
+            assert_eq!(done["plugin"], json!(plugin));
+            assert_eq!(done["restart_required"], json!(true));
+            for (path, text) in PLUGIN {
+                assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
+            }
+            let calls = calls(dir.path());
+            assert!(
+                calls
+                    .iter()
+                    .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
+                "{calls:?}"
+            );
+            let last = format!("plugin install -s {} plow@plow", scope.name());
+            assert_eq!(calls.last().unwrap(), &last);
         }
-        let calls = calls(dir.path());
-        assert!(
-            calls
-                .iter()
-                .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
-            "{calls:?}"
-        );
-        assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
     }
 
     #[test]
