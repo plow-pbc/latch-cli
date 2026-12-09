@@ -1,5 +1,6 @@
 //! `plow setup`'s last steps: the agent's folder runs as kitchen's sous in
-//! the background, again at every login, and latch's host keeps running.
+//! the background, and latch's host runs. Neither starts at login: after a
+//! restart, setup run again starts whichever stopped.
 //!
 //! The sous gets plow's plugin and MCP server through the folder's
 //! `.kitchen.json`, with `PLOW_HOME` the folder's own `.plow`; cooks never get
@@ -13,19 +14,17 @@ use serde_json::{Value, json};
 
 use crate::failure::{FAILED, Failure};
 
-/// The programs and the launch agents folder setup works with.
+/// The programs setup works with.
 pub struct Tools {
     pub plow: PathBuf,
     pub kitchen: PathBuf,
     pub latch: PathBuf,
-    pub launch_agents: PathBuf,
 }
 
 /// Starts the agent in `folder` and latch's host; returns what to tell the
 /// person, a line each.
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"), &tools.plow)?;
-    write_login_agent(folder, tools)?;
     let opened = run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder)?;
     let mut said = vec![match opened["already_running"] == true {
         true => "Your agent is already running.".to_string(),
@@ -68,68 +67,21 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
     fs::write(&path, text).map_err(|e| cant(&path, e))
 }
 
-/// A launch agent that opens the folder's kitchen at login, with this PATH,
-/// since kitchen needs tmux and claude.
-fn write_login_agent(folder: &Path, tools: &Tools) -> Result<(), Failure> {
-    let slug = folder.file_name().unwrap_or_default().to_string_lossy();
-    let label = format!("co.plow.agent.{slug}");
-    let path = tools.launch_agents.join(format!("{label}.plist"));
-    let string = |text: &str| {
-        let text = text
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        format!("<string>{text}</string>")
-    };
-    let program = [
-        tools.kitchen.to_string_lossy().as_ref(),
-        "open",
-        "--detach",
-        "--resume",
-    ]
-    .map(string)
-    .join("");
-    let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\
-         <key>Label</key>{}<key>ProgramArguments</key><array>{program}</array>\
-         <key>WorkingDirectory</key>{}<key>EnvironmentVariables</key><dict><key>PATH</key>{}</dict>\
-         <key>RunAtLoad</key><true/></dict></plist>\n",
-        string(&label),
-        string(&folder.to_string_lossy()),
-        string(&std::env::var("PATH").unwrap_or_default()),
-    );
-    fs::create_dir_all(&tools.launch_agents)
-        .and_then(|()| fs::write(&path, plist))
-        .map_err(|e| cant(&path, e))
-}
-
-/// latch's host, started if it isn't running, and its login item on.
+/// latch's host, started with its last flags (plainly when it has none)
+/// unless it is running.
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
     let status = run_json(latch, &["status", "--local"], here)?;
-    if status["this_machine"]["hosting"]["ready"] != true {
-        let again = run_json(latch, &["serve", "-d", "--again"], here);
-        match again {
-            Err(f) if f.details["error"]["code"] == "nothing_to_start_again" => {
-                run_json(latch, &["serve", "-d"], here)?
-            }
-            again => again?,
-        };
+    if status["this_machine"]["hosting"]["ready"] == true {
+        return Ok("latch is already running.".into());
     }
-    let mut item = run_json(latch, &["login-item"], here);
-    if !matches!(&item, Ok(item) if item["login_item"] == "enabled") {
-        item = run_json(latch, &["login-item", "--again"], here);
-    }
-    Ok(match item {
-        Ok(item) if item["login_item"] == "enabled" => {
-            "latch is running, and starts again when you log in.".into()
+    match run_json(latch, &["serve", "-d", "--again"], here) {
+        Err(f) if f.details["error"]["code"] == "nothing_to_start_again" => {
+            run_json(latch, &["serve", "-d"], here)?
         }
-        Ok(_) => "latch is running. To start it when you log in, allow Plow Latch in \
-                  System Settings > General > Login Items & Extensions."
-            .into(),
-        Err(_) => "latch is running, but won't start again when you log in.".into(),
-    })
+        again => again?,
+    };
+    Ok("latch is running.".into())
 }
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
@@ -179,9 +131,17 @@ mod tests {
         path
     }
 
-    fn calls(dir: &Path) -> Vec<String> {
+    /// Each call to `name`: its folder and arguments.
+    fn calls(dir: &Path, name: &str) -> Vec<String> {
         let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
-        calls.lines().map(str::to_owned).collect()
+        let name = format!(" {name} ");
+        calls
+            .lines()
+            .filter_map(|c| {
+                c.split_once(&name)
+                    .map(|(cwd, args)| format!("{cwd}: {args}"))
+            })
+            .collect()
     }
 
     /// A fresh agent folder, a kitchen that answers `kitchen` and a latch
@@ -196,146 +156,107 @@ mod tests {
             plow: PathBuf::from("/opt/bin/plow"),
             kitchen: fake(dir.path(), "kitchen", kitchen),
             latch: fake(dir.path(), "latch", latch),
-            launch_agents: dir.path().join("LaunchAgents"),
         };
         (dir, folder, tools)
     }
 
-    const NEW_KITCHEN: &str = r#"*) echo '{"agent":"sous"}';;"#;
-    const LATCH_RUNNING: &str = r#""status --local") echo '{"this_machine":{"hosting":{"ready":true}}}';;
-"login-item") echo '{"login_item":"enabled"}';;"#;
+    const KITCHEN_STOPPED: &str = r#"*) echo '{"agent":"sous"}';;"#;
+    const KITCHEN_RUNNING: &str = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
+    const LATCH_RUNNING: &str =
+        r#""status --local") echo '{"this_machine":{"hosting":{"ready":true}}}';;"#;
+    const LATCH_STOPPED: &str = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+"serve -d --again") echo '{}';;"#;
 
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
-        let (_dir, folder, tools) = setup(NEW_KITCHEN, LATCH_RUNNING);
+        let (_dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
         run(&folder, &tools).unwrap();
 
         let home = folder.join(".plow");
         let plugin = home.join("claude/plugin/plow");
         assert!(plugin.join(".claude-plugin/plugin.json").is_file());
-        let file: Value =
-            serde_json::from_str(&fs::read_to_string(folder.join(".kitchen.json")).unwrap())
-                .unwrap();
+        let file = fs::read_to_string(folder.join(".kitchen.json")).unwrap();
+        let file: Value = serde_json::from_str(&file).unwrap();
         let env = json!({"PLOW_HOME": home});
+        let plow = json!({"command": "/opt/bin/plow", "args": ["mcp", "claude"], "env": env});
         assert_eq!(
-            file["sous"]["claude"],
+            file,
             json!({
-                "pluginDirs": [plugin],
-                "mcpServers": {"plow": {"command": "/opt/bin/plow", "args": ["mcp", "claude"], "env": env}},
-                "settings": {"env": env},
-            })
-        );
-        assert_eq!(
-            file["cooks"]["claude"]["settings"],
-            json!({
-                "deniedMcpServers": [{"serverName": "plow"}],
-                "enabledPlugins": {"plow@plow": false},
+                "sous": {"claude": {
+                    "pluginDirs": [plugin],
+                    "mcpServers": {"plow": plow},
+                    "settings": {"env": env},
+                }},
+                "cooks": {"claude": {"settings": {
+                    "enabledPlugins": {"plow@plow": false},
+                    "deniedMcpServers": [{"serverName": "plow"}],
+                }}},
             })
         );
     }
 
+    /// After a restart both are stopped: setup starts each, the kitchen in
+    /// the agent's folder.
     #[test]
-    fn kitchen_opens_in_the_folder_now_and_at_every_login() {
-        let (dir, folder, tools) = setup(NEW_KITCHEN, LATCH_RUNNING);
+    fn a_rerun_starts_a_stopped_agent_and_host() {
+        let (dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_STOPPED);
         let said = run(&folder, &tools).unwrap();
 
-        assert_eq!(said[0], "Your agent is running in the background.");
-        let opened = format!("{} kitchen open --detach --resume", folder.display());
-        assert!(
-            calls(dir.path()).contains(&opened),
-            "{:?}",
-            calls(dir.path())
+        assert_eq!(
+            said,
+            [
+                "Your agent is running in the background.",
+                "latch is running."
+            ]
         );
-        let plist =
-            fs::read_to_string(tools.launch_agents.join("co.plow.agent.robin.plist")).unwrap();
-        let program = format!(
-            "<array><string>{}</string><string>open</string><string>--detach</string><string>--resume</string></array>",
-            tools.kitchen.display()
-        );
-        assert!(plist.contains(&program), "{plist}");
-        let cwd = format!(
-            "<key>WorkingDirectory</key><string>{}</string>",
-            folder.display()
-        );
-        assert!(
-            plist.contains(&cwd) && plist.contains("<key>RunAtLoad</key><true/>"),
-            "{plist}"
-        );
-        if cfg!(target_os = "macos") {
-            let path = tools.launch_agents.join("co.plow.agent.robin.plist");
-            let lint = Command::new("plutil")
-                .arg("-lint")
-                .arg(&path)
-                .output()
-                .unwrap();
-            assert!(lint.status.success(), "{lint:?}");
-        }
+        let open = format!("{}: open --detach --resume", folder.display());
+        assert_eq!(calls(dir.path(), "kitchen"), [open]);
+        let latch: Vec<_> = calls(dir.path(), "latch")
+            .into_iter()
+            .map(|c| c.split_once(": ").unwrap().1.to_string())
+            .collect();
+        assert_eq!(latch, ["status --local", "serve -d --again"]);
     }
 
     #[test]
-    fn a_running_agent_is_said_to_be_running_and_latch_is_left_alone() {
-        let running = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
-        let (dir, folder, tools) = setup(running, LATCH_RUNNING);
+    fn a_rerun_with_both_running_starts_neither_again() {
+        let (dir, folder, tools) = setup(KITCHEN_RUNNING, LATCH_RUNNING);
         let said = run(&folder, &tools).unwrap();
 
         assert_eq!(
             said,
             [
                 "Your agent is already running.",
-                "latch is running, and starts again when you log in."
+                "latch is already running."
             ]
         );
-        let latch: Vec<_> = calls(dir.path())
-            .into_iter()
-            .filter(|c| c.contains(" latch "))
-            .collect();
+        let latch = calls(dir.path(), "latch");
         assert!(
-            latch
-                .iter()
-                .all(|c| c.ends_with("latch status --local") || c.ends_with("latch login-item")),
+            latch.len() == 1 && latch[0].ends_with(": status --local"),
             "{latch:?}"
         );
     }
 
     #[test]
-    fn latch_starts_with_its_last_flags_or_plainly_and_its_login_item_goes_on() {
-        let stopped = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+    fn a_host_that_never_ran_starts_plainly_and_any_other_failure_is_reported() {
+        let never = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
 "serve -d --again") echo '{"error":{"code":"nothing_to_start_again"}}' >&2; exit 2;;
-"serve -d") echo '{}';;
-"login-item") echo '{"login_item":"not_registered"}';;
-"login-item --again") echo '{"login_item":"requires_approval"}';;"#;
-        let (dir, folder, tools) = setup(NEW_KITCHEN, stopped);
-        let said = run(&folder, &tools).unwrap();
+"serve -d") echo '{}';;"#;
+        let (dir, folder, tools) = setup(KITCHEN_STOPPED, never);
+        assert_eq!(run(&folder, &tools).unwrap()[1], "latch is running.");
+        let last = calls(dir.path(), "latch").pop().unwrap();
+        assert!(last.ends_with(": serve -d"), "{last}");
 
-        let latch: Vec<_> = calls(dir.path())
-            .into_iter()
-            .filter_map(|c| c.split_once(" latch ").map(|(_, args)| args.to_string()))
-            .collect();
-        assert_eq!(
-            latch,
-            [
-                "status --local",
-                "serve -d --again",
-                "serve -d",
-                "login-item",
-                "login-item --again"
-            ]
-        );
+        let bad = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+"serve -d --again") echo '{"error":{"code":"bad_serve_args"}}' >&2; exit 2;;
+"serve -d") echo '{}';;"#;
+        let (dir, folder, tools) = setup(KITCHEN_STOPPED, bad);
+        let failed = run(&folder, &tools).unwrap_err();
+        assert_eq!(failed.details["error"]["code"], "bad_serve_args");
         assert!(
-            said[1].contains("allow Plow Latch in System Settings"),
-            "{said:?}"
-        );
-    }
-
-    #[test]
-    fn a_latch_outside_the_app_still_runs_but_is_said_not_to_restart() {
-        let bare = r#""status --local") echo '{"this_machine":{"hosting":{"ready":true}}}';;
-login-item*) echo '{"error":{"code":"app_broken"}}' >&2; exit 1;;"#;
-        let (_dir, folder, tools) = setup(NEW_KITCHEN, bare);
-        let said = run(&folder, &tools).unwrap();
-        assert_eq!(
-            said[1],
-            "latch is running, but won't start again when you log in."
+            !calls(dir.path(), "latch")
+                .iter()
+                .any(|c| c.ends_with(": serve -d"))
         );
     }
 
