@@ -163,9 +163,9 @@ with it. Each citation is read from where its form says, Plow or Swarm,
 never both. The host reads that message itself,
 as one of your own devices, plus your later messages in its chat (or
 thread, or room) and the messages around it. What a Plow message may
-answer is always shown with it: the few messages just before it from
-the past day, and
-what it replies to when Plow still has that (a reply to a photo or file
+answer is shown with it: up to three messages just before it from the
+past day, when they can be read within the chat-read limits, and what it
+replies to when Plow still has that (a reply to a photo or file
 answers that attachment). A later “stop” wins. Only your own words
 say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any

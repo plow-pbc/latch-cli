@@ -15,6 +15,7 @@
 //! answers. A reply to an attachment answers that attachment, not the
 //! text sent with it.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -185,7 +186,8 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
     let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
     // History entries first: deduplication keeps them over a target's
-    // embedded copy, which lacks its own reply link.
+    // embedded copy, which lacks its own reply link. The sort is stable on
+    // time alone, so messages sent at the same moment keep Plow's order.
     let mut before: Vec<&Message> = earlier
         .iter()
         .filter(|m| recent(m))
@@ -195,8 +197,9 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
                 .filter(|t| !messages.iter().any(|m| m.uid == t.uid)),
         )
         .collect();
-    before.sort_by(|a, b| (a.created_at, &a.uid).cmp(&(b.created_at, &b.uid)));
-    before.dedup_by(|a, b| a.uid == b.uid);
+    let mut seen = HashSet::new();
+    before.retain(|m| seen.insert(m.uid.as_str()));
+    before.sort_by_key(|m| m.created_at);
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
     let recent: Vec<&str> = others
         .iter()
