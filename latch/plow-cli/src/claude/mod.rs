@@ -11,9 +11,14 @@
 //! `inbox` tool, submits it as the plugin's prompt and acknowledges it once
 //! the prompt's turn starts. A chat's cursor moves only on that
 //! acknowledgement.
+//!
+//! Every session's module also asks its server, through the internal
+//! `latch_env` tool, for what makes the session's `latch` this machine's
+//! agent, and sets it in the session's environment (see `latch_env`).
 
 mod inbox;
 mod install;
+mod latch_env;
 #[cfg_attr(feature = "test-source", allow(dead_code))]
 mod live;
 mod mcp;

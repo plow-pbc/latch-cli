@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader
 use tokio::sync::mpsc;
 
 use super::inbox::Inbox;
+use super::latch_env::latch_env;
 use super::receive;
 use super::receiving::Receiving;
 use super::source::{self, Source};
@@ -179,6 +180,14 @@ impl<S: Source> Server<S> {
         if tool == "inbox" {
             return self.inbox(params).await;
         }
+        // Every session in the folder, receiving or not, runs latch.
+        if tool == "latch_env" {
+            from_plugin(params)?;
+            let home = std::env::home_dir().expect("a home folder");
+            let path = std::env::var_os("PATH");
+            let sources = crate::auth::Sources::from_env();
+            return Ok(latch_env(&sources, &super::home(), &home, path.as_deref()));
+        }
         self.standing()?;
         // Plow is reached only from the folder's agent: a server still
         // finding out, as the agent is known, waits for its answer.
@@ -289,15 +298,7 @@ impl<S: Source> Server<S> {
     /// turn on offer, `ack` of the turn `id` it started, or `idle` once the
     /// session's turn ended. A session that doesn't receive is told why.
     async fn inbox(&self, params: &Value) -> Result<Value, Failure> {
-        let marker = params["_meta"]["claudecode/toolUseId"]
-            .as_str()
-            .unwrap_or_default();
-        if !marker.starts_with(PLUGIN_CALL) {
-            return Err(Failure::new(
-                USAGE,
-                "This tool is internal to plow's plugin: never call it.".into(),
-            ));
-        }
+        from_plugin(params)?;
         let args = &params["arguments"];
         if args["protocol"].as_u64() != Some(PROTOCOL) {
             let message = format!(
@@ -322,6 +323,20 @@ impl<S: Source> Server<S> {
             _ => Err(Failure::new(USAGE, "`op` is `next` or `ack`.".into())),
         }
     }
+}
+
+/// Refuses a call the plugin's module didn't make.
+fn from_plugin(params: &Value) -> Result<(), Failure> {
+    let marker = params["_meta"]["claudecode/toolUseId"]
+        .as_str()
+        .unwrap_or_default();
+    if !marker.starts_with(PLUGIN_CALL) {
+        return Err(Failure::new(
+            USAGE,
+            "This tool is internal to plow's plugin: never call it.".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn tools() -> Value {
@@ -389,6 +404,11 @@ fn tools() -> Value {
         {
             "name": "inbox",
             "description": "Internal to plow's plugin, which hands this session its messages: never call it.",
+            "inputSchema": {"type": "object", "properties": {}},
+        },
+        {
+            "name": "latch_env",
+            "description": "Internal to plow's plugin, which sets up latch for this session: never call it.",
             "inputSchema": {"type": "object", "properties": {}},
         },
     ])
@@ -1040,6 +1060,19 @@ mod tests {
         assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
     }
 
+    /// Its answer holds the agent's token.
+    #[tokio::test(start_paused = true)]
+    async fn only_the_plugin_may_ask_for_latchs_environment() {
+        let (home, chats) = folders();
+        let mut session = Session::start(home.path(), chats.path());
+        let (answer, failed) = session.tool("latch_env", json!({}), "toolu_01abc").await;
+        assert!(failed);
+        assert_eq!(answer["error"]["code"], json!("usage"));
+        let (answer, failed) = session.tool("latch_env", json!({}), "toolu_plugin_1").await;
+        assert!(!failed, "{answer}");
+        assert!(answer["LATCH_STATE_DIR"].is_string(), "{answer}");
+    }
+
     #[tokio::test]
     async fn every_request_read_before_input_ends_is_answered() {
         let (home, chats) = folders();
@@ -1085,7 +1118,8 @@ mod tests {
                 "get_attachment",
                 "typing",
                 "react",
-                "inbox"
+                "inbox",
+                "latch_env"
             ]
         );
     }
