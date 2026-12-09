@@ -2434,8 +2434,8 @@ struct LiveState {
     /// Plow's answer to a line move, for a refusal that turns on what this
     /// fake doesn't keep: the owner's chats on the line, the agent's phase.
     move_refused: Option<(u16, Value)>,
-    /// What each `POST /v1/agents` asked for.
-    created: Vec<Value>,
+    /// What the last `POST /v1/agents` asked for.
+    last_create: Option<Value>,
 }
 
 impl LivePlow {
@@ -2465,7 +2465,7 @@ impl LivePlow {
                 host_login: false,
                 more_agents: Vec::new(),
                 move_refused: None,
-                created: Vec::new(),
+                last_create: None,
             })),
         };
         let serving = plow.clone();
@@ -2716,13 +2716,15 @@ impl LivePlow {
             }
             ("POST", "/v1/agents") if kind == "device" => {
                 let sent: Value = serde_json::from_slice(&request.body).unwrap();
-                state.created.push(sent.clone());
-                // Plow's refusals of the owner and of a line, by the name
+                state.last_create = Some(sent.clone());
+                // Plow's refusals of the owner, a line or a key, by the name
                 // asked for: the lines listed don't change.
                 let refused = |code| (409, json!({"detail": {"code": code, "message": "No."}}));
+                let greeted = sent["greeting"].is_string();
                 match sent["line_uid"].as_str().unwrap() {
-                    _ if sent["name"] == "Nohandle" => refused("TEXT_HANDLE_REQUIRED"),
+                    _ if sent["name"] == "Nohandle" && greeted => refused("TEXT_HANDLE_REQUIRED"),
                     _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
+                    _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     "ln_taken" => (409, json!({"detail": {"code": "AGENT_EXISTS",
                         "agent_uid": AGENT_UID, "message": "Delete the existing agent before creating another."}})),
                     "ln_lost" => (500, json!({})),
@@ -4687,18 +4689,20 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     // another address for the agent, its trailing slash trimmed: only in the
     // file, the create still going to the login's Plow.
     let greeted = ["--greeting", "Hi, I'm Scout.", "--idempotency-key", "k1"];
-    for (file, extra, api, greeting) in [
+    for (file, extra, api, greeting, asked) in [
         (
             "plow-credentials",
             &greeted[..],
             plow.url.as_str(),
             json!("sent"),
+            [json!("Hi, I'm Scout."), json!("k1")],
         ),
         (
             "docker-credentials",
             &["--agent-api-url", "http://host.docker.internal:18934/"],
             "http://host.docker.internal:18934",
             Value::Null,
+            [Value::Null, Value::Null],
         ),
     ] {
         let file = dir.path().join(file);
@@ -4712,13 +4716,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         assert_eq!(made["credential_file"], path);
         assert_eq!(made["api_url"], api);
         assert_eq!(made["greeting"], greeting);
-        let sent = plow.state.lock().unwrap().created.last().cloned().unwrap();
-        let asked = [&sent["greeting"], &sent["idempotency_key"]];
-        if greeting.is_null() {
-            assert_eq!(asked, [&Value::Null, &Value::Null]);
-        } else {
-            assert_eq!(asked, [&json!("Hi, I'm Scout."), &json!("k1")]);
-        }
+        let sent = plow.state.lock().unwrap().last_create.clone().unwrap();
+        assert_eq!(
+            [&sent["greeting"], &sent["idempotency_key"]],
+            asked.each_ref()
+        );
         assert!(made.get("token_file").is_none(), "{made}");
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
@@ -4843,6 +4845,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             2,
             "usage",
         ),
+        (
+            with(&["--cloud", "exe:hermes", "--greeting", "Hi"]),
+            2,
+            "usage",
+        ),
     ] {
         let (exit_code, error, _) = run(&args);
         assert_eq!(
@@ -4929,20 +4936,22 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     assert!(!lost.exists());
 
     // A held line, a line that can't send, an owner with no phone to greet,
-    // then a lost answer: the reserved file goes, and the lost create is
-    // reported, never resent.
+    // a key whose first create is still greeting, then a lost answer: the
+    // reserved file goes, and the lost create is reported, never resent.
     let taken = dir.path().join("taken.env");
-    for (name, line, refused) in [
-        ("Two", "ln_taken", "line_taken"),
-        ("Restricted", "ln_free", "line_restricted"),
-        ("Nohandle", "ln_free", "no_text_handle"),
+    for (name, line, exit, refused) in [
+        ("Two", "ln_taken", 2, "line_taken"),
+        ("Restricted", "ln_free", 2, "line_restricted"),
+        ("Nohandle", "ln_free", 2, "no_text_handle"),
+        ("Inflight", "ln_free", 1, "create_in_flight"),
     ] {
         let file = taken.to_str().unwrap();
         let args = ["agents", "new", "--own", "--credential-file", file];
-        let (code, error, _) = run(&[&args[..], &["--name", name, "--line", line]].concat());
+        let named = ["--name", name, "--line", line, "--greeting", "Hi"];
+        let (code, error, _) = run(&[&args[..], &named].concat());
         assert_eq!(
             (code, &error["error"]["code"]),
-            (Some(2), &json!(refused)),
+            (Some(exit), &json!(refused)),
             "{error}"
         );
         assert!(!taken.exists());

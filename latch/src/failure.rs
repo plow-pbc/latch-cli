@@ -261,6 +261,7 @@ codes! {
     connection_lost: Unknown,
     context_changed: Failed,
     covered_target: Failed,
+    create_in_flight: Failed,
     credential_file_exists: Usage,
     credential_file_unwritable: Usage,
     credential_not_saved: Failed,

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::cli::{AgentsAction, AgentsArgs};
+use crate::cli::{AgentsAction, AgentsArgs, NewAgentArgs};
 use crate::dial::{self, ANSWER_WITHIN};
 use crate::failure::{Failure, code};
 use crate::hosts;
@@ -114,35 +114,7 @@ async fn managed(
         Some(AgentsAction::Catalog) => catalog(plow).await?,
         Some(AgentsAction::StartByText) => start_by_text(api_url).await?,
         Some(AgentsAction::Lines) => lines(plow).await?,
-        Some(AgentsAction::New {
-            cloud,
-            image,
-            credential_file,
-            agent_api_url,
-            name,
-            line,
-            greeting,
-            idempotency_key,
-            ..
-        }) => {
-            let target = match (cloud, image) {
-                (Some(kind), _) => Target::Cloud(kind),
-                (None, Some(image)) => Target::Image(image),
-                (None, None) => Target::Own,
-            };
-            new(
-                plow,
-                api_url,
-                target,
-                credential_file,
-                agent_api_url,
-                &name,
-                &line,
-                greeting.as_deref(),
-                idempotency_key.as_deref(),
-            )
-            .await?
-        }
+        Some(AgentsAction::New(args)) => new(plow, api_url, args).await?,
         Some(AgentsAction::Card { agent, output }) => card(plow, api_url, &agent, &output).await?,
         Some(AgentsAction::Move { agent, line }) => move_to(plow, &agent, &line).await?,
         Some(AgentsAction::Remove { agent, line, yes }) => {
@@ -440,18 +412,23 @@ enum Target {
 /// is asked, so a credential is never left with nowhere to go. The file's
 /// `PLOW_API_BASE` is `agent_api_url`, else the login's own. Returns at once,
 /// with what became of `greeting`.
-#[allow(clippy::too_many_arguments)]
-async fn new(
-    plow: &Plow,
-    api_url: &str,
-    target: Target,
-    credential_file: Option<PathBuf>,
-    agent_api_url: Option<String>,
-    name: &str,
-    line: &str,
-    greeting: Option<&str>,
-    idempotency_key: Option<&str>,
-) -> Result<Value, Failure> {
+async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Failure> {
+    let NewAgentArgs {
+        cloud,
+        image,
+        credential_file,
+        agent_api_url,
+        name,
+        line,
+        greeting,
+        idempotency_key,
+        ..
+    } = args;
+    let target = match (cloud, image) {
+        (Some(kind), _) => Target::Cloud(kind),
+        (None, Some(image)) => Target::Image(image),
+        (None, None) => Target::Own,
+    };
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         let message = "an agent's name must have text and no control characters";
@@ -495,13 +472,19 @@ async fn new(
         Target::Image(image) => format!("exe:{image}"),
         Target::Own => OWN.to_string(),
     };
-    let line_uid = line_named(plow, line).await?.uid;
+    let line_uid = line_named(plow, &line).await?.uid;
     let reserved = match &credential_file {
         Some(path) => Some(CredentialFile::reserve(path)?),
         None => None,
     };
     let created = match plow
-        .create_agent(&line_uid, name, &provider, greeting, idempotency_key)
+        .create_agent(
+            &line_uid,
+            name,
+            &provider,
+            greeting.as_deref(),
+            idempotency_key.as_deref(),
+        )
         .await
     {
         Ok(created) => created,
@@ -511,7 +494,7 @@ async fn new(
             }
             return Err(not_created(
                 failure,
-                line,
+                &line,
                 matches!(target, Target::Image(_)),
             ));
         }
@@ -549,42 +532,50 @@ async fn line_named(plow: &Plow, named: &str) -> Result<PlowLine, Failure> {
 
 /// Why Plow made no agent, or that it may have made one.
 fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
-    match (
+    let lines = || Some("latch agents lines".to_string());
+    let (refused, message, next) = match (
         failure.code.as_str(),
         failure.plow.as_ref().and_then(|plow| plow.code.as_deref()),
     ) {
         // On a create, Plow's only answer of this kind is its 400 for a
         // provider it can't use.
-        ("plow_rejected", _) if image => {
-            let message = "Plow couldn't use that image. Give --image a public image in the form REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in DIGEST";
-            let mut failure = Failure::new(code::bad_image, message.into());
-            failure.next = Some("latch help agents new --examples".into());
-            failure
-        }
-        ("conflict", Some("AGENT_EXISTS")) => {
-            let message = format!("line {line} already has an agent; pick a free one");
-            let mut failure = Failure::new(code::line_taken, message);
-            failure.next = Some("latch agents lines".into());
-            failure
-        }
-        ("conflict", Some("LINE_RESTRICTED")) => {
-            let message = format!("line {line} can't send right now; pick another");
-            let mut failure = Failure::new(code::line_restricted, message);
-            failure.next = Some("latch agents lines".into());
-            failure
-        }
-        ("conflict", Some("TEXT_HANDLE_REQUIRED")) => {
-            let message = "your account has no phone number or Apple ID for the greeting to go to; link one, or leave out --greeting";
-            Failure::new(code::no_text_handle, message.into())
-        }
-        (code, _) if lost(code) => {
-            let message = "Plow may or may not have created the agent: its answer was lost; look before trying again";
-            let mut failure = Failure::new(code::outcome_unknown, message.into());
-            failure.next = Some("latch agents".into());
-            failure
-        }
-        _ => failure,
-    }
+        ("plow_rejected", _) if image => (
+            code::bad_image,
+            "Plow couldn't use that image. Give --image a public image in the form REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in DIGEST".to_string(),
+            Some("latch help agents new --examples".to_string()),
+        ),
+        ("conflict", Some("AGENT_EXISTS")) => (
+            code::line_taken,
+            format!("line {line} already has an agent; pick a free one"),
+            lines(),
+        ),
+        ("conflict", Some("LINE_RESTRICTED")) => (
+            code::line_restricted,
+            format!("line {line} can't send right now; pick another"),
+            lines(),
+        ),
+        ("conflict", Some("TEXT_HANDLE_REQUIRED")) => (
+            code::no_text_handle,
+            "your account has no phone number or Apple ID for the greeting to go to; link one, or leave out --greeting".to_string(),
+            None,
+        ),
+        // The key's first create is still greeting: the same command, key
+        // and all, answers once it has.
+        ("conflict", Some("IDEMPOTENCY_KEY_IN_FLIGHT")) => (
+            code::create_in_flight,
+            "Plow is still finishing the create this key made; run the same command again in a moment".to_string(),
+            None,
+        ),
+        (code, _) if lost(code) => (
+            code::outcome_unknown,
+            "Plow may or may not have created the agent: its answer was lost; look before trying again".to_string(),
+            Some("latch agents".to_string()),
+        ),
+        _ => return failure,
+    };
+    let mut failure = Failure::new(refused, message);
+    failure.next = next.map(Into::into);
+    failure
 }
 
 /// A failure after the request may have reached Plow: it may have done it.
