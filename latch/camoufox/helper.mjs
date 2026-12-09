@@ -82,7 +82,8 @@ const framesById = new Map();
 let nextFrame = 0;
 let nextDocument = 0;
 // Filled vault values no GET request may carry as a query parameter
-// (`guard`); the session's `stopped` says one was stopped. Line breaks
+// (`guard`); the session's `stopped` names the last one stopped: its host
+// and parameter, never the value. Line breaks
 // count alike however written: a form sends a field's as CRLF. A value
 // counts as a formatted field holds it (`reader.js`'s `keepsFormatted`),
 // for every value: the same characters in order, the separators either
@@ -100,12 +101,14 @@ const same = (guarded, param) => keeps(oneNewline(param), oneNewline(guarded));
 const guarding = () => Boolean(session?.guard?.length);
 const guardRoute = (route, request) => {
   if (request.method() === "GET") {
-    let params = [];
+    let url = null;
     try {
-      params = [...new URL(request.url()).searchParams.values()];
+      url = new URL(request.url());
     } catch {}
-    if (session?.guard?.some((v) => params.some((param) => same(v, param)))) {
-      session.stopped = true;
+    const params = url ? [...url.searchParams] : [];
+    const carried = params.find(([, param]) => session?.guard?.some((v) => same(v, param)));
+    if (carried) {
+      session.stopped = { host: url.hostname, param: carried[0] };
       // Aborted, so no error page keeps the address as the tab's.
       return route.abort("aborted");
     }
@@ -727,8 +730,8 @@ const ops = {
   },
 
   guard_stopped() {
-    const stopped = Boolean(share().stopped);
-    share().stopped = false;
+    const stopped = share().stopped ?? null;
+    share().stopped = null;
     return stopped;
   },
 

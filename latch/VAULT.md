@@ -211,8 +211,11 @@ host: `http`, IP addresses, local hosts, a page without an address and
 opaque (sandboxed) frames are refused (`origin_mismatch`). While a filled
 secret may be on a page, the browser stops every GET request whose address
 carries it as a query parameter (as its field formats it too, "123 456"),
-as a form sent by GET would; the press, or
-the agent's own click, then fails `get_form`, and nothing was sent. A
+as a form sent by GET would, or carries a part of it typed so far that is
+at least four characters long (a shorter one, like `v=1`, is in many an
+ordinary address); the press, or the agent's own click, then fails
+`get_form`, and nothing was sent. The failure and its audit record name the
+stopped request's host and parameter (`blocked_get`), never the value. A
 username is no secret: an email-first sign-in may carry it to the password
 page in the address.
 
