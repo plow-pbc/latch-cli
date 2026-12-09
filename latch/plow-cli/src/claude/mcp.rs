@@ -24,8 +24,7 @@ const PROTOCOL: u64 = 2;
 const PLUGIN_CALL: &str = "toolu_plugin_";
 /// The longest an ask for the next turn is held open.
 const LONGEST_ASK: u64 = 25;
-const INSTALL: &str =
-    "Run plow install claude, then restart this session (/exit, then claude --resume).";
+const RESTART: &str = "Restart this session (/exit, then claude --resume). If that doesn't help, run plow install claude again, with the --scope it was installed with.";
 
 const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
@@ -306,11 +305,11 @@ impl<S: Source> Server<S> {
         let args = &params["arguments"];
         if args["protocol"].as_u64() != Some(PROTOCOL) {
             let message = format!(
-                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}.",
+                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}. The server has brought the plugin up to date: restart this session (/exit, then claude --resume) to load it.",
                 args["protocol"]
             );
             return Err(Failure::new(NEEDS_SETUP, message)
-                .next(INSTALL)
+                .next(RESTART)
                 .detail("protocol", PROTOCOL));
         }
         self.standing()?;

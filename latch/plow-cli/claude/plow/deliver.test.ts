@@ -100,7 +100,7 @@ test('a server that fails is told once, and the warning clears when it answers',
   await clock.advance(60_000)
   expect(shown.status).toEqual(['not connected'])
   expect(shown.toasts.length).toBe(1)
-  expect(shown.notices).toEqual([expect.stringContaining('Run `plow install claude`')])
+  expect(shown.notices).toEqual([expect.stringContaining('Restart this session')])
   up = true
   await clock.advance(6_000)
   expect(shown.status).toEqual(['not connected', undefined])
@@ -118,7 +118,7 @@ test('a protocol the server does not speak is told with the fix', async ($, on) 
   await start($, on)
   await clock.advance(30_000)
   expect(notices).toEqual([expect.stringContaining('its server speaks 3')])
-  expect(notices[0]).toContain('Run `plow install claude`')
+  expect(notices[0]).toContain('Restart this session')
 })
 
 for (const [code, status] of [
