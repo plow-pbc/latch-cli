@@ -296,42 +296,33 @@ mod tests {
             .collect()
     }
 
+    /// A first install, and one where plow's plugin is installed for
+    /// another folder or scope, which is nothing to remove here.
     #[test]
     fn install_writes_the_plugin_and_registers_plow_by_its_name() {
-        let dir = tempfile::tempdir().unwrap();
-        let claude = fake_claude(dir.path(), NOTHING_THERE);
-        let home = dir.path().join("home");
-        let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::User).unwrap();
-
-        let plugin = home.join("claude/plugin");
-        assert_eq!(done["plugin"], json!(plugin));
-        assert_eq!(done["restart_required"], json!(true));
-        for (path, text) in PLUGIN {
-            assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
-        }
-        let calls = calls(dir.path());
-        assert!(
-            calls
-                .iter()
-                .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
-            "{calls:?}"
-        );
-        assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
-    }
-
-    /// A second folder's local install, or one at another scope, finds
-    /// plow's plugin installed elsewhere, which is nothing to remove here.
-    #[test]
-    fn install_where_the_plugin_is_installed_only_elsewhere_succeeds() {
-        let dir = tempfile::tempdir().unwrap();
         let elsewhere = r#""plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"local"}'; exit 1;;"#;
-        let claude = fake_claude(dir.path(), elsewhere);
-        let home = dir.path().join("home");
-        install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::Local).unwrap();
-        assert_eq!(
-            calls(dir.path()).last().unwrap(),
-            "plugin install -s local plow@plow"
-        );
+        for (scope, cases) in [(Scope::User, NOTHING_THERE), (Scope::Local, elsewhere)] {
+            let dir = tempfile::tempdir().unwrap();
+            let claude = fake_claude(dir.path(), cases);
+            let home = dir.path().join("home");
+            let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, scope).unwrap();
+
+            let plugin = home.join("claude/plugin");
+            assert_eq!(done["plugin"], json!(plugin));
+            assert_eq!(done["restart_required"], json!(true));
+            for (path, text) in PLUGIN {
+                assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
+            }
+            let calls = calls(dir.path());
+            assert!(
+                calls
+                    .iter()
+                    .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
+                "{calls:?}"
+            );
+            let last = format!("plugin install -s {} plow@plow", scope.name());
+            assert_eq!(calls.last().unwrap(), &last);
+        }
     }
 
     #[test]

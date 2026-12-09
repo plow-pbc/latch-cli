@@ -179,7 +179,7 @@ const ENTRIES: &[Entry] = &[
         id: "install.claude",
         output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
         side_effects: Some(
-            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. Several agents on one machine: give each session its own PLOW_HOME, for example through your harness.",
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. Several agents on one machine: give each its own PLOW_HOME, both in its session (for example through your harness) and when installing, since an install saves the PLOW_HOME it ran with for its scope.",
         ),
         retry: "Safe to run again: it replaces what an earlier install registered.",
         examples: &[
