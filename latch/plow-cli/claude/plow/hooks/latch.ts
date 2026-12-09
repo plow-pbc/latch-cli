@@ -34,7 +34,8 @@ export function giveLatch(on: On): void {
       // `install.sh --client-only` leaves this mark; an owner's host has none.
       const clientOnly = await $.fs.exists(`${home}/.latch/plugins/client-only`)
       if (!ownToken && !file.PLOW_AGENT_TOKEN && base && clientOnly) return
-      await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
+      // A folder the session was started with is kept.
+      if (!(await $.env.get('LATCH_STATE_DIR'))) await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
       // As plow resolves it: the file's token goes with the file's base, and
       // not at all where the environment sets another base.
       const bare = (url?: string) => url?.replace(/\/+$/, '')

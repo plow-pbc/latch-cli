@@ -38,36 +38,35 @@ test("on a Mac the session's first Bash command runs latch as the agent, set up 
   ])
 })
 
-test('a token already in the environment keeps its own base, and latch gets the folder', async ($, on) => {
-  const seen = session(
-    on,
-    { PLOW_AGENT_TOKEN: 'env-tok', PATH: '/h/.local/bin' },
+// One Bash command in a session of each shape: its environment, its
+// agent.env, whether ~/.latch is the image's client-only folder, and what
+// the session then set and ran.
+const isolated = ['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls']
+const installed = { PATH: '/h/.local/bin' }
+const cases: [string, Record<string, string>, string | undefined, boolean, string[]][] = [
+  [
+    'a token already in the environment keeps its own base, and latch gets the folder',
+    { ...installed, PLOW_AGENT_TOKEN: 'env-tok' },
     'PLOW_API_BASE=http://other\nPLOW_AGENT_TOKEN=tok\n',
-  )
-  await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
-})
-
-test('with no credential at all latch still gets the agent\'s folder, never the owner\'s', async ($, on) => {
-  const seen = session(on, { PATH: '/h/.local/bin' })
-  await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
-})
-
-test("agent.env's token never goes to another base the environment sets", async ($, on) => {
-  const seen = session(on, { PLOW_API_BASE: 'http://env', PATH: '/h/.local/bin' }, 'PLOW_API_BASE=http://file\nPLOW_AGENT_TOKEN=tok\n')
-  await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
-})
-
-test("on an exe.dev VM latch keeps the image's client-only ~/.latch", async ($, on) => {
-  const seen = session(on, { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz' }, undefined, true)
-  await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['run ls'])
-})
-
-test("a base alone, on the owner's Mac, still keeps latch off the owner's ~/.latch", async ($, on) => {
-  const seen = session(on, { PLOW_API_BASE: 'http://plow.test', PATH: '/h/.local/bin' })
-  await $.tool.call({ tool: 'Bash', command: 'ls' })
-  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
-})
+    false,
+    isolated,
+  ],
+  ["with no credential at all latch still gets the agent's folder, never the owner's", installed, undefined, false, isolated],
+  [
+    "agent.env's token never goes to another base the environment sets",
+    { ...installed, PLOW_API_BASE: 'http://env' },
+    'PLOW_API_BASE=http://file\nPLOW_AGENT_TOKEN=tok\n',
+    false,
+    isolated,
+  ],
+  ["a base alone, on the owner's Mac, still keeps latch off the owner's ~/.latch", { ...installed, PLOW_API_BASE: 'http://plow.test' }, undefined, false, isolated],
+  ["on an exe.dev VM latch keeps the image's client-only ~/.latch", { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz' }, undefined, true, ['run ls']],
+  ['a state folder the session was started with is kept', { ...installed, LATCH_STATE_DIR: '/agent' }, undefined, false, ['run ls']],
+]
+for (const [name, env, agentEnv, clientOnly, expected] of cases) {
+  test(name, async ($, on) => {
+    const seen = session(on, env, agentEnv, clientOnly)
+    await $.tool.call({ tool: 'Bash', command: 'ls' })
+    expect(seen).toEqual(expected)
+  })
+}
