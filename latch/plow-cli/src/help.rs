@@ -151,7 +151,7 @@ const ENTRIES: &[Entry] = &[
         id: "claude",
         output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
         side_effects: Some(
-            "Makes DIR (default ~/plow) if missing. Runs plow install claude for every folder unless Claude Code already has plow's plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
+            "Makes DIR (default ~/plow) if missing. Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's, then runs plow install claude for every folder unless Claude Code already has the plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
         ),
         retry: "Safe to run again: each step is skipped once done.",
         examples: &[

@@ -141,6 +141,7 @@ fn plow_claude(home: &std::path::Path, bin: &std::path::Path, args: &[&str]) -> 
         .env("HOME", home)
         .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
         .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("PLOW_HOME")
         .output()
         .unwrap()
 }
@@ -161,6 +162,28 @@ fn plow_claude_becomes_claude_in_a_trusted_plow_folder() {
     let said = String::from_utf8(out.stdout).unwrap();
     assert_eq!(said, format!("in {}\nargs --continue hi\n", dir.display()));
     assert_eq!(trusted(&home.path().join(".claude.json"), &dir), true);
+}
+
+#[test]
+fn plow_claude_brings_an_installed_plugin_up_to_this_plow() {
+    let home = tempfile::tempdir().unwrap();
+    let plugin = home.path().join(".plow/claude/plugin/plow");
+    let deliver = plugin.join("hooks/deliver.ts");
+    std::fs::create_dir_all(deliver.parent().unwrap()).unwrap();
+    std::fs::write(&deliver, "// an older plow's module").unwrap();
+    let bin = fake_claude(PLOW_INSTALLED);
+    let out = plow_claude(home.path(), bin.path(), &[]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+
+    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("claude/plow");
+    for file in [
+        "hooks/deliver.ts",
+        "hooks/hooks.json",
+        ".claude-plugin/plugin.json",
+    ] {
+        let on_disk = std::fs::read(plugin.join(file)).unwrap();
+        assert_eq!(on_disk, std::fs::read(built.join(file)).unwrap(), "{file}");
+    }
 }
 
 #[test]

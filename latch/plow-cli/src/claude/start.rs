@@ -11,7 +11,7 @@ use std::process::Command;
 
 use serde_json::json;
 
-use super::install::{Scope, claude_not_found, install, list_plugins};
+use super::install::{Scope, claude_not_found, install, list_plugins, write_plugin};
 use crate::failure::{FAILED, Failure};
 
 /// Becomes `claude` in `dir` (default `~/plow`, made if missing), passing
@@ -32,6 +32,8 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     let dir = fs::create_dir_all(&dir)
         .and_then(|()| fs::canonicalize(&dir))
         .map_err(|e| cant("make", &dir, e))?;
+    // An update replaces plow but not the plugin it wrote; the two must match.
+    write_plugin(&super::home())?;
     if !plow_installed(Path::new("claude"))? {
         install(Scope::User)?;
     }
