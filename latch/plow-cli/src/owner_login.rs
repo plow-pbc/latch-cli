@@ -1,0 +1,157 @@
+//! `plow setup`'s Plow sign-in. latch holds the owner's login, never plow:
+//! setup asks latch whether it has one and, when it has none, drives
+//! latch's sign-in by text (`latch login --events`), showing the person the
+//! code to text, where to and a QR code that opens Messages with it.
+
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use serde_json::Value;
+
+use crate::failure::{FAILED, Failure};
+
+/// Signs this machine's latch in to Plow as the owner, unless it already
+/// is: the machine's name in the owner's account.
+pub fn sign_in(latch: &Path) -> Result<String, Failure> {
+    if let Some(name) = owner(latch)? {
+        eprintln!("Signed in to Plow as {name}.");
+        return Ok(name);
+    }
+    let mut login = Command::new(latch)
+        .args(["login", "--events"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        // Its failure is an `error` event too.
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| cannot_run(latch, &e))?;
+    let events = BufReader::new(login.stdout.take().expect("stdout is piped"));
+    let mut ended = Value::Null;
+    for line in events.lines().map_while(Result::ok) {
+        let event: Value = serde_json::from_str(&line).unwrap_or_default();
+        match event["type"].as_str() {
+            Some("code") => show(&event),
+            Some("verified" | "expired" | "error") => ended = event,
+            _ => {}
+        }
+    }
+    let _ = login.wait();
+    if ended["type"] != "verified" {
+        let why = ended["error"]["message"]
+            .as_str()
+            .unwrap_or("no text arrived in time");
+        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next("plow setup"));
+    }
+    let name = owner(latch)?.ok_or_else(|| {
+        let message = "latch signed in, but not with your own Plow login".to_string();
+        Failure::new(FAILED, message).next("latch status --local")
+    })?;
+    eprintln!("Signed in to Plow as {name}.");
+    Ok(name)
+}
+
+/// The machine's name, when `latch status --local` says latch holds the
+/// owner's login (Plow calls it a device's).
+fn owner(latch: &Path) -> Result<Option<String>, Failure> {
+    let out = Command::new(latch)
+        .args(["status", "--local"])
+        .output()
+        .map_err(|e| cannot_run(latch, &e))?;
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    if !out.status.success() || status.is_null() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        let message = format!("`latch status --local` failed: {}", why.trim());
+        return Err(Failure::new(FAILED, message));
+    }
+    let name = status["this_machine"]["name"].as_str().unwrap_or_default();
+    Ok((status["login"]["kind"] == "device").then(|| name.to_string()))
+}
+
+/// What to text and where: a QR code for a phone's camera, a link for
+/// Messages on this Mac, and the code and number written out.
+fn show(event: &Value) {
+    let field = |key: &str| event[key].as_str().unwrap_or_default();
+    let qr = qrcode::QrCode::new(field("smsto")).expect("a short text fits in a QR code");
+    let drawn = qr.render::<qrcode::render::unicode::Dense1x2>().build();
+    for line in drawn.lines() {
+        eprintln!("\x1b[30;107m{line}\x1b[0m");
+    }
+    let link = field("sms_link");
+    eprintln!("Open in Messages: \x1b]8;;{link}\x1b\\{link}\x1b]8;;\x1b\\");
+    let (code, to) = (field("code"), field("send_to_display"));
+    eprintln!("To sign in to Plow, text {code} to {to}. Waiting for your text…");
+}
+
+fn cannot_run(latch: &Path, e: &std::io::Error) -> Failure {
+    Failure::new(FAILED, format!("Can't run {}: {e}", latch.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::PathBuf;
+
+    use super::*;
+
+    /// A stand-in latch that logs each command line. It is signed in once
+    /// its folder holds `owner`; its `login --events` prints `events`.
+    fn fake_latch(dir: &Path, events: &str) -> PathBuf {
+        let path = dir.join("latch");
+        let d = dir.display();
+        let script = format!(
+            "#!/bin/sh\necho \"$*\" >> '{d}/calls'\ncase \"$*\" in\n\
+             'status --local') if [ -e '{d}/owner' ]; then \
+             echo '{{\"login\":{{\"kind\":\"device\"}},\"this_machine\":{{\"name\":\"mac\"}}}}'; \
+             else echo '{{\"login\":null,\"this_machine\":{{\"name\":null}}}}'; fi;;\n\
+             'login --events') {events};;\nesac\n"
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    const CODE: &str = r#"echo '{"type":"code","code":"123456","send_to":"+15550100000","send_to_display":"+1 555-010-0000","smsto":"SMSTO:+15550100000:123456","sms_link":"sms:+15550100000?&body=123456"}'; echo '{"type":"waiting"}'"#;
+
+    fn calls(dir: &Path) -> String {
+        fs::read_to_string(dir.join("calls")).unwrap()
+    }
+
+    #[test]
+    fn a_signed_in_owner_is_reused_without_a_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let latch = fake_latch(dir.path(), "exit 9");
+        fs::write(dir.path().join("owner"), "").unwrap();
+        assert_eq!(sign_in(&latch).unwrap(), "mac");
+        assert_eq!(calls(dir.path()), "status --local\n");
+    }
+
+    #[test]
+    fn signing_in_by_text_ends_with_the_owner_signed_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().display();
+        let verified = format!(
+            "{CODE}; touch '{d}/owner'; echo '{{\"type\":\"verified\",\"peer\":{{\"kind\":\"device\"}}}}'"
+        );
+        let latch = fake_latch(dir.path(), &verified);
+        assert_eq!(sign_in(&latch).unwrap(), "mac");
+        let expected = "status --local\nlogin --events\nstatus --local\n";
+        assert_eq!(calls(dir.path()), expected);
+    }
+
+    #[test]
+    fn a_code_never_texted_or_a_login_not_the_owners_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let expired = format!("{CODE}; echo '{{\"type\":\"expired\"}}'; exit 1");
+        let failure = sign_in(&fake_latch(dir.path(), &expired)).unwrap_err();
+        assert!(failure.message.contains("no text arrived"));
+
+        // An agent's credential in the environment logs latch in as that
+        // agent, with no code.
+        let dir = tempfile::tempdir().unwrap();
+        let agent = r#"echo '{"type":"verified","peer":{"kind":"agent"}}'"#;
+        let failure = sign_in(&fake_latch(dir.path(), agent)).unwrap_err();
+        assert!(failure.message.contains("not with your own"));
+    }
+}
