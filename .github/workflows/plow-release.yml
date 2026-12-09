@@ -8,8 +8,9 @@ name: plow-release
 # over the archives and plow's install.sh, is signed with latch's release key
 # as `plow <tag>`, and all of it is uploaded to
 # releases.plow.co/latch-cli/releases/<tag>/ and added to a draft release
-# that is never marked latest. Nothing promotes a plow release: install.sh
-# installs a tag it is given.
+# that is never marked latest. Publishing the draft promotes it (the promote
+# workflow): plow/latest.json names it, and plow/install.sh with no tag
+# installs it.
 run-name: plow release (build ${{ github.run_number }})
 on:
   workflow_dispatch:
