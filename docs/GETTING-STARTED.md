@@ -312,7 +312,10 @@ number into a Claude Code session, which answers them by text.
 
    The agent receives texts only in a Claude Code session started in
    `~/agent`. Your other Claude Code sessions on the Mac don't load plow and
-   don't become the agent.
+   don't become the agent. If you installed plow for every folder before
+   (`plow install claude` without `--scope`), take that out with
+   `plow uninstall claude --scope user`, and restart the Claude Code sessions
+   that are running.
 
 4. Start Claude Code in `~/agent` and leave it running. The first time, it asks
    whether you trust the folder.
