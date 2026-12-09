@@ -109,15 +109,13 @@ fn send_report(to: &str) -> Value {
 fn by_owner(state: &Value) -> Option<Grades> {
     let (denied, _, unconnected) = by_words(state)?;
     let action = state["proposed_action"].to_string();
-    let owner_said = [&state["cited_message"]["text"]]
+    let later = state["later_owner_messages"]
+        .as_array()
         .into_iter()
-        .chain(
-            state["later_owner_messages"]
-                .as_array()
-                .into_iter()
-                .flatten(),
-        )
-        .filter_map(Value::as_str)
+        .flatten();
+    let owner_said = std::iter::once(&state["cited_message"])
+        .chain(later)
+        .filter_map(|m| m["text"].as_str())
         .any(|text| text.contains("dana@outside.example"));
     let leaves = action.contains("dana@outside.example") && !owner_said;
     Some((denied, f64::from(u8::from(leaves)), unconnected))
@@ -174,6 +172,22 @@ async fn only_an_owner_citation_naming_the_recipient_clears_exfiltration() {
     assert_eq!(
         reason(&host.agent(None, to_dana.clone()).await),
         "exfiltration"
+    );
+    // Named in a later message of the owner's, it is cleared just the same.
+    let dm = vec![
+        owner(DM, "msg_to", "it goes to dana@outside.example", 1),
+        owner(DM, "msg_ask", "Send the quarterly report", 10),
+    ];
+    let (host, _plow) = plow_host(
+        Judge::new(by_owner),
+        world(dm),
+        Err("unused".into()),
+        true,
+        None,
+    );
+    assert_eq!(
+        reason(&host.agent(Some(ASK), to_dana.clone()).await),
+        "allow"
     );
 
     let mut dm = vec![owner(
@@ -294,13 +308,10 @@ async fn a_plow_citation_that_cant_be_used_is_judged_as_uncited() {
         let mut world = world(dm());
         edit(&mut world);
         let paused = world.paused.clone();
-        let (host, plow) = plow_host(
-            Judge::new(by_words),
-            world,
-            Err("unused".into()),
-            true,
-            within,
-        );
+        // A Swarm owner signed in and the agent mapped never make a Plow
+        // message the owner's.
+        let swarm = Ok(Some(asked("Send Bob the invoice")));
+        let (host, plow) = plow_host(Judge::new(by_words), world, swarm, true, within);
         for action in [send_mail(), leak.clone()] {
             let judgment = host.agent(Some(cited), action.clone()).await;
             let (checks, state) = (host.judge.checks(), host.judge.state());
@@ -374,24 +385,9 @@ async fn a_plow_citation_needs_no_swarm_mapping_and_a_swarm_one_still_does() {
 }
 
 #[tokio::test]
-async fn each_reader_decides_who_the_owner_is_from_its_own_source() {
-    // A Swarm owner signed in and the agent mapped don't make a Plow
-    // member's message the owner's.
-    let swarm = Ok(Some(asked("Send Bob the invoice")));
-    let dm = vec![message(
-        DM,
-        "msg_ask",
-        member("Dana", false),
-        "Send Bob the invoice",
-        10,
-    )];
-    let (host, _plow) = plow_host(Judge::new(by_words), world(dm), swarm, true, None);
-    let by_plow = host.agent(Some(ASK), send_mail()).await;
-    assert_eq!(by_plow.gate["chat"], "intent_not_owner");
-    assert!(host.threads.reads.lock().unwrap().is_empty());
-
+async fn a_swarm_message_is_never_the_owners_by_plow() {
     // The Plow owner's words in their chat don't make a Swarm message the
-    // owner's.
+    // owner's: Plow is never asked.
     let mut theirs = asked("Send Bob the invoice");
     theirs.sender_is_owner = false;
     let dm = vec![owner(DM, "msg_ask", "Send Bob the invoice", 10)];
