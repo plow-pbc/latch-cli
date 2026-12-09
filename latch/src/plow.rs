@@ -315,7 +315,7 @@ impl Plow {
     /// A client using the URL saved by `login` and this peer's credential.
     pub fn from_state(state: &StateDir) -> Result<Plow, Failure> {
         let config = state.require_login()?;
-        let token = credential::token(state)?;
+        let token = credential::token(state, &config.api_url)?;
         Plow::new(&config.api_url, &token)
     }
 

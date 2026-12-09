@@ -15,7 +15,7 @@ stream's lines.
 This logs in by text and reports each step as one JSON line on stdout.
 Without `--events`, a login by text needs a person at a terminal; with
 `--events`, it doesn't. To cancel, kill the process. If the state folder
-already holds a login, the command goes straight to `verified`.
+already holds a login to that Plow, the command goes straight to `verified`.
 
 ```
 {"type":"hello","schema":1}

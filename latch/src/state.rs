@@ -374,6 +374,20 @@ impl StateDir {
         Ok(Some(text.trim().to_string()))
     }
 
+    /// The saved token, if `api_url` issued it: the Plow saved with it, or
+    /// in a state folder older than that, the one its config names.
+    pub fn load_token_for(&self, api_url: &str) -> Result<Option<String>, Failure> {
+        let issuer = match self.load_plow_url()? {
+            Some(url) => Some(url),
+            None => self.load_config()?.map(|config| config.api_url),
+        };
+        let base = |url: &str| url.trim_end_matches('/').to_string();
+        match issuer.is_some_and(|issuer| base(&issuer) == base(api_url)) {
+            true => self.load_token(),
+            false => Ok(None),
+        }
+    }
+
     /// Saves a Plow token and the Plow it belongs to.
     pub fn save_token(&self, token: &str, api_url: &str) -> Result<(), Failure> {
         self.secrets()?.write(Secret::PlowToken, token.as_bytes())?;
@@ -511,6 +525,36 @@ mod tests {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
         fs::create_dir_all(&parent).unwrap();
         tempfile::tempdir_in(parent).unwrap()
+    }
+
+    /// A login to another Plow, as an agent say, leaves the saved token
+    /// unsent to it.
+    #[test]
+    fn a_saved_token_is_only_for_the_plow_that_issued_it() {
+        let dir = test_dir();
+        let state = StateDir {
+            path: dir.path().to_path_buf(),
+        };
+        state.save_token("owner-login", "http://plow-a").unwrap();
+        assert_eq!(
+            state.load_token_for("http://plow-a/").unwrap().as_deref(),
+            Some("owner-login")
+        );
+        assert_eq!(state.load_token_for("http://plow-b").unwrap(), None);
+
+        // A state folder older than `plow-url`: its config names the Plow.
+        fs::remove_file(dir.path().join("plow-url")).unwrap();
+        assert_eq!(state.load_token_for("http://plow-a").unwrap(), None);
+        let peer: crate::plow::Peer = serde_json::from_value(
+            serde_json::json!({"key": "k", "kind": "device", "name": "mac"}),
+        )
+        .unwrap();
+        let api_url = "http://plow-a".to_string();
+        state.save_config(&Config { api_url, peer }).unwrap();
+        assert_eq!(
+            state.load_token_for("http://plow-a").unwrap().as_deref(),
+            Some("owner-login")
+        );
     }
 
     #[test]

@@ -85,24 +85,16 @@ pub async fn run(state: &StateDir, args: LoginArgs) -> Result<LoginOutput, Failu
         Some(config) => Some(config.api_url.clone()),
         None => state.load_plow_url()?,
     };
-    let api_url = api_url(
-        args.api_url,
-        credential::env,
-        saved_url.clone(),
-        cli::BUILD_CHANNEL,
-    );
+    let api_url = api_url(args.api_url, credential::env, saved_url, cli::BUILD_CHANNEL);
     let Some(api_url) = api_url else {
         let message = "latch doesn't know which Plow to use: pass --api-url https://api.plow.co \
                        (or set $PLOW_API_BASE or $PLOW_API_URL)";
         return Err(Failure::new(code::not_configured, message.to_string()));
     };
-    let had_token = state.load_token()?.is_some();
     let source = if let Some(path) = &args.token_file {
         Source::Given(credential::read(path)?)
-    } else if let Some(token) = state.load_token()?
+    } else if let Some(token) = state.load_token_for(&api_url)?
         && !args.again
-        // A saved token goes only to the Plow that issued it.
-        && saved_url.as_deref() == Some(api_url.as_str())
     {
         Source::Saved(token)
     } else if let Some(token) = credential::agent_token_if_present()? {
@@ -122,7 +114,7 @@ pub async fn run(state: &StateDir, args: LoginArgs) -> Result<LoginOutput, Failu
     let owner = !matches!(source, Source::Agent(_));
     // A login by text in place of a saved one keeps the saved token until
     // Plow accepts the new one; a first one is saved as soon as it arrives.
-    let save_now = !had_token;
+    let save_now = saved.is_none();
     let given = matches!(source, Source::Given(_));
     let save_token = match source {
         Source::Given(_) => true,

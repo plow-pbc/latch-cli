@@ -132,7 +132,7 @@ pub async fn run(state: &StateDir) -> Result<Status, Failure> {
         if config.peer.kind != "device" {
             return Ok(None);
         }
-        let plow = Plow::new(&config.api_url, &credential::token(state)?)?;
+        let plow = Plow::new(&config.api_url, &credential::token(state, &config.api_url)?)?;
         let balance = tokio::time::timeout(PLOW_WITHIN, plow.balance())
             .await
             .unwrap_or_else(|_| Err(crate::plow::no_answer(&config.api_url, PLOW_WITHIN)));
@@ -177,7 +177,7 @@ pub struct Directory {
 /// would, without registering or dialing anything.
 pub async fn directory(state: &StateDir) -> Result<Directory, Failure> {
     let config = state.require_login()?;
-    let plow = Plow::new(&config.api_url, &credential::token(state)?)?;
+    let plow = Plow::new(&config.api_url, &credential::token(state, &config.api_url)?)?;
     // An owner's login reads its name with what only it may read; an
     // agent's, or a device login Plow refuses that (a cloud host's), from
     // the profile.

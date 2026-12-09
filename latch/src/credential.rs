@@ -16,10 +16,11 @@ use crate::state::StateDir;
 /// otherwise (the same lookup as the `plow` CLI).
 const AGENT_TOKEN_FILE: &str = "/config/secrets/plow-api-token";
 
-/// The token a peer uses: the one saved at login, else the agent's own.
-/// Empty means none is sent: a cloud agent's proxy adds it.
-pub fn token(state: &StateDir) -> Result<String, Failure> {
-    match state.load_token()? {
+/// The token a peer uses with the Plow at `api_url`: the one saved at a
+/// login to it, else the agent's own. Empty means none is sent: a cloud
+/// agent's proxy adds it.
+pub fn token(state: &StateDir, api_url: &str) -> Result<String, Failure> {
+    match state.load_token_for(api_url)? {
         Some(token) => Ok(token),
         None => match agent_token_if_present()? {
             Some(token) => Ok(token),

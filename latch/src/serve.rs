@@ -523,7 +523,7 @@ async fn run_host(
 ) -> Result<(), Failure> {
     let config = state.require_login()?;
     let binary = Binary::at(&workers.program)?;
-    let plow = Plow::new(&config.api_url, &credential::token(state)?)?;
+    let plow = Plow::new(&config.api_url, &credential::token(state, &config.api_url)?)?;
     let audit = AuditLog::open(state.path.join(crate::audit::FILE))?;
     log(&format!("audit log verified: {} records", audit.len()));
     let audit = Arc::new(Mutex::new(audit));

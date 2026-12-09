@@ -401,7 +401,7 @@ fn thread(
 pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> {
     let config = state.require_login()?;
     super::owner::owner_only(&config.peer.kind, "Swarm sign-in")?;
-    let token = crate::credential::token(state)?;
+    let token = crate::credential::token(state, &config.api_url)?;
     let program = program().map_err(|why| Failure::new(code::program_not_found, why.clone()))?;
     let mut command = swarm(&program, &state.path);
     command

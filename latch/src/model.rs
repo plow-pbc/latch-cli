@@ -487,7 +487,11 @@ impl Plow {
                 .to_string()
         };
         let config = state.load_config().ok().flatten().ok_or_else(not_in)?;
-        let token = state.load_token().ok().flatten().ok_or_else(not_in)?;
+        let token = state
+            .load_token_for(&config.api_url)
+            .ok()
+            .flatten()
+            .ok_or_else(not_in)?;
         Ok(Plow::new(&config.api_url, token))
     }
 }

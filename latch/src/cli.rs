@@ -1595,7 +1595,7 @@ pub struct LogoutArgs {
 
 #[derive(Args, Debug)]
 pub struct LoginArgs {
-    /// File holding the owner's Plow login token, saved for this machine [without it: the token saved here, else an agent's own credential ($PLOW_AGENT_TOKEN, else the file $PLOW_TOKEN_FILE or /config/secrets/plow-api-token, else none with $PLOW_API_BASE, whose proxy adds it), else at a terminal a login by text]
+    /// File holding the owner's Plow login token, saved for this machine [without it: the token saved here for that Plow, else an agent's own credential ($PLOW_AGENT_TOKEN, else the file $PLOW_TOKEN_FILE or /config/secrets/plow-api-token, else none with $PLOW_API_BASE, whose proxy adds it), else at a terminal a login by text]
     #[arg(long, value_name = "FILE")]
     pub token_file: Option<PathBuf>,
 

@@ -1978,13 +1978,14 @@ fn records_in(lines: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-/// Points `state`'s later Plow calls at `url`.
+/// Points `state`'s later Plow calls at `url`, with its saved token.
 fn use_plow(state: &Path, url: &str) {
     let config_path = state.join("config.json");
     let mut config: Value =
         serde_json::from_str(&fs::read_to_string(&config_path).unwrap()).unwrap();
     config["api_url"] = json!(url);
     fs::write(&config_path, config.to_string()).unwrap();
+    fs::write(state.join("plow-url"), format!("{url}\n")).unwrap();
 }
 
 #[test]
@@ -2986,7 +2987,16 @@ fn adding_proxy(upstream: &str, credential: &str) -> String {
 /// text here, keeps this machine's key, and never sends the saved token.
 #[test]
 fn login_again_replaces_the_saved_login_with_a_new_one() {
-    let (api_url, server) = fake_plow(vec![(200, peer(Value::Null, "mac", "device", Value::Null))]);
+    let registered = (200, peer(Value::Null, "mac", "device", Value::Null));
+    let activation = json!({"display_code": "TRY12", "activation_secret": "s3cret",
+                            "send_to": "+14155550100"});
+    let (api_url, server) = fake_plow(vec![
+        registered.clone(),
+        (200, activation),
+        (200, json!({"status": "verified", "token": "texted-login"})),
+        registered.clone(),
+        registered,
+    ]);
     let dir = test_dir();
     let state = dir.path().join("state");
     let token = dir.path().join("owner.token");
@@ -3004,60 +3014,40 @@ fn login_again_replaces_the_saved_login_with_a_new_one() {
     let first = latch(&state, &args, &[]);
     assert_eq!(first.status.code(), Some(0), "{first:?}");
     let first: Value = serde_json::from_slice(&first.stdout).unwrap();
-    server.join().unwrap();
 
-    let activation = json!({"display_code": "TRY12", "activation_secret": "s3cret",
-                            "send_to": "+14155550100"});
-    let (api_url, server) = fake_plow(vec![
-        (200, activation),
-        (200, json!({"status": "verified", "token": "texted-login"})),
-        (200, peer(Value::Null, "mac", "device", Value::Null)),
-    ]);
     let args = ["login", "--again", "--events", "--api-url", &api_url];
     let again = latch(&state, &args, &[]);
     assert_eq!(again.status.code(), Some(0), "{again:?}");
     assert_eq!(event_lines(&again).pop().unwrap()["type"], "verified");
-    let requests = server.join().unwrap();
-    assert!(requests[0].contains("/v1/auth/activate"), "{}", requests[0]);
-    assert!(
-        requests
-            .iter()
-            .all(|request| !request.contains("refused-login")),
-        "{requests:?}"
-    );
-    assert!(
-        requests[2].contains("authorization: Bearer texted-login\r\n"),
-        "{}",
-        requests[2]
-    );
-    assert_eq!(body(&requests[2])["key"], first["peer"]["key"]);
 
     // A login anew that Plow refuses leaves the saved one as it was.
     let activation = json!({"display_code": "TRY13", "activation_secret": "s3cret",
                             "send_to": "+14155550100"});
-    let (api_url, server) = fake_plow(vec![
+    let (refusing, refused_server) = fake_plow(vec![
         (200, activation),
         (200, json!({"status": "verified", "token": "refused-again"})),
         (401, json!({})),
     ]);
-    let args = ["login", "--again", "--events", "--api-url", &api_url];
+    let args = ["login", "--again", "--events", "--api-url", &refusing];
     let refused = latch(&state, &args, &[]);
     assert_ne!(refused.status.code(), Some(0), "{refused:?}");
-    server.join().unwrap();
-    let (api_url, server) = fake_plow(vec![(200, peer(Value::Null, "mac", "device", Value::Null))]);
-    // The saved login is the last fake Plow's; point it at this one.
-    let saved = state.join("config.json");
-    let mut config: Value = serde_json::from_str(&fs::read_to_string(&saved).unwrap()).unwrap();
-    config["api_url"] = json!(api_url);
-    fs::write(&saved, config.to_string()).unwrap();
+    refused_server.join().unwrap();
     let kept = latch(&state, &["login", "--api-url", &api_url], &[]);
     assert_eq!(kept.status.code(), Some(0), "{kept:?}");
+
     let requests = server.join().unwrap();
+    let again = &requests[1..4];
+    assert!(again[0].contains("/v1/auth/activate"), "{}", again[0]);
     assert!(
-        requests[0].contains("authorization: Bearer texted-login\r\n"),
-        "{}",
-        requests[0]
+        again
+            .iter()
+            .all(|request| !request.contains("refused-login")),
+        "{again:?}"
     );
+    let bearer = "authorization: Bearer texted-login\r\n";
+    assert!(again[2].contains(bearer), "{}", again[2]);
+    assert_eq!(body(&again[2])["key"], first["peer"]["key"]);
+    assert!(requests[4].contains(bearer), "{}", requests[4]);
 
     // With no terminal and nothing to log in with, it says how, and never
     // falls back on the saved login.
