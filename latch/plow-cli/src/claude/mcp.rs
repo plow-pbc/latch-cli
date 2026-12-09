@@ -24,7 +24,7 @@ const PROTOCOL: u64 = 2;
 const PLUGIN_CALL: &str = "toolu_plugin_";
 /// The longest an ask for the next turn is held open.
 const LONGEST_ASK: u64 = 25;
-const RESTART: &str = "Restart this session (/exit, then claude --resume). If that doesn't help, run plow install claude again, with the --scope it was installed with.";
+const RESTART: &str = "Restart this session (/exit, then claude --resume). If that doesn't help, run plow install claude again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents).";
 
 const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
@@ -305,7 +305,7 @@ impl<S: Source> Server<S> {
         let args = &params["arguments"];
         if args["protocol"].as_u64() != Some(PROTOCOL) {
             let message = format!(
-                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}. The server has brought the plugin up to date: restart this session (/exit, then claude --resume) to load it.",
+                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}. {RESTART}",
                 args["protocol"]
             );
             return Err(Failure::new(NEEDS_SETUP, message)
@@ -1002,6 +1002,26 @@ mod tests {
         let mut next = Session::start(home.path(), chats.path());
         settle().await;
         assert!(next.take().await.unwrap().contains(">new chat<"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_chat_that_appeared_while_a_turn_waited_is_delivered_by_the_next_session() {
+        let (home, chats) = folders();
+        say(chats.path(), "c1", "m0", "inbound", "zero");
+        let mut first = Session::start(home.path(), chats.path());
+        settle().await;
+        say(chats.path(), "c1", "m1", "inbound", "one");
+        // Offered and never taken, as by a plugin that can't take turns.
+        assert_eq!(first.offered().await["id"], json!("c1/m1"));
+        say(chats.path(), "c2", "n1", "inbound", "a new chat");
+        settle().await;
+        first.end().await;
+
+        let mut next = Session::start(home.path(), chats.path());
+        settle().await;
+        assert!(next.take().await.unwrap().contains(">one<"));
+        assert!(next.take().await.unwrap().contains(">a new chat<"));
+        assert_eq!(next.take().await, None);
     }
 
     #[tokio::test(start_paused = true)]

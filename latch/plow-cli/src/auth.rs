@@ -30,6 +30,9 @@ const NEXT: &str = r#"Make the agent and save its credential, in your own termin
 #[cfg(not(target_os = "macos"))]
 const NEXT: &str = r#"Make the agent and save its credential, in your own terminal (where latch is signed in as you, not in the agent's Claude Code session), with the agent's PLOW_HOME if it has its own: mkdir -p "${PLOW_HOME:-$HOME/.plow}" && latch agents new --own --name NAME --line LINE --credential-file "${PLOW_HOME:-$HOME/.plow}/agent.env"; or, on a VM, set PLOW_API_BASE to its Plow proxy"#;
 
+/// A credential file that is there but can't be used.
+const REPAIR: &str = "Restore the agent's credential in that file, in your own terminal, not in the agent's Claude Code session";
+
 /// Where a credential can be found: the environment, read once, and the
 /// files it names. No `Debug`: it holds the environment's token.
 #[derive(Clone)]
@@ -160,7 +163,7 @@ fn base(mut base: String) -> String {
 fn read_token(path: &Path) -> Result<String, Failure> {
     let token = std::fs::read_to_string(path).map_err(|err| {
         let message = format!("cannot read the Plow credential {}: {err}", path.display());
-        Failure::new(code::no_credential, message).next(NEXT)
+        Failure::new(code::no_credential, message).next(REPAIR)
     })?;
     nonempty(token.trim(), path)
 }
@@ -171,7 +174,7 @@ fn read_home(path: &Path) -> Result<HomeFile, Failure> {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(HomeFile::default()),
         Err(err) => {
             let message = format!("cannot read {}: {err}", path.display());
-            return Err(Failure::new(code::no_credential, message).next(NEXT));
+            return Err(Failure::new(code::no_credential, message).next(REPAIR));
         }
     };
     let mut home = HomeFile::default();
@@ -193,7 +196,7 @@ fn read_home(path: &Path) -> Result<HomeFile, Failure> {
 fn nonempty(token: &str, path: &Path) -> Result<String, Failure> {
     if token.is_empty() {
         let message = format!("the Plow credential {} is empty", path.display());
-        return Err(Failure::new(code::no_credential, message).next(NEXT));
+        return Err(Failure::new(code::no_credential, message).next(REPAIR));
     }
     Ok(token.to_string())
 }
