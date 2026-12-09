@@ -9,7 +9,7 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::install::{Scope, claude_not_found, install, list_plugins, write_plugin};
 use crate::failure::{FAILED, Failure, NOT_CONFIGURED};
@@ -51,15 +51,13 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
 /// folder would have each session there receive them too.
 fn plow_installed(claude: &Path) -> Result<bool, Failure> {
     let plugins = list_plugins(claude)?;
-    let plow: Vec<&Value> = (plugins.iter())
-        .filter(|plugin| plugin["id"] == "plow@plow")
-        .collect();
-    if plow.iter().any(|plugin| plugin["scope"] == "user") {
-        return Ok(true);
+    let mut folders = Vec::new();
+    for plugin in plugins.iter().filter(|plugin| plugin["id"] == "plow@plow") {
+        if plugin["scope"] == "user" {
+            return Ok(true);
+        }
+        folders.extend(plugin["projectPath"].as_str());
     }
-    let folders: Vec<&str> = (plow.iter())
-        .filter_map(|plugin| plugin["projectPath"].as_str())
-        .collect();
     let Some(folder) = folders.first() else {
         return Ok(false);
     };
@@ -68,7 +66,7 @@ fn plow_installed(claude: &Path) -> Result<bool, Failure> {
         folders.join(", ")
     );
     Err(Failure::new(NOT_CONFIGURED, message)
-        .next(&format!("Start Claude Code there: cd {folder} && claude"))
+        .next(&format!("cd '{}' && claude", folder.replace('\'', r"'\''")))
         .detail("folders", folders))
 }
 

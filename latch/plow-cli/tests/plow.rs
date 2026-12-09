@@ -231,22 +231,16 @@ fn plow_claude_installs_plow_first_when_claude_lacks_it() {
 fn plow_claude_installed_only_for_one_folder_refuses_and_names_it() {
     let home = tempfile::tempdir().unwrap();
     let bin =
-        fake_claude(r#"[{"id":"plow@plow","scope":"local","projectPath":"/home/kitchen/work"}]"#);
+        fake_claude(r#"[{"id":"plow@plow","scope":"local","projectPath":"/home/kit chen/work"}]"#);
     let out = plow_claude(home.path(), bin.path(), &[]);
     assert!(out.stdout.is_empty(), "{out:?}");
     let line: Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(line["error"]["code"], "not_configured", "{line}");
     assert_eq!(
         line["error"]["folders"],
-        serde_json::json!(["/home/kitchen/work"])
+        serde_json::json!(["/home/kit chen/work"])
     );
-    assert!(
-        line["error"]["next"]
-            .as_str()
-            .unwrap()
-            .contains("cd /home/kitchen/work"),
-        "{line}"
-    );
+    assert_eq!(line["error"]["next"], "cd '/home/kit chen/work' && claude");
     // Nothing was made or changed.
     assert!(!home.path().join("plow").exists());
     assert!(!home.path().join(".plow").exists());
