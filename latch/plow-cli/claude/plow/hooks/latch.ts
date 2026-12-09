@@ -4,11 +4,13 @@ import type { On } from 'claude-code'
 // Plow agent, before the session's first Bash command. The variables go in the
 // session's environment, which every command started after inherits.
 //
-// On a Mac plow holds the agent's own token (`$PLOW_HOME/agent.env`, or the
-// environment), and latch gets a state folder of the agent's own beside it,
-// never the owner's `~/.latch`, plus that credential and the folder latch
-// installs to. Behind exe.dev's proxy plow holds no token, and `~/.latch` is
-// already the agent's own: nothing changes.
+// Behind exe.dev's proxy (a `PLOW_API_BASE` and no token of plow's own),
+// `~/.latch` is already the agent's own: nothing changes. Anywhere else, as
+// on the owner's Mac, latch gets a state folder of the agent's own beside
+// plow's, never the owner's `~/.latch`, with the agent's token from
+// `$PLOW_HOME/agent.env` when the environment has none, and the folder
+// latch installs to on PATH. Without any credential latch can't sign in,
+// and still never acts as the owner.
 
 export function giveLatch(on: On): void {
   // Once per session: every Bash call waits on the first one's setup.
@@ -27,12 +29,16 @@ export function giveLatch(on: On): void {
         }
       } catch {}
       const ownToken = (await $.env.get('PLOW_AGENT_TOKEN')) || (await $.env.get('PLOW_TOKEN_FILE'))
-      if (!ownToken && !file.PLOW_AGENT_TOKEN) return
+      const base = await $.env.get('PLOW_API_BASE')
+      if (!ownToken && !file.PLOW_AGENT_TOKEN && base) return
       await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
-      if (!ownToken) {
-        // The file's base goes only with its own token.
+      // As plow resolves it: the file's token goes with the file's base, and
+      // not at all where the environment sets another base.
+      const bare = (url?: string) => url?.replace(/\/+$/, '')
+      const fileBase = bare(file.PLOW_API_BASE)
+      if (!ownToken && file.PLOW_AGENT_TOKEN && !(base && fileBase && bare(base) !== fileBase)) {
         await $.env.set('PLOW_AGENT_TOKEN', file.PLOW_AGENT_TOKEN)
-        if (file.PLOW_API_BASE) await $.env.set('PLOW_API_BASE', file.PLOW_API_BASE)
+        if (fileBase && !base) await $.env.set('PLOW_API_BASE', fileBase)
       }
       const path = (await $.env.get('PATH')) ?? ''
       const bin = `${home}/.local/bin`

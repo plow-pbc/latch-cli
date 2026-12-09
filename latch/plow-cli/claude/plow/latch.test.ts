@@ -47,6 +47,18 @@ test('a token already in the environment keeps its own base, and latch gets the 
   expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
 })
 
+test('with no credential at all latch still gets the agent\'s folder, never the owner\'s', async ($, on) => {
+  const seen = session(on, { PATH: '/h/.local/bin' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
+})
+
+test("agent.env's token never goes to another base the environment sets", async ($, on) => {
+  const seen = session(on, { PLOW_API_BASE: 'http://env', PATH: '/h/.local/bin' }, 'PLOW_API_BASE=http://file\nPLOW_AGENT_TOKEN=tok\n')
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  expect(seen).toEqual(['set LATCH_STATE_DIR=/h/.plow/latch', 'run ls'])
+})
+
 test('behind the proxy, with no token, latch keeps its own ~/.latch', async ($, on) => {
   const seen = session(on, { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz' })
   await $.tool.call({ tool: 'Bash', command: 'ls' })
