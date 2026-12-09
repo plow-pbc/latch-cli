@@ -405,7 +405,7 @@ async function launch(params) {
     downloadsPath: params.downloads,
     viewport: null,
     // A first launch on a busy machine can take a while.
-    timeout: 2 * COMMAND,
+    timeout: 4 * COMMAND,
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,

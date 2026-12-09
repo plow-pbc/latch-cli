@@ -1223,13 +1223,19 @@ async fn the_core_reads_frames_and_acts_by_ref_with_trusted_input(engine_name: &
         .await
         .unwrap();
     println!("new tab: {}", opened["events"]);
-    let new_tab = opened["events"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["event"] == "new_tab")
-        .unwrap()["tab"]
-        .clone();
+    // A slow browser can name the new tab only in the next answer's events.
+    let new_tab_in = |answer: &serde_json::Value| {
+        answer["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["event"] == "new_tab")
+            .map(|e| e["tab"].clone())
+    };
+    let new_tab = match new_tab_in(&opened) {
+        Some(tab) => tab,
+        None => new_tab_in(&call(json!({"op": "observe"})).await.unwrap()).unwrap(),
+    };
     let switched = call(json!({"op": "tab", "action": "switch", "tab": new_tab}))
         .await
         .unwrap();
