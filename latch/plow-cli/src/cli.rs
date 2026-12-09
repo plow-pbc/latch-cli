@@ -49,7 +49,7 @@ pub enum Command {
     Status,
     /// Add plow to an agent tool
     #[command(subcommand, subcommand_required = true)]
-    Install(Tool),
+    Install(InstallTool),
     /// Take plow out of an agent tool
     #[command(subcommand, subcommand_required = true)]
     Uninstall(Tool),
@@ -77,6 +77,21 @@ pub struct VerifyArgs {
 pub enum Tool {
     /// Claude Code: plow's MCP server, and the plugin that hands one session the agent's chat messages
     Claude(ScopeArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum InstallTool {
+    /// Claude Code: plow's plugin, which brings plow's MCP server and hands one session the agent's chat messages
+    Claude(InstallArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct InstallArgs {
+    #[command(flatten)]
+    pub scope: ScopeArgs,
+    /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone
+    #[arg(long, conflicts_with = "scope")]
+    pub files_only: bool,
 }
 
 #[derive(Args, Debug)]

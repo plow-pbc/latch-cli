@@ -159,7 +159,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "install.claude",
-        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
+        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`. With --files-only: `target`, `plugin_dir` (the plugin's own folder, for --plugin-dir) and `next`.",
         side_effects: Some(
             "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), and installs the plugin at the scope given, through the `claude` command. The plugin brings its MCP server, `plow mcp claude`, started by the name `plow` on the session's PATH with the session's environment, PLOW_HOME included. Running Claude Code sessions take it up once restarted. After plow is updated, `plow mcp claude` brings the plugin under its PLOW_HOME up to date for the next session; where that isn't the install's PLOW_HOME, run it again with the install's scope and PLOW_HOME. Several agents on one machine: give each agent's session its own PLOW_HOME (for example through your harness).",
         ),
@@ -172,6 +172,10 @@ const ENTRIES: &[Entry] = &[
             Example {
                 what: "For this folder only",
                 args: &["install", "claude", "--scope", "local"],
+            },
+            Example {
+                what: "Only write the plugin, for a harness's --plugin-dir",
+                args: &["install", "claude", "--files-only"],
             },
         ],
     },

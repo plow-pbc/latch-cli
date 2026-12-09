@@ -25,7 +25,7 @@ pub mod source;
 #[path = "../../tests/support/mod.rs"]
 mod stub;
 
-pub use install::{Scope, install, uninstall};
+pub use install::{Scope, install, uninstall, write_files};
 pub use mcp::serve;
 
 /// Who receives each agent's chats on this machine: each live lock.
