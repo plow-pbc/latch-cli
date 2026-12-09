@@ -15,6 +15,7 @@ pub mod failure;
 mod help;
 pub mod listen;
 mod output;
+pub mod owner_login;
 mod signature;
 
 use std::process::ExitCode;
