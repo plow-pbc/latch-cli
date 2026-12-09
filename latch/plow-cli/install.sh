@@ -103,9 +103,11 @@ fi
 cd "$tmp"
 [ "$(uname -s)" = Darwin ] || tar -xzf "release/$archive" -C unpacked
 # Into place by a rename in the same folder, so a running plow is never
-# half-written.
+# half-written, from a file of this run's own, so two runs never share one.
 mkdir -p "$bin"
-cp "$plow" "$bin/.plow.new"
-chmod 755 "$bin/.plow.new"
-mv -f "$bin/.plow.new" "$bin/plow"
+new=$(mktemp "$bin/.plow.XXXXXX")
+trap 'rm -rf "$tmp" "$new"' EXIT HUP INT TERM
+cp "$plow" "$new"
+chmod 755 "$new"
+mv -f "$new" "$bin/plow"
 "$bin/plow" --version

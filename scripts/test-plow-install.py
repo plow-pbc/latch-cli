@@ -27,9 +27,10 @@ TAG = "plow-v0.1.0-7"
 
 class PlowInstall(unittest.TestCase):
     def run_install(self, machine, target, key=RELEASE, comment=f"plow {TAG}", corrupt=False,
-                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None):
+                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None, staging=None):
         """LATEST, when given, is the (tag, key, comment) plow/latest.json is
-        served with, its signature in the release's folder."""
+        served with, its signature in the release's folder. STAGING, when
+        given, is a file another run is writing in the bin folder."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             served = root / "served"
@@ -62,6 +63,8 @@ class PlowInstall(unittest.TestCase):
                                signed_by_plow)
             caller = root / "caller"
             caller.mkdir()
+            if staging:
+                (caller / "tools bin" / staging).mkdir(parents=True)
             result = subprocess.run(
                 ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
                 env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root),
@@ -124,6 +127,10 @@ class PlowInstall(unittest.TestCase):
                 result = self.install(args=("--bin-dir", "tools bin"),
                                       latest=(named, RELEASE, f"plow {named}"))
                 self.assertRefused(result, "expected a plow release tag")
+
+    def test_a_run_never_writes_through_another_runs_staging_file(self):
+        result = self.install(staging=".plow.new")
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     # Only on a Mac does a release's plow carry Plow's signature.
     if SYSTEM == "Darwin":

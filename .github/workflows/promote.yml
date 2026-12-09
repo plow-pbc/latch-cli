@@ -5,9 +5,11 @@ name: promote
 # release's own files were uploaded by the release workflow and are not
 # touched. Publishing the draft is the approval. It runs in the release
 # environment, the only place its key and upload role are available.
-# A published plow release is promoted on its own paths under plow/: its
-# install.sh, and a latest.json whose signature, as `plow <tag>`, sits in
-# that release's own folder. Neither job touches the other's files.
+# A published plow release promotes the newest published plow release on its
+# own paths under plow/: its install.sh, and a latest.json whose signature,
+# as `plow <tag>`, sits in that release's own folder. Neither job touches the
+# other's files. Those paths are never cached (only releases/ is), so there
+# is nothing to invalidate.
 run-name: Promote ${{ github.event.release.tag_name }}
 on:
   release:
@@ -85,25 +87,22 @@ jobs:
     timeout-minutes: 10
     concurrency: plow-promote
     env:
-      TAG: ${{ github.event.release.tag_name }}
       RELEASES: s3://releases.plow.co/latch-cli
       GH_TOKEN: ${{ github.token }}
     steps:
-      # Only the newest published plow release is promoted, so a rerun of an
-      # older one's promotion never takes latest.json back to it.
+      # Whichever release's publishing started it, a run promotes the newest
+      # published plow release, so neither a rerun of an older one nor a
+      # cancelled run takes latest.json back.
       - name: Read the tag
         shell: bash
         run: |
-          if [[ ! "$TAG" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
-            echo "not a plow release tag: $TAG" >&2
-            exit 1
-          fi
-          newest=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName,publishedAt \
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName,publishedAt \
             --jq '[.[] | select(.tagName | startswith("plow-"))] | sort_by(.publishedAt) | last | .tagName')
-          if [[ "$newest" != "$TAG" ]]; then
-            echo "$TAG is not the newest published plow release ($newest); not promoted" >&2
+          if [[ ! "$tag" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "not a plow release tag: $tag" >&2
             exit 1
           fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
       - name: Load the release key
         uses: 1password/load-secrets-action@v2
         with:
@@ -139,5 +138,3 @@ jobs:
           aws s3 cp latest.json.minisig "$RELEASES/releases/$TAG/latest.json.minisig"
           aws s3 cp install.sh "$RELEASES/plow/install.sh" --cache-control no-cache --content-type text/x-shellscript
           aws s3 cp latest.json "$RELEASES/plow/latest.json" --cache-control no-cache --content-type application/json
-          aws cloudfront create-invalidation --distribution-id '${{ vars.AWS_LATCH_RELEASES_DISTRIBUTION_ID }}' \
-            --paths /latch-cli/plow/install.sh /latch-cli/plow/latest.json
