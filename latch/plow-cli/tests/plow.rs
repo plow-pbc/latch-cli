@@ -65,6 +65,7 @@ fn help_json_describes_every_command_and_every_error() {
             "chat.send",
             "chat.create",
             "chat.download",
+            "chat.react",
             "claude",
             "status",
             "install.claude",
@@ -76,7 +77,7 @@ fn help_json_describes_every_command_and_every_error() {
     let one = answer(&["help", "help", "--json"]);
     assert_eq!(one["actions"][0], help["actions"][0]);
     let chat = answer(&["help", "chat", "--json"]);
-    assert_eq!(chat["actions"].as_array().unwrap().len(), 5);
+    assert_eq!(chat["actions"].as_array().unwrap().len(), 6);
 }
 
 #[test]
