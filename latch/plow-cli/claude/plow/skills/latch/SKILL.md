@@ -12,9 +12,11 @@ browser: the host opens pages, reads them and acts on them for you.
   on this machine: tell whoever asked, and do the work some other way.
 - `latch skill` prints latch's full guide. Read it before your first
   latch command in a session.
-- On your owner's Mac, leave the session's `LATCH_STATE_DIR` set: it is
-  your own folder. Never pass `--state-dir` or point latch at `~/.latch`
-  there: that folder belongs to your owner. If `latch status` says
+- Where plow holds your own agent token (your owner's Mac, or a Linux
+  host running several agents), plow's Claude Code plugin sets
+  this session's `LATCH_STATE_DIR` to your own folder. Leave it set.
+  Never pass `--state-dir` or point latch at `~/.latch` there: that
+  folder belongs to your owner, or another agent. If `latch status` says
   `not_logged_in` or `plow_denied`, ask your owner to check your Plow
   credential and API base, then restart this session.
 - Find an online host with `latch status`, and name it on every command
