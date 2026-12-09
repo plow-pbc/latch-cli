@@ -65,7 +65,7 @@ const PLUGIN: [(&str, &str); 7] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const INSTALLED: &str = "Run claude in this folder. If Claude Code is already open here, use /exit, then run claude --resume.";
+const INSTALLED: &str = "Run claude in this folder, with the PLOW_HOME this agent uses, if any: plow's server takes it from the session. If Claude Code is already open here, use /exit, then run claude --resume.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     install_with(Path::new("claude"), &super::home(), scope)
@@ -73,11 +73,14 @@ pub fn install(scope: Scope) -> Result<Value, Failure> {
 
 /// Writes the plugin and says which folder it is, registering nothing.
 pub fn write_files() -> Result<Value, Failure> {
-    let plugin = write_plugin(&super::home())?.join("plow");
+    // Whole, for a harness that starts Claude Code from another folder.
+    let home = std::path::absolute(super::home())
+        .map_err(|e| Failure::new(FAILED, format!("cannot find plow's folder: {e}")))?;
+    let plugin = write_plugin(&home)?.join("plow");
     Ok(json!({
         "target": "claude",
         "plugin_dir": plugin,
-        "next": format!("Start Claude Code with --plugin-dir '{}'.", plugin.display()),
+        "next": "Start Claude Code with --plugin-dir and plugin_dir.",
     }))
 }
 

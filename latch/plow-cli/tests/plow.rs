@@ -157,3 +157,19 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
     let ours = include_bytes!("../claude/plow/.claude-plugin/plugin.json");
     assert!(manifest == ours);
 }
+
+#[test]
+fn install_files_only_gives_the_plugin_dir_whole_for_a_relative_plow_home() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+        .args(["install", "claude", "--files-only"])
+        .env("PLOW_HOME", "agent")
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let done: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let plugin = dir.join("agent/claude/plugin/plow");
+    assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
+}

@@ -26,7 +26,7 @@ const ASK = 20
 const RETRY = 5_000
 // Failed calls in a row before the session is told.
 const FAILED = 3
-const FIX = 'Run `plow install claude`, then restart this session (/exit, then claude --resume).'
+const FIX = 'Check that plow is on the PATH this session was started with, then restart it the same way (/exit, then claude --resume).'
 
 // The id of the last turn this session took. A turn's id is its message's,
 // so it is the same however often it is offered. Shaped: a change of what is
