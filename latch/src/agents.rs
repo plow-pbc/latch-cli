@@ -121,6 +121,8 @@ async fn managed(
             agent_api_url,
             name,
             line,
+            greeting,
+            idempotency_key,
             ..
         }) => {
             let target = match (cloud, image) {
@@ -136,6 +138,8 @@ async fn managed(
                 agent_api_url,
                 &name,
                 &line,
+                greeting.as_deref(),
+                idempotency_key.as_deref(),
             )
             .await?
         }
@@ -434,7 +438,9 @@ enum Target {
 /// image Plow checks) or by its owner, whose credential goes to
 /// `credential_file`, a new private environment file reserved before Plow
 /// is asked, so a credential is never left with nowhere to go. The file's
-/// `PLOW_API_BASE` is `agent_api_url`, else the login's own. Returns at once.
+/// `PLOW_API_BASE` is `agent_api_url`, else the login's own. Returns at once,
+/// with what became of `greeting`.
+#[allow(clippy::too_many_arguments)]
 async fn new(
     plow: &Plow,
     api_url: &str,
@@ -443,6 +449,8 @@ async fn new(
     agent_api_url: Option<String>,
     name: &str,
     line: &str,
+    greeting: Option<&str>,
+    idempotency_key: Option<&str>,
 ) -> Result<Value, Failure> {
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
@@ -492,7 +500,10 @@ async fn new(
         Some(path) => Some(CredentialFile::reserve(path)?),
         None => None,
     };
-    let created = match plow.create_agent(&line_uid, name, &provider).await {
+    let created = match plow
+        .create_agent(&line_uid, name, &provider, greeting, idempotency_key)
+        .await
+    {
         Ok(created) => created,
         Err(failure) => {
             if let Some(reserved) = reserved {
@@ -515,6 +526,7 @@ async fn new(
         "agent": agent_shown(created.agent, None),
         "credential_file": credential_file,
         "api_url": own.then_some(agent_api_url),
+        "greeting": created.greeting,
     }))
 }
 
@@ -554,6 +566,16 @@ fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
             let mut failure = Failure::new(code::line_taken, message);
             failure.next = Some("latch agents lines".into());
             failure
+        }
+        ("conflict", Some("LINE_RESTRICTED")) => {
+            let message = format!("line {line} can't send right now; pick another");
+            let mut failure = Failure::new(code::line_restricted, message);
+            failure.next = Some("latch agents lines".into());
+            failure
+        }
+        ("conflict", Some("TEXT_HANDLE_REQUIRED")) => {
+            let message = "your account has no phone number or Apple ID for the greeting to go to; link one, or leave out --greeting";
+            Failure::new(code::no_text_handle, message.into())
         }
         (code, _) if lost(code) => {
             let message = "Plow may or may not have created the agent: its answer was lost; look before trying again";

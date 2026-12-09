@@ -1281,6 +1281,15 @@ pub enum AgentsAction {
         /// `latch agents lines`
         #[arg(long)]
         line: String,
+        /// A first text the agent's line sends your phone, opening your chat
+        /// with it; the output's `greeting` says whether it went
+        #[arg(long, value_name = "TEXT")]
+        greeting: Option<String>,
+        /// Names this create, so repeating it (same key, same request)
+        /// within 24 hours, before the agent's credential is used, gives
+        /// the same agent a fresh credential and sends no second greeting
+        #[arg(long, value_name = "KEY")]
+        idempotency_key: Option<String>,
     },
     /// Save the contact card of an agent's line, by the agent's uid or exact name
     ///
