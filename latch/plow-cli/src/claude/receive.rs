@@ -75,8 +75,8 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox, typ
                         id: format!("{}/{}", message.chat_uid, message.uid),
                         text: render::prompt(&message, &chat, &files),
                     };
+                    typing.handed(&message.chat_uid);
                     inbox.deliver(turn).await;
-                    typing.started(&message.chat_uid);
                 }
                 // Nothing later is offered until the cursor is kept: the
                 // plugin knows only the last turn it took.

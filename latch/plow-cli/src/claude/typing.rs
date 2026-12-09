@@ -1,10 +1,10 @@
-//! The agent's typing indicator in the chat it is answering: shown when a
-//! turn for one of the chat's messages starts, held up while the turn runs,
-//! and cleared when it ends.
+//! The agent's typing indicator in the chat it is answering: shown when the
+//! agent says it is about to reply there, held up while the turn runs, and
+//! cleared by its send, its reaction, the turn's end or a turn for another
+//! chat. The agent never has to clear it.
 //!
 //! Plow's indicator lapses after about 90 seconds unless started again, and
-//! a send clears it. It is shown in one chat at a time: a turn for another
-//! chat clears the last one's. Each call to Plow is a courtesy: one that
+//! a send clears it. It is shown in one chat at a time. Each call to Plow is a courtesy: one that
 //! fails or hangs is dropped, and nothing waits on it but the next.
 
 use std::future::Future;
@@ -23,10 +23,14 @@ const WITHIN: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 enum Said {
-    /// A turn for a message of this chat started.
+    /// The agent is about to reply in this chat.
     Started(String),
     /// The agent sent a message to this chat.
     Sent(String),
+    /// The agent reacted to a message of this chat.
+    Reacted(String),
+    /// A turn for a message of this chat was handed to the session.
+    Handed(String),
     /// The session's turn ended.
     Idle,
 }
@@ -51,6 +55,14 @@ impl Typing {
 
     pub fn sent(&self, chat: &str) {
         let _ = self.said.send(Said::Sent(chat.into()));
+    }
+
+    pub fn reacted(&self, chat: &str) {
+        let _ = self.said.send(Said::Reacted(chat.into()));
+    }
+
+    pub fn handed(&self, chat: &str) {
+        let _ = self.said.send(Said::Handed(chat.into()));
     }
 
     pub fn idle(&self) {
@@ -97,6 +109,16 @@ impl Typing {
                 // The send cleared it.
                 Some(Said::Sent(chat)) => {
                     shown.take_if(|(last, _)| *last == chat);
+                }
+                Some(Said::Reacted(chat)) => {
+                    if let Some((last, _)) = shown.take_if(|(last, _)| *last == chat) {
+                        post(&last, "stop").await;
+                    }
+                }
+                Some(Said::Handed(chat)) => {
+                    if let Some((last, _)) = shown.take_if(|(last, _)| *last != chat) {
+                        post(&last, "stop").await;
+                    }
                 }
                 Some(Said::Idle) => {
                     if let Some((last, _)) = shown.take() {
@@ -202,6 +224,33 @@ mod tests {
             (1, "cht_a", "stop"),
             (1, "cht_b", "start"),
             (2, "cht_b", "stop"),
+        ];
+        let expected: Vec<_> = expected
+            .map(|(at, chat, action)| (at, chat.into(), action))
+            .into();
+        assert_eq!(seen(&calls), expected);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_reaction_in_its_chat_and_a_turn_for_another_chat_clear_it() {
+        let (typing, calls) = running("");
+        typing.started("cht_a");
+        wait(1).await;
+        // A reaction elsewhere and a turn for its own chat change nothing.
+        typing.reacted("cht_b");
+        typing.handed("cht_a");
+        wait(1).await;
+        typing.reacted("cht_a");
+        wait(1).await;
+        typing.started("cht_b");
+        wait(1).await;
+        typing.handed("cht_a");
+        wait(5 * 60).await;
+        let expected = [
+            (0, "cht_a", "start"),
+            (2, "cht_a", "stop"),
+            (3, "cht_b", "start"),
+            (4, "cht_b", "stop"),
         ];
         let expected: Vec<_> = expected
             .map(|(at, chat, action)| (at, chat.into(), action))

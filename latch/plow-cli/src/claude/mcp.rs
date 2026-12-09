@@ -27,7 +27,7 @@ const LONGEST_ASK: u64 = 25;
 const INSTALL: &str =
     "Run plow install claude, then restart this session (/exit, then claude --resume).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat only once you are about to reply there, so its people see you typing; skip it when you only react or stay silent. plow clears it when you send, react, or your turn ends. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -257,15 +257,16 @@ impl<S: Source> Server<S> {
             "react" => {
                 let remove = args["remove"].as_bool().unwrap_or(false);
                 let client = self.source.client().await?;
-                let reacted = client
-                    .react(
-                        text("chat")?,
-                        text("message")?,
-                        args["emoji"].as_str(),
-                        remove,
-                    )
-                    .await?;
+                let chat = text("chat")?;
+                let reacted =
+                    (client.react(chat, text("message")?, args["emoji"].as_str(), remove)).await?;
+                self.typing.reacted(chat);
                 Ok(json!(reacted))
+            }
+            "typing" => {
+                let chat = crate::api::uid(text("chat")?)?;
+                self.typing.started(chat);
+                Ok(json!({"chat_uid": chat, "typing": true}))
             }
             _ => Err(Failure::new(USAGE, format!("No tool is named {tool:?}."))),
         }
@@ -376,6 +377,13 @@ fn tools() -> Value {
                 "chat": chat,
                 "attachment": {"type": "string", "description": "The attachment's uid (`att_…`)."},
                 "to": {"type": "string", "description": "The folder to save it in, made if missing; $PLOW_HOME/files (default ~/.plow/files) when left out."},
+            }},
+        },
+        {
+            "name": "typing",
+            "description": "Show the agent typing in a chat. Call it only once you are about to reply there; skip it when you only react or stay silent. plow keeps it up and clears it when you send or react there, when your turn ends, or after ten minutes; you never clear it.",
+            "inputSchema": {"type": "object", "required": ["chat"], "properties": {
+                "chat": chat,
             }},
         },
         {
@@ -728,7 +736,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_agent_is_shown_typing_while_a_turn_for_its_message_runs() {
+    async fn the_agent_is_shown_typing_once_it_says_it_will_reply_and_until_it_reacts_or_its_turn_ends()
+     {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
@@ -753,13 +762,34 @@ mod tests {
         let hello = stub.inbound("Hello");
         stub.push(&hello);
         let turn = agent.offered().await;
-        // Offered is not yet started.
-        assert_eq!(typing(), Vec::<String>::new());
         agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        // A message handed over starts nothing: a turn that only reacts or
+        // stays silent never shows typing.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(typing(), Vec::<String>::new());
+        agent.plugin(json!({"op": "idle"})).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(typing(), Vec::<String>::new());
+
+        let (shown, failed) = agent.tool("typing", json!({"chat": CHAT}), "toolu_1").await;
+        assert!(!failed, "{shown}");
+        assert_eq!(shown, json!({"chat_uid": CHAT, "typing": true}));
         until(&["start"]).await;
+        let react = json!({"chat": CHAT, "message": hello["uid"], "emoji": "👍"});
+        let (reacted, failed) = agent.tool("react", react, "toolu_2").await;
+        assert!(!failed, "{reacted}");
+        until(&["start", "stop"]).await;
+
+        agent.tool("typing", json!({"chat": CHAT}), "toolu_3").await;
+        until(&["start", "stop", "start"]).await;
         let (idle, failed) = agent.plugin(json!({"op": "idle"})).await;
         assert!(!failed, "{idle}");
-        until(&["start", "stop"]).await;
+        until(&["start", "stop", "start", "stop"]).await;
+
+        let (bad, failed) = agent
+            .tool("typing", json!({"chat": "../x"}), "toolu_4")
+            .await;
+        assert!(failed, "{bad}");
     }
 
     #[tokio::test]
@@ -1080,6 +1110,7 @@ mod tests {
                 "send_message",
                 "create_chat",
                 "get_attachment",
+                "typing",
                 "react",
                 "inbox"
             ]

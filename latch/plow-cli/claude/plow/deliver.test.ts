@@ -96,6 +96,25 @@ test("the session's turn ending is told to the server, a subagent's is not", asy
   expect(seen.order).toEqual(['submit', 'record', 'idle'])
 })
 
+test("a turn end the server didn't take is told again, once", async ($, on) => {
+  const clock = mock.clock(on)
+  connected(on)
+  on('ui.status', () => ({ value: undefined }))
+  on('turn.complete', (_, e) => ({ text: e.answer }))
+  let idles = 0
+  on('mcp.call', (_, e) => {
+    if ((e.args as { op: string }).op !== 'idle') return answer({ turn: null })
+    idles += 1
+    return idles <= 2 ? { value: { isError: true, content: [{ type: 'text', text: '{}' }] } } : answer({})
+  })
+  await start($, on)
+  await clock.advance(1_000)
+  await $.turn.complete(ended())
+  expect(idles).toBe(2)
+  await $.turn.complete(ended())
+  expect(idles).toBe(3)
+})
+
 test('a session that does not receive tells no turn end', async ($, on) => {
   const clock = mock.clock(on)
   let calls = 0
