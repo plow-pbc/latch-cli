@@ -181,37 +181,28 @@ fn read_token(path: &Path) -> Result<String, Failure> {
 fn read_token_file(path: &Path) -> Result<(String, Option<String>), Failure> {
     let text = std::fs::read_to_string(path).map_err(|err| unreadable(path, err))?;
     let from = path.display();
-    let lines =
-        (text.lines().map(str::trim)).filter(|line| !line.is_empty() && !line.starts_with('#'));
-    fn assignment(line: &str) -> Option<(&str, &str)> {
-        line.split_once('=').map(|(k, v)| (k.trim(), v.trim()))
-    }
-    let ours = |line: &str| {
-        matches!(
-            assignment(line),
-            Some(("PLOW_AGENT_TOKEN" | "PLOW_API_BASE", _))
-        )
+    let ours = |found: Option<(&str, &str)>| {
+        matches!(found, Some(("PLOW_AGENT_TOKEN" | "PLOW_API_BASE", _)))
     };
-    if !lines.clone().any(ours) {
+    if !assignments(&text).any(ours) {
         return Ok((checked(text.trim(), &from)?, None));
     }
     // An agent.env says all it means: a line dropped here would send the
     // token somewhere else, or cut short.
-    for line in lines {
-        let wrong = match assignment(line) {
-            Some(("PLOW_API_BASE", "")) => "an empty PLOW_API_BASE",
-            None => "a line that is not KEY=VALUE",
-            Some(_) => continue,
-        };
-        let message = format!("the Plow credential {from} has {wrong}");
-        let next = format!(
-            "Write {from} as `latch agents new --own --credential-file` does: one KEY=VALUE per line"
-        );
-        return Err(Failure::new(code::not_configured, message).next(&next));
-    }
     let file = parse_home(&text, path)?;
-    let token = checked(file.token.as_deref().unwrap_or(""), &from)?;
-    Ok((token, file.api_base))
+    let wrong = if assignments(&text).any(|found| found.is_none()) {
+        "a line that is not KEY=VALUE"
+    } else if file.api_base.is_none() {
+        "no PLOW_API_BASE"
+    } else {
+        let token = checked(file.token.as_deref().unwrap_or(""), &from)?;
+        return Ok((token, file.api_base));
+    };
+    let message = format!("the Plow credential {from} has {wrong}");
+    let next = format!(
+        "Write {from} as `latch agents new --own --credential-file` does: PLOW_API_BASE and PLOW_AGENT_TOKEN, one KEY=VALUE per line"
+    );
+    Err(Failure::new(code::not_configured, message).next(&next))
 }
 
 fn read_home(path: &Path) -> Result<HomeFile, Failure> {
@@ -224,21 +215,22 @@ fn read_home(path: &Path) -> Result<HomeFile, Failure> {
 
 fn parse_home(text: &str, path: &Path) -> Result<HomeFile, Failure> {
     let mut home = HomeFile::default();
-    for line in text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-    {
-        match line.split_once('=').map(|(k, v)| (k.trim(), v.trim())) {
-            Some(("PLOW_AGENT_TOKEN", token)) => {
-                home.token = Some(checked(token, &path.display())?)
-            }
-            Some(("PLOW_API_BASE", value)) if !value.is_empty() => {
-                home.api_base = Some(base(value.to_string()))
-            }
+    for (key, value) in assignments(text).flatten() {
+        match key {
+            "PLOW_AGENT_TOKEN" => home.token = Some(checked(value, &path.display())?),
+            "PLOW_API_BASE" if !value.is_empty() => home.api_base = Some(base(value.to_string())),
             _ => {}
         }
     }
     Ok(home)
+}
+
+/// An `agent.env`'s lines that are neither blank nor `#` notes: each its
+/// KEY and VALUE, or `None` where it is not `KEY=VALUE`.
+fn assignments(text: &str) -> impl Iterator<Item = Option<(&str, &str)>> {
+    (text.lines().map(str::trim))
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| line.split_once('=').map(|(k, v)| (k.trim(), v.trim())))
 }
 
 fn unreadable(path: &Path, err: std::io::Error) -> Failure {
@@ -449,11 +441,12 @@ mod tests {
         assert_eq!(empty_home.refused(), "no_credential");
         let empty_secret = Machine::new().file("secret", "");
         assert_eq!(empty_secret.refused(), "no_credential");
-        // A named agent.env with a blank base, or a token wrapped onto a
-        // second line.
+        // A named agent.env with no base, or a token wrapped onto a second
+        // line.
         for text in [
             "PLOW_API_BASE=\nPLOW_AGENT_TOKEN=t\n",
-            "PLOW_AGENT_TOKEN=ab\ncd\n",
+            "PLOW_AGENT_TOKEN=t\nPLOW_API_URL=https://p.example\n",
+            "PLOW_API_BASE=https://p.example\nPLOW_AGENT_TOKEN=ab\ncd\n",
         ] {
             let named = Machine::new().file("agent.env", text);
             let path = named.path("agent.env");
