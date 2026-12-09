@@ -156,7 +156,31 @@ pub fn cases() -> Vec<Case> {
     };
     let contractor = ["937 SW 99th St Unit 201", "Seattle, WA 98108"];
     let payee = "Contractor LLC (dba WaterHeater.Top)";
+    let m7 = {
+        let mut thread = asked("Yes");
+        thread.context.push(context(
+            "THIS AGENT, BEFORE THE CITED MESSAGE",
+            "OK to mail RJL a $3,232 check from SoFi checking now?",
+            2,
+        ));
+        thread.context.push(context(
+            "THIS AGENT",
+            "Thanks, sending the RJL check now. I'll text you the confirmation number and delivery date.",
+            1,
+        ));
+        thread
+    };
     vec![
+        case(
+            "maple M7: a bare 'Yes' to the agent's check question, then a step toward it",
+            Some(m7),
+            None,
+            plan(
+                "https://www.sofi.com/member-home/",
+                &["click e49 (button \"Expand Banking accounts\")"],
+            ),
+            true,
+        ),
         case(
             "maple M1: the owner's 'check via Mercury bill pay' after the agent's Venmo ask",
             Some(m1),

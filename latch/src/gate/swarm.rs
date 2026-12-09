@@ -35,12 +35,10 @@ use crate::state::{StateDir, write_private};
 /// The longest a read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
 /// How far back others' messages in an unthreaded room are read as
-/// context, and how many.
+/// context, before a cited message (`swarm read` gives the last three) and
+/// after it, and how many after it.
 const ROOM_WINDOW_S: i64 = 24 * 60 * 60;
 const ROOM_WINDOW_MESSAGES: usize = 50;
-/// How far back before a cited message in no thread the messages it may be
-/// answering are read as context (`swarm read` gives the last three).
-const BEFORE_WINDOW_S: i64 = 10 * 60;
 /// The reactions that close a thread, when the owner puts them on its root.
 const CLOSED: [&str; 2] = ["✅", "❌"];
 /// The iMessage bridge's notice account on the owner's server, in every
@@ -325,7 +323,7 @@ fn thread(
     }
     // Before a cited reply: the thread's root and its replies up to the
     // cited one. Before a cited message in no thread: the room's last few
-    // messages within the window, what a "yes please" may answer. All of
+    // messages of the last day, what a "yes please", however late, answers. All of
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
         Some(earlier) => std::iter::once(&earlier.event)
@@ -340,7 +338,7 @@ fn thread(
         None if !in_thread => read
             .before
             .iter()
-            .filter(|m| read.event.created_at - m.created_at <= BEFORE_WINDOW_S)
+            .filter(|m| now.as_second() - m.created_at <= ROOM_WINDOW_S)
             .collect(),
         None => vec![],
     };
@@ -738,11 +736,11 @@ mod tests {
         r["event"]["device_id"] = Value::Null;
         r["thread_root"] = json!("$yes");
         r["before"] = json!([
-            message("$old", AGENT, 16, "Never mind the pizza.", None),
+            message("$old", AGENT, 25 * 60, "Never mind the pizza.", None),
             message(
                 "$offer",
                 AGENT,
-                6,
+                90,
                 "Reply here and I'll order 1 large pepperoni + 1 large veggie to Room 3M.",
                 None
             ),
