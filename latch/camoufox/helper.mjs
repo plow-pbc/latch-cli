@@ -110,7 +110,10 @@ const guardRoute = (route, request) => {
     const carried = params.find(([, param]) => session?.guard?.some((v) => same(v, param)));
     if (carried) {
       const named = (text) =>
-        session.guard.some((v) => bare(v, SEPARATORS) !== "" && bare(text, SEPARATORS).includes(bare(v, SEPARATORS))) ? null : text;
+        session.guard.some((v) => {
+          const guarded = bare(oneNewline(v), SEPARATORS);
+          return guarded !== "" && bare(oneNewline(text), SEPARATORS).includes(guarded);
+        }) ? null : text;
       session.stopped = { host: named(url.hostname), param: named(carried[0]) };
       // Aborted, so no error page keeps the address as the tab's.
       return route.abort("aborted");

@@ -51,8 +51,8 @@ pub fn carries(url: &str, values: &[String]) -> Option<Value> {
     })?;
     let named = |text: &str| {
         (!values.iter().any(|guarded| {
-            let guarded = bare(guarded, SEPARATORS);
-            !guarded.is_empty() && bare(text, SEPARATORS).contains(&guarded)
+            let guarded = bare(&lines(guarded), SEPARATORS);
+            !guarded.is_empty() && bare(&lines(text), SEPARATORS).contains(&guarded)
         }))
         .then(|| text.to_string())
     };
@@ -628,13 +628,22 @@ mod tests {
             cdp.stopped,
             Some(json!({"host": "shop.example", "param": "pw"}))
         );
-        // The page writes the host and the name: neither shows a guarded value.
+        // The page writes the host and the name: neither shows a guarded
+        // value, however its line breaks are written.
         assert_eq!(
             carries(
                 "https://secret-a.shop.example/x?secret%2Da=secret-a",
                 &cdp.guards
             ),
             Some(json!({"host": null, "param": null}))
+        );
+        let lines = ["line one\nline two".to_string()];
+        assert_eq!(
+            carries(
+                "https://shop.example/x?line+one%0D%0Aline+two=line+one%0Aline+two",
+                &lines
+            ),
+            Some(json!({"host": "shop.example", "param": null}))
         );
     }
 
