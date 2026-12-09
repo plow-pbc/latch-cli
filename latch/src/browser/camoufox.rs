@@ -311,9 +311,10 @@ impl Driver for Camoufox {
         self.ask::<Value>("guard", json!({"values": values}))?;
         Ok(())
     }
-    fn guard_stopped(&mut self) -> bool {
-        self.ask::<bool>("guard_stopped", json!({}))
-            .unwrap_or(false)
+    fn guard_stopped(&mut self) -> Option<Value> {
+        self.ask::<Option<Value>>("guard_stopped", json!({}))
+            .ok()
+            .flatten()
     }
 
     fn tabs(&mut self) -> Result<Vec<Tab>, Failure> {

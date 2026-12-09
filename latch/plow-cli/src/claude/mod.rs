@@ -10,8 +10,7 @@
 //! (`claude/plow/hooks/deliver.ts`), which takes it through the internal
 //! `inbox` tool, submits it as the plugin's prompt and acknowledges it once
 //! the prompt's turn starts. A chat's cursor moves only on that
-//! acknowledgement. While the turn runs, the agent is shown typing in the
-//! message's chat (see `typing`).
+//! acknowledgement.
 
 mod inbox;
 mod install;
@@ -26,7 +25,6 @@ mod start;
 #[cfg(test)]
 #[path = "../../tests/support/mod.rs"]
 mod stub;
-mod typing;
 
 pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
