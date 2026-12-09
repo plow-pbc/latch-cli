@@ -1,24 +1,26 @@
 #!/bin/sh
-# Installs plow from one of its releases on releases.plow.co, by its tag,
-# into ~/.local/bin or the folder --bin-dir names.
+# Installs plow from one of its releases on releases.plow.co into
+# ~/.local/bin or the folder --bin-dir names: the release a tag names, or
+# with no tag (or `latest`) the newest published one, which plow/latest.json
+# names.
 #
-#   sh install.sh TAG [--bin-dir DIR]
+#   sh install.sh [TAG|latest] [--bin-dir DIR]
 set -eu
-usage='usage: install.sh TAG [--bin-dir DIR]'
+usage='usage: install.sh [TAG|latest] [--bin-dir DIR]'
+tag=latest
 case "${1:-}" in
   -h | --help) echo "$usage"; exit 0 ;;
-  "" | -*) echo "$usage" >&2; exit 1 ;;
+  "" | --bin-dir) ;;
+  -*) echo "$usage" >&2; exit 1 ;;
+  *) tag=$1; shift ;;
 esac
-tag=$1
-shift
 bin="$HOME/.local/bin"
 case "$#/${1:-}" in
   0/) ;;
   2/--bin-dir) bin=$2 ;;
   *) echo "$usage" >&2; exit 1 ;;
 esac
-printf '%s\n' "$tag" | LC_ALL=C grep -Eq '^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || { echo 'expected a plow release tag such as plow-v0.1.0-7' >&2; exit 1; }
-releases=https://releases.plow.co/latch-cli/releases
+releases=https://releases.plow.co/latch-cli
 # The minisign public key (id DA695E5C4D2D36B9) Plow's releases are signed
 # with. It signs latch's too: a signature counts only if its trusted comment
 # is exactly `plow <tag>`.
@@ -36,14 +38,27 @@ case "$bin" in /*) ;; *) bin="$(pwd)/$bin" ;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir "$tmp/release" "$tmp/unpacked"
+download() {
+  curl -fsSLg --proto '=https' -o "$tmp/release/${1##*/}" "$releases/$1" || { echo "could not download $1" >&2; exit 1; }
+}
+# latest.json names its release only once its signature, which that release
+# carries and which is checked below with SHA256SUMS's, is the release key's
+# for that same tag.
+if [ "$tag" = latest ]; then
+  download plow/latest.json
+  tag=$(sed -n 's/.*"tag": *"\([^"]*\)".*/\1/p' "$tmp/release/latest.json")
+fi
+[ -n "$tag" ] && [ "$(printf '%s\n' "$tag" | LC_ALL=C grep -Ex 'plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+')" = "$tag" ] || { echo 'expected a plow release tag such as plow-v0.1.0-7, or latest' >&2; exit 1; }
 archive="$tag-$target.tar.gz"
 for file in "$archive" SHA256SUMS SHA256SUMS.minisig; do
-  curl -fsSL --proto '=https' -o "$tmp/release/$file" "$releases/$tag/$file" || { echo "could not download $tag/$file" >&2; exit 1; }
+  download "releases/$tag/$file"
 done
+[ ! -e "$tmp/release/latest.json" ] || download "releases/$tag/latest.json.minisig"
 cd "$tmp"
 plow="unpacked/$tag-$target/plow"
-# Nothing in the archive runs until SHA256SUMS is signed with the release key
-# as `plow <tag>` and lists the archive. A Mac has no tool for minisign's
+# Nothing in the archive runs until SHA256SUMS (and latest.json, when it
+# named the release) is signed with the release key as `plow <tag>` and
+# SHA256SUMS lists the archive. A Mac has no tool for minisign's
 # signatures, so there the release's own plow checks it, once codesign and
 # Gatekeeper vouch that Plow signed and notarized it: a Mac unpacks the
 # archive first, to reach it. On Linux, openssl checks minisign's Ed25519
@@ -56,21 +71,27 @@ if [ "$(uname -s)" = Darwin ]; then
       -R='anchor apple generic and identifier "co.plow.plow" and certificate leaf[subject.OU] = "3559PD337Z"' "$plow" &&
     spctl --assess --type open --context context:primary-signature "$plow"; } ||
     { echo "the plow in $archive is not one Plow signed; nothing installed" >&2; exit 1; }
-  "$plow" verify-signature --key "$release_key" --tag "$tag" release/SHA256SUMS >/dev/null
-else
-  printf '%s\n' "$release_key" | openssl base64 -d -A > release.key &&
-    sed -n 2p release/SHA256SUMS.minisig | openssl base64 -d -A > signature &&
-    # The key and signature bytes follow minisign's 2-byte algorithm and
-    # 8-byte key id; the DER header makes the key one openssl reads.
-    { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; dd if=release.key bs=1 skip=10 2>/dev/null; } > release.der &&
-    dd if=signature of=signature.ed25519 bs=1 skip=10 2>/dev/null &&
-    openssl dgst -blake2b512 -binary release/SHA256SUMS > hash &&
-    openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in hash -sigfile signature.ed25519 >/dev/null &&
-    [ "$(sed -n 3p release/SHA256SUMS.minisig)" = "trusted comment: plow $tag" ] &&
-    { cat signature.ed25519; printf 'plow %s' "$tag"; } > comment &&
-    sed -n 4p release/SHA256SUMS.minisig | openssl base64 -d -A > comment.sig &&
-    openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in comment -sigfile comment.sig >/dev/null
-fi || { echo "SHA256SUMS is not signed with the release key for plow $tag; nothing installed" >&2; exit 1; }
+fi
+signed() {
+  if [ "$(uname -s)" = Darwin ]; then
+    "$plow" verify-signature --key "$release_key" --tag "$tag" "release/$1" >/dev/null
+  else
+    printf '%s\n' "$release_key" | openssl base64 -d -A > release.key &&
+      sed -n 2p "release/$1.minisig" | openssl base64 -d -A > signature &&
+      # The key and signature bytes follow minisign's 2-byte algorithm and
+      # 8-byte key id; the DER header makes the key one openssl reads.
+      { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; dd if=release.key bs=1 skip=10 2>/dev/null; } > release.der &&
+      dd if=signature of=signature.ed25519 bs=1 skip=10 2>/dev/null &&
+      openssl dgst -blake2b512 -binary "release/$1" > hash &&
+      openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in hash -sigfile signature.ed25519 >/dev/null &&
+      [ "$(sed -n 3p "release/$1.minisig")" = "trusted comment: plow $tag" ] &&
+      { cat signature.ed25519; printf 'plow %s' "$tag"; } > comment &&
+      sed -n 4p "release/$1.minisig" | openssl base64 -d -A > comment.sig &&
+      openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in comment -sigfile comment.sig >/dev/null
+  fi || { echo "$1 is not signed with the release key for plow $tag; nothing installed" >&2; exit 1; }
+}
+signed SHA256SUMS
+[ ! -e release/latest.json ] || signed latest.json
 cd release
 awk -v name="$archive" '$2 == name {print; found=1} END {if (!found) exit 1}' SHA256SUMS > ../selected.sha256 ||
   { echo "SHA256SUMS does not list $archive; nothing installed" >&2; exit 1; }
@@ -82,9 +103,11 @@ fi
 cd "$tmp"
 [ "$(uname -s)" = Darwin ] || tar -xzf "release/$archive" -C unpacked
 # Into place by a rename in the same folder, so a running plow is never
-# half-written.
+# half-written, from a file of this run's own, so two runs never share one.
 mkdir -p "$bin"
-cp "$plow" "$bin/.plow.new"
-chmod 755 "$bin/.plow.new"
-mv -f "$bin/.plow.new" "$bin/plow"
+new=$(mktemp "$bin/.plow.XXXXXX")
+trap 'rm -rf "$tmp" "$new"' EXIT HUP INT TERM
+cp "$plow" "$new"
+chmod 755 "$new"
+mv -f "$new" "$bin/plow"
 "$bin/plow" --version
