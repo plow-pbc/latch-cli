@@ -1,7 +1,8 @@
 //! Once this server holds its folder's lock, hands the session each new
 //! inbound message of every chat, in order, one at a time, moving the chat's
 //! cursor once the plugin acknowledged it. Outbound messages move the
-//! cursor without a turn.
+//! cursor without a turn. A reaction someone adds is a turn too, past
+//! the cursor.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -46,6 +47,17 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
         // kept before any of its turns is offered.
         for chat in chats.iter().filter(|chat| !cursors.contains_key(&chat.uid)) {
             until_ok(|| std::future::ready(receiving.advance(&chat.uid, None))).await;
+        }
+        for message in source.reactions().await {
+            let (Some(chat), Some((reaction, _))) = (
+                chats.iter().find(|chat| chat.uid == message.chat_uid),
+                &message.reaction,
+            ) else {
+                continue;
+            };
+            let id = format!("{}/{}/{reaction}", message.chat_uid, message.uid);
+            let text = render::prompt(&message, chat, &[]);
+            inbox.deliver(Turn { id, text }).await;
         }
         for chat in chats {
             let cursor = cursors.get(&chat.uid).cloned().flatten();

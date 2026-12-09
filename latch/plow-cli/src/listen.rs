@@ -10,6 +10,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::json;
 use tokio_websockets::{ClientBuilder, Connector};
 
@@ -36,6 +37,16 @@ pub enum Event {
     /// The chat's cursor is not in its newest history: what came between
     /// cannot be recovered here.
     Gap { chat_uid: String },
+    /// Someone put a reaction on a message; not read back on reconnect.
+    Reaction(Reaction),
+}
+
+/// Plow's `reaction_added`: who reacted with what, to which message.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Reaction {
+    pub chat_uid: String,
+    pub message_uid: String,
+    pub reaction: serde_json::Value,
 }
 
 /// Receives until a failure no reconnect fixes (the credential refused or
@@ -132,8 +143,11 @@ async fn connected(
                 Some(Err(err)) => return Err(unreachable(err)),
                 Some(Ok(frame)) => {
                     heard = true;
-                    if let Some(message) = frame.as_text().and_then(message_received) {
-                        seen.pass(message, on);
+                    let text = frame.as_text().unwrap_or_default();
+                    if let Some(received) = data::<Received>(text, "message_received") {
+                        seen.pass(received.message, on);
+                    } else if let Some(added) = data(text, "reaction_added") {
+                        on(Event::Reaction(added));
                     }
                 }
             },
@@ -153,19 +167,20 @@ fn connected_frame(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text).is_ok_and(|frame| frame["type"] == "connected")
 }
 
-/// The message in a `message_received` event; none for any other frame.
-fn message_received(text: &str) -> Option<Message> {
+/// The `data` of a `kind` event; none for any other frame.
+fn data<T: DeserializeOwned>(text: &str, kind: &str) -> Option<T> {
     #[derive(Deserialize)]
-    struct Event {
+    struct Event<T> {
         event_type: String,
-        data: Data,
+        data: T,
     }
-    #[derive(Deserialize)]
-    struct Data {
-        message: Message,
-    }
-    let event: Event = serde_json::from_str(text).ok()?;
-    (event.event_type == "message_received").then_some(event.data.message)
+    let event: Event<T> = serde_json::from_str(text).ok()?;
+    (event.event_type == kind).then_some(event.data)
+}
+
+#[derive(Deserialize)]
+struct Received {
+    message: Message,
 }
 
 /// The socket for `ticket` at `base`, its path kept.

@@ -39,6 +39,13 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         ),
         false => (String::new(), "Reply with"),
     };
+    let (reaction, ask) = match &message.reaction {
+        Some((_, emoji)) => (
+            format!(" reaction=\"{}\"", escape(emoji)),
+            "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use",
+        ),
+        None => (String::new(), ask),
+    };
     let saved: Vec<String> = (files.iter())
         .filter_map(|file| match file {
             File::Saved(path) => Some(path.display().to_string()),
@@ -61,7 +68,7 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         .collect();
     let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.",
+        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.",
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
@@ -113,6 +120,7 @@ mod tests {
                 name: Some(name.into()),
             },
             attachments: Vec::new(),
+            reaction: None,
         }
     }
 

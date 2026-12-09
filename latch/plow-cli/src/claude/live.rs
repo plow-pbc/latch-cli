@@ -3,7 +3,8 @@
 //!
 //! The socket says which chat changed; only a changed chat is read, newest
 //! page first, back to its cursor. A reconnect marks every chat changed, so
-//! what came while the socket was down is read too.
+//! what came while the socket was down is read too, but for reactions:
+//! one added while the socket was down is never handed over.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,7 +16,7 @@ use super::source::{Agent, Chat, Message, Sender, Source};
 use crate::api::{self, Client};
 use crate::auth::Sources;
 use crate::failure::{FAILED, Failure};
-use crate::listen::{Event, listen};
+use crate::listen::{Event, Reaction, listen};
 
 /// How many of a chat's messages one read takes: Plow's largest page.
 const PAGE: u8 = 100;
@@ -32,6 +33,7 @@ pub struct Live {
     first: OnceLock<(String, String)>,
     bell: Notify,
     changed: Mutex<Changed>,
+    reactions: Mutex<Vec<Reaction>>,
 }
 
 /// The chats to read: each with the number of the ring that marked it, so a
@@ -56,6 +58,7 @@ impl Live {
                 chats: HashMap::new(),
                 rings: 0,
             }),
+            reactions: Mutex::default(),
         }
     }
 
@@ -162,6 +165,44 @@ impl Source for Live {
         Ok(page.messages.into_iter().next().map(|message| message.uid))
     }
 
+    /// Each quoting the start of the message it is on, when that is among
+    /// the chat's newest.
+    async fn reactions(&self) -> Vec<Message> {
+        let added = std::mem::take(&mut *self.reactions.lock().unwrap());
+        let mut turns = Vec::new();
+        for added in added {
+            let page = match self.client().await {
+                Ok(client) => client.read(&added.chat_uid, Some(PAGE), None).await.ok(),
+                Err(_) => None,
+            };
+            let on = page.and_then(|page| {
+                (page.messages.into_iter()).find(|message| message.uid == added.message_uid)
+            });
+            let quote = on.map_or(String::new(), |on| on.body.chars().take(80).collect());
+            let reaction = &added.reaction;
+            let emoji = match reaction["type"].as_str().unwrap_or_default() {
+                "like" => "👍",
+                "love" => "❤️",
+                "dislike" => "👎",
+                "laugh" => "😂",
+                "emphasize" => "‼️",
+                "question" => "❓",
+                _ => reaction["custom_emoji"].as_str().unwrap_or("?"),
+            };
+            let uid = reaction["uid"].as_str().unwrap_or_default();
+            turns.push(Message {
+                uid: added.message_uid,
+                chat_uid: added.chat_uid,
+                direction: "inbound".into(),
+                body: quote,
+                sender: sender(reaction["actor"].clone()),
+                attachments: Vec::new(),
+                reaction: Some((uid.to_owned(), emoji.to_owned())),
+            });
+        }
+        turns
+    }
+
     async fn changed(&self) {
         let unread = !self.changed.lock().unwrap().chats.is_empty();
         match unread {
@@ -182,6 +223,10 @@ impl Source for Live {
                 self.ring(None);
             }
             Event::Gap { .. } => {}
+            Event::Reaction(added) => {
+                self.reactions.lock().unwrap().push(added);
+                self.bell.notify_one();
+            }
         })
         .await;
     }
@@ -199,18 +244,22 @@ fn chat(chat: api::Chat) -> Chat {
     }
 }
 
-fn message(message: api::Message) -> Message {
-    let sender = serde_json::from_value(message.sender).unwrap_or(Sender {
+fn sender(sender: serde_json::Value) -> Sender {
+    serde_json::from_value(sender).unwrap_or(Sender {
         kind: "unknown".into(),
         role: None,
         name: None,
-    });
+    })
+}
+
+fn message(message: api::Message) -> Message {
     Message {
         uid: message.uid,
         chat_uid: message.chat_uid,
         direction: message.direction,
         body: message.body,
-        sender,
+        sender: sender(message.sender),
         attachments: message.attachments,
+        reaction: None,
     }
 }

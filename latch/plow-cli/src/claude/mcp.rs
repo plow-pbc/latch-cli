@@ -571,6 +571,9 @@ mod tests {
         let (reacted, failed) = agent.tool("react", react, "toolu_5").await;
         assert!(!failed, "{reacted}");
         assert_eq!(reacted["reactions"][0]["custom_emoji"], "👍");
+        let read = json!({"chat": CHAT, "limit": 5});
+        let (page, _) = agent.tool("read_chat", read, "toolu_8").await;
+        assert_eq!(page["messages"][1]["reactions"], reacted["reactions"]);
         let (unsaid, failed) = (agent.tool(
             "react",
             json!({"chat": CHAT, "message": "msg_2"}),
@@ -610,6 +613,39 @@ mod tests {
         assert!(failed);
         assert_eq!(refused["error"]["code"], "folder_in_use");
         assert_eq!(sends(), before);
+    }
+
+    #[tokio::test]
+    async fn a_reaction_added_is_a_turn_quoting_its_message_and_one_removed_is_none() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let send = json!({"chat": CHAT, "text": "Shall I book it?"});
+        let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
+        let message = &sent["message"]["uid"];
+        let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        for (event, kind) in [("reaction_removed", "love"), ("reaction_added", "like")] {
+            let reaction = json!({"uid": "rct_9", "type": kind, "actor": pat});
+            let data = json!({"chat_uid": CHAT, "message_uid": message, "reaction": reaction});
+            stub.frame(&json!({"event_type": event, "data": data}));
+        }
+        let turn = agent.offered().await;
+        assert_eq!(
+            turn["id"],
+            format!("{CHAT}/{}/rct_9", message.as_str().unwrap())
+        );
+        assert!(
+            turn["text"].as_str().unwrap().starts_with(&format!(
+                "<plow-message chat=\"{CHAT}\" message=\"{}\" from=\"owner\" name=\"Pat\" reaction=\"👍\">Shall I book it?</plow-message>\nThis is a reaction",
+                message.as_str().unwrap()
+            )),
+            "{turn}"
+        );
+        agent.take().await;
+        let none = json!({"op": "next", "wait": 3});
+        assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
     }
 
     #[tokio::test]
