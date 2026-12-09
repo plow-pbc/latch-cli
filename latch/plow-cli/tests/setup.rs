@@ -6,13 +6,13 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 /// Every program setup finds or installs: it notes the call, says
-/// `$0.version`, takes `$0.newer` as its update (printing `$0.answer`), and
-/// signs Claude in.
+/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
+/// and signs Claude in.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
 case "$1" in
   --version) cat "$0.version" ;;
-  update) [ ! -e "$0.newer" ] || mv "$0.newer" "$0.version"; [ ! -e "$0.answer" ] || cat "$0.answer" ;;
+  update) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
   auth) [ "$2" = status ] || : > "$HOME/signed-in"; [ -e "$HOME/signed-in" ] ;;
 esac
 "#;
@@ -50,7 +50,7 @@ impl Mac {
         if brew {
             mac.write("brew", BREW);
         }
-        for tool in ["bash", "cat", "cp", "mkdir", "mktemp", "mv", "sh"] {
+        for tool in ["bash", "cat", "cp", "mkdir", "mktemp", "mv", "rm", "sh"] {
             let system = ["/bin", "/usr/bin"].map(|dir| Path::new(dir).join(tool));
             let found = system.iter().find(|path| path.exists()).unwrap();
             symlink(found, mac.fakes.path().join(tool)).unwrap();
@@ -107,13 +107,18 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     // A latch newer than any release, which only an installer could take back.
     let bin = mac.home.path().join(".local/bin");
     std::fs::write(bin.join("latch.version"), "latch 9.0").unwrap();
-    let answer = r#"{"updated":true,"host":{"running":false,"next":"latch serve"}}"#;
+    // A same-build repair, which stopped the host running in a terminal.
+    let answer =
+        r#"{"updated":true,"repaired":["gog"],"host":{"running":false,"next":"latch serve"}}"#;
     std::fs::write(bin.join("latch.answer"), answer).unwrap();
     std::fs::write(bin.join("kitchen.newer"), "kitchen 1.1").unwrap();
     let again = said(&mac.setup());
     for line in [
-        "latch: latch 9.0, unchanged",
-        "start it again with `latch serve`",
+        "latch: latch 9.0, repaired",
+        &format!(
+            "start it again with '{}' serve",
+            bin.join("latch").display()
+        ),
         "kitchen: updated from kitchen 1.0 to kitchen 1.1",
         "Claude Code: signed in",
     ] {

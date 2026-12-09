@@ -25,7 +25,7 @@ pub fn version() -> &'static str {
 #[command(
     name = "plow",
     version = version(),
-    about = "Plow for agents. Every command answers in JSON; `plow help --json` describes them all.",
+    about = "Plow for agents. Run `plow help --json` for command details.",
     disable_help_subcommand = true,
     subcommand_required = true
 )]

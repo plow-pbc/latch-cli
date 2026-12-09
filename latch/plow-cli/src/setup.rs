@@ -8,6 +8,8 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use serde_json::Value;
+
 use crate::failure::{FAILED, Failure, NEEDS_SETUP};
 use crate::{logo, output, paint};
 
@@ -37,7 +39,7 @@ pub fn run() -> Result<(), Failure> {
 /// A shell command that downloads the installer at `url` to `$f`, then
 /// runs `run`: none of the installer runs unless all of it arrived.
 fn fetched(url: &str, run: &str) -> String {
-    format!("f=$(mktemp) && curl -fsSL {url} -o \"$f\" && {run}")
+    format!("f=$(mktemp) && trap 'rm -f \"$f\"' EXIT && curl -fsSL {url} -o \"$f\" && {run}")
 }
 
 /// `name` where it is, else installed by the shell command `install`. With
@@ -50,28 +52,37 @@ fn tool(name: &str, install: &str, update: bool) -> Result<PathBuf, Failure> {
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
+        // Each updater answers one JSON object: `updated`, and latch's
+        // `host.next` when the update stopped a host that ran in a terminal;
+        // or, failing, its error.
         let out = Command::new(&path)
             .arg("update")
             .stdin(Stdio::null())
             .output();
-        let worked = out.as_ref().is_ok_and(|out| out.status.success());
-        say(&match (worked, version(&path)) {
-            (false, after) => format!("{name}: {after}; `{name} update` did not work"),
-            (true, after) if after == before => format!("{name}: {before}, unchanged"),
-            (true, after) => format!("{name}: updated from {before} to {after}"),
+        let out = out.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
+        let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
+        let (answer, error) = (json(&out.stdout), json(&out.stderr));
+        say(&match (out.status.success(), &answer["updated"]) {
+            (false, _) => {
+                let printed = String::from_utf8_lossy(&out.stderr);
+                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
+                format!(
+                    "{name}: {}; `{name} update` did not work: {why}",
+                    version(&path)
+                )
+            }
+            // latch reinstalls its own build when helpers it runs are missing.
+            (true, Value::Bool(true)) => match version(&path) {
+                after if after == before => format!("{name}: {before}, repaired"),
+                after => format!("{name}: updated from {before} to {after}"),
+            },
+            (true, _) => format!("{name}: {before}, the newest"),
         });
-        // An update stops a host that runs in a terminal, and its last line,
-        // JSON, says how to start it again.
-        let printed = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned());
-        let answer: Option<serde_json::Value> = printed.ok().and_then(|printed| {
-            (printed.lines().rev()).find_map(|line| serde_json::from_str(line).ok())
-        });
-        if let Some(next) = answer
-            .as_ref()
-            .and_then(|answer| answer["host"]["next"].as_str())
-        {
+        if let Some(next) = answer["host"]["next"].as_str() {
+            let program = next.strip_prefix(name).unwrap_or(next);
+            let next = format!("{}{program}", quoted(&path));
             say(&format!(
-                "{name}: its host stopped for the update; start it again with `{next}`"
+                "{name}: its host stopped for the update; start it again with {next}"
             ));
         }
         return Ok(path);
@@ -134,13 +145,17 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
         let _ = Command::new(claude).args(["auth", "login"]).status();
         if !signed_in() {
             let message = "Claude Code is not signed in, and kitchen needs it to start the agent";
-            let quoted = claude.display().to_string().replace('\'', r"'\''");
-            let fix = format!("'{quoted}' auth login");
+            let fix = format!("{} auth login", quoted(claude));
             return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
         }
     }
     say("Claude Code: signed in");
     Ok(())
+}
+
+/// `path` as one POSIX shell word.
+fn quoted(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 
 fn say(text: &str) {
