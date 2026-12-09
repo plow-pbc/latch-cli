@@ -3,12 +3,12 @@
 
 use std::io::IsTerminal;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::inbox::Inbox;
 use super::receive;
@@ -62,7 +62,7 @@ pub fn serve() -> Result<(), Failure> {
         folder,
         // Only ever a way out: no value turns receiving on.
         off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
-        outdated: Mutex::new(None),
+        plugin: watch::Sender::new(Plugin::Unheard),
     });
     let served = runtime.block_on(async {
         tokio::spawn(server.clone().receive());
@@ -87,15 +87,32 @@ pub struct Server<S> {
     pub folder: PathBuf,
     /// `PLOW_RECEIVE=off`: never receive, nor take the folder's lock.
     pub off: bool,
-    /// Why the session's plugin, once it called at another protocol, gets
-    /// no turns and no chats: it may lack what the server relies on.
-    pub outdated: Mutex<Option<Failure>>,
+    /// What the session's plugin has shown by its inbox calls.
+    pub plugin: watch::Sender<Plugin>,
+}
+
+/// Only a session whose plugin called at this server's protocol is the
+/// agent: another plugin may lack what the server relies on, such as the
+/// session's latch set up as the agent.
+#[derive(Clone)]
+pub enum Plugin {
+    Unheard,
+    Current,
+    /// Called at another protocol: why the session gets no turns or chats.
+    Outdated(Failure),
 }
 
 impl<S: Source> Server<S> {
-    /// Take the folder's lock, then hand the session its messages.
+    /// Once the plugin called at this protocol, take the folder's lock,
+    /// then hand the session its messages.
     pub async fn receive(self: Arc<Self>) {
         if self.off {
+            return;
+        }
+        let mut plugin = self.plugin.subscribe();
+        let current = (plugin.wait_for(|p| !matches!(p, Plugin::Unheard)).await)
+            .is_ok_and(|heard| matches!(*heard, Plugin::Current));
+        if !current {
             return;
         }
         receive::run(
@@ -278,7 +295,8 @@ impl<S: Source> Server<S> {
     }
 
     /// Whether this session is its folder's agent: not under
-    /// `PLOW_RECEIVE=off`, nor turned away by another session's lock.
+    /// `PLOW_RECEIVE=off`, its plugin called at this protocol, and not
+    /// turned away by another session's lock.
     fn standing(&self) -> Result<(), Failure> {
         if self.off {
             return Err(Failure::new(
@@ -287,8 +305,13 @@ impl<S: Source> Server<S> {
             )
             .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
         }
-        if let Some(outdated) = self.outdated.lock().unwrap().clone() {
-            return Err(outdated);
+        match &*self.plugin.borrow() {
+            Plugin::Unheard => {
+                let message = "plow's plugin hasn't called its server in this session, so this session isn't the agent.";
+                return Err(Failure::new(NEEDS_SETUP, message.into()).next(RESTART));
+            }
+            Plugin::Outdated(outdated) => return Err(outdated.clone()),
+            Plugin::Current => {}
         }
         match self.receiving.refused() {
             Some(refused) => Err(refused),
@@ -318,9 +341,16 @@ impl<S: Source> Server<S> {
             let outdated = Failure::new(NEEDS_SETUP, message)
                 .next(RESTART)
                 .detail("protocol", PROTOCOL);
-            *self.outdated.lock().unwrap() = Some(outdated.clone());
+            self.plugin.send_replace(Plugin::Outdated(outdated.clone()));
             return Err(outdated);
         }
+        self.plugin.send_if_modified(|plugin| {
+            let unheard = matches!(plugin, Plugin::Unheard);
+            if unheard {
+                *plugin = Plugin::Current;
+            }
+            unheard
+        });
         self.standing()?;
         match args["op"].as_str() {
             Some("next") => {
@@ -431,24 +461,32 @@ mod tests {
     const FOLDER: &str = "/work/agent";
 
     impl Session {
-        fn start(home: &Path, chats: &Path) -> Session {
-            Session::start_with(home, chats, false)
+        async fn start(home: &Path, chats: &Path) -> Session {
+            Session::start_with(home, chats, false).await
         }
 
         /// `off`: started with `PLOW_RECEIVE=off`.
-        fn start_with(home: &Path, chats: &Path, off: bool) -> Session {
-            Session::on(home, Dir::new(chats.to_path_buf()), off)
+        async fn start_with(home: &Path, chats: &Path, off: bool) -> Session {
+            Session::on(home, Dir::new(chats.to_path_buf()), off).await
         }
 
-        /// A server on `source`.
-        fn on(home: &Path, source: impl Source, off: bool) -> Session {
+        /// A server on `source`, called by plow's plugin as the session
+        /// starts.
+        async fn on(home: &Path, source: impl Source, off: bool) -> Session {
+            let mut session = Session::bare(home, source, off);
+            session.plugin(json!({"op": "ack", "id": ""})).await;
+            session
+        }
+
+        /// A server on `source` that no plugin has called.
+        fn bare(home: &Path, source: impl Source, off: bool) -> Session {
             let server = Arc::new(Server {
                 source: Arc::new(source),
                 receiving: Arc::new(Receiving::new(home)),
                 inbox: Arc::new(Inbox::new()),
                 folder: FOLDER.into(),
                 off,
-                outdated: Mutex::new(None),
+                plugin: watch::Sender::new(Plugin::Unheard),
             });
             let receiving = tokio::spawn(server.clone().receive());
             let (to, server_in) = tokio::io::duplex(1 << 16);
@@ -545,7 +583,7 @@ mod tests {
         let stub = Stub::start("/plow");
         stub.inbound("before this session");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
 
         // Codes and links keep their underscores both ways.
@@ -612,7 +650,7 @@ mod tests {
 
         // A later server's tools wait for its answer from the lock, even
         // one called before it has one.
-        let mut other = Session::on(home.path(), live(&stub), false);
+        let mut other = Session::on(home.path(), live(&stub), false).await;
         let sends = || {
             (stub.requests().iter())
                 .filter(|r| r.method == "POST")
@@ -640,7 +678,7 @@ mod tests {
             ]),
         );
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let hello = stub.inbound("Morning, all");
         stub.push(&hello);
@@ -660,7 +698,7 @@ mod tests {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("/plow");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let photo = stub.inbound_file(Some("map.jpg"), b"jpg");
         let odd = stub.inbound_file(Some("notes.t xt\""), b"txt");
@@ -718,7 +756,7 @@ mod tests {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let first = stub.inbound_file(Some("a.jpg"), b"a");
         stub.inbound_file(Some("b.jpg"), b"b");
@@ -743,7 +781,7 @@ mod tests {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let typing = || {
             (stub.requests().iter())
@@ -796,7 +834,8 @@ mod tests {
                 .find(|(var, _)| *var == name)
                 .map(|(_, value)| value.clone())
         });
-        let mut agent = Session::on(home.path(), crate::claude::live::Live::new(sources), false);
+        let mut agent =
+            Session::on(home.path(), crate::claude::live::Live::new(sources), false).await;
         connected(&stub).await;
         fs::write(&token, "two").unwrap();
         stub.drop_sockets();
@@ -825,7 +864,7 @@ mod tests {
         let stub = Stub::start("");
         stub.inbound("seen");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let mut last = Value::Null;
         for n in 1..=101 {
@@ -846,7 +885,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let plow_home = home.path().join("plow").display().to_string();
         let sources = Sources::from_vars(|name| (name == "PLOW_HOME").then(|| plow_home.clone()));
-        let mut session = Session::on(home.path(), Live::new(sources), false);
+        let mut session = Session::on(home.path(), Live::new(sources), false).await;
         for id in ["toolu_1", "toolu_2"] {
             let (answer, failed) = session.tool("list_chats", json!({}), id).await;
             assert!(failed);
@@ -882,9 +921,9 @@ mod tests {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m1", "inbound", "before receiving");
         say(chats.path(), "c2", "n1", "inbound", "before receiving");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let mut second = Session::start(home.path(), chats.path());
+        let mut second = Session::start(home.path(), chats.path()).await;
         settle().await;
 
         say(chats.path(), "c1", "m2", "inbound", "hello");
@@ -919,7 +958,7 @@ mod tests {
     async fn the_next_session_after_the_holder_dies_neither_replays_nor_skips() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m1", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "one");
         say(chats.path(), "c1", "m3", "inbound", "two");
@@ -931,7 +970,7 @@ mod tests {
         first.end().await;
         say(chats.path(), "c1", "m4", "inbound", "while no one received");
 
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         let again = next.offered().await;
         // The same turn, by the same id: a plugin that took it only acks it.
@@ -950,9 +989,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_refused_session_stays_refused_after_the_lock_frees() {
         let (home, chats) = folders();
-        let first = Session::start(home.path(), chats.path());
+        let first = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let mut refused = Session::start(home.path(), chats.path());
+        let mut refused = Session::start(home.path(), chats.path()).await;
         settle().await;
         first.end().await;
         settle().await;
@@ -961,7 +1000,7 @@ mod tests {
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("folder_in_use"));
         // Only a server started now takes it, from the chat's first message.
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "again");
         assert!(next.take().await.unwrap().contains(">hello<"));
@@ -981,7 +1020,7 @@ mod tests {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m0", "inbound", "zero");
         say(chats.path(), "c2", "n0", "inbound", "zero");
-        let mut receiver = Session::start(home.path(), chats.path());
+        let mut receiver = Session::start(home.path(), chats.path()).await;
         settle().await;
         read_only(home.path(), true);
         say(chats.path(), "c2", "n1", "inbound", "one");
@@ -1000,7 +1039,7 @@ mod tests {
     async fn a_new_chats_first_turn_waits_until_its_chat_is_kept() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m0", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         read_only(home.path(), true);
         say(chats.path(), "c2", "n1", "inbound", "new chat");
@@ -1010,7 +1049,7 @@ mod tests {
         // Offered, never acknowledged: the next holder still has it.
         assert_eq!(first.offered().await["id"], json!("c2/n1"));
         first.end().await;
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         assert!(next.take().await.unwrap().contains(">new chat<"));
     }
@@ -1019,7 +1058,7 @@ mod tests {
     async fn a_chat_that_appeared_while_a_turn_waited_is_delivered_by_the_next_session() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m0", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m1", "inbound", "one");
         // Offered and never taken, as by a plugin that can't take turns.
@@ -1028,7 +1067,7 @@ mod tests {
         settle().await;
         first.end().await;
 
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         assert!(next.take().await.unwrap().contains(">one<"));
         assert!(next.take().await.unwrap().contains(">a new chat<"));
@@ -1038,13 +1077,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_session_with_receiving_off_never_receives_nor_takes_the_lock() {
         let (home, chats) = folders();
-        let mut off = Session::start_with(home.path(), chats.path(), true);
+        let mut off = Session::start_with(home.path(), chats.path(), true).await;
         settle().await;
         say(chats.path(), "c1", "m1", "inbound", "hello");
         let (refused, failed) = off.plugin(json!({"op": "next", "wait": 20})).await;
         assert!(failed);
         assert_eq!(refused["error"]["code"], json!("receiving_off"));
-        let mut on = Session::start(home.path(), chats.path());
+        let mut on = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "again");
         assert!(on.take().await.unwrap().contains(">again<"));
@@ -1053,7 +1092,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_the_plugin_may_call_the_inbox_and_only_at_its_protocol() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::bare(home.path(), Dir::new(chats.path().to_path_buf()), false);
         let (answer, failed) = session
             .tool(
                 "inbox",
@@ -1077,20 +1116,41 @@ mod tests {
             assert_eq!(answer["error"]["code"], json!("needs_setup"));
             assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
         }
-        let (chats, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
+        let (answer, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
         assert!(failed);
-        assert_eq!(chats["error"]["code"], json!("needs_setup"));
+        assert_eq!(answer["error"]["code"], json!("needs_setup"));
+        // Nor did it take the folder's lock: a session with this plugin
+        // receives here.
+        let mut agent = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        say(chats.path(), "c1", "m1", "inbound", "hello");
+        assert!(agent.take().await.unwrap().contains(">hello<"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_session_whose_plugin_never_called_neither_receives_nor_reads_chats() {
+        let (home, chats) = folders();
+        let mut bare = Session::bare(home.path(), Dir::new(chats.path().to_path_buf()), false);
+        settle().await;
+        let (answer, failed) = bare.tool("list_chats", json!({}), "toolu_1").await;
+        assert!(failed);
+        assert_eq!(answer["error"]["code"], json!("needs_setup"));
+
+        let mut agent = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        say(chats.path(), "c1", "m1", "inbound", "hello");
+        assert!(agent.take().await.unwrap().contains(">hello<"));
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_first_chat_that_began_while_no_one_received_is_delivered() {
         let (home, chats) = folders();
-        let first = Session::start(home.path(), chats.path());
+        let first = Session::start(home.path(), chats.path()).await;
         settle().await;
         first.end().await;
         say(chats.path(), "c1", "m1", "inbound", "the first message");
 
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         assert!(next.take().await.unwrap().contains(">the first message<"));
     }
@@ -1104,7 +1164,7 @@ mod tests {
             inbox: Arc::new(Inbox::new()),
             folder: FOLDER.into(),
             off: false,
-            outdated: Mutex::new(None),
+            plugin: watch::Sender::new(Plugin::Unheard),
         });
         let input = (1..=3)
             .map(|id| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}\n"))
@@ -1117,7 +1177,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn notifications_get_no_reply_and_the_tools_have_their_names() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::start(home.path(), chats.path()).await;
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         session
             .to
@@ -1150,7 +1210,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_instructions_say_a_sender_is_answered_with_send_message() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::start(home.path(), chats.path()).await;
         let started = session
             .request("initialize", json!({"protocolVersion": "2025-06-18"}))
             .await;
