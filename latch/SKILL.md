@@ -17,10 +17,14 @@ as `latch status` lists it. Branch on
 
 ## Start
 
-- **On the host itself** (this machine runs `latch serve`): just run latch
-  commands, with no `--host` and no login of your own. They reach this
-  host as its owner, through its gatekeeper and audit. That is how latch
-  is meant to be used here.
+- **On the host itself** (this machine runs `latch serve`), in your
+  owner's own session: just run latch commands, with no `--host` and no
+  login of your own. They reach this host as its owner, through its
+  gatekeeper and audit. That is how latch is meant to be used here.
+- **An agent with a state folder of its own** (your session sets
+  `LATCH_STATE_DIR`, as `plow claude` does): you are not the owner, even
+  on the host itself. Keep that folder and work as from another machine,
+  below; never point latch at `~/.latch`.
 - **From another machine:** log in with your own credential (`latch login`
   with no flags finds it; your first command that needs a host logs in
   the same way if you haven't). `latch status` shows your account, this machine

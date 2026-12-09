@@ -12,6 +12,7 @@ use std::process::Command;
 use serde_json::json;
 
 use super::install::{Scope, claude_not_found, install, list_plugins, write_plugin};
+use crate::auth;
 use crate::failure::{FAILED, Failure};
 
 /// Becomes `claude` in `dir` (default `~/plow`, made if missing), passing
@@ -19,8 +20,10 @@ use crate::failure::{FAILED, Failure};
 pub fn start(dir: Option<PathBuf>, args: Vec<OsString>) -> Failure {
     match prepare(dir) {
         Ok(dir) => {
-            let error = Command::new("claude").args(args).current_dir(&dir).exec();
-            claude_not_found(error)
+            let mut claude = Command::new("claude");
+            claude.args(args).current_dir(&dir);
+            as_the_agent(&mut claude);
+            claude_not_found(claude.exec())
         }
         Err(failure) => failure,
     }
@@ -42,6 +45,34 @@ fn prepare(dir: Option<PathBuf>) -> Result<PathBuf, Failure> {
     let config = config_dir.map_or(home, PathBuf::from).join(".claude.json");
     trust(&config, &dir)?;
     Ok(dir)
+}
+
+/// Sets what makes the `latch` Claude runs this machine's Plow agent: a
+/// state folder of its own, `$PLOW_HOME/latch`, and plow's credential. On
+/// a Mac that is the agent's token and its API base; behind an exe.dev
+/// proxy only the base, which the proxy adds the token to. Without a
+/// credential Claude still starts, and plow's tools say what is missing.
+/// The folder latch installs to goes on `PATH` if it isn't there.
+fn as_the_agent(claude: &mut Command) {
+    claude.env("LATCH_STATE_DIR", super::home().join("latch"));
+    if let Ok(credential) = auth::resolve(&auth::Sources::from_env()) {
+        claude.env("PLOW_API_BASE", &credential.api_base);
+        if let Some(token) = credential.token() {
+            claude.env("PLOW_AGENT_TOKEN", token);
+        }
+    }
+    let bin = std::env::home_dir()
+        .expect("a home folder")
+        .join(".local/bin");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if !dirs.contains(&bin) {
+        dirs.push(bin);
+        claude.env(
+            "PATH",
+            std::env::join_paths(dirs).expect("PATH holds no `:`"),
+        );
+    }
 }
 
 /// Whether plow's plugin is installed for every folder.

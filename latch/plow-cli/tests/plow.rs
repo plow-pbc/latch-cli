@@ -118,11 +118,12 @@ fn status_says_who_receives() {
 }
 
 /// A folder holding a stand-in `claude` that answers `plugin list --json`
-/// with `plugins` and otherwise prints its folder and arguments.
+/// with `plugins` and otherwise prints its folder and arguments, and
+/// leaves its environment in the folder's `env`.
 fn fake_claude(plugins: &str) -> tempfile::TempDir {
     let bin = tempfile::tempdir().unwrap();
     let script = format!(
-        "#!/bin/sh\nif [ \"$*\" = 'plugin list --json' ]; then echo '{plugins}'; exit; fi\necho \"in $(pwd -P)\"\necho \"args $*\"\n"
+        "#!/bin/sh\nif [ \"$*\" = 'plugin list --json' ]; then echo '{plugins}'; exit; fi\nenv > \"$(dirname \"$0\")/env\"\necho \"in $(pwd -P)\"\necho \"args $*\"\n"
     );
     let path = bin.path().join("claude");
     std::fs::write(&path, script).unwrap();
@@ -132,18 +133,86 @@ fn fake_claude(plugins: &str) -> tempfile::TempDir {
 
 const PLOW_INSTALLED: &str = r#"[{"id":"plow@plow","scope":"user"}]"#;
 
-/// `plow claude ARGS` with a throwaway home and only `bin` before the system's
-/// own programs on PATH.
-fn plow_claude(home: &std::path::Path, bin: &std::path::Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plow"))
+/// `plow claude ARGS` with a throwaway home, only `bin` before the system's
+/// own programs on PATH, and no Plow or latch settings of this process's.
+fn plow_claude_command(home: &std::path::Path, bin: &std::path::Path, args: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plow"));
+    command
         .arg("claude")
         .args(args)
         .env("HOME", home)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("PLOW_HOME")
+        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()));
+    for name in [
+        "CLAUDE_CONFIG_DIR",
+        "PLOW_HOME",
+        "PLOW_AGENT_TOKEN",
+        "PLOW_TOKEN_FILE",
+        "PLOW_API_BASE",
+        "PLOW_API_URL",
+        "LATCH_STATE_DIR",
+    ] {
+        command.env_remove(name);
+    }
+    command
+}
+
+fn plow_claude(home: &std::path::Path, bin: &std::path::Path, args: &[&str]) -> Output {
+    plow_claude_command(home, bin, args).output().unwrap()
+}
+
+/// The environment the fake `claude` in `bin` last ran with.
+fn claude_env(bin: &std::path::Path) -> std::collections::HashMap<String, String> {
+    let env = std::fs::read_to_string(bin.join("env")).unwrap();
+    (env.lines())
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+#[test]
+fn on_a_mac_claudes_latch_is_the_agent_with_its_token() {
+    let home = tempfile::tempdir().unwrap();
+    let plow_home = home.path().join(".plow");
+    std::fs::create_dir_all(&plow_home).unwrap();
+    let agent_env = "PLOW_API_BASE=http://plow.test/\nPLOW_AGENT_TOKEN=tok_agent\n";
+    std::fs::write(plow_home.join("agent.env"), agent_env).unwrap();
+    let bin = fake_claude(PLOW_INSTALLED);
+    let out = plow_claude(home.path(), bin.path(), &[]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+
+    let env = claude_env(bin.path());
+    let latch = plow_home.join("latch");
+    assert_eq!(env["LATCH_STATE_DIR"], latch.to_str().unwrap());
+    assert_eq!(env["PLOW_API_BASE"], "http://plow.test");
+    assert_eq!(env["PLOW_AGENT_TOKEN"], "tok_agent");
+    let local_bin = home.path().join(".local/bin");
+    let path: Vec<_> = std::env::split_paths(&env["PATH"]).collect();
+    assert_eq!(path.last(), Some(&local_bin), "{path:?}");
+}
+
+#[test]
+fn behind_a_proxy_claudes_latch_has_the_base_and_no_token() {
+    let home = tempfile::tempdir().unwrap();
+    let bin = fake_claude(PLOW_INSTALLED);
+    let local_bin = home.path().join(".local/bin");
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        bin.path().display(),
+        local_bin.display()
+    );
+    let out = plow_claude_command(home.path(), bin.path(), &[])
+        .env("PLOW_API_BASE", "https://plow-vm.int.exe.xyz")
+        .env("PATH", &path)
         .output()
-        .unwrap()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+
+    let env = claude_env(bin.path());
+    assert_eq!(env["PLOW_API_BASE"], "https://plow-vm.int.exe.xyz");
+    assert!(!env.contains_key("PLOW_AGENT_TOKEN"), "{env:?}");
+    assert!(env.contains_key("LATCH_STATE_DIR"));
+    // Already on PATH, so it stays where it was.
+    assert_eq!(env["PATH"], path);
 }
 
 fn trusted(config: &std::path::Path, dir: &std::path::Path) -> Value {
@@ -180,6 +249,7 @@ fn plow_claude_brings_an_installed_plugin_up_to_this_plow() {
         "hooks/deliver.ts",
         "hooks/hooks.json",
         ".claude-plugin/plugin.json",
+        "skills/latch/SKILL.md",
     ] {
         let on_disk = std::fs::read(plugin.join(file)).unwrap();
         assert_eq!(on_disk, std::fs::read(built.join(file)).unwrap(), "{file}");

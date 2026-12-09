@@ -84,6 +84,11 @@ impl Credential {
     pub fn bearer(&self) -> &str {
         self.token.as_deref().unwrap_or(PROXIED_BEARER)
     }
+
+    /// The agent's own token; none when the proxy adds it.
+    pub fn token(&self) -> Option<&str> {
+        self.token.as_deref()
+    }
 }
 
 /// Never the token.
