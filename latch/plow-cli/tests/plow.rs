@@ -138,3 +138,22 @@ fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
     let on_disk = std::fs::read(&deliver).unwrap();
     assert!(on_disk == ours, "deliver.ts is not this plow's: {out:?}");
 }
+
+#[test]
+fn install_files_only_writes_the_plugin_and_runs_no_claude() {
+    let home = tempfile::tempdir().unwrap();
+    // No `claude` on PATH: nothing is registered with Claude Code.
+    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+        .args(["install", "claude", "--files-only"])
+        .env("PLOW_HOME", home.path())
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let done: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let plugin = home.path().join("claude/plugin/plow");
+    assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
+    let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
+    let ours = include_bytes!("../claude/plow/.claude-plugin/plugin.json");
+    assert!(manifest == ours);
+}

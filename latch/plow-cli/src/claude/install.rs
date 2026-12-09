@@ -71,6 +71,16 @@ pub fn install(scope: Scope) -> Result<Value, Failure> {
     install_with(Path::new("claude"), &super::home(), scope)
 }
 
+/// Writes the plugin and says which folder it is, registering nothing.
+pub fn write_files() -> Result<Value, Failure> {
+    let plugin = write_plugin(&super::home())?.join("plow");
+    Ok(json!({
+        "target": "claude",
+        "plugin_dir": plugin,
+        "next": format!("Start Claude Code with --plugin-dir '{}'.", plugin.display()),
+    }))
+}
+
 pub fn uninstall(scope: Scope) -> Result<Value, Failure> {
     uninstall_with(Path::new("claude"), scope)
 }
