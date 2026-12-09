@@ -86,6 +86,8 @@ pub fn make(
                     name: name.clone(),
                 };
                 let json = serde_json::to_vec(&pending).expect("serializes");
+                // A new file, never one a link there points to.
+                let _ = fs::remove_file(&pending_file);
                 fs::write(&pending_file, json).map_err(|err| failed(&pending_file, err))?;
                 pending
             }
@@ -94,6 +96,7 @@ pub fn make(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
         );
+        // `--name=`, so a name starting with `-` is still the name.
         let made = latch_json(
             latch,
             &[
@@ -102,8 +105,7 @@ pub fn make(
                 "--own",
                 "--credential-file",
                 env.to_str().expect("a UTF-8 home"),
-                "--name",
-                &pending.name,
+                &format!("--name={}", pending.name),
                 "--line",
                 &pending.line,
                 "--greeting",
@@ -125,7 +127,7 @@ pub fn make(
             Ok(made) => {
                 return Ok(Agent {
                     folder,
-                    name: pending.name,
+                    name: text(&made, "/agent/name"),
                     number: text(&made, "/agent/line/number"),
                     greeting: made["greeting"].as_str().map(Into::into),
                 });
@@ -284,7 +286,7 @@ case "$1 $2" in
   [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
   while [ "$1" != --credential-file ]; do shift; done
   printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
-  echo '{{"agent": {{"line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
+  echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
 esac
 "#
         );
@@ -332,12 +334,13 @@ esac
             "{said}"
         );
         assert_eq!(made.folder, dir.path().join("agents/robin-hood"));
+        assert_eq!(made.name, "Made", "the name as latch made it");
         assert_eq!(
             (made.greeting.as_deref(), made.number.as_str()),
             (Some("sent"), "+15550000003")
         );
         let create = &creates(dir.path())[0];
-        assert!(create.contains("--name Robin Hood --line ln_"), "{create}");
+        assert!(create.contains("--name=Robin Hood --line ln_"), "{create}");
         assert!(
             create.contains("--greeting Hey, I'm Robin Hood, your agent."),
             "{create}"
@@ -392,6 +395,15 @@ esac
         let made = made.unwrap();
         assert_eq!((made.name.as_str(), made.greeting), ("Robin", None));
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
+
+        // A link where the pending create goes is replaced, its target kept.
+        let outside = dir.path().join("outside");
+        fs::write(&outside, "not json").unwrap();
+        fs::create_dir_all(dir.path().join("agents/tom/.plow")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.path().join("agents/tom/.plow/setup.json"))
+            .unwrap();
+        run(dir.path(), "Tom\ny\n\n").0.unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
         assert_eq!(
             fs::read_to_string(&env).unwrap(),
             "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
