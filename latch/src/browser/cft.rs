@@ -1133,8 +1133,8 @@ impl Driver for Cft {
         self.cdp.guards = values.to_vec();
         self.pause_for_guards()
     }
-    fn guard_stopped(&mut self) -> bool {
-        std::mem::take(&mut self.cdp.stopped)
+    fn guard_stopped(&mut self) -> Option<Value> {
+        self.cdp.stopped.take()
     }
 
     fn tabs(&mut self) -> Result<Vec<Tab>, Failure> {

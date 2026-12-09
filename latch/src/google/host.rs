@@ -337,16 +337,35 @@ pub(super) fn plan(request: &mut Request, zone: &str) -> Result<Option<policy::P
                 .into(),
         ));
     }
-    // gog names each event's day and local times in that event's own zone
-    // unless told otherwise, so a 9pm meeting set in Sao Paulo would read as
-    // the next day for an owner in California.
-    if plan.command == "calendar.events" && !plan.help && plan.flag("timezone").is_none() {
-        request
-            .gog_args
-            .extend(["--timezone".to_owned(), zone.to_owned()]);
-        return policy::parse(&request.gog_args).map(Some);
+    if plan.help || plan.flag("timezone").is_some() {
+        return Ok(Some(plan));
     }
-    Ok(Some(plan))
+    let added: Vec<&str> = match plan.command.as_str() {
+        // gog names each event's day and local times in that event's own
+        // zone unless told otherwise, so a 9pm meeting set in Sao Paulo
+        // would read as the next day for an owner in California.
+        "calendar.events" => vec!["--timezone"],
+        // An event set at an exact time takes gog's zone for its offset
+        // alone (Etc/GMT+8 for -08:00), which stays on standard time all
+        // year: it is set in the owner's zone, unless the agent named one.
+        "calendar.create" | "calendar.update" => {
+            [("from", "--start-timezone"), ("to", "--end-timezone")]
+                .into_iter()
+                .filter(|(time, zoned)| {
+                    plan.flag(&zoned[2..]).is_none()
+                        && plan
+                            .flag(time)
+                            .is_some_and(|at| at.parse::<jiff::Timestamp>().is_ok())
+                })
+                .map(|(_, zoned)| zoned)
+                .collect()
+        }
+        _ => vec![],
+    };
+    for flag in added {
+        request.gog_args.extend([flag.to_owned(), zone.to_owned()]);
+    }
+    policy::parse(&request.gog_args).map(Some)
 }
 
 /// The owner's time zone: this host's, which is the owner's own machine.
@@ -743,6 +762,49 @@ mod tests {
         let new = installed(&plugins, "0.37.0");
         assert_eq!(gog_program(state.path(), "0.37.0").unwrap(), new);
     }
+    #[test]
+    fn an_event_at_an_exact_time_is_written_in_the_owners_zone_unless_the_agent_named_one() {
+        let la = "America/Los_Angeles";
+        let start = format!("--start-timezone {la}");
+        let end = format!("--end-timezone {la}");
+        let cases = [
+            (
+                "calendar create primary --from 2026-12-12T10:00:00-08:00 --to 2026-12-12T18:00:00-08:00",
+                format!("{start} {end}"),
+            ),
+            (
+                "calendar update primary e1 --from=2026-12-12T18:00:00Z",
+                start.clone(),
+            ),
+            (
+                "calendar update primary e1 --from 2026-12-12T10:00:00+01:00 \
+                 --start-timezone Europe/Rome --to 2026-12-12T11:00:00+01:00",
+                end.clone(),
+            ),
+            (
+                "calendar create primary --timezone UTC --from 2026-12-12T10:00:00Z --to 2026-12-12T11:00:00Z",
+                String::new(),
+            ),
+            (
+                "calendar create primary --all-day --from 2026-12-12 --to 2026-12-13",
+                String::new(),
+            ),
+            ("calendar update primary e1 --summary Y", String::new()),
+            ("calendar events primary", format!("--timezone {la}")),
+        ];
+        for (argv, added) in cases {
+            let mut request = Request {
+                gog_args: argv.split_whitespace().map(str::to_owned).collect(),
+                account: vec![],
+                confirm_conflict: false,
+                inputs: vec![],
+            };
+            plan(&mut request, la).unwrap();
+            let tail = request.gog_args[argv.split_whitespace().count()..].join(" ");
+            assert_eq!(tail, added, "{argv}");
+        }
+    }
+
     #[test]
     fn the_host_uses_the_compiled_pins_version() {
         let pin: Value = serde_json::from_str(include_str!("pin.json")).unwrap();

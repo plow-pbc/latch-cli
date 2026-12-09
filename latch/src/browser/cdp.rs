@@ -36,18 +36,26 @@ const NO_PASSKEYS: &str = "for (const name of ['get', 'create']) {
   };
 }";
 
-/// Whether `url` has a query parameter that holds one of `values` as a
-/// fill takes a field to hold it (`keeps`). Line breaks count alike
-/// however they are written: a form sends a field's as CRLF.
-pub fn carries(url: &str, values: &[String]) -> bool {
+/// The host and name of `url`'s query parameter that holds one of
+/// `values` as a fill takes a field to hold it (`keeps`), never its value.
+/// The page writes both, so either is null where it holds one of `values`
+/// too. Line breaks count alike however they are written: a form sends a
+/// field's as CRLF.
+pub fn carries(url: &str, values: &[String]) -> Option<Value> {
     let lines = |text: &str| text.replace("\r\n", "\n").replace('\r', "\n");
-    url::Url::parse(url).is_ok_and(|url| {
-        url.query_pairs().any(|(_, value)| {
-            values
-                .iter()
-                .any(|guarded| keeps(&lines(&value), &lines(guarded)))
-        })
-    })
+    let url = url::Url::parse(url).ok()?;
+    let (param, _) = url.query_pairs().find(|(_, value)| {
+        values
+            .iter()
+            .any(|guarded| keeps(&lines(value), &lines(guarded)))
+    })?;
+    let named = |text: &str| {
+        (!values
+            .iter()
+            .any(|guarded| shows(&lines(text), &lines(guarded))))
+        .then(|| text.to_string())
+    };
+    Some(json!({"host": url.host_str().and_then(named), "param": named(&param)}))
 }
 
 /// The characters a field may add between a value's own as it formats it,
@@ -59,16 +67,28 @@ const SEPARATORS: &[char] = &[' ', '\u{a0}', '-', '/', '.', '(', ')', '+'];
 /// `keepsFormatted` takes a formatted field to hold its value, for every
 /// value here: a guard would rather stop more requests than fewer.
 fn keeps(held: &str, wanted: &str) -> bool {
+    let want = plain(wanted, wanted);
+    held == wanted || (!want.is_empty() && plain(held, wanted) == want)
+}
+
+/// Whether `text` has `wanted` in it, read as [`keeps`] reads a value.
+fn shows(text: &str, wanted: &str) -> bool {
+    let want = plain(wanted, wanted);
+    text.contains(wanted) || (!want.is_empty() && plain(text, wanted).contains(&want))
+}
+
+/// `text` without the [`SEPARATORS`] a field may put in `wanted`; a value
+/// of separators alone is its own characters, so then only spaces go.
+fn plain(text: &str, wanted: &str) -> String {
     let bare = |text: &str, set: &[char]| -> String {
         text.chars().filter(|c| !set.contains(c)).collect()
     };
-    // A value of separators alone is its own characters: only spaces go.
     let set: &[char] = if bare(wanted, SEPARATORS).is_empty() {
         &[' ', '\u{a0}']
     } else {
         SEPARATORS
     };
-    held == wanted || (!bare(wanted, set).is_empty() && bare(held, set) == bare(wanted, set))
+    bare(text, set)
 }
 
 pub struct Cdp {
@@ -88,10 +108,10 @@ pub struct Cdp {
     /// Chrome closed its end of the pipe.
     closed: bool,
     /// Filled vault values no GET request may carry as a query parameter
-    /// (`Driver::guard`), and whether a request carried one since this was
-    /// last asked.
+    /// (`Driver::guard`), and the last request that carried one since this
+    /// was last asked (`carries`).
     pub guards: Vec<String>,
-    pub stopped: bool,
+    pub stopped: Option<Value>,
     /// The app's own browser has no latch proxy. Check the requests of
     /// the attached tab and its descendants before allowing them.
     pub(super) scoped: bool,
@@ -138,7 +158,7 @@ pub fn pipes() -> io::Result<Pipes> {
             unanswered: false,
             closed: false,
             guards: Vec::new(),
-            stopped: false,
+            stopped: None,
             scoped: false,
         },
     })
@@ -386,23 +406,25 @@ impl Cdp {
                 let url = request["url"].as_str().unwrap_or_default();
                 let web = (url.starts_with("http://") || url.starts_with("https://"))
                     && (!self.scoped || super::egress::intercepted(url));
-                let carries = request["method"] == "GET" && carries(url, &self.guards);
+                let carried = (request["method"] == "GET")
+                    .then(|| carries(url, &self.guards))
+                    .flatten();
                 let session = event["sessionId"].as_str();
-                if web && !carries {
+                if web && carried.is_none() {
                     let _ = self.send(
                         "Fetch.continueRequest",
                         json!({"requestId": params["requestId"]}),
                         session,
                     );
                 } else {
-                    self.stopped |= carries;
                     // An aborted navigation commits no error page, which
                     // would keep the address, value and all, as the tab's.
-                    let reason = if carries {
+                    let reason = if carried.is_some() {
                         "Aborted"
                     } else {
                         "BlockedByClient"
                     };
+                    self.stopped = carried.or(self.stopped.take());
                     let fail = json!({"requestId": params["requestId"], "errorReason": reason});
                     let _ = self.send("Fetch.failRequest", fail, session);
                 }
@@ -531,35 +553,32 @@ mod tests {
     #[test]
     fn a_guarded_value_is_found_only_as_a_whole_query_value() {
         let guard = vec!["pa ss&w%rd".to_string()];
-        let found = |url: &str| carries(url, &guard);
+        let found = |url: &str| carries(url, &guard).is_some();
         assert!(found("https://a.example/w?u=ada&p=pa+ss%26w%25rd"));
         assert!(found("https://a.example/w?p=pa%20ss%26w%25rd#top"));
         assert!(!found("https://a.example/w?p=pa+ss%26w%25rd2"));
         assert!(!found("https://a.example/pa ss&w%rd"));
-        assert!(!carries("https://a.example/w?p=x", &[]));
+        assert!(!carries("https://a.example/w?p=x", &[]).is_some());
         // A form sends a field's line breaks as CRLF.
         let lines = vec!["line one\nline two".to_string()];
-        assert!(carries(
-            "https://a.example/w?note=line+one%0D%0Aline+two",
-            &lines
-        ));
+        assert!(carries("https://a.example/w?note=line+one%0D%0Aline+two", &lines).is_some());
         // A code as its field formats it, but not another number, nor one
         // with a character no field adds (which a fill doesn't take as
         // held either); a secret of separators alone, formatted.
         let code = vec!["123456".to_string()];
-        assert!(carries("https://a.example/w?otp=123+456", &code));
-        assert!(carries("https://a.example/w?otp=123-456", &code));
-        assert!(!carries("https://a.example/w?otp=123+457", &code));
-        assert!(!carries("https://a.example/w?otp=123%EF%BB%BF456", &code));
-        assert!(carries(
-            "https://a.example/w?p=--+--",
-            &["----".to_string()]
-        ));
+        assert!(carries("https://a.example/w?otp=123+456", &code).is_some());
+        assert!(carries("https://a.example/w?otp=123-456", &code).is_some());
+        assert!(!carries("https://a.example/w?otp=123+457", &code).is_some());
+        assert!(!carries("https://a.example/w?otp=123%EF%BB%BF456", &code).is_some());
+        assert!(carries("https://a.example/w?p=--+--", &["----".to_string()]).is_some());
         // A value stored with spaces the page left out.
-        assert!(carries(
-            "https://a.example/w?n=4242424242424242",
-            &[" 4242 4242 4242 4242".to_string()]
-        ));
+        assert!(
+            carries(
+                "https://a.example/w?n=4242424242424242",
+                &[" 4242 4242 4242 4242".to_string()]
+            )
+            .is_some()
+        );
     }
 
     /// While a guard stands, Chrome pauses every request: a GET carrying a
@@ -614,7 +633,31 @@ mod tests {
             answer("r4"),
             ("Fetch.failRequest".into(), json!("BlockedByClient"))
         );
-        assert!(cdp.stopped);
+        assert_eq!(
+            cdp.stopped,
+            Some(json!({"host": "shop.example", "param": "pw"}))
+        );
+        // The page writes the host and the name: neither shows a guarded
+        // value, however its line breaks are written.
+        assert_eq!(
+            carries(
+                "https://secret-a.shop.example/x?secret%2Da=secret-a",
+                &cdp.guards
+            ),
+            Some(json!({"host": null, "param": null}))
+        );
+        assert_eq!(
+            carries("https://shop.example/?----=----", &["----".to_string()]),
+            Some(json!({"host": "shop.example", "param": null}))
+        );
+        let lines = ["line one\nline two".to_string()];
+        assert_eq!(
+            carries(
+                "https://shop.example/x?line+one%0D%0Aline+two=line+one%0Aline+two",
+                &lines
+            ),
+            Some(json!({"host": "shop.example", "param": null}))
+        );
     }
 
     #[test]
