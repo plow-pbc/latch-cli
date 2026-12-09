@@ -1,6 +1,6 @@
 //! A synthetic Plow for tests: the account's one agent and its peers, who
-//! a caller's key is, and a decision route answering by a rule; and a
-//! synthetic thread reader. No real message is ever read.
+//! a caller's key is, a decision route answering by a rule, and made-up
+//! chats; and a synthetic thread reader. No real message is ever read.
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -25,6 +25,8 @@ pub type Decide = fn(&Value) -> Option<[f64; 3]>;
 pub struct World {
     /// A path answered with HTTP 500.
     pub broken: Option<String>,
+    /// A path answered with HTTP 403.
+    pub denied: Option<String>,
     /// Holds a path's answer until the test releases it.
     pub paused: Option<(String, Arc<std::sync::atomic::AtomicBool>)>,
     /// `GET /v1/latch/peers/{key}`'s answer, by key.
@@ -39,7 +41,15 @@ pub struct World {
     pub google_reauth: Vec<String>,
     /// The Google token route holds its answer while this is set.
     pub google_paused: bool,
+    /// `GET /v1/chats/{uid}`'s answer, by chat uid.
+    pub chats: HashMap<String, Value>,
+    /// Each chat's messages, newest first, served in pages as Plow does.
+    pub messages: HashMap<String, Vec<Value>>,
 }
+
+/// What a failed Plow answer says, which latch must never show: it names
+/// the login and quotes a message.
+pub const PLOW_BODY: &str = "made-up-login may not read 'the secret plan'";
 
 impl World {
     fn answer(&mut self, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
@@ -53,6 +63,12 @@ impl World {
         }
         if self.broken.as_deref() == Some(path) {
             return (500, json!({"detail": "broken"}));
+        }
+        if self.denied.as_deref() == Some(path) {
+            return (403, json!({"detail": PLOW_BODY}));
+        }
+        if let Some(rest) = path.strip_prefix("/v1/chats/") {
+            return self.chat(rest, target);
         }
         if method == "POST" && path == "/v1/decisions" {
             let asked: Value = serde_json::from_slice(body).unwrap();
@@ -160,6 +176,76 @@ impl World {
         }
         (404, json!({"detail": "not found"}))
     }
+
+    /// `GET /v1/chats/{uid}` and `GET /v1/chats/{uid}/messages`, where
+    /// `rest` is the path after `/v1/chats/`.
+    fn chat(&self, rest: &str, target: &str) -> (u16, Value) {
+        let missing = (404, json!({"detail": PLOW_BODY}));
+        let Some(uid) = rest.strip_suffix("/messages") else {
+            return self
+                .chats
+                .get(rest)
+                .cloned()
+                .map_or(missing, |chat| (200, chat));
+        };
+        let Some(all) = self.messages.get(uid) else {
+            return missing;
+        };
+        let query = target.split_once('?').map_or("", |(_, query)| query);
+        let asked = |name: &str| {
+            query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix(name)?.strip_prefix('='))
+        };
+        let limit: usize = asked("limit").map_or(10, |limit| limit.parse().unwrap());
+        let start = match asked("starting_after") {
+            Some(after) => match all.iter().position(|m| m["uid"] == after) {
+                Some(at) => at + 1,
+                None => return missing,
+            },
+            None => 0,
+        };
+        let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
+        let has_more = start + page.len() < all.len();
+        (
+            200,
+            json!({"object": "list", "data": page, "has_more": has_more,
+                   "url": format!("/v1/chats/{uid}/messages")}),
+        )
+    }
+}
+
+/// A chat on `line`, its own agent first, then `members`.
+pub fn chat(uid: &str, line: &str, members: &[Value]) -> Value {
+    let mut participants = vec![json!({"type": "agent", "relationship": "self",
+        "line": {"uid": line, "object": "line", "provider_type": "imessage",
+                 "provider_key": "+14155550100"}})];
+    participants.extend(members.iter().cloned());
+    json!({"uid": uid, "object": "chat", "status": "active", "trusted": true,
+           "participants": participants, "created_at": "2026-12-01T09:00:00Z"})
+}
+
+/// A chat member, as a participant or a sender: the owner when `owner`.
+pub fn member(name: &str, owner: bool) -> Value {
+    json!({"type": "member", "uid": format!("cpt_{}", name.to_lowercase()),
+           "display_name": name, "role": if owner { "owner" } else { "member" },
+           "provider_key": "+14155550199"})
+}
+
+/// An agent as a sender: the chat's own (`self`) or another line (`peer`).
+pub fn agent_sender(relationship: &str) -> Value {
+    json!({"type": "agent", "relationship": relationship,
+           "line": {"uid": LINE, "object": "line", "provider_type": "imessage",
+                    "provider_key": "+14155550100"}})
+}
+
+/// A message in `chat`, sent `minutes_ago`.
+pub fn message(chat: &str, uid: &str, sender: Value, body: &str, minutes_ago: i64) -> Value {
+    let at = Timestamp::now() - SignedDuration::from_mins(minutes_ago);
+    json!({"uid": uid, "object": "message", "chat_uid": chat, "direction": "inbound",
+           "body": body, "text_decorations": null, "mentions": null, "effect": null,
+           "status": "received", "sender": sender, "reactions": [], "attachments": [],
+           "created_at": at.to_string()})
 }
 
 /// A running synthetic Plow: its URL, its world (which a test may change

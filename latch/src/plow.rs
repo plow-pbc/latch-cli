@@ -1,10 +1,11 @@
 //! The Plow directory client: register this peer, list the account's hosts,
 //! (on a host) look up who a caller's key belongs to and say it is going
 //! offline, remove a machine or this one, and the two calls of a login by
-//! text.
+//! text. On a host, `chat` reads the Plow chat an agent cites.
 //!
 //! Each call is made once and never retried here, so latch never calls Plow
-//! in a loop. (The host's heartbeat, which does repeat, backs off on errors.)
+//! in a loop. (The host's heartbeat, which does repeat, backs off on errors;
+//! a chat read pages back a bounded number of pages.)
 
 use std::time::Duration;
 
@@ -13,6 +14,10 @@ use serde::{Deserialize, Serialize};
 use crate::credential;
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
+
+// Only the tests read chat until the gatekeeper's Plow reader does.
+#[cfg_attr(not(test), expect(dead_code))]
+pub mod chat;
 
 /// A peer as Plow describes it. Fields Plow adds that latch does not use
 /// are ignored when parsing.
@@ -101,10 +106,12 @@ struct PhoneGrant {
     request: String,
 }
 
-/// An agent, from `GET /v1/agents/{uid}`: its current name.
+/// An agent, from `GET /v1/agents/{uid}`: its current name and its line.
 #[derive(Deserialize, Debug)]
 pub struct Agent {
     pub name: String,
+    #[cfg_attr(not(test), expect(dead_code))]
+    pub line: chat::LineRef,
 }
 
 /// `GET /v1/connectors`: the owner's connected accounts, and where Plow's
