@@ -5,6 +5,11 @@ name: promote
 # release's own files were uploaded by the release workflow and are not
 # touched. Publishing the draft is the approval. It runs in the release
 # environment, the only place its key and upload role are available.
+# A published plow release promotes the newest published plow release on its
+# own paths under plow/: its install.sh, and a latest.json whose signature,
+# as `plow <tag>`, sits in that release's own folder. Neither job touches the
+# other's files. Those paths are never cached (only releases/ is), so there
+# is nothing to invalidate.
 run-name: Promote ${{ github.event.release.tag_name }}
 on:
   release:
@@ -75,3 +80,65 @@ jobs:
           aws s3 cp latest.json "$RELEASES/latest.json" --cache-control no-cache --content-type application/json
           aws cloudfront create-invalidation --distribution-id '${{ vars.AWS_LATCH_RELEASES_DISTRIBUTION_ID }}' \
             --paths /latch-cli/install.sh /latch-cli/latest.json /latch-cli/latest.json.minisig
+  promote-plow:
+    if: ${{ startsWith(github.event.release.tag_name, 'plow-') }}
+    runs-on: ubuntu-24.04
+    environment: release
+    timeout-minutes: 10
+    concurrency: plow-promote
+    env:
+      RELEASES: s3://releases.plow.co/latch-cli
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Whichever release's publishing started it, a run promotes the newest
+      # published plow release, so neither a rerun of an older one nor a
+      # cancelled run takes latest.json back.
+      - name: Read the tag
+        shell: bash
+        run: |
+          tag=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 100 --json tagName,publishedAt \
+            --jq '[.[] | select(.tagName | startswith("plow-"))] | sort_by(.publishedAt) | last | .tagName')
+          if [[ ! "$tag" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]; then
+            echo "not a plow release tag: $tag" >&2
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+      # The key reaches only the step that signs with it.
+      - name: Load the release key
+        id: key
+        uses: 1password/load-secrets-action@v2
+        with:
+          export-env: false
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
+          aws-region: us-west-2
+      # Promote only what the plow release workflow uploaded and signed.
+      - name: Check the release
+        shell: bash
+        env:
+          LATCH_MINISIGN_SECRET_KEY: ${{ steps.key.outputs.LATCH_MINISIGN_SECRET_KEY }}
+        run: |
+          sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
+          minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
+          for file in SHA256SUMS SHA256SUMS.minisig install.sh; do
+            aws s3 cp "$RELEASES/releases/$TAG/$file" "$file"
+          done
+          minisign -V -p "$RUNNER_TEMP/minisign.pub" -m SHA256SUMS | grep -Fx "Trusted comment: plow $TAG"
+          grep -E '  install\.sh$' SHA256SUMS | sha256sum -c
+          printf '{"tag":"%s"}\n' "$TAG" > latest.json
+          minisign -S -s "$key" -m latest.json -t "plow $TAG"
+          rm "$key"
+      # The signature goes into the release's folder first and latest.json
+      # last: until it names this release, nothing installs it, and once it
+      # does, its signature is already there.
+      - name: Promote
+        run: |
+          aws s3 cp latest.json.minisig "$RELEASES/releases/$TAG/latest.json.minisig"
+          aws s3 cp install.sh "$RELEASES/plow/install.sh" --cache-control no-cache --content-type text/x-shellscript
+          aws s3 cp latest.json "$RELEASES/plow/latest.json" --cache-control no-cache --content-type application/json
