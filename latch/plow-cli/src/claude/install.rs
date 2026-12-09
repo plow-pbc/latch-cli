@@ -206,7 +206,7 @@ fn absent(ran: &Output) -> bool {
 /// folder. Claude Code reads the plugin from there, so this is all an
 /// installed plugin needs to match an updated plow. A file that already
 /// matches is left alone.
-pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);

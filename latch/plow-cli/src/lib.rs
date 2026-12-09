@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod background;
 mod chat;
 mod claude;
 mod cli;
@@ -18,6 +19,7 @@ pub mod listen;
 #[path = "../../src/logo.rs"]
 mod logo;
 mod output;
+pub mod owner_login;
 #[allow(dead_code)]
 #[path = "../../src/paint.rs"]
 mod paint;

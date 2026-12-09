@@ -26,6 +26,7 @@ mod start;
 #[path = "../../tests/support/mod.rs"]
 mod stub;
 
+pub(crate) use install::write_plugin;
 pub use install::{Scope, install, uninstall};
 pub use mcp::serve;
 pub use start::start;

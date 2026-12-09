@@ -36,6 +36,24 @@ pub enum Event {
     /// The chat's cursor is not in its newest history: what came between
     /// cannot be recovered here.
     Gap { chat_uid: String },
+    /// Someone put a reaction on a message; not read back on reconnect.
+    Reaction(Reaction),
+}
+
+/// Plow's `reaction_added`, its own event: a reaction replaced keeps its
+/// uid, but comes in a new event.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Reaction {
+    pub event_id: String,
+    pub data: Added,
+}
+
+/// Who reacted with what, to which message.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Added {
+    pub chat_uid: String,
+    pub message_uid: String,
+    pub reaction: serde_json::Value,
 }
 
 /// Receives until a failure no reconnect fixes (the credential refused or
@@ -132,8 +150,10 @@ async fn connected(
                 Some(Err(err)) => return Err(unreachable(err)),
                 Some(Ok(frame)) => {
                     heard = true;
-                    if let Some(message) = frame.as_text().and_then(message_received) {
-                        seen.pass(message, on);
+                    match frame.as_text().and_then(|text| serde_json::from_str(text).ok()) {
+                        Some(Frame::MessageReceived { data }) => seen.pass(data.message, on),
+                        Some(Frame::ReactionAdded(added)) => on(Event::Reaction(added)),
+                        None => {}
                     }
                 }
             },
@@ -153,19 +173,17 @@ fn connected_frame(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text).is_ok_and(|frame| frame["type"] == "connected")
 }
 
-/// The message in a `message_received` event; none for any other frame.
-fn message_received(text: &str) -> Option<Message> {
-    #[derive(Deserialize)]
-    struct Event {
-        event_type: String,
-        data: Data,
-    }
-    #[derive(Deserialize)]
-    struct Data {
-        message: Message,
-    }
-    let event: Event = serde_json::from_str(text).ok()?;
-    (event.event_type == "message_received").then_some(event.data.message)
+/// The events passed on; any other frame is none.
+#[derive(Deserialize)]
+#[serde(tag = "event_type", rename_all = "snake_case")]
+enum Frame {
+    MessageReceived { data: Received },
+    ReactionAdded(Reaction),
+}
+
+#[derive(Deserialize)]
+struct Received {
+    message: Message,
 }
 
 /// The socket for `ticket` at `base`, its path kept.

@@ -29,6 +29,8 @@ minisign-verify = "0.3.0"
 jiff = "0.2.38"
 # `plow setup` stages latch's checked installer in a private folder.
 tempfile = "3.27.0"
+# `plow setup` draws the code to text as a QR code.
+qrcode = { version = "0.14.1", default-features = false }
 # `plow status` asks whether a lock's holder still runs.
 libc = "0.2.190"
 # Names a receiver's files by its folder, API base and agent.
