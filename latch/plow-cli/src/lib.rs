@@ -7,6 +7,7 @@
 
 pub mod api;
 pub mod auth;
+pub mod background;
 mod chat;
 mod claude;
 mod cli;
