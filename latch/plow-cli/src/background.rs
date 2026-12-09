@@ -80,16 +80,14 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
 /// here. A host that runs is left alone; other failures propagate.
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    let code = |f: &Failure| f.details.get("error").map(|e| e["code"].clone());
     match run_json(latch, &["serve", "-d", "--again"], here) {
-        Err(f) if code(&f) == Some(json!("already_serving")) => {
-            return Ok("latch is already running.".into());
-        }
-        Err(f) if code(&f) == Some(json!("nothing_to_start_again")) => {
-            run_json(latch, &["serve", "-d"], here)?
-        }
-        again => again?,
-    };
+        Ok(_) => {}
+        Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
+            Some("already_serving") => return Ok("latch is already running.".into()),
+            Some("nothing_to_start_again") => drop(run_json(latch, &["serve", "-d"], here)?),
+            _ => return Err(f),
+        },
+    }
     Ok("latch is running.".into())
 }
 
