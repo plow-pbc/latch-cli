@@ -27,9 +27,9 @@ TAG = "plow-v0.1.0-7"
 
 class PlowInstall(unittest.TestCase):
     def run_install(self, machine, target, key=RELEASE, comment=f"plow {TAG}", corrupt=False,
-                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None, runs=1):
+                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None):
         """LATEST, when given, is the (tag, key, comment) plow/latest.json is
-        served with. RUNS installs that many times into the same folder."""
+        served with, its signature in the release's folder."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             served = root / "served"
@@ -55,23 +55,19 @@ class PlowInstall(unittest.TestCase):
             (served / "SHA256SUMS.minisig").write_text(key.sign(sums, comment))
             if latest:
                 named, latest_key, latest_comment = latest
-                body = f'{{"tag":"{named}","build":7}}\n'.encode()
+                body = f'{{"tag":"{named}"}}\n'.encode()
                 (served / "latest.json").write_bytes(body)
                 (served / "latest.json.minisig").write_text(latest_key.sign(body, latest_comment))
             release.fake_tools(fakes, [f"latch-cli/releases/{TAG}/", "latch-cli/plow/"], machine,
                                signed_by_plow)
             caller = root / "caller"
             caller.mkdir()
+            result = subprocess.run(
+                ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
+                env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root),
+                     "FIXTURE": str(served)},
+            )
             installed = caller / "tools bin/plow"
-            self.installs = []
-            for _ in range(runs):
-                result = subprocess.run(
-                    ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
-                    env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root),
-                         "FIXTURE": str(served)},
-                )
-                if installed.exists():
-                    self.installs.append(os.stat(installed).st_ino)
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
@@ -92,12 +88,15 @@ class PlowInstall(unittest.TestCase):
                 result = self.run_install(machine, target)
                 self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_a_release_signed_for_anything_else_never_installs(self):
+    def test_a_release_or_latest_json_signed_for_anything_else_never_installs(self):
         for key, comment in [(OTHER, f"plow {TAG}"), (RELEASE, f"latch {TAG}"),
                              (RELEASE, "plow plow-v0.1.0-6"), (RELEASE, "latch v0.1.0-183")]:
-            with self.subTest(comment=comment, other_key=key is OTHER):
-                result = self.install(key=key, comment=comment)
-                self.assertRefused(result, f"SHA256SUMS is not signed with the release key for plow {TAG}")
+            for file, options in [("SHA256SUMS", dict(key=key, comment=comment)),
+                                  ("latest.json", dict(args=("--bin-dir", "tools bin"),
+                                                       latest=(TAG, key, comment)))]:
+                with self.subTest(file=file, comment=comment, other_key=key is OTHER):
+                    self.assertRefused(self.install(**options),
+                                       f"{file} is not signed with the release key for plow {TAG}")
 
     def test_an_archive_sha256sums_does_not_list_never_installs(self):
         self.assertRefused(self.install(corrupt=True), "computed checksum did NOT match")
@@ -118,25 +117,13 @@ class PlowInstall(unittest.TestCase):
         self.assertRefused(self.install(args=("--bin-dir", "tools bin")),
                            "could not download plow/latest.json")
 
-    def test_a_latest_json_signed_for_anything_else_never_installs(self):
-        for key, comment in [(OTHER, f"plow {TAG}"), (RELEASE, f"latch {TAG}"),
-                             (RELEASE, "plow plow-v0.1.0-6"), (RELEASE, "latch v0.1.0-183")]:
-            with self.subTest(comment=comment, other_key=key is OTHER):
-                result = self.install(args=("--bin-dir", "tools bin"), latest=(TAG, key, comment))
-                self.assertRefused(result, f"latest.json is not signed with the release key for plow {TAG}")
-
     def test_a_latest_json_naming_anything_but_a_plow_release_never_installs(self):
-        for named in ["v0.1.0-183", "plow-v0.1.0-7/../x", ""]:
+        # The last is two "tag" lines, the first of them a good tag.
+        for named in ["v0.1.0-183", "plow-v0.1.0-7/../x", "", f'{TAG}"}}\n{{"tag":"x[1-2]']:
             with self.subTest(named=named):
                 result = self.install(args=("--bin-dir", "tools bin"),
                                       latest=(named, RELEASE, f"plow {named}"))
                 self.assertRefused(result, "expected a plow release tag")
-
-    def test_installing_the_plow_already_there_leaves_it_in_place(self):
-        result = self.install(runs=2)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(len(self.installs), 2)
-        self.assertEqual(self.installs[0], self.installs[1])
 
     # Only on a Mac does a release's plow carry Plow's signature.
     if SYSTEM == "Darwin":

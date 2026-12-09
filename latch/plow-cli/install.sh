@@ -39,20 +39,21 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir "$tmp/release" "$tmp/unpacked"
 download() {
-  curl -fsSL --proto '=https' -o "$tmp/release/${1##*/}" "$releases/$1" || { echo "could not download $1" >&2; exit 1; }
+  curl -fsSLg --proto '=https' -o "$tmp/release/${1##*/}" "$releases/$1" || { echo "could not download $1" >&2; exit 1; }
 }
-# latest.json names its release only once its signature, checked below with
-# SHA256SUMS's, is the release key's for that same tag.
+# latest.json names its release only once its signature, which that release
+# carries and which is checked below with SHA256SUMS's, is the release key's
+# for that same tag.
 if [ "$tag" = latest ]; then
   download plow/latest.json
-  download plow/latest.json.minisig
   tag=$(sed -n 's/.*"tag": *"\([^"]*\)".*/\1/p' "$tmp/release/latest.json")
 fi
-printf '%s\n' "$tag" | LC_ALL=C grep -Eq '^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || { echo 'expected a plow release tag such as plow-v0.1.0-7, or latest' >&2; exit 1; }
+[ -n "$tag" ] && [ "$(printf '%s\n' "$tag" | LC_ALL=C grep -Ex 'plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+')" = "$tag" ] || { echo 'expected a plow release tag such as plow-v0.1.0-7, or latest' >&2; exit 1; }
 archive="$tag-$target.tar.gz"
 for file in "$archive" SHA256SUMS SHA256SUMS.minisig; do
   download "releases/$tag/$file"
 done
+[ ! -e "$tmp/release/latest.json" ] || download "releases/$tag/latest.json.minisig"
 cd "$tmp"
 plow="unpacked/$tag-$target/plow"
 # Nothing in the archive runs until SHA256SUMS (and latest.json, when it
@@ -102,11 +103,9 @@ fi
 cd "$tmp"
 [ "$(uname -s)" = Darwin ] || tar -xzf "release/$archive" -C unpacked
 # Into place by a rename in the same folder, so a running plow is never
-# half-written. The plow already there is left alone when it is this one.
+# half-written.
 mkdir -p "$bin"
-if ! cmp -s "$plow" "$bin/plow"; then
-  cp "$plow" "$bin/.plow.new"
-  chmod 755 "$bin/.plow.new"
-  mv -f "$bin/.plow.new" "$bin/plow"
-fi
+cp "$plow" "$bin/.plow.new"
+chmod 755 "$bin/.plow.new"
+mv -f "$bin/.plow.new" "$bin/plow"
 "$bin/plow" --version
