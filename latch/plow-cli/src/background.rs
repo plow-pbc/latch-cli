@@ -82,7 +82,9 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
 fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
     let status = run_json(latch, &["status", "--local"], here)?;
-    if status["this_machine"]["hosting"]["ready"] == true {
+    // Running but not yet ready, it is waiting for Plow, which a start would
+    // refuse as `already_serving`.
+    if status["this_machine"]["hosting"]["running"] == true {
         return Ok("latch is already running.".into());
     }
     match run_json(latch, &["serve", "-d", "--again"], here) {
@@ -120,6 +122,8 @@ fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure>
             "PATH",
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
+        // Run from inside another kitchen, kitchen would pick that one.
+        .env_remove("KITCHEN_INSTANCE")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -194,8 +198,8 @@ mod tests {
     const KITCHEN_OPEN: &str =
         r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
     const LATCH_RUNNING: &str =
-        r#""status --local") echo '{"this_machine":{"hosting":{"ready":true}}}';;"#;
-    const LATCH_STOPPED: &str = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+        r#""status --local") echo '{"this_machine":{"hosting":{"running":true}}}';;"#;
+    const LATCH_STOPPED: &str = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
 "serve -d --again") echo '{}';;"#;
 
     #[test]
@@ -264,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_host_that_never_ran_starts_plainly_and_any_other_failure_is_reported() {
-        let never = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+        let never = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
 "serve -d --again") echo '{"error":{"code":"nothing_to_start_again"}}' >&2; exit 2;;
 "serve -d") echo '{}';;"#;
         let (dir, folder, tools) = setup(KITCHEN_STOPPED, never);
@@ -272,7 +276,7 @@ mod tests {
         let last = calls(dir.path(), "latch").pop().unwrap();
         assert!(last.ends_with(": serve -d"), "{last}");
 
-        let bad = r#""status --local") echo '{"this_machine":{"hosting":{"ready":false}}}';;
+        let bad = r#""status --local") echo '{"this_machine":{"hosting":{"running":false}}}';;
 "serve -d --again") echo '{"error":{"code":"bad_serve_args"}}' >&2; exit 2;;
 "serve -d") echo '{}';;"#;
         let (dir, folder, tools) = setup(KITCHEN_STOPPED, bad);
