@@ -24,7 +24,11 @@ const SECRETS_FILE: &str = "/config/secrets/plow-api-token";
 /// What a proxied request carries for the proxy to replace.
 const PROXIED_BEARER: &str = "proxied";
 
-const NEXT: &str = "Put the agent's credential in ~/.plow/agent.env (`latch agents new --own --credential-file ~/.plow/agent.env`), or set PLOW_API_BASE to the VM's Plow proxy";
+#[cfg(target_os = "macos")]
+const NEXT: &str = "Make the agent and save its credential: mkdir -p ~/.plow && latch agents new --own --name NAME --line LINE --credential-file ~/.plow/agent.env";
+/// On an exe.dev VM, Plow's proxy adds the credential instead.
+#[cfg(not(target_os = "macos"))]
+const NEXT: &str = "Make the agent and save its credential: mkdir -p ~/.plow && latch agents new --own --name NAME --line LINE --credential-file ~/.plow/agent.env; or, on a VM, set PLOW_API_BASE to its Plow proxy";
 
 /// Where a credential can be found: the environment, read once, and the
 /// files it names. No `Debug`: it holds the environment's token.
