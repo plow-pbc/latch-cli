@@ -193,7 +193,9 @@ fn read_token_file(path: &Path) -> Result<(String, Option<String>), Failure> {
     let wrong = if assignments(&text).any(|found| found.is_none()) {
         "a line that is not KEY=VALUE"
     } else if file.api_base.is_none() {
-        "no PLOW_API_BASE"
+        "no value for PLOW_API_BASE"
+    } else if !file.api_base.as_deref().is_some_and(http_with_host) {
+        "a PLOW_API_BASE that is not an http or https address with a host"
     } else {
         let token = checked(file.token.as_deref().unwrap_or(""), &from)?;
         return Ok((token, file.api_base));
@@ -223,6 +225,12 @@ fn parse_home(text: &str, path: &Path) -> Result<HomeFile, Failure> {
         }
     }
     Ok(home)
+}
+
+/// A base its token can go to: a URL every path is appended to keeps its host.
+fn http_with_host(base: &str) -> bool {
+    reqwest::Url::parse(base)
+        .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
 }
 
 /// An `agent.env`'s lines that are neither blank nor `#` notes: each its
@@ -441,11 +449,13 @@ mod tests {
         assert_eq!(empty_home.refused(), "no_credential");
         let empty_secret = Machine::new().file("secret", "");
         assert_eq!(empty_secret.refused(), "no_credential");
-        // A named agent.env with no base, or a token wrapped onto a second
-        // line.
+        // A named agent.env with no base, a base that is no http(s)
+        // address with a host, or a token wrapped onto a second line.
         for text in [
             "PLOW_API_BASE=\nPLOW_AGENT_TOKEN=t\n",
             "PLOW_AGENT_TOKEN=t\nPLOW_API_URL=https://p.example\n",
+            "PLOW_API_BASE=http:\nPLOW_AGENT_TOKEN=t\n",
+            "PLOW_API_BASE=p.example\nPLOW_AGENT_TOKEN=t\n",
             "PLOW_API_BASE=https://p.example\nPLOW_AGENT_TOKEN=ab\ncd\n",
         ] {
             let named = Machine::new().file("agent.env", text);
