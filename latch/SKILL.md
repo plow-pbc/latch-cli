@@ -287,7 +287,7 @@ the one thing to do:
 
 - `gatekeeper_denied` with reason `unconnected` or `exfiltration`: ask the
   owner in chat, saying in your own words what you will do, and cite their
-  answer. Refused again, stop and tell them. Its `details.chat`, when
+  answer. Refused again, stop and tell them. Its `error.chat`, when
   present, says why your citation gave no conversation (`none`,
   `thread_closed`, `agent_unmapped`: the owner runs `latch agents map` on
   the host, …).
@@ -298,8 +298,9 @@ the one thing to do:
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
-  ask the owner in chat to make the account, naming the site, then retry
-  citing their reply. A `details.chat` there is handled as above.
+  ask the owner in chat whether you should create the account, naming the
+  site (if `error.chat` says `agent_unmapped`, they map you first, as
+  above), then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use the login only
   on its saved sites; the model is never asked to approve it elsewhere.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
