@@ -31,7 +31,7 @@ impl Scope {
 
 /// The plugin, a marketplace of one, as paths under the folder it is
 /// written to.
-const PLUGIN: [(&str, &str); 5] = [
+const PLUGIN: [(&str, &str); 7] = [
     (
         ".claude-plugin/marketplace.json",
         include_str!("../../claude/.claude-plugin/marketplace.json"),
@@ -39,6 +39,12 @@ const PLUGIN: [(&str, &str); 5] = [
     (
         "plow/.claude-plugin/plugin.json",
         include_str!("../../claude/plow/.claude-plugin/plugin.json"),
+    ),
+    // Before the hooks that import it, so a write cut short never leaves
+    // deliver.ts importing a module that isn't there.
+    (
+        "plow/hooks/latch.ts",
+        include_str!("../../claude/plow/hooks/latch.ts"),
     ),
     (
         "plow/hooks/hooks.json",
@@ -51,6 +57,10 @@ const PLUGIN: [(&str, &str); 5] = [
     (
         "plow/types/index.d.ts",
         include_str!("../../claude/plow/types/index.d.ts"),
+    ),
+    (
+        "plow/skills/latch/SKILL.md",
+        include_str!("../../claude/plow/skills/latch/SKILL.md"),
     ),
 ];
 
@@ -323,6 +333,26 @@ mod tests {
             let last = format!("plugin install -s {} plow@plow", scope.name());
             assert_eq!(calls.last().unwrap(), &last);
         }
+    }
+
+    #[test]
+    fn the_latch_skill_says_how_to_cite_a_plow_message_and_takes_no_stance_on_authority() {
+        let (_, skill) = PLUGIN[PLUGIN.len() - 1];
+        for words in [
+            "--intent CHAT/MESSAGE",
+            "<plow-message>",
+            "`chat`",
+            "`message`",
+            "latch status",
+            "--host",
+        ] {
+            assert!(skill.contains(words), "{words}");
+        }
+        let lower = skill.to_lowercase();
+        assert!(
+            !lower.contains("authority") && !lower.contains("approv"),
+            "{skill}"
+        );
     }
 
     #[test]
