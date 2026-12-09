@@ -8,9 +8,12 @@
 //! owner's role; whatever an agent sends through Plow's API is its own,
 //! never the owner's. The judge is shown the cited message, the owner's
 //! later messages, and others' later messages as context (the past day's,
-//! newest `WINDOW_MESSAGES`); and, pinned whatever their age, the message
-//! the cited one replies to and those each later owner message replies to,
-//! so an owner's "yes" is never judged apart from what it answers.
+//! newest `WINDOW_MESSAGES`); and, pinned, what the cited message may
+//! answer: the messages just before it from the past day (`chat::EARLIER`
+//! at most), and whatever the cited one and each later owner message reply
+//! to, however old, so an owner's "yes" is never judged apart from what it
+//! answers. A reply to an attachment answers that attachment, not the
+//! text sent with it.
 
 use std::time::Duration;
 
@@ -18,7 +21,9 @@ use jiff::Timestamp;
 
 use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::plow::Plow;
-use crate::plow::chat::{self, Chat, History, Message, Participant, Relationship, Role, Sender};
+use crate::plow::chat::{
+    self, Chat, History, Message, Participant, Relationship, Reply, Role, Sender,
+};
 
 /// The longest a whole read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
@@ -60,7 +65,9 @@ impl ThreadSource for PlowReader {
                 .await
                 .map_err(unread)?
             {
-                History::Found(messages) => Ok(Some(thread(&chat, &messages, Timestamp::now()))),
+                History::Found { earlier, from } => {
+                    Ok(Some(thread(&chat, &earlier, &from, Timestamp::now())))
+                }
                 History::Exhausted => Ok(None),
                 History::PageLimit => Err(Unread {
                     reason: "history_incomplete",
@@ -119,12 +126,35 @@ fn label(sender: &Sender, before: bool) -> String {
     }
 }
 
+/// What `reply` answers: the attachment it names, as an entry of its own
+/// (uid `MESSAGE#PART`), or else the whole message.
+fn answered(reply: &Reply) -> Message {
+    let target = &*reply.message;
+    let attachment = target
+        .attachments
+        .iter()
+        .find(|a| a.part_index.is_some() && a.part_index == reply.part_index);
+    match (attachment, reply.part_index) {
+        (Some(a), Some(part)) => Message {
+            uid: format!("{}#{part}", target.uid),
+            body: match &a.filename {
+                Some(name) => format!("[an attachment: {name}]"),
+                None => "[an attachment]".into(),
+            },
+            reply_to: None,
+            attachments: Vec::new(),
+            ..target.clone()
+        },
+        _ => target.clone(),
+    }
+}
+
 fn said(m: &Message) -> Said {
     Said {
         text: m.body.clone(),
         at: m.created_at,
         id: Some(m.uid.clone()),
-        replies_to: m.reply_to.as_ref().map(|r| r.message.uid.clone()),
+        replies_to: m.reply_to.as_ref().map(|r| answered(r).uid),
     }
 }
 
@@ -141,35 +171,36 @@ fn context(m: &Message, before: bool, pinned: bool) -> Context {
 }
 
 /// The thread a found read gives: `messages` is the cited message and
-/// every one after it, oldest first, in `chat`, on the agent's line.
-fn thread(chat: &Chat, messages: &[Message], now: Timestamp) -> Thread {
+/// every one after it, oldest first, in `chat`, on the agent's line;
+/// `earlier`, the few just before it, oldest first.
+fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp) -> Thread {
     let (cited, later) = messages
         .split_first()
         .expect("a found read holds the cited message");
     let later_owner: Vec<&Message> = later.iter().filter(|m| is_owner(&m.sender)).collect();
-    let targets: Vec<&Message> = std::iter::once(cited)
+    let targets: Vec<Message> = std::iter::once(cited)
         .chain(later_owner.iter().copied())
-        .filter_map(|m| m.reply_to.as_ref().map(|r| &*r.message))
+        .filter_map(|m| m.reply_to.as_ref().map(answered))
         .collect();
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
+    let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
     let mut before: Vec<&Message> = targets
         .iter()
-        .copied()
         .filter(|t| !messages.iter().any(|m| m.uid == t.uid))
+        .chain(earlier.iter().filter(|m| recent(m)))
         .collect();
     before.sort_by(|a, b| (a.created_at, &a.uid).cmp(&(b.created_at, &b.uid)));
     before.dedup_by(|a, b| a.uid == b.uid);
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
     let recent: Vec<&str> = others
         .iter()
-        .filter(|m| !pinned(m) && now.as_second() - m.created_at.as_second() <= WINDOW_S)
+        .filter(|m| !pinned(m) && recent(m))
         .map(|m| m.uid.as_str())
         .collect();
     let recent = &recent[recent.len().saturating_sub(WINDOW_MESSAGES)..];
     let after = others
         .iter()
         .filter(|m| pinned(m) || recent.contains(&m.uid.as_str()));
-    let members = chat.participants.get(1..).unwrap_or_default();
     Thread {
         room: chat.uid.clone(),
         event: cited.uid.clone(),
@@ -178,15 +209,18 @@ fn thread(chat: &Chat, messages: &[Message], now: Timestamp) -> Thread {
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
             .iter()
-            .map(|m| context(m, true, true))
+            .map(|m| context(m, m.created_at <= cited.created_at, true))
             .chain(after.map(|m| context(m, false, pinned(m))))
             .collect(),
         is_owner_dm: matches!(
-            members,
-            [Participant::Member {
-                role: Role::Owner,
-                ..
-            }]
+            chat.participants.as_slice(),
+            [
+                _,
+                Participant::Member {
+                    role: Role::Owner,
+                    ..
+                }
+            ]
         ),
         // The line check above: the chat's own agent is this agent.
         shared: true,

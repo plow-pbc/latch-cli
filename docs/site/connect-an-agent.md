@@ -139,8 +139,10 @@ that message and your later ones itself: a later “stop” wins. A task you
 give includes its ordinary steps, such as using a site's saved login there.
 An agent quoting you is not you.
 
-The host reads your messages as you: sign it in to Swarm once (after
-signing in to Swarm in a browser), and tell it the agent's Swarm account:
+A Plow citation needs nothing more: the host reads it with its own Plow
+login. For Swarm citations, the host reads your messages as you: sign it
+in to Swarm once (after signing in to Swarm in a browser), and tell it the
+agent's Swarm account:
 
 ```sh host
 latch swarm signin --company hq

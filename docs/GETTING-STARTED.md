@@ -320,8 +320,10 @@ you asked for, it cites your message with `--intent`, from any chat you
 share with it (your 1:1, a group or an iMessage chat); the host then reads
 that message and your later ones itself, and a later “stop” wins.
 
-The host reads those messages as you, so sign it in to Swarm once, on
-the host itself (you must have signed in to Swarm in a browser before):
+A Plow citation needs nothing more: the host reads it with its own Plow
+login. For Swarm citations the host reads your messages as you, so sign
+it in to Swarm once, on the host itself (you must have signed in to Swarm
+in a browser before):
 
 ```sh
 latch swarm signin --company hq

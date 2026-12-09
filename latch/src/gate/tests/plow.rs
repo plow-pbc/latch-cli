@@ -491,6 +491,46 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
     );
 }
 
+/// A plain "yes" (no reply link) keeps the past day's few messages just
+/// before it in the judge's state: the proposal it answers among them.
+#[tokio::test]
+async fn a_plain_yes_keeps_the_messages_just_before_it() {
+    let dm = vec![
+        owner(DM, "msg_yes", "yes", 1),
+        message(
+            DM,
+            "msg_proposal",
+            agent_sender("self"),
+            "Shall I send the invoice to Bob's billing address?",
+            2,
+        ),
+        message(DM, "msg_dana", member("Dana", false), "hi", 3),
+        owner(DM, "msg_stale", "old news", 2 * 24 * 60),
+        owner(DM, "msg_ancient", "older news", 3 * 24 * 60),
+    ];
+    let swarm = Err("unused".into());
+    let (host, _plow) = plow_host(Judge::new(by_words), world(dm), swarm, true, None);
+    host.agent(Some("cht_dm/msg_yes"), send_mail()).await;
+    let state = host.judge.state();
+    assert_eq!(state["cited_message"]["text"], "yes");
+    let before: Vec<(&str, &str)> = state["context"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| (c["from"].as_str().unwrap(), c["text"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        before,
+        [
+            ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
+            (
+                "THIS AGENT, BEFORE THE CITED MESSAGE",
+                "Shall I send the invoice to Bob's billing address?"
+            ),
+        ]
+    );
+}
+
 /// What an owner's message answers is never cut: when it and the owner's
 /// messages can't fit together, nothing is judged.
 #[tokio::test]

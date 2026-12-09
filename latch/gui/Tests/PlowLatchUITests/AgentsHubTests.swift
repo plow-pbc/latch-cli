@@ -106,7 +106,7 @@ struct AgentsHubTests {
         func standing(mapped: Bool, blocked: Bool) -> Result<[String: AgentsList.Agent.Standing], LatchError> {
             .success(["u1": .init(swarmId: mapped ? "@scout:plow.co" : nil, execBlocked: blocked)])
         }
-        let cites = "Acts on your messages it cites", unmapped = "No Swarm account mapped, so it can't cite your messages"
+        let cites = "Acts on your messages it cites", unmapped = "No Swarm account mapped, so it can cite only your Plow messages"
         #expect(agent.standing(on: HostEntry(name: "pi", isThisMac: false, online: false), standing(mapped: true, blocked: false))
             == "Offline, so its standing there can't be checked")
         #expect(agent.standing(on: pi, nil) == "Checking…")

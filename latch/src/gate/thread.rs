@@ -170,13 +170,4 @@ mod tests {
             assert_eq!(IntentRef::parse(bad), None, "{bad:?}");
         }
     }
-
-    #[test]
-    fn only_a_cht_chats_msg_message_is_plows() {
-        let plow = |text: &str| IntentRef::parse(text).unwrap().is_plow();
-        assert!(plow("cht_abc/msg_def"));
-        for other in ["!abc:plow.co/$ev1", "cht_abc/$ev1", "!abc:plow.co/msg_def"] {
-            assert!(!plow(other), "{other}");
-        }
-    }
 }

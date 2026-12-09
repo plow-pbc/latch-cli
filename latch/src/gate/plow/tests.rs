@@ -33,7 +33,7 @@ fn others_are_labelled_by_who_they_are_to_the_chat() {
         plow_said,
     ]);
     let group = chat(&[member("Patrick", true), member("Dana", false)]);
-    let thread = thread(&group, &messages, Timestamp::now());
+    let thread = thread_of(&group, &messages);
     assert!(thread.sender_is_owner && !thread.is_owner_dm);
     assert_eq!(thread.cited.id.as_deref(), Some("msg_ask"));
     assert_eq!(thread.later_owner.len(), 1);
@@ -50,7 +50,7 @@ fn others_are_labelled_by_who_they_are_to_the_chat() {
 }
 
 fn thread_of(chat: &Chat, messages: &[Message]) -> Thread {
-    thread(chat, messages, Timestamp::now())
+    thread(chat, &[], messages, Timestamp::now())
 }
 
 /// Others' later messages are the past day's, newest 50; what an owner
@@ -98,4 +98,34 @@ fn context_is_the_recent_window_plus_every_owner_reply_target() {
         thread.later_owner[0].replies_to.as_deref(),
         Some("msg_stale")
     );
+}
+
+/// A reply to a photo answers the photo, not the text sent with it.
+#[test]
+fn a_reply_to_an_attachment_answers_that_attachment() {
+    let mut offer = message(CHAT, "msg_offer", agent_sender("self"), "Send the menu?", 5);
+    offer["attachments"] = json!([{"uid": "att_1", "part_index": 1, "filename": "menu.pdf"}]);
+    let mut yes = owner("msg_yes", "yes", 1);
+    yes["reply_to"] = json!({"part_index": 1, "message": offer.clone()});
+    let mut also = owner("msg_also", "and this", 0);
+    also["reply_to"] = json!({"part_index": 0, "message": offer});
+    let thread = thread_of(&chat(&[member("Patrick", true)]), &read(vec![yes, also]));
+    assert_eq!(thread.cited.replies_to.as_deref(), Some("msg_offer#1"));
+    assert_eq!(
+        thread.later_owner[0].replies_to.as_deref(),
+        Some("msg_offer")
+    );
+    let shown: Vec<(&str, &str)> = thread
+        .context
+        .iter()
+        .map(|c| (c.id.as_deref().unwrap(), c.text.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("msg_offer", "Send the menu?"),
+            ("msg_offer#1", "[an attachment: menu.pdf]")
+        ]
+    );
+    assert!(thread.context.iter().all(|c| c.pinned));
 }

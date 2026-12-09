@@ -37,8 +37,9 @@ run.
   for, it passes `--intent CHAT/MESSAGE`, the ids of that message and its
   Plow chat, from any chat you share with it (your 1:1 or a group); a
   Swarm message is cited as `--intent ROOM/EVENT`. The host reads
-  that message itself, with your later messages in its chat: a later
-  “stop” wins, though only in the chat the agent cites. A group you share with the agent counts too. A missing
+  that message itself, with your later messages in its Plow chat or Swarm
+  room: a later “stop” wins, though only there. A Swarm message in a
+  thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
   citation, someone else's message or a thread you closed with ✅ or ❌
   gives no conversation, and only the
   other two checks are asked. For Swarm citations, each host maps the

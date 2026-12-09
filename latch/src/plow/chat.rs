@@ -22,6 +22,8 @@ use crate::failure::Failure;
 pub const PAGE: usize = 100;
 /// The most pages a read asks for before it gives up on finding a message.
 pub const PAGES: usize = 10;
+/// The most messages just before the found one a read keeps.
+pub const EARLIER: usize = 3;
 
 /// A line, by its uid.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -106,12 +108,27 @@ pub struct Message {
     /// The message this one answers, in the same chat, when Plow has it.
     #[serde(default)]
     pub reply_to: Option<Reply>,
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
 }
 
 #[derive(Deserialize, Clone, Debug)]
 pub struct Reply {
+    /// The part of `message` answered, when Plow knows it: its text, or
+    /// one of its attachments.
+    #[serde(default)]
+    pub part_index: Option<u32>,
     /// Without its own `reply_to`: Plow embeds one level.
     pub message: Box<Message>,
+}
+
+/// A file sent with a message: the part of it at `part_index`.
+#[derive(Deserialize, Clone, Debug)]
+pub struct Attachment {
+    #[serde(default)]
+    pub part_index: Option<u32>,
+    #[serde(default)]
+    pub filename: Option<String>,
 }
 
 /// One page of a chat's messages, newest first.
@@ -124,8 +141,13 @@ pub struct Page {
 /// How far back a read went for a message.
 #[derive(Debug)]
 pub enum History {
-    /// The message, then every one after it, oldest first.
-    Found(Vec<Message>),
+    /// The message, then every one after it, oldest first (`from`); and
+    /// up to `EARLIER` messages just before it on the same page, oldest
+    /// first (`earlier`).
+    Found {
+        earlier: Vec<Message>,
+        from: Vec<Message>,
+    },
     /// The chat's whole history was read, and the message isn't in it.
     Exhausted,
     /// `PAGES` pages were read, there are more, and it wasn't in them.
@@ -242,9 +264,15 @@ impl<'a> Read<'a> {
             let page = self.within(self.plow.messages(chat_uid, after)).await?;
             let more = page.has_more && !page.data.is_empty();
             if let Some(at) = page.data.iter().position(|m| m.uid == message_uid) {
-                read.extend(page.data.into_iter().take(at + 1));
+                let mut data = page.data.into_iter();
+                read.extend(data.by_ref().take(at + 1));
                 read.reverse();
-                return Ok(History::Found(read));
+                let mut earlier: Vec<Message> = data.take(EARLIER).collect();
+                earlier.reverse();
+                return Ok(History::Found {
+                    earlier,
+                    from: read,
+                });
             }
             if !more {
                 return Ok(History::Exhausted);
