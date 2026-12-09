@@ -199,12 +199,12 @@ fn absent(ran: &Output) -> bool {
 
 const MANIFEST: &str = "plow/.claude-plugin/plugin.json";
 
-/// The plugin's version: plow's, and a digest of the plugin's other files,
-/// so it changes whenever they do. Claude Code keeps its own copy of the
+/// The plugin's version: plow's, and a digest of the plugin's files, so it
+/// changes whenever they do. Claude Code keeps its own copy of the
 /// plugin under that version, and copies it again only for a new one.
 pub(super) fn plugin_version() -> String {
     let mut digest = Sha256::new();
-    for (path, text) in PLUGIN.iter().filter(|(path, _)| *path != MANIFEST) {
+    for (path, text) in PLUGIN {
         digest.update(path.as_bytes());
         digest.update([0]);
         digest.update(text.as_bytes());

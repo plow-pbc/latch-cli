@@ -16,9 +16,9 @@ browser: the host opens pages, reads them and acts on them for you.
   Mac), latch signs in as you, this machine's Plow agent. Leave it set,
   and never pass `--state-dir` or point latch at `~/.latch` there: that
   folder belongs to your owner.
-- Find the host with `latch status`, and name it on every command with
-  `--host NAME`. Any host on your owner's Plow account works. Tell your
-  owner which host you used.
+- Find an online host with `latch status`, and name it on every command
+  with `--host NAME`. Any host on your owner's Plow account works. Tell
+  your owner which host you used.
 - When you act on something someone asked for in a Plow chat, cite that
   message with `--intent CHAT/MESSAGE`. Take `CHAT` and `MESSAGE` from the
   `chat` and `message` attributes of its `<plow-message>` tag; for
