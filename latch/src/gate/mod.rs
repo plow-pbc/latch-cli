@@ -396,12 +396,19 @@ impl Gatekeeper {
         let chat = self.conversation(uid, cited, gate).await;
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
+        // Plow answers alike for a chat off the agent's line and one that
+        // doesn't exist, and so does the agent's refusal; the audit tells.
+        let plow = cited
+            .and_then(IntentRef::parse)
+            .is_some_and(|i| i.is_plow());
+        let told = unread.map(|unread| match unread {
+            "not_shared" if plow => "intent_not_found",
+            _ => unread,
+        });
         // A new account is made in the owner's name: only on their own ask.
-        if let Some(unread) = unread
-            && shown["operation"] == "vault.create"
-        {
+        if unread.is_some() && shown["operation"] == "vault.create" {
             let mut failure = denied("intent_required", CREATE_UNASKED.into());
-            failure.details["chat"] = json!(unread);
+            failure.details["chat"] = json!(told);
             return Err(failure);
         }
         let chat = chat.ok();
@@ -420,8 +427,8 @@ impl Gatekeeper {
             .await?;
         // A refusal says when the citation gave no conversation to judge by.
         verdict(p, CLEAR_P).map_err(|mut failure| {
-            if let Some(unread) = unread {
-                failure.details["chat"] = json!(unread);
+            if let Some(told) = told {
+                failure.details["chat"] = json!(told);
             }
             failure
         })

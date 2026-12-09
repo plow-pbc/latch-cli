@@ -314,6 +314,13 @@ async fn a_plow_citation_that_cant_be_used_is_judged_as_uncited() {
             let (checks, state) = (host.judge.checks(), host.judge.state());
             let uncited = host.agent(None, action).await;
             assert_eq!(judgment.gate["chat"], unread, "{cited}");
+            if let Err(failure) = &judgment.verdict {
+                let told = match unread {
+                    "not_shared" => "intent_not_found",
+                    _ => unread,
+                };
+                assert_eq!(failure.details["chat"], told, "{cited}");
+            }
             assert_eq!(reason(&judgment), reason(&uncited), "{unread} {cited}");
             assert_eq!(checks, host.judge.checks(), "{unread} {cited}");
             assert_eq!(

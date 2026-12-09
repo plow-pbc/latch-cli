@@ -169,8 +169,9 @@ replies to when Plow still has that (a reply to a photo or file
 answers that attachment). A later “stop” wins. Only your own words
 say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
-room you share with the agent may be cited, a group's included: a
-conversation can only add a reason to refuse. A citation gives no
+room you share with the agent may be cited, a group's included. A
+conversation can add a reason to refuse, and your own words in it can
+also clear one, as when you named who to send something to. A citation gives no
 conversation, and the action is judged on the other two checks alone, when
 there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
