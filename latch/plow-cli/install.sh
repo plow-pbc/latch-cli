@@ -1,0 +1,90 @@
+#!/bin/sh
+# Installs plow from one of its releases on releases.plow.co, by its tag,
+# into ~/.local/bin or the folder --bin-dir names.
+#
+#   sh install.sh TAG [--bin-dir DIR]
+set -eu
+usage='usage: install.sh TAG [--bin-dir DIR]'
+case "${1:-}" in
+  -h | --help) echo "$usage"; exit 0 ;;
+  "" | -*) echo "$usage" >&2; exit 1 ;;
+esac
+tag=$1
+shift
+bin="$HOME/.local/bin"
+case "$#/${1:-}" in
+  0/) ;;
+  2/--bin-dir) bin=$2 ;;
+  *) echo "$usage" >&2; exit 1 ;;
+esac
+printf '%s\n' "$tag" | LC_ALL=C grep -Eq '^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$' || { echo 'expected a plow release tag such as plow-v0.1.0-7' >&2; exit 1; }
+releases=https://releases.plow.co/latch-cli/releases
+# The minisign public key (id DA695E5C4D2D36B9) Plow's releases are signed
+# with. It signs latch's too: a signature counts only if its trusted comment
+# is exactly `plow <tag>`.
+release_key=RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu
+command -v curl >/dev/null || { echo 'install curl first' >&2; exit 1; }
+case "$(uname -s)/$(uname -m)" in
+  Darwin/arm64) target=aarch64-apple-darwin ;;
+  Darwin/x86_64) target=x86_64-apple-darwin ;;
+  Linux/x86_64) target=x86_64-unknown-linux-musl ;;
+  Linux/aarch64|Linux/arm64) target=aarch64-unknown-linux-musl ;;
+  *) echo 'unsupported OS/architecture' >&2; exit 1 ;;
+esac
+[ "$(uname -s)" = Darwin ] || command -v openssl >/dev/null || { echo "install OpenSSL 3 first: it checks the release's signature" >&2; exit 1; }
+case "$bin" in /*) ;; *) bin="$(pwd)/$bin" ;; esac
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+mkdir "$tmp/release" "$tmp/unpacked"
+archive="$tag-$target.tar.gz"
+for file in "$archive" SHA256SUMS SHA256SUMS.minisig; do
+  curl -fsSL --proto '=https' -o "$tmp/release/$file" "$releases/$tag/$file" || { echo "could not download $tag/$file" >&2; exit 1; }
+done
+cd "$tmp"
+plow="unpacked/$tag-$target/plow"
+# Nothing in the archive runs until SHA256SUMS is signed with the release key
+# as `plow <tag>` and lists the archive. A Mac has no tool for minisign's
+# signatures, so there the release's own plow checks it, once codesign and
+# Gatekeeper vouch that Plow signed and notarized it: a Mac unpacks the
+# archive first, to reach it. On Linux, openssl checks minisign's Ed25519
+# signature of SHA256SUMS's BLAKE2b-512 hash, then its signature of that
+# signature and the trusted comment, and the archive is unpacked only once
+# both check out.
+if [ "$(uname -s)" = Darwin ]; then
+  tar -xzf "release/$archive" -C unpacked
+  { codesign --verify --strict \
+      -R='anchor apple generic and identifier "co.plow.plow" and certificate leaf[subject.OU] = "3559PD337Z"' "$plow" &&
+    spctl --assess --type open --context context:primary-signature "$plow"; } ||
+    { echo "the plow in $archive is not one Plow signed; nothing installed" >&2; exit 1; }
+  "$plow" verify-signature --key "$release_key" --tag "$tag" release/SHA256SUMS >/dev/null
+else
+  printf '%s\n' "$release_key" | openssl base64 -d -A > release.key &&
+    sed -n 2p release/SHA256SUMS.minisig | openssl base64 -d -A > signature &&
+    # The key and signature bytes follow minisign's 2-byte algorithm and
+    # 8-byte key id; the DER header makes the key one openssl reads.
+    { printf '\060\052\060\005\006\003\053\145\160\003\041\000'; dd if=release.key bs=1 skip=10 2>/dev/null; } > release.der &&
+    dd if=signature of=signature.ed25519 bs=1 skip=10 2>/dev/null &&
+    openssl dgst -blake2b512 -binary release/SHA256SUMS > hash &&
+    openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in hash -sigfile signature.ed25519 >/dev/null &&
+    [ "$(sed -n 3p release/SHA256SUMS.minisig)" = "trusted comment: plow $tag" ] &&
+    { cat signature.ed25519; printf 'plow %s' "$tag"; } > comment &&
+    sed -n 4p release/SHA256SUMS.minisig | openssl base64 -d -A > comment.sig &&
+    openssl pkeyutl -verify -pubin -keyform DER -inkey release.der -rawin -in comment -sigfile comment.sig >/dev/null
+fi || { echo "SHA256SUMS is not signed with the release key for plow $tag; nothing installed" >&2; exit 1; }
+cd release
+awk -v name="$archive" '$2 == name {print; found=1} END {if (!found) exit 1}' SHA256SUMS > ../selected.sha256 ||
+  { echo "SHA256SUMS does not list $archive; nothing installed" >&2; exit 1; }
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum -c ../selected.sha256
+else
+  shasum -a 256 -c ../selected.sha256
+fi
+cd "$tmp"
+[ "$(uname -s)" = Darwin ] || tar -xzf "release/$archive" -C unpacked
+# Into place by a rename in the same folder, so a running plow is never
+# half-written.
+mkdir -p "$bin"
+cp "$plow" "$bin/.plow.new"
+chmod 755 "$bin/.plow.new"
+mv -f "$bin/.plow.new" "$bin/plow"
+"$bin/plow" --version

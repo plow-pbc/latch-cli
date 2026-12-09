@@ -341,6 +341,13 @@ def steps(where, suites, gate, shard, archive=None, ci=False, only=None):
             install = ["env", f"LATCH_RELEASE_LATCH={latch}", *install]
         out.append(("install.sh", ["installer"], install, ROOT))
         out.append(("install-binary.sh", ["installer"], ["python3", "scripts/test-install.py"], ROOT))
+        plow_install = ["python3", "scripts/test-plow-install.py"]
+        if where == "macos":
+            # As with latch, the plow just built checks the signatures.
+            out.append(("plow", ["installer"], ["cargo", "build", "--locked", "-p", "plow-cli"], LATCH))
+            plow = LATCH / target_dir(where) / "debug/plow"
+            plow_install = ["env", f"PLOW_RELEASE_PLOW={plow}", *plow_install]
+        out.append(("plow install.sh", ["installer"], plow_install, ROOT))
         out.append(("dev-login.py", ["installer"], ["python3", "scripts/test-dev-login.py"], LATCH))
         if where == "macos":
             # Its ContractTests run the latch just built.

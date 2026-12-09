@@ -4,7 +4,7 @@ Every crate `latch` depends on directly, and why. The usage numbers are from
 the library audit (crates.io and GitHub APIs, pulled 2026-10-14). `rand` is not in
 the audit; its row was pulled from the same APIs on 2026-10-15, and the vault's six
 (`aes-gcm` to `zip`, named in the browser spec) on 2026-10-19, `qrcode` on 2026-10-19, and the two `tracing` crates on 2026-10-21, `minisign-verify` and `minisign` on 2026-10-22, `unicode-width` on 2026-10-23. Downloads
-are all-time / last 90 days. The bar for a new crate: widely used, actively
+are all-time / last 90 days. The two WebSocket rows were pulled on 2026-11-24. The bar for a new crate: widely used, actively
 maintained, from a known owner. Add a row here in the same change that adds a
 crate to `Cargo.toml`. `cargo deny --locked check` holds the whole locked graph
 to `deny.toml`: no published advisory, only the listed licenses, crates.io
@@ -20,6 +20,8 @@ only. CI runs it on every dependency change and daily.
 | `seccompiler` (Linux only) | Worker seccomp filters after bubblewrap; pinned | 24.3M / 8.1M | 131 (rust-vmm monorepo) | rust-vmm org | 0.5.0 (2025-03-07) | Apache-2.0/BSD-3 |
 | `rand` | Heartbeat jitter and backoff; random ids, keys and nonces | 1,909M / 512M | 2.1k | rust-random org | 0.10.3 (2026-09-20) | MIT/Apache-2.0 |
 | `reqwest` (json, rustls) | HTTPS client for the Plow directory | 801M / 215M | 11.9k | seanmonstar | 0.13.5 (2026-09-08) | MIT/Apache-2.0 |
+| `futures-util` (sink) | Send and receive DevTools WebSocket messages. Already in the lockfile through iroh | 1,185M / 335M | 5.9k (futures-rs) | rust-lang org | 0.3.34 (2026-08-11) | MIT/Apache-2.0 |
+| `tokio-websockets` | Loopback DevTools WebSocket. Already in the lockfile through iroh-relay | 22M / 10M | 154 | Gelbpunkt | 0.13.3 (2026-06-25) | MIT |
 | `serde` | Plain structs to and from JSON | 1,531M | 10.9k | serde-rs org | 1.0.229 (2026-07-18) | MIT/Apache-2.0 |
 | `serde_json` | The JSON format for serde | 1,434M | 5.7k | serde-rs org | 1.0.154 (2026-10-11) | MIT/Apache-2.0 |
 | `sha2` | sha256 for the audit log's hash chain | 1,062M / 302M | 2.3k | RustCrypto org | 0.11.1 (2026-10-12) | MIT/Apache-2.0 |
@@ -34,7 +36,7 @@ only. CI runs it on every dependency change and daily.
 | `zip` (deflate) | The vault: reading 1Password's 1PUX exports | 307M / 87M | 360 | zip-rs org | 9.0.5 (2026-10-17) | MIT |
 | `qrcode` (no default features) | `latch vault link`'s QR code in the terminal | 23M / 6.0M | 563 | kennytm | 0.14.1 (2024-07-05); the last release, small and finished rather than abandoned (repository active 2025-08) | MIT/Apache-2.0 |
 | `unicode-width` | The bare `latch` overview: how many terminal columns a row takes, to cut it to fit | 900M / 199M | 321 | unicode-rs org | 0.2.2 (2025-10-06) | MIT/Apache-2.0 |
-| `minisign-verify` | `latch update`: checks a release's minisign signature (Ed25519) with the key latch carries; no dependencies of its own | 17.8M / 7.8M | 43 | jedisct1 (minisign's author) | 0.3.0 (2026-09-25) | MIT |
+| `minisign-verify` | `latch update`, and `plow verify-signature` for plow's installer on a Mac: checks a release's minisign signature (Ed25519) with the key latch carries; no dependencies of its own | 17.8M / 7.8M | 43 | jedisct1 (minisign's author) | 0.3.0 (2026-09-25) | MIT |
 
 TLS comes with reqwest and iroh: `rustls` (1,003M / 232M downloads, 7.7k
 stars, rustls org) on its `aws-lc-rs` backend (262M / 98M, aws org). iroh is
@@ -71,6 +73,21 @@ Tests only: `tokio` (row above) runs its async tests.
 Not used, although the audit lists them: `anyhow` and `thiserror`. A failure
 is one plain struct (`src/failure.rs`) with an exit kind, a code and a
 message, which is all the error contract needs.
+
+## `plow-cli`
+
+The `plow` command (`plow-cli/`). Its crates are latch's own, at latch's
+versions and on the rows above: `clap`, `serde`, `serde_json`, `tokio`,
+`reqwest` (Plow's chat API), `tokio-websockets` (Plow's WebSocket, here over
+`wss://` with its `rustls-platform-verifier` feature, the system's roots as
+reqwest uses them) and `futures-util`. One more, pulled 2026-12-07:
+
+| Crate | Used for | Downloads (all / 90 d) | Stars | Owner | Version (released) | License |
+|---|---|---|---|---|---|---|
+| `rustls` (aws_lc_rs) | Installs AWS-LC as the crypto provider the WebSocket's TLS uses; already built in through reqwest, so still one crypto library | 1,227M / 331M | 8.0k | rustls org | 0.23.46 (2026-10-14) | Apache-2.0/ISC/MIT |
+
+Tests only: `tempfile` (row above) for throwaway homes and credential files,
+and `tokio-websockets`' `server` feature for the stub Plow's socket.
 
 ## The Messages reader (messages-reader/, Swift)
 

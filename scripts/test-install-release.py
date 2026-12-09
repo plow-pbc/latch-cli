@@ -57,6 +57,35 @@ def number(data):
     return int.from_bytes(hashlib.sha512(data).digest(), "little")
 
 
+def fake_tools(tools, served, machine, signed):
+    """Writes into TOOLS a curl that serves FIXTURE's files for the
+    releases.plow.co paths that start with one of SERVED, a uname for
+    SYSTEM on MACHINE, and the codesign and Gatekeeper that judge the
+    release's program SIGNED or not."""
+    urls = "\n".join(f'  https://releases.plow.co/{path}*) cp "$FIXTURE/${{url##*/}}" "$out" ;;'
+                     for path in served)
+    (tools / "curl").write_text(f'''#!/bin/sh
+out=""
+url=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o | --proto) [ "$1" = -o ] && out=$2; shift 2 ;;
+    -*) shift ;;
+    *) url=$1; shift ;;
+  esac
+done
+case "$url" in
+{urls}
+  *) exit 22 ;;
+esac
+''')
+    (tools / "uname").write_text(f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n')
+    for tool in ["codesign", "spctl"]:
+        (tools / tool).write_text(f"#!/bin/sh\nexit {0 if signed else 1}\n")
+    for tool in tools.iterdir():
+        tool.chmod(0o755)
+
+
 class Key:
     """A minisign key pair: its public key line, and signatures as minisign writes them."""
 
@@ -88,7 +117,8 @@ OTHER = Key(b"another key")
 class ReleaseInstall(unittest.TestCase):
     def run_install(self, machine, target, corrupt=False, relative_state=False,
                     relative_bin=False, release="v0.1.0", client_only=False, sums_key=RELEASE,
-                    latest_key=RELEASE, sums_signed=True, app_signed=True, smuggled=None):
+                    latest_key=RELEASE, sums_signed=True, app_signed=True, smuggled=None,
+                    sums_comment="latch v0.1.0", latest_comment="latch v0.1.0"):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             caller = root / "caller"
@@ -133,35 +163,11 @@ fi
             sums = f"{digest}  {archive.name}\n".encode()
             (root / "SHA256SUMS").write_bytes(sums)
             if sums_signed:
-                (root / "SHA256SUMS.minisig").write_text(sums_key.sign(sums))
+                (root / "SHA256SUMS.minisig").write_text(sums_key.sign(sums, sums_comment))
             latest = b'{"tag":"v0.1.0","build":1}\n'
             (root / "latest.json").write_bytes(latest)
-            (root / "latest.json.minisig").write_text(latest_key.sign(latest))
-            # curl, serving the release from FIXTURE as releases.plow.co would.
-            (tools / "curl").write_text('''#!/bin/sh
-out=""
-url=""
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    -o | --proto) [ "$1" = -o ] && out=$2; shift 2 ;;
-    -*) shift ;;
-    *) url=$1; shift ;;
-  esac
-done
-case "$url" in
-  https://releases.plow.co/latch-cli/latest.json*) cp "$FIXTURE/${url##*/}" "$out" ;;
-  https://releases.plow.co/latch-cli/releases/v0.1.0/*) cp "$FIXTURE/${url##*/}" "$out" ;;
-  *) exit 22 ;;
-esac
-''')
-            (tools / "uname").write_text(
-                f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n'
-            )
-            # codesign and Gatekeeper, as they judge the fixture's app.
-            for tool in ["codesign", "spctl"]:
-                (tools / tool).write_text(f"#!/bin/sh\nexit {0 if app_signed else 1}\n")
-            for tool in tools.iterdir():
-                tool.chmod(0o755)
+            (root / "latest.json.minisig").write_text(latest_key.sign(latest, latest_comment))
+            fake_tools(tools, ["latch-cli/latest.json", "latch-cli/releases/v0.1.0/"], machine, app_signed)
             result_file = root / "result"
             options = ["--state-dir", state_arg]
             if relative_bin:
@@ -248,6 +254,16 @@ esac
     def test_a_latest_json_signed_with_another_key_never_runs_setup(self):
         result = self.install(release="latest", latest_key=OTHER)
         self.assertRefused(result, "latest.json is not signed with latch's release key")
+
+    def test_a_signature_for_another_program_or_release_never_runs_setup(self):
+        # The release key also signs other programs' releases: only one signed
+        # as `latch <tag>` of this release counts.
+        for comment in ["plow v0.1.0", "latch v0.0.9", "latch v0.1.0 "]:
+            with self.subTest(comment=comment):
+                result = self.install(sums_comment=comment)
+                self.assertRefused(result, "SHA256SUMS is not signed with latch's release key for latch v0.1.0")
+                result = self.install(release="latest", latest_comment=comment)
+                self.assertRefused(result, "latest.json is not signed with latch's release key for latch v0.1.0")
 
     # Only a Mac's release carries an app, signed by Plow.
     if SYSTEM == "Darwin":

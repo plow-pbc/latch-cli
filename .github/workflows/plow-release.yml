@@ -1,0 +1,237 @@
+name: plow-release
+# A plow release is a manual run from main: it mints plow-v<version>-<run
+# number>, e.g. plow-v0.1.0-7, and builds plow for Linux (static musl,
+# x86_64 and aarch64) and macOS (arm64 and x86_64). The macOS builds are
+# signed with latch's Developer ID as co.plow.plow and notarized, the way the
+# release workflow signs latch's Messages reader: a bare program carries no
+# stapled ticket, and Gatekeeper finds its notarization online. SHA256SUMS,
+# over the archives and plow's install.sh, is signed with latch's release key
+# as `plow <tag>`, and all of it is uploaded to
+# releases.plow.co/latch-cli/releases/<tag>/ and added to a draft release
+# that is never marked latest. Nothing promotes a plow release: install.sh
+# installs a tag it is given.
+run-name: plow release (build ${{ github.run_number }})
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+# Releases run one at a time, so two can never mint the same tag.
+concurrency:
+  group: plow-release
+  cancel-in-progress: false
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.mint.outputs.tag }}
+    steps:
+      - name: Require main for release dispatch
+        shell: bash
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [[ "$REF" != refs/heads/main ]]; then
+            echo 'Release dispatch is restricted to main.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - id: mint
+        shell: bash
+        run: |
+          package=$(sed -n 's/^version = "\([^"]*\)"/\1/p' latch/plow-cli/Cargo.toml | head -1)
+          tag="plow-v$package-${{ github.run_number }}"
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+            echo "tag $tag already exists" >&2
+            exit 1
+          fi
+          [[ "$tag" =~ ^plow-v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+$ ]]
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Version: $tag"
+      # A draft has no tag until a person publishes it, and promote.yml skips
+      # plow's tags.
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.mint.outputs.tag }}
+        run: |
+          gh release create "$TAG" --draft --latest=false --target "$GITHUB_SHA" --title "plow $TAG" \
+            --notes "Built from \`main\` @ \`$GITHUB_SHA\`."
+  linux:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, target: x86_64-unknown-linux-musl, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        working-directory: latch
+        run: |
+          ./build-musl.sh '${{ matrix.arch }}' plow
+          sudo chown -R "$(id -u):$(id -g)" target/cargo-home 'target/musl-${{ matrix.arch }}'
+          file 'target/musl-${{ matrix.arch }}/release/plow' | tee /dev/stderr | grep -Eq 'statically linked|static-pie linked'
+      - name: Package
+        run: |
+          sh scripts/package-plow.sh "$TAG" '${{ matrix.target }}' 'latch/target/musl-${{ matrix.arch }}/release/plow'
+          tar -xzf "dist/$TAG-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$TAG-${{ matrix.target }}/plow" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plow-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+  # Each built, signed and notarized in one job on Apple Silicon, with the
+  # release environment's Developer ID: x86_64 is cross-compiled and runs
+  # under Rosetta.
+  macos:
+    needs: version
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-apple-darwin, x86_64-apple-darwin]
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      BINARY: latch/target/${{ matrix.target }}/release/plow
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install && rustup target add '${{ matrix.target }}'
+        working-directory: latch
+      # Who signs (latch/macos/identity.sh), for every step after this.
+      - name: Identity
+        run: env -i /bin/sh -c 'set -a; . latch/macos/identity.sh; env' | grep '^LATCH_' >> "$GITHUB_ENV"
+      - name: Load signing credentials
+        uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          APPLE_CERTIFICATE_P12_BASE64: op://terraform/GitHub Actions Release Secrets/APPLE_CERTIFICATE_P12_BASE64
+          APPLE_CERTIFICATE_PASSWORD: op://terraform/GitHub Actions Release Secrets/APPLE_CERTIFICATE_PASSWORD  # pragma: allowlist secret
+          APPLE_NOTARY_APPLE_ID: op://terraform/GitHub Actions Release Secrets/APPLE_NOTARY_APPLE_ID
+          APPLE_NOTARY_TEAM_ID: op://terraform/GitHub Actions Release Secrets/APPLE_NOTARY_TEAM_ID
+          APPLE_NOTARY_PASSWORD: op://terraform/GitHub Actions Release Secrets/APPLE_NOTARY_PASSWORD  # pragma: allowlist secret
+      - name: Import signing identity
+        shell: bash
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
+          echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
+          keychain_password=$(openssl rand -base64 32)
+          security create-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN_PATH"
+          cert="$RUNNER_TEMP/cert.p12"
+          echo "$APPLE_CERTIFICATE_P12_BASE64" | base64 --decode > "$cert"
+          security import "$cert" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          rm "$cert"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$KEYCHAIN_PATH"
+          security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "\"$LATCH_SIGNING_IDENTITY\""
+          xcrun notarytool store-credentials plow-notary --keychain "$KEYCHAIN_PATH" \
+            --apple-id "$APPLE_NOTARY_APPLE_ID" --team-id "$APPLE_NOTARY_TEAM_ID" --password "$APPLE_NOTARY_PASSWORD"
+      - name: Build and sign
+        run: |
+          (cd latch && cargo build --release --locked -p plow-cli --target '${{ matrix.target }}')
+          codesign --force --options runtime --timestamp --identifier co.plow.plow \
+            --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$BINARY"
+      - name: Notarize
+        shell: bash
+        run: |
+          ditto -c -k --keepParent "$BINARY" "$RUNNER_TEMP/plow.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/plow.zip" --keychain-profile plow-notary \
+            --keychain "$KEYCHAIN_PATH" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
+          if [[ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]]; then
+            xcrun notarytool log "$(jq -r .id "$RUNNER_TEMP/notary.json")" --keychain-profile plow-notary --keychain "$KEYCHAIN_PATH"
+            exit 1
+          fi
+      # Signed by the team as co.plow.plow, hardened and time-stamped, and
+      # notarized; Gatekeeper assesses a bare program by its own signature.
+      - name: Verify and package
+        shell: bash
+        run: |
+          codesign --verify --strict --verbose=2 "$BINARY"
+          details=$(codesign -dvvv "$BINARY" 2>&1)
+          echo "$details"
+          grep -Fx 'Identifier=co.plow.plow' <<< "$details"
+          grep -Fx "TeamIdentifier=$LATCH_TEAM_ID" <<< "$details"
+          grep -Fx "Authority=$LATCH_SIGNING_IDENTITY" <<< "$details"
+          grep -E '^CodeDirectory .*flags=0x10000\(runtime\)' <<< "$details"
+          grep -E '^Timestamp=' <<< "$details"
+          assessment=$(spctl --assess -vvv --type open --context context:primary-signature "$BINARY" 2>&1) || true
+          echo "$assessment"
+          grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
+          "$BINARY" --version
+          sh scripts/package-plow.sh "$TAG" '${{ matrix.target }}' "$BINARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plow-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+      - name: Remove signing keychain
+        if: always()
+        shell: bash
+        run: if [[ -n "${KEYCHAIN_PATH:-}" ]]; then security delete-keychain "$KEYCHAIN_PATH" || true; fi
+  publish:
+    needs: [version, linux, macos]
+    runs-on: ubuntu-24.04
+    # The release key and the upload role are the release environment's only.
+    environment: release
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: plow-*
+          path: dist
+          merge-multiple: true
+      - name: Write SHA256SUMS
+        run: |
+          cp latch/plow-cli/install.sh dist/
+          set -- dist/*.tar.gz
+          [ "$#" -eq 4 ]
+          (cd dist && sha256sum -- *.tar.gz install.sh > SHA256SUMS)
+      - name: Load the release key
+        uses: 1password/load-secrets-action@v2
+        with:
+          export-env: true
+        env:
+          OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
+          LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
+      # The key has no password (minisign -G -W): 1Password is what keeps it.
+      # `plow <tag>` keeps the signature from passing for any latch release.
+      - name: Sign SHA256SUMS
+        shell: bash
+        run: |
+          sudo apt-get install -y minisign
+          key="$RUNNER_TEMP/minisign.key"
+          (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
+          minisign -S -s "$key" -m dist/SHA256SUMS -t "plow $TAG"
+          minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
+          rm "$key"
+          minisign -V -p "$RUNNER_TEMP/minisign.pub" -m dist/SHA256SUMS | grep -Fx "Trusted comment: plow $TAG"
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
+          aws-region: us-west-2
+      # Never rewritten once published, so caches may keep them for good.
+      - name: Upload the release
+        run: |
+          aws s3 cp dist "s3://releases.plow.co/latch-cli/releases/$TAG/" --recursive \
+            --cache-control 'public, max-age=31536000, immutable'
+      - name: Add the files to the draft
+        run: gh release upload "$TAG" dist/*

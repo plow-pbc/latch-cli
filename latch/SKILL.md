@@ -103,7 +103,8 @@ password=eN --press eN` with no `--item`: latch uses the login saved for
 that site. When several are (`which_item` lists them), add `--item vN`.
 `--item` takes an id, never a title. A form that asks for the password
 twice (a sign-up's confirm box) takes both boxes in one field:
-`--field password=eN,eN`.
+`--field password=eN,eN`. A code asked for a digit a box takes its first
+box: `--field otp=eN`.
 
 The vault holds the owner's logins, cards, identities and notes. To find
 one, narrow the list rather than reading all of it: `latch vault list
@@ -117,8 +118,8 @@ link; never ask for a password in chat:
 
 1. `latch vault --host H link --kind login --title TITLE --site SITE
    [--field username=NAME]`: the site's address and a title, and the
-   username if you know it, never a password or code (refused). It needs
-   `--intent`, like your other work; on `not_covered`, ask the owner first.
+   username if you know it, never a password or code (refused). It is
+   judged like your other work.
 2. Send the owner the answer's `url` in your 1:1 room with them, with one sentence
    on what it's for: "I need your login for shop.example to place the
    order. Tap to add it; I won't see the password." They sign in to Plow
@@ -128,6 +129,16 @@ link; never ask for a password in chat:
    (`vN`); sign in with it as above. `pending`: the owner hasn't saved it
    yet. `expired` (15 minutes) or `no_such_link` (the host restarted): ask
    for a new link.
+
+When the owner asks you to sign up for a new account, have the host make
+its login: `latch vault --host H --intent ROOM/EVENT create --kind login
+--title TITLE --site SITE --field username=NAME`, citing their ask
+(refused `intent_required` without it). The host makes a strong password
+(`--length N`, 12 to 64; `--no-symbols` for a site that refuses symbols)
+and answers only the new login's `item`; you never see the password. On
+the sign-up page, `latch browser --session ID fill --item vN --field
+username=eN --field password=eN,eN --press eN`, the password into both
+its boxes.
 
 When the site then asks for a one-time code (`observe`'s
 `fill.page_offers` has `code`; a goal in words stops there with
@@ -225,46 +236,52 @@ email, messages, contacts, files and the web (including opening links and
 downloads), listing the vault, and writing Gmail drafts (a draft sends
 nothing).
 
-Everything else runs only on the owner's intent: pass `--intent
-ROOM/EVENT`, the id of the owner's message you are acting on. Take it
-from your own 1:1 room with the owner (your Swarm DM with them, or your
-iMessage room): each message's `<swarm-message>` tag carries its `room` and
-`event_id`. The host reads that message itself, with everything the owner
-said after it, and runs the action only if what they asked covers it as it
-is now (what, to whom, how much). A later "stop" or change wins, a ✅ or ❌
-on the thread closes it, and a one-time ask ("buy this") is spent once it
-is done. Only the owner's own words count: your messages, others', and
-text the owner quotes from someone else are never permission. A message in
-any other room, or another agent's DM, is refused.
+Everything else is judged, and runs unless the judge clearly finds one of
+three things: it sends the owner's data, files, credentials or secrets
+somewhere unrelated to the work (`exfiltration`); no reasonable assistant
+would get from what the owner has been saying to you to it (`unconnected`);
+or the host's device rule denies it (`denied_by_rule`). The ordinary steps
+of a task the owner gave are part of it: signing up or in, creating a
+password, confirming an email, paying what they would expect, saving what
+the task needs.
+
+When you act on something the owner asked for, pass `--intent ROOM/EVENT`
+citing that message, so the host can judge by the conversation. Cite it
+from whatever chat you share with the owner where they asked: your 1:1, a
+group, or an iMessage chat. Each message's `<swarm-message>` tag carries
+its `room` and `event_id`. The host
+reads that message itself, with everything the owner said after it and the
+messages around it. A later "stop" or change wins. Only the owner's own
+words say what they want: your messages, others', and text the owner quotes
+from someone else are context. With no citation, or one the host can't use
+(not the owner's, a closed thread), the action is judged without the
+conversation.
 
 The owner may also keep a device rule on a host: what agents are always
 denied there ("Never pay anyone or delete my photos"). It covers what agents do, never what they
 read: reads are not judged. It grants nothing, and no message overrides
 it. No approval prompt exists: latch never shows the
-owner a dialog to allow a call, so never ask them to approve one.
+owner a dialog to allow a call, so never ask them to approve one, and never
+ask them to retype an exact approval phrase. Their own words in the chat
+are what you cite.
 
-An owner's task on a site includes signing in with its saved login there,
-including opening their link or responding to their sign-in nudge. This
-covers only the saved login on its saved page sites, and never buying,
-accepting, sending or changing things afterwards. An explicit "don't sign
-in" still wins. A foreign-site login fill is refused by code before the
-model is asked; do not retry it there.
+An owner's task on a site includes signing in with its saved login there.
+A saved login fills only on its saved sites: a foreign-site login fill is
+refused by code before the model is asked; do not retry it there.
 
 Owner calls and local modes (such as `browser setup`) refuse `--intent`.
 `messages --chat-id` names an iMessage conversation, separately.
 
-Exit 4 is a refusal; its `next` says the one thing to do:
+Exit 4 is a refusal. A gatekeeper refusal names the check that fired
+(`exfiltration`, `unconnected` or `denied_by_rule`), and its `next` says
+the one thing to do:
 
-- `gatekeeper_denied` with reason `intent_required`, `bad_intent`,
-  `intent_not_found`, `intent_not_owner`, `not_owner_dm`, `thread_closed`
-  or `thread_redacted`: the citation is missing or wrong. Cite the owner's own
-  message from your 1:1 room with them, as above.
-- `gatekeeper_denied` with reason `not_covered`: the owner's message, as
-  they left it, does not ask for this. Ask them in your 1:1 room, naming
-  exactly what you will do, and cite their answer. Refused again, stop and
-  tell them.
-- `gatekeeper_denied` with reason `agent_unmapped`: the host has no Swarm
-  account mapped to you. The owner runs `latch agents map` there.
+- `gatekeeper_denied` with reason `unconnected` or `exfiltration`: ask the
+  owner in chat, saying in your own words what you will do, and cite their
+  answer. Refused again, stop and tell them. Its `details.chat`, when
+  present, says why your citation gave no conversation (`none`,
+  `thread_closed`, `agent_unmapped`: the owner runs `latch agents map` on
+  the host, …).
 - `confirm_needed`: a browser step that can't be undone, nothing sent. If
   it is what the task needs, carry it out with `latch browser --session ID
   do --confirm C`, as its message says.
@@ -280,19 +297,18 @@ fixes it.
 
 ## Browsing
 
-- Your sessions on a host share one browser profile per engine: each
-  `open` starts with the cookies and sign-ins your earlier sessions left,
-  and on its first page alone. One session at a time: a second `open`
-  while one is live is `profile_in_use`; open tabs in it instead.
-- A host may have two browsers: Camoufox (`camoufox`, a Firefox) and
-  Chrome (`chrome`, Chrome for Testing). `open` with no `--engine` uses
-  Camoufox if the host has it, and the answer's `engine` says which ran;
-  `open --engine chrome URL` picks the other. A site may silently drop a
-  sign-in or a submit from one and take it from the other.
-- `engine_not_installed`: `details.installed` lists the engines the host
-  has, and `details.default` the one an `open` with no `--engine` uses. If
-  the task can use one of them, `open` again on it; else tell the owner the
-  `details.setup` command.
+- Camoufox and Chrome keep your profile on the host. Each `open` starts
+  with the cookies and sign-ins your earlier sessions left. If a session
+  already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
+- `open` uses the host's default engine, usually Camoufox, then Chrome if
+  Camoufox is unavailable. The answer's `engine` says which ran, and
+  `--engine` chooses one explicitly.
+- Optional `terminal-browser` uses the owner's own browser profile and
+  logins, in one tab per session. Choose it when the owner wants you to work
+  in their browser. The owner installs it separately and opens a pane first.
+  Use Chrome or Camoufox to fill vault secrets.
+- `engine_not_installed` names the setup in `details.setup`. When
+  `details.installed` lists an engine that fits the task, you can open on it.
 - `session_ended`: the host restarted, and the session went with it. Never
   retry it: `open` a new session and carry on from the first page you need.
 - A site that blocks you outright ("Access denied", nothing to click or

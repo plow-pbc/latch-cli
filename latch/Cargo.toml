@@ -1,8 +1,9 @@
-# The latch workspace: the latch crate (this one) and `mandate` (mandate/),
-# the mandate library Swarm shares. DEPENDENCIES.md has each crate's usage
-# numbers from the library audit.
+# The latch workspace: the latch crate (this one), `mandate` (mandate/),
+# the mandate library Swarm shares, and `plow-cli` (plow-cli/), the `plow`
+# command. DEPENDENCIES.md has each crate's usage numbers from the library
+# audit.
 [workspace]
-members = [".", "mandate"]
+members = [".", "mandate", "plow-cli"]
 
 [package]
 name = "latch"
@@ -33,6 +34,9 @@ libc = "0.2.190"
 rand = "0.10.3"
 # HTTP client for Plow's directory, over rustls (no OpenSSL) so Linux builds stay static.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+# The optional terminal-browser engine uses a loopback DevTools WebSocket.
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-websockets = { version = "0.13", features = ["client", "getrandom", "rand", "sha1_smol"] }
 # Turns our plain structs into JSON and back (Plow's API, our output, config.json).
 serde = { version = "1.0.229", features = ["derive"] }
 # `raw_value`: a decision request's state is sent as written, its keys in

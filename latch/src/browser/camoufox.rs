@@ -141,6 +141,10 @@ impl Camoufox {
             "HOME": scratch,
             "TMPDIR": scratch.join("tmp"),
             "MOZ_CRASHREPORTER_DISABLE": "1",
+            // Never troubleshoot (safe) mode: on macOS, Firefox enters it when
+            // the Option key is held anywhere on the machine at launch.
+            "MOZ_DISABLE_SAFE_MODE_KEY": "1",
+            "MOZ_DISABLE_AUTO_SAFE_MODE": "1",
         });
         #[cfg(target_os = "linux")]
         {

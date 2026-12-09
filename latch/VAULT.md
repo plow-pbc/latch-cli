@@ -102,6 +102,26 @@ quit, the connection drops, or you pick nothing within 15 minutes, it is
 dropped and nothing is saved. A local import reads the file in place;
 neither path deletes your original export.
 
+## A new login for a sign-up: `create`
+
+`latch vault create --kind login --title T --site S --field username=U`
+saves a new login whose password the host makes: 24 characters drawn
+uniformly from letters, digits and the symbols `!#$%*+-.:=?@^_~`, with at
+least one of each (`--length N`, 12 to 64; `--no-symbols` drops the
+symbols). The answer is the new login's id, kind, title and sites; no
+answer, error or audit record holds the password, which leaves the vault
+only by a fill, so the caller signs up with `latch browser fill --item vN
+--field password=eN,eN` into the sign-up form's two boxes. The caller
+gives one site and no value but the username, and only a login is made:
+a second site would let the password be filled somewhere it was never
+made for.
+
+An agent may create, judged like its other work on the site, title and
+username, and only on the owner's ask: a call that cites no owner message
+the host can read (missing, not the owner's, in a closed thread, …) is
+refused `intent_required` before the judge is asked. The audit records
+the item, its title, sites, username and revision.
+
 ## From your phone: a link
 
 `latch vault link` needs a running `serve`, including on this machine: the
@@ -151,8 +171,8 @@ latch vault link --host my-mac --kind login --title Shop --site shop.example \
   site.** The code is the only thing the host checks for an owner's link,
   so the owner should keep it to themselves.
 - **An agent may ask for a login:** `latch vault link --kind login` from an
-  agent needs the owner's message it cites (`--intent`), like its other
-  work, and is judged on the site, title and username it names, and recorded in the audit; it sends
+  agent is judged like its other work, on the site, title and username it
+  names, and recorded in the audit; it sends
   the link to the owner. Any other kind, any secret `--field`, and
   `--page` are refused: an agent's link always opens the page its host
   sets (`$LATCH_PHONE_PAGE` where `latch serve` runs, else
@@ -213,8 +233,9 @@ vault lacks is refused `no_such_item`. The mapping is
 `--field FIELD=eN` for each item field (`username`,
 `password`, `otp` for a login's current authenticator code, computed on
 the host; a card's `number`, `expiry`, `cvv`, …; an identity's or a note's
-fields), `--field number=e4,e5,e6,e7` for a value split across boxes,
-a login's password whole into each of its boxes (`--field
+fields), `--field number=e4,e5,e6,e7` for a value split across boxes
+(a code in one-character boxes by its first box alone), a login's
+password whole into each of its boxes (`--field
 password=e5,e6`, a sign-up's password and confirm boxes, both password
 inputs in one form); or `--suggested S`, a mapping latch suggested. Dates and expiries are
 reshaped to the field's own format. A mapping that includes a login's

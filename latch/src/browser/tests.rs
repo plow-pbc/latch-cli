@@ -383,6 +383,7 @@ conformance!(
     a_browser_that_leaves_calls_unanswered_is_closed,
     a_dialog_that_opens_between_calls_is_refused_at_once,
     typing_that_opens_a_dialog_returns_without_waiting_on_the_page,
+    type_goes_into_an_editable_combobox_and_not_a_button_like_one,
     a_dialog_in_one_session_does_not_hold_another_sessions_download,
     ;
     mac:
@@ -606,6 +607,8 @@ async fn the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing(e
             "FONTCONFIG_PATH",
             "HOME",
             "MOZ_CRASHREPORTER_DISABLE",
+            "MOZ_DISABLE_AUTO_SAFE_MODE",
+            "MOZ_DISABLE_SAFE_MODE_KEY",
             "PATH",
             "TMPDIR",
         ];
@@ -613,7 +616,14 @@ async fn the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing(e
             names.iter().all(|n| allowed.contains(&n.as_str())),
             "{names:?}"
         );
-        assert!(names.iter().any(|n| n == "CAMOU_CONFIG_1") && names.iter().any(|n| n == "HOME"));
+        for needed in [
+            "CAMOU_CONFIG_1",
+            "HOME",
+            "MOZ_DISABLE_AUTO_SAFE_MODE",
+            "MOZ_DISABLE_SAFE_MODE_KEY",
+        ] {
+            assert!(names.iter().any(|n| n == needed), "{needed}: {names:?}");
+        }
         #[cfg(target_os = "linux")]
         {
             let env = fs::read(format!("/proc/{browser}/environ")).unwrap();
@@ -1624,6 +1634,49 @@ async fn typing_that_opens_a_dialog_returns_without_waiting_on_the_page(engine: 
         .await
         .unwrap();
     session.call(json!({"op": "observe"})).await.unwrap();
+    session.close().await.unwrap();
+}
+
+/// An address autocomplete field is an input with role=combobox: type takes
+/// it like any text field, and refuses a combobox with nothing to type into.
+async fn type_goes_into_an_editable_combobox_and_not_a_button_like_one(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let port = serve(vec![(
+        "/".into(),
+        br#"<!doctype html>
+<label>Street <input role="combobox" aria-autocomplete="list" aria-expanded="false"></label>
+<div role="combobox" aria-label="Country" tabindex="0">United States</div>
+<button role="combobox" aria-label="State">CA</button>"#
+            .to_vec(),
+    )]);
+    let mut session =
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
+            .await
+            .unwrap();
+    let url = format!("http://127.0.0.1:{port}/");
+    let page = session
+        .call(json!({"op": "open", "url": url}))
+        .await
+        .unwrap()
+        .result;
+    for (name, takes) in [("Street", true), ("Country", false), ("State", false)] {
+        let target = find(&page, "combobox", name);
+        let typed = session
+            .call(json!({"op": "act", "action": "type", "target": target, "text": "1 Main St"}))
+            .await;
+        assert_eq!(
+            typed.map_err(|err| err.code).err(),
+            (!takes).then(|| "wrong_target".into()),
+            "{name}"
+        );
+    }
+    let script = "document.querySelector('input').value";
+    let typed = session
+        .call(json!({"op": "eval", "script": script}))
+        .await
+        .unwrap()
+        .result;
+    assert_eq!(typed["value"], "1 Main St");
     session.close().await.unwrap();
 }
 

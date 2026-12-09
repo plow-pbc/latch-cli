@@ -109,6 +109,36 @@ on once, in a new session on the other engine, and a login fill whose
 fields the page kept says so in its answer's `next`. Any other kind's
 `next` says never to submit again: kept fields don't prove it failed.
 
+## terminal-browser (optional)
+
+Install [terminal-browser](https://terminal-browser.sh) separately and
+run `terminal-browser open` in a pane on the host. The host uses
+`LATCH_TERMINAL_BROWSER` if set, then looks on the owner's login PATH.
+`latch browser setup --engine terminal-browser` prints the instructions.
+
+```sh
+latch browser --host my-mac open --engine terminal-browser https://example.com/
+```
+
+A session opens and closes one tab in the most recently started pane.
+It uses the **owner's own browser profile**, including cookies, logins
+and site data. The usual gatekeeper checks apply. Fills that release vault
+secrets require Chrome or Camoufox because terminal-browser cannot guard
+popups. Downloads use terminal-browser's settings.
+
+The owner can set `{"browser_engine": "terminal-browser"}` in `host.json`
+for calls without `--engine`. The setting also accepts `camoufox` or
+`chrome`. If omitted, Camoufox is the first choice, then Chrome.
+
+Latch checks for loopback, link-local and private addresses on `open`,
+`goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
+still reach local addresses through popups (`window.open`, `target=_blank`),
+shared workers, service workers and WebSockets, which bypass these checks.
+Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
+DNS lookup, so it can connect to a different address than Latch checked.
+When the host exits unexpectedly, DevTools disconnects and any remaining
+tab can be closed in the pane.
+
 ## Calling from the host itself
 
 Use the host's own state folder and its existing `serve`:
@@ -127,7 +157,7 @@ returns `serve_required`, with instructions to start `latch serve`.
 
 ## Sessions
 
-Each `open` makes a new **session** in a browser of its own, its
+For Chrome and Camoufox, each `open` makes a new **session** in a browser of its own, its
 **runtime**: its caller's profile (below), the engine `open` names (`--engine chrome`
 or `--engine camoufox`; with neither, Camoufox if the host has it and it
 checks out, else Chrome, and the answer's `engine` says which), and one
@@ -152,8 +182,7 @@ calls in a row unanswered is closed, and its session with it
 (`browser_gone` on the third), and a worker that has not answered 30 seconds
 past a call's time is stopped (`browser_gone`).
 
-**Each agent has one browser profile per engine on a host, and its
-sessions keep it.** The profile is the agent's by its verified Plow uid
+**Chrome and Camoufox keep a browser profile per agent on a host.** The profile is the agent's by its verified Plow uid
 (all of the owner's own calls share one, `owner`), never by a name it
 gives: `<state-dir>/browser/agents/<uid>/<engine>/`, whose `data/` is the
 engine's data folder (Chrome's with password saving and autofill set off
@@ -374,9 +403,10 @@ and command.
 ## The gatekeeper
 
 Every caller's browser commands pass the host's gatekeeper. An agent's
-are judged like its other calls: on the owner's message it cites with
-`--intent ROOM/EVENT`, as the owner's later messages leave it, and the
-host's device rule. The owner's own devices cite nothing and are allowed
+are judged like its other calls: they run unless the judge clearly finds
+exfiltration, an action unconnected to the conversation the agent cites
+with `--intent ROOM/EVENT` (when it gives one), or one the host's device
+rule denies. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
 URL` or `tab new URL` on another site) and downloads run unjudged. Judged,
 each before anything of it reaches the page:
@@ -385,21 +415,26 @@ each before anything of it reaches the page:
   step's values, the page it starts on (URL and title), the sites it
   names and the vault items it may fill (kind, title and saved sites).
   Every click, typing, choice, keypress and fill is judged, one step on
-  its own too; only a plan that just scrolls or goes back is not. The
-  judge sees what was already allowed on the same cited message, so the
-  steps of one task go through as that task;
+  its own too; only a plan that just scrolls or goes back is not;
 - every vault fill: a `fill`, each fill a plan makes (a literal fill step
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
   fields and the page's site, never a value. The judge is told that the
   agent never receives the values and that a login fills only on its own
-  sites. A sign-in still needs the owner's message, where asking for
-  something to be done on a site covers signing in there; a login fill on
-  any other site is refused by code (`login_site_mismatch`). A refused
-  fill in a plan stops the plan at that step, the reason in its `stop`;
-- every `eval`, judged on its whole script: a script that reads form
-  fields, listens to input, keyboard or form events, or sends page data
-  off the page needs the owner's explicit OK;
+  sites, and that signing in is a step of any task on that site; a login
+  fill on any other site is refused by code (`login_site_mismatch`). A refused
+  fill in a plan stops the plan at that step, the reason in its `stop`.
+  One exception: a card fill that was allowed and filled opens its
+  checkout for 10 minutes, and the judge is told so when it judges the
+  card. In that session, on that site and into the frames the card went
+  to, the same card's approved fields and an identity's name and address
+  fields fill with no judgment of their own; the audit's gate record is
+  `{"verdict": "allow", "checkout": CARD}`. Any other field is judged, and
+  a covered fill into another frame is refused and closes the checkout;
+- every `eval`, judged on its whole script: a script that reads password
+  or card fields, listens to input, keyboard or form events, or sends page
+  data anywhere but the site itself is exfiltration unless the owner asked
+  for exactly that;
 - every upload (the file's name and size);
 - an agent's `--confirm` of a click or Enter the risk decision paused,
   before it is carried out: what it does, the lines around it and the
@@ -412,9 +447,9 @@ Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
 fill and pause checks above still hold. A refusal is exit 4,
 `gatekeeper_denied`, and nothing was sent; its `next` says the one thing
-to do. With reason `not_covered`, ask the owner in your 1:1 room, saying
-exactly what you will do, and cite their answer; with `denied_by_rule`,
-don't. A gatekeeper that can't judge (the owner's messages or the model
+to do. With reason `unconnected` or `exfiltration`, ask the owner in chat,
+saying what you will do, and cite their answer; with
+`denied_by_rule`, don't. A gatekeeper that can't judge (the owner's messages or the model
 unreachable) is exit 3, `gatekeeper_unavailable`, and nothing runs; its
 message says what fixes it (below, under the decision model). Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse

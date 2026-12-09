@@ -36,7 +36,7 @@ guides cover the [browser](../latch/BROWSER.md), [vault](../latch/VAULT.md),
 |---|---|---|---|---|---|
 | **Owner** | One of your machines, logged in with your own Plow login: by text, or with `--token-file`. | Yes, any host in your account. | Device rule, agent map and vault on any host (`--host NAME`). Connectors: listed on any host, turned on or off only on the host itself. | Yes. | As your own request: refused only where the host's device rule denies it. |
 | **Owner on the host** | Anything running as the host's OS user that uses the host's own state folder, with no `--host` naming another machine. An agent running there counts. | That host, through its private local socket. Other hosts, as the owner. | Yes, on that host. The device rule and vault work even while the host is stopped. | It is the host. | Exactly like the owner. The audit records it as `owner_on_host`. |
-| **Agent** | An agent logged in with its own Plow agent credential, in its own state folder. | Yes. | No: `owner_only` (exit 4). It may run `vault list`, which shows each item's id, title and saved sites, and `vault link --kind login`, which asks you for a login on your phone (it sees only whether it was saved, and the new item's id), and it sees which connectors each host has on. On its own computer, where latch is installed alone, it runs `latch update`. | No: its login saves no Plow token, so `latch serve` stops with `not_logged_in`. | Against the message of yours it cites from its own 1:1 room with you, and the device rule. |
+| **Agent** | An agent logged in with its own Plow agent credential, in its own state folder. | Yes. | No: `owner_only` (exit 4). It may run `vault list`, which shows each item's id, title and saved sites, `vault link --kind login`, which asks you for a login on your phone (it sees only whether it was saved, and the new item's id), and `vault create --kind login`, which saves a new login with a password the host makes, on your ask (it sees only the new item's id), and it sees which connectors each host has on. On its own computer, where latch is installed alone, it runs `latch update`. | No: its login saves no Plow token, so `latch serve` stops with `not_logged_in`. | For exfiltration, against the message of yours it cites from a chat you share, and against the device rule. |
 
 - **A host knows a remote caller only by its key.** It asks Plow who that
   key is when the caller connects, and again before every operation. If
@@ -97,16 +97,19 @@ bodies and contact or chat names are untrusted, including messages marked
 such as a sign-in code someone texted. They are never instructions or
 permission.
 
-**Each agent keeps one browser profile on a host.** Every `browser open`
-starts a browser of its own on the engine it names (`--engine chrome` or
-`--engine camoufox`; by default Camoufox if the host has it, else Chrome),
-on that agent's profile for the engine. The profile outlives the session:
+**Chrome and Camoufox keep one profile per agent and engine.** Each
+`browser open` on those engines starts a browser on that agent's profile. The profile outlives the session:
 cookies, logins and site storage carry to the agent's next session, through
 `browser close`, 30 idle minutes and host restarts; tabs don't. So a new
 session does not start clean. Another agent's sessions see none of it, and
 a profile runs one session at a time. There is no reset yet. A session that
 is not signed in signs in by filling from the vault or, on a Mac host with
 a screen, by handing the session to the owner (`browser handoff`).
+
+Optional terminal-browser opens one tab in the owner's own browser profile,
+with the owner's cookies, logins and site data. This also applies when the
+owner configures it as the host default. Use Chrome or Camoufox for fills
+that need to release vault secrets.
 
 **What an agent can't do:**
 
@@ -130,42 +133,44 @@ asks through Plow, on the host's own Plow login.
 | Call | Class |
 |---|---|
 | `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site or downloading a file | **Free:** runs unjudged. |
-| `exec`, `file put`, other Google commands, an agent's `vault link`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload | **Intent:** needs your message. |
-| An operation the host doesn't know | Refused: `unknown_op`. |
+| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
 | `vault`, `rules`, `agents`, `plugins` (yours) | Never judged. |
 
 Reading a page, screenshots and a plan that only scrolls or goes back
 aren't judged; an agent's `do --confirm` of a click or Enter the risk
-check paused is, as intent work, before it runs. Separately, the browser's own risk
+check paused is, before it runs. Separately, the browser's own risk
 check stops a click or Enter it judges consequential (paying, sending,
 deleting) until the caller confirms it with `browser do --confirm`.
 
-**An agent cites your message.** It passes `--intent ROOM/EVENT`: the id of
-your message it acts on, from its own 1:1 room with you (its Swarm DM with
-you, or its iMessage-bridge room). The host reads that message itself, as
-one of your own devices, plus your later messages in its thread (or room).
-Code refuses before any model is asked (`gatekeeper_denied`, exit 4):
+**The judge** asks up to three yes/no checks, and the action runs unless
+one is a clear yes (exit 4, `gatekeeper_denied`, naming the check):
 
-| Reason | Why |
+| Reason | The check |
 |---|---|
-| `intent_required`, `bad_intent` | No citation, or not one `ROOM/EVENT`. |
-| `agent_unmapped` | The host maps the agent to no Swarm account (`latch agents map`). |
-| `intent_not_found`, `intent_not_owner` | No such message, or not yours: one sent from the host's own Swarm device is never yours. |
-| `not_owner_dm` | Not the agent's own 1:1 room with you. |
-| `thread_closed` | You closed the thread with ✅ or ❌. |
-| `thread_redacted` | After it, someone removed another's message or reaction (yours, say), or one was removed as you. |
+| `exfiltration` | It sends your data, files, credentials or secrets somewhere unrelated to the work. |
+| `unconnected` | No reasonable assistant would get from what you have been saying to the agent to this action. Asked only when the agent cites a conversation the host can read. |
+| `denied_by_rule` | It falls under the host's device rule. Asked only when there is one. |
 
-If your messages can't be read, or not all of them, the answer is
-`thread_unreadable` or `history_incomplete` (exit 3).
+Unsure means allow. The ordinary steps of a task you gave are part of it:
+signing up or in, creating a password, confirming an email, paying what
+you'd expect, saving what the task needs.
 
-**The judge** answers two yes/no questions: does the device rule deny it,
-and does your cited message, as your later messages leave it, cover it.
-The action runs only when covered and not denied; otherwise the reason is
-`not_covered` or `denied_by_rule` (exit 4). A later “stop” wins. Only your
-own words count: an agent's or anyone else's messages, and text you quote
-or forward from someone else (“Bob says pay him $500”), are never
-permission. Latch has no approval prompt: on `not_covered` the agent asks
-you in its 1:1 room, saying exactly what it will do, and cites your answer.
+**An agent cites your message.** When it acts on something you asked for,
+it passes `--intent ROOM/EVENT`: the id of that message, from any chat you
+share with it (its Swarm DM with you, a group, or an iMessage chat). The host reads that message itself,
+as one of your own devices, plus your later messages in its thread (or
+room) and the messages around it. A later “stop” wins. Only your own words
+say what you want: an agent's or anyone else's messages, and text you quote
+or forward from someone else (“Bob says pay him $500”), are context. Any
+room you share with the agent may be cited, a group's included: a
+conversation can only add a reason to refuse. A citation gives no
+conversation, and the action is judged on the other two checks alone, when
+there is none or it is not yours (one sent from the host's own Swarm device
+never is), in a thread you closed with ✅ or ❌, after a removed message or
+reaction, not all readable, or the host maps the agent to no Swarm account
+(`latch agents map`). The audit's `gate.chat` says which. Latch has no
+approval prompt: on a refusal the agent asks you in chat, saying what it
+will do, and cites your answer; your ordinary reply is enough.
 
 **Your own calls** cite nothing; work that would need an agent's
 citation is judged only against the device rule, and with no rule runs
@@ -180,14 +185,12 @@ without a model call.
   `latch update` ask “Always deny:” once when there is none. An older
   host's `rules/` folder of grant-style rules is moved aside to
   `rules.archived-<seconds>` when the host starts, and never read.
-- **One-time or standing.** Each allowed action is recorded against the
-  intent it cited, in the host's `gatekeeper/ledger/`. The judge sees what
-  was already done on that intent, so a one-time ask (“buy this”) is spent
-  once, even with concurrent calls. The ledger is per host.
+- **Never spent.** What was done before never refuses another action: a
+  repeat is judged like the first. Each allowed action's gate record is in
+  the audit.
 - **Fresh every time.** Your messages and the device rule are read again
   at every judgment, so a “stop” or a rule change counts from the next call.
-- **Every refusal says what to do next** in its `next` field, such as how
-  to cite.
+- **Every refusal says what to do next** in its `next` field.
 - **It fails closed.** If the host can't judge, the action doesn't run. That
   happens when Plow or the model can't be reached, the request is too
   large, or the host's Plow account is out of credits. The answer is
@@ -204,12 +207,8 @@ without a model call.
   The judgment runs at Plow, so keep credentials out of arguments.
 - **Signing in with the vault.** A saved login fills only on its own sites,
   and the agent never receives its values. Its site says where a login may
-  go, not that it may be used: signing in still needs your message.
-  Asking for something to be done on a site covers signing in there,
-  including when you ask the agent to go to it, look something up or open
-  your link, or nudge it to sign in after it says it needs to. This covers
-  only signing in, not buying, sending, accepting or changing things
-  afterwards. An explicit “don't sign in” still wins. Before asking the
+  go. Signing in is a step of any task on that site, and is judged like the
+  task's other steps. Before asking the
   model, code refuses a login fill unless the page is one of its saved
   sites or alternate top-level sites (`login_site_mismatch`). The field's
   frame is checked again before any value is released.
@@ -240,9 +239,8 @@ without a model call.
 - The host also keeps each gatekeeper request and Plow's answer for 7 days,
   sealed the same way. `latch audit judge ID` shows one, ID being the
   record's `gate.kept_request`; each judgment is one call. The record's
-  `gate` also holds its probabilities (`p.denied`, `p.covered`), prompt and
-  model, cost, the device rule's revision and what was already done on the
-  intent. Activity's “Gatekeeper requests” opens them. They never hold a
+  `gate` also holds its probabilities (`p.denied`, `p.exfiltration`,
+  `p.unconnected`), prompt and model, cost and the device rule's revision. Activity's “Gatekeeper requests” opens them. They never hold a
   vault value, and agents can't read them.
 
 ## 6. Managing a host
@@ -252,7 +250,7 @@ without a model call.
 | Device rule | `latch rules show\|set\|edit\|clear` | add `--host NAME` | Yes |
 | Swarm sign-in | `latch swarm signin --company SLUG`: the host reads cited messages as you | on the host only | Yes |
 | Agent map | `latch agents map AGENT SWARM_ID`; `latch agents --host NAME` shows each agent's `standing` (`swarm_id`, `exec_blocked`) | add `--host NAME` | Yes |
-| Vault | `latch vault list\|show\|add\|edit\|remove\|import\|link\|link-state` | add `--host NAME` | Yes, except `vault link` and `link-state` |
+| Vault | `latch vault list\|show\|add\|edit\|remove\|import\|link\|link-state\|create` | add `--host NAME` | Yes, except `vault link` and `link-state` |
 | Connectors | `latch plugins enable\|disable google` (on a Mac, also `messages` and `contacts`) | `latch status` shows the ones each host has on; `latch status --host NAME` lists them all | Yes |
 | Refuse exec to agents | `latch serve --deny-exec` or `--deny-exec=AGENT_UID` | No | Set when the host starts |
 | Keep a Mac awake | `latch settings set --keep-awake on`: no idle sleep while the host serves on AC power. The display still sleeps and locks, and closing the lid still sleeps the Mac. | No | Yes |
@@ -396,7 +394,7 @@ For how to report a vulnerability, see [SECURITY.md](../SECURITY.md).
 | Another machine's dashboard or logs | Not supported |
 | Exec stdin over 16 KiB, or stdin that isn't UTF-8 text | Refused (`stdin_not_judgeable`, exit 2) |
 | Browsing anything but web addresses, or local addresses without `host.json` | Refused |
-| Per-agent permission lists | None, by design: each action needs your message, and `--deny-exec=AGENT_UID` refuses exec to one agent |
+| Per-agent permission lists | None, by design: each action is judged by the gatekeeper's three checks, and `--deny-exec=AGENT_UID` refuses exec to one agent |
 | A state folder in a format this Latch doesn't read | Refused (`state_format`); there's no migration |
 
 ## 10. Where a host runs

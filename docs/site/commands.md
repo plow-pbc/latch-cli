@@ -67,7 +67,7 @@ latch browser open --host my-mac https://example.com
 |---|---|---|
 | `latch agents` | Host | List your agents, with their lines and Plow status. Owner only. |
 | `latch agents show` | Host | Show one agent, by its uid or its exact name. Owner only.<br>One agent, by its name: `latch agents show Scout` |
-| `latch agents map` | Host | Map an agent to its Swarm account, on a host. Owner only.<br>Take Scout's citations only from @scout:plow.co's 1:1 rooms with you: `latch agents map Scout @scout:plow.co` |
+| `latch agents map` | Host | Map an agent to its Swarm account, on a host. Owner only.<br>Read Scout's citations as @scout:plow.co: `latch agents map Scout @scout:plow.co` |
 | `latch agents catalog` | Host | The kinds of cloud agent Plow can run, for `agents new --cloud`. Owner only. |
 | `latch agents start-by-text` | Host | Show how to start a cloud agent by texting Plow. Owner only. |
 | `latch agents lines` | Host | Plow's phone lines, and which are free for a new agent. Owner only. |
@@ -108,8 +108,8 @@ latch browser open --host my-mac https://example.com
 | `latch browser download get` | Agent | Write download D (such as d1) to a file here.<br>Bring a report here: `latch browser --host mac download get d1 --output report.csv` |
 | `latch browser fill` | Agent | Fill a page's fields from a vault item.<br>Sign in with the login saved for the page's site: `latch browser --host mac fill --field username=e4 --field password=e5 --press e6` |
 | `latch browser sessions` | Agent | Your open sessions, without their ids.<br>List your sessions: `latch browser --host mac sessions` |
-| `latch browser close` | Agent | End the session and close its browser; its cookies and logins stay.<br>End this session: `latch browser --host mac close` |
-| `latch browser setup` | Host | Download and verify a browser engine into this machine's state folder. Owner only. |
+| `latch browser close` | Agent | End the session and close its browser or terminal-browser tab.<br>End this session: `latch browser --host mac close` |
+| `latch browser setup` | Host | Install Chrome or Camoufox, or show how to set up terminal-browser. Owner only. |
 
 ## Vault
 
@@ -120,6 +120,7 @@ latch browser open --host my-mac https://example.com
 | `latch vault add` | Host | Add an item to the vault. Owner only.<br>Add a login with its password as JSON on stdin: `latch vault add --kind login --title Shop --site shop.example --field username=ada --stdin` |
 | `latch vault edit` | Host | Change an item's title, sites or fields, at its current revision. Owner only.<br>Change a login's password, given as JSON on stdin: `latch vault edit v1 --revision 2 --stdin` |
 | `latch vault link` | Host Agent | Add an item from your phone, through a one-time link.<br>An agent asks its owner for a login, then sends them the url: `latch vault --host mac link --kind login --title Shop --site shop.example --field username=owner@example.com` |
+| `latch vault create` | Host Agent | Save a new login with a strong password the host makes, to sign up for an account.<br>Make a 16-character login of letters and digits, for a site that refuses symbols: `latch vault create --kind login --title Bank --site bank.example --length 16 --no-symbols` |
 | `latch vault link-state` | Host Agent | Whether a phone link is still pending, saved (with the new item's id) or expired; never a value.<br>Whether the owner has saved the login yet: `latch vault --host mac link-state l3f09a2c1` |
 | `latch vault remove` | Host | Remove an item at its current revision. Owner only.<br>Remove an item: `latch vault --host mac remove v3 --revision 1` |
 | `latch vault sync` | Host | Whether the owner's host HOST gets this vault. Owner only.<br>Copy the vault, secrets included, to a Pi, and keep it in sync: `latch vault sync pi --on` |

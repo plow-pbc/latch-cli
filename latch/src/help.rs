@@ -165,7 +165,7 @@ const ENTRIES: &[Entry] = &[
         owner_only: true,
         connector: None,
         examples: &[ex(
-            "Take Scout's citations only from @scout:plow.co's 1:1 rooms with you",
+            "Read Scout's citations as @scout:plow.co",
             &["agents", "map", "Scout", "@scout:plow.co"],
         )],
     },
@@ -597,7 +597,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Host,
         output: "The new session's id (shown only now: keep it), its engine, and the elements on screen.",
         effect: Once(
-            "starts a browser session on the host, in a browser of its own on your profile there, and loads the page",
+            "starts a browser session and loads the page. Chrome and Camoufox use your profile on the host. Optional terminal-browser opens one tab on the owner's own profile",
         ),
         owner_only: false,
         connector: None,
@@ -980,7 +980,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Host,
         output: "The session closed.",
         effect: Repeatable(
-            "ends the session and closes its browser; its cookies and logins stay on your profile",
+            "ends the session and closes its browser, or just its tab on terminal-browser",
         ),
         owner_only: false,
         connector: None,
@@ -992,9 +992,9 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "browser.setup",
         runs_on: |_| RunsOn::Local,
-        output: "The engine installed: its name, version and folder.",
+        output: "For Chrome or Camoufox, the installed engine's name, version and folder. For optional terminal-browser, where to install it separately and how to start it. It uses the owner's own browser profile and logins.",
         effect: Repeatable(
-            "downloads and verifies a browser engine into this machine's state folder",
+            "downloads and verifies Chrome or Camoufox, or prints terminal-browser setup instructions",
         ),
         owner_only: true,
         connector: None,
@@ -1006,6 +1006,10 @@ const ENTRIES: &[Entry] = &[
             ex(
                 "Chrome for Testing",
                 &["browser", "setup", "--engine", "chrome"],
+            ),
+            ex(
+                "See how to set up optional terminal-browser",
+                &["browser", "setup", "--engine", "terminal-browser"],
             ),
         ],
     },
@@ -1172,6 +1176,54 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
+        id: "vault.create",
+        runs_on: |args| match args.try_get_one::<String>("intent") {
+            Ok(Some(_)) => RunsOn::Host,
+            _ => RunsOn::Either,
+        },
+        output: "The new login's `item` id, `kind`, `title` and `sites`, and a `next` saying how to fill the sign-up form with it. The host makes the password (24 characters unless --length, letters, digits and symbols unless --no-symbols); no answer or audit ever shows it. An agent's create is judged by the gatekeeper like its other work, and refused (`intent_required`) unless it cites the owner's ask with --intent.",
+        effect: Once("saves a new login with a password the host makes"),
+        owner_only: false,
+        connector: None,
+        examples: &[
+            ex(
+                "Make a 16-character login of letters and digits, for a site that refuses symbols",
+                &[
+                    "vault",
+                    "create",
+                    "--kind",
+                    "login",
+                    "--title",
+                    "Bank",
+                    "--site",
+                    "bank.example",
+                    "--length",
+                    "16",
+                    "--no-symbols",
+                ],
+            ),
+            ex(
+                "An agent makes a login to sign up on a site the owner named",
+                &[
+                    "vault",
+                    "--host",
+                    "mac",
+                    "--intent",
+                    "!dm:plow.co/$ask",
+                    "create",
+                    "--kind",
+                    "login",
+                    "--title",
+                    "Shop",
+                    "--site",
+                    "shop.example",
+                    "--field",
+                    "username=owner@example.com",
+                ],
+            ),
+        ],
+    },
+    Entry {
         id: "vault.link-state",
         runs_on: |_| RunsOn::Either,
         output: "`state`: `pending` (with `expires_in`), `saved` (with `item`, the new item's id) or `expired`. Never a value.",
@@ -1307,7 +1359,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "rules.try",
         runs_on: |_| RunsOn::Local,
-        output: "`verdicts`: for each ACTION_JSON in order, `denied`: whether the draft device rule would deny it, and `covered`: with --message, whether an agent citing that message of the owner's would be asking for it (always true without one). Without --message it is judged as the owner's own request on this machine. A blank --message asks for nothing, so nothing it would judge is covered. A read is never denied and always covered, and a blank draft with no message to judge denies nothing, with no model asked; an action latch doesn't know is unknown_op, naming it.",
+        output: "`verdicts`: for each ACTION_JSON in order, `denied`: whether the draft device rule would deny it, and `covered`: with --message, whether the gatekeeper's exfiltration and chat checks would let an agent citing that message of the owner's do it (always true without one). Without --message it is judged as the owner's own request on this machine. A blank --message is a citation with no conversation, judged on the exfiltration check alone. A read is never denied and always covered, and a blank draft with no message to judge denies nothing, with no model asked.",
         effect: Repeatable(
             "asks the decision model once for each action it judges, billed to your Plow balance like a real judgment; nothing runs, the draft is never saved, and nothing is audited",
         ),

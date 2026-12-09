@@ -91,14 +91,18 @@ Agents:
   machine: hosts would take it for the owner's own request instead of
   judging it as yours.
 
-  Exit 4 means denied. Anything but a read needs the owner's intent: pass
-  --intent ROOM/EVENT, the id of the owner's message you are acting on, in
-  your own 1:1 room with them; the host reads it and what they said after
-  it. gatekeeper_denied with reason not_covered: that message doesn't ask for
-  this action as it is now. latch has no approval prompt, so ask the owner
-  there, naming exactly what you will do, and cite their answer; refused
-  again, stop and tell them. denied_by_rule (the owner always denies it on
-  that host) and exec_denied (the owner turned exec off there) mean no.
+  Exit 4 means denied. Anything but a read is judged: it runs unless it
+  clearly sends the owner's data somewhere unrelated to the work
+  (exfiltration), has nothing to do with what the owner has been saying to
+  you (unconnected), or falls under the owner's device rule
+  (denied_by_rule). When you act on something the owner asked for, pass
+  --intent ROOM/EVENT citing that message, from any chat you share with
+  them (your 1:1, a group or an iMessage chat), so the host reads that
+  conversation too. A refusal names the check and its next step. On
+  exfiltration or unconnected, ask the owner in chat, in your own words,
+  what you will do, and cite their answer; never ask them to retype an
+  exact approval phrase. Refused again, stop and tell them. denied_by_rule and
+  exec_denied (the owner turned exec off there) mean no.
   Exit 3, gatekeeper_unavailable: the host could not judge. Its message says
   what fixes it: often a retry later, but a host out of Plow credits fails
   until the host's account owner adds them. A browser step's
@@ -277,12 +281,15 @@ pub enum Command {
     #[command(hide = true)]
     PruneHelpers,
     /// Internal: on a Mac, install.sh's check that FILE is signed, by
-    /// FILE.minisig, with the release key it carries
+    /// FILE.minisig, with the release key it carries, as release TAG
     #[command(hide = true)]
     VerifySignature {
         /// The minisign public key: the base64 line of its key file
         #[arg(long)]
         key: String,
+        /// The release FILE must be signed for: its trusted comment is `latch TAG`
+        #[arg(long)]
+        tag: String,
         file: PathBuf,
     },
     /// Internal: the app's "Start when you log in" item, as ServiceManagement
@@ -351,9 +358,9 @@ pub struct BrowserArgs {
     /// The session to use: the id `open` answered
     #[arg(long, env = "LATCH_BROWSER_SESSION", global = true)]
     pub session: Option<String>,
-    /// The owner's message this agent acts on, as <room>/<event>, from its
-    /// own 1:1 room with the owner: the host's gatekeeper reads it and
-    /// what the owner said after it. Reads need none. Refused on owner
+    /// The owner's message this agent acts on, as <room>/<event>, from a
+    /// room it shares with the owner: the host's gatekeeper reads it and
+    /// what the owner said after it, as context. Optional. Refused on owner
     /// calls and local modes
     #[arg(long, value_name = "ROOM/EVENT", global = true)]
     pub intent: Option<String>,
@@ -365,13 +372,15 @@ pub struct BrowserArgs {
 pub enum BrowserCommand {
     /// Start a new browser session and load URL
     ///
-    /// The session runs in a browser of its own, on your browser profile on
-    /// the host: the cookies and logins your earlier sessions left are there.
-    /// It lists the elements on screen and answers the session's id, which
-    /// every later command needs. One session at a time; use its tabs
+    /// Chrome and Camoufox keep a profile for each caller. The optional
+    /// terminal-browser engine uses the owner's own browser profile and logins.
+    /// The answer lists the elements on screen and gives the session ID for
+    /// later calls.
     Open {
-        /// The browser engine the session runs on [default: camoufox if the
-        /// host has it, else chrome]
+        /// The browser engine the session runs on: chrome, camoufox, or
+        /// terminal-browser (the owner's own browser and logins, if the host
+        /// has it running) [default: the host's `browser_engine` in host.json,
+        /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
         /// A label for the session, shown in listings and the audit
@@ -587,15 +596,16 @@ pub enum BrowserCommand {
     },
     /// Your open sessions, without their ids
     Sessions,
-    /// End the session and close its browser; its cookies and logins stay
+    /// End the session and close its browser or terminal-browser tab
     ///
     /// One of the owner's own machines may name any session by the hash the
     /// host's dashboard shows
     Close,
-    /// Download and verify a browser engine into this machine's state folder
+    /// Install Chrome or Camoufox, or show how to set up terminal-browser
     ///
-    /// Owner only, on the host itself: after `install.sh --no-browser`, say.
-    /// An agent's browser call never downloads one
+    /// Owner only, on the host itself. Get optional terminal-browser separately
+    /// at https://terminal-browser.sh and run `terminal-browser open` in a pane.
+    /// It uses the owner's own browser profile and logins.
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
@@ -609,6 +619,20 @@ pub enum EngineArg {
     Cft,
     /// Camoufox
     Camoufox,
+    /// terminal-browser, the owner's own browser in their terminal, on
+    /// their own profile; optional, from https://terminal-browser.sh
+    #[value(name = "terminal-browser")]
+    TerminalBrowser,
+}
+
+impl EngineArg {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cft => "chrome",
+            Self::Camoufox => "camoufox",
+            Self::TerminalBrowser => crate::browser::terminal_browser::ENGINE,
+        }
+    }
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq)]
@@ -677,9 +701,10 @@ pub struct VaultArgs {
     /// Host to use (default: this machine's vault; naming this machine is local too; `default`, the one `latch hosts default` saved)
     #[arg(long, env = "LATCH_HOST", global = true)]
     pub host: Option<String>,
-    /// The owner's message an agent's `link` acts on, as <room>/<event>,
-    /// from its own 1:1 room with the owner. Refused on owner calls, local
-    /// modes and every other command
+    /// The owner's message an agent's `link` or `create` acts on, as
+    /// <room>/<event>, from a room it shares with the owner: context for a
+    /// link, required for a create. Refused on owner calls, local modes and
+    /// every other command
     #[arg(long, value_name = "ROOM/EVENT", global = true)]
     pub intent: Option<String>,
     #[command(subcommand)]
@@ -812,6 +837,32 @@ pub enum VaultCommand {
         /// link adds the rest after `#` [default: the host's page]
         #[arg(long)]
         page: Option<String>,
+    },
+    /// Save a new login with a strong password the host makes, to sign up
+    /// for an account
+    ///
+    /// Prints the new login's id, never the password: fill the sign-up form
+    /// with `latch browser fill --item ID`. An agent's create is judged
+    /// like its other work, and runs only on the owner's ask (--intent)
+    Create {
+        /// login (the only kind create makes)
+        #[arg(long)]
+        kind: String,
+        #[arg(long)]
+        title: String,
+        /// The one site the login signs up on (fills there and on its
+        /// subdomains)
+        #[arg(long)]
+        site: Vec<String>,
+        /// A non-secret field: username=…
+        #[arg(long)]
+        field: Vec<String>,
+        /// The password's length, 12 to 64 characters
+        #[arg(long, default_value_t = crate::vault::host::PASSWORD_LENGTH.0)]
+        length: usize,
+        /// Only letters and digits, for a site that refuses symbols
+        #[arg(long)]
+        no_symbols: bool,
     },
     /// Whether a phone link is still pending, saved (with the new item's
     /// id) or expired; never a value
@@ -1010,9 +1061,16 @@ pub enum RulesCommand {
 
 #[derive(Args, Debug)]
 pub struct BrowserWorkerArgs {
-    /// The engine to launch: cft or camoufox
+    /// The engine to launch: cft or camoufox; or terminal-browser, which
+    /// is not launched but attached to (`--cdp-port`, `--target`)
     #[arg(long)]
     pub engine: String,
+    /// terminal-browser: the browser's DevTools port on 127.0.0.1
+    #[arg(long)]
+    pub cdp_port: Option<u16>,
+    /// terminal-browser: the DevTools target of the session's tab
+    #[arg(long)]
+    pub target: Option<String>,
     /// The session's profile folder
     #[arg(long)]
     pub profile: PathBuf,
@@ -1133,8 +1191,9 @@ pub enum AgentsAction {
     Show { agent: String },
     /// Map an agent to its Swarm account, on a host
     ///
-    /// The host's gatekeeper accepts an agent's --intent only from that
-    /// account's own 1:1 rooms with you; an unmapped agent is refused.
+    /// The host's gatekeeper reads an agent's --intent as that account, from
+    /// any room it shares with you; an unmapped agent's actions are judged
+    /// without the conversation.
     /// AGENT is its name, the peer name of the latch it calls from, or its
     /// uid; SWARM_ID is like @name:server
     Map {
@@ -1561,9 +1620,9 @@ pub struct HostArg {
     /// saved
     #[arg(long, env = "LATCH_HOST")]
     pub host: Option<String>,
-    /// The owner's message this agent acts on, as <room>/<event>, from its
-    /// own 1:1 room with the owner: the host's gatekeeper reads it and
-    /// what the owner said after it. Reads need none. Refused on owner
+    /// The owner's message this agent acts on, as <room>/<event>, from a
+    /// room it shares with the owner: the host's gatekeeper reads it and
+    /// what the owner said after it, as context. Optional. Refused on owner
     /// calls and local modes
     #[arg(long, value_name = "ROOM/EVENT")]
     pub intent: Option<String>,

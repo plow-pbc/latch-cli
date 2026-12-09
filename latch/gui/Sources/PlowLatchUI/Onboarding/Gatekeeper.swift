@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// Setup's gatekeeper screen, as two gate lines: an agent acts only on a
-/// message of yours (gate 1, above), and never past your Mac's rule (gate
-/// 2, below). Each sample request crosses the lines as the real gate rules
+/// Setup's gatekeeper screen, as two gate lines: an agent stops at what
+/// you never asked for (gate 1, above), and never goes past your Mac's
+/// rule (gate 2, below). Each sample request crosses the lines as the real gate rules
 /// on it, stopping at the first that blocks it. The rule is saved on
 /// Continue, blank included; the message is an example, never saved.
 struct RulesView: View {
@@ -12,13 +12,13 @@ struct RulesView: View {
         VStack(spacing: 10) {
             Text("Meet the Plow Gatekeeper")
                 .font(.system(size: 30, weight: .semibold))
-            Text("Your agents act only on a message of yours, and never past your Mac’s rule.")
+            Text("Your agents act unless they’d leak your data or stray from what you’ve said, and never past your Mac’s rule.")
                 .foregroundStyle(Brand.muted)
             gate(1, "Did you ask? · example message") {
                 messageField.frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.top, 4)
-            Text("Your agent acts only on what you asked").font(.caption).foregroundStyle(Brand.muted)
+            Text("Your agent stops at what you never asked for").font(.caption).foregroundStyle(Brand.muted)
             GateRows(verdicts: flow.verdicts)
             Text("…and never past your Mac’s rule").font(.caption).foregroundStyle(Brand.muted)
             gate(2, "Your Mac’s rule") {

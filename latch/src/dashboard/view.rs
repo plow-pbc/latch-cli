@@ -589,8 +589,9 @@ fn decision(task: &Task, call: &Call) -> Vec<String> {
     let p = &gate["p"];
     if p.is_object() {
         lines.push(format!(
-            "Judge P: covered by the cited message {} | denied by the device rule {}",
-            score(&p["covered"]),
+            "Judge P: exfiltration {} | unconnected {} | denied by the device rule {}",
+            score(&p["exfiltration"]),
+            score(&p["unconnected"]),
             score(&p["denied"])
         ));
     } else if gate["class"] == "free" {
@@ -599,10 +600,7 @@ fn decision(task: &Task, call: &Call) -> Vec<String> {
         lines.push("Judge P: not asked, or no answer from the judge".to_string());
     }
     if let Some(intent) = gate["intent"].as_str() {
-        lines.push(format!(
-            "Cited: {intent}; done before on it: {}; message text not kept here",
-            gate["already_done"].as_u64().unwrap_or(0)
-        ));
+        lines.push(format!("Cited: {intent}; message text not kept here"));
     }
     if let Some(model) = gate["model"].as_str() {
         lines.push(format!("Model: {model}"));
@@ -610,11 +608,14 @@ fn decision(task: &Task, call: &Call) -> Vec<String> {
     if let Some(reason) = gate["model_failed"].as_str() {
         lines.push(format!("Judge unavailable: {reason}"));
     }
-    lines.push(match gate["device_rule"].as_str() {
-        Some(revision) => {
+    lines.push(match (gate["checkout"].as_str(), gate["device_rule"].as_str()) {
+        (Some(card), _) => format!(
+            "Allowed by the checkout card {card}'s fill opened: judged with that fill, device rule included"
+        ),
+        (None, Some(revision)) => {
             format!("Device rule: revision {revision}; `latch rules show` has the current one")
         }
-        None => "Device rule: none".to_string(),
+        (None, None) => "Device rule: none".to_string(),
     });
     lines.push("Scores are the model's outputs, not explanations.".to_string());
     lines.push(String::new());

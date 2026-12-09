@@ -8,10 +8,10 @@ name: deny
 on:
   push:
     branches: [main]
-    paths: ["latch/Cargo.toml", "latch/Cargo.lock", "latch/phone/Cargo.toml", "latch/phone/Cargo.lock", "latch/deny.toml", ".github/workflows/deny.yml"]
+    paths: ["latch/Cargo.toml", "latch/Cargo.lock", "latch/plow-cli/Cargo.toml", "latch/phone/Cargo.toml", "latch/phone/Cargo.lock", "latch/deny.toml", ".github/workflows/deny.yml"]
   pull_request:
     branches: [main]
-    paths: ["latch/Cargo.toml", "latch/Cargo.lock", "latch/phone/Cargo.toml", "latch/phone/Cargo.lock", "latch/deny.toml", ".github/workflows/deny.yml"]
+    paths: ["latch/Cargo.toml", "latch/Cargo.lock", "latch/plow-cli/Cargo.toml", "latch/phone/Cargo.toml", "latch/phone/Cargo.lock", "latch/deny.toml", ".github/workflows/deny.yml"]
   schedule:
     - cron: "17 6 * * *"
 
@@ -32,6 +32,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny@0.20.2
-      - run: cargo deny --locked check
+      - run: cargo deny --workspace --locked check
       # The same policy; the phone page is built only for wasm.
       - run: cargo deny --locked --manifest-path phone/Cargo.toml --target wasm32-unknown-unknown --config deny.toml check

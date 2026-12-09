@@ -2879,27 +2879,16 @@ impl LivePlow {
                            "usage": {"input_tokens": 1, "output_tokens": 0}}),
                 )
             }
-            // The gatekeeper's questions: the intent covers it, and the
-            // device rule forbids it only while `forbidden`.
+            // The gatekeeper's checks: only the device rule finds anything,
+            // and only while `forbidden`.
             ("POST", "/v1/decisions") if kind == "device" => {
                 let asked: Value = serde_json::from_slice(&request.body).unwrap_or_default();
                 let answers: serde_json::Map<String, Value> = asked["questions"]
                     .as_object()
                     .into_iter()
                     .flatten()
-                    .map(|(id, question)| {
-                        // A choice (`why`) answers its first option.
-                        if let Some(options) = question["criteria"].as_object() {
-                            let first = options.keys().next().cloned().unwrap_or_default();
-                            let probabilities: serde_json::Map<String, Value> = options
-                                .keys()
-                                .map(|o| (o.clone(), json!(f64::from(u8::from(*o == first)))))
-                                .collect();
-                            let answer = json!({"type": "choice", "choice": first,
-                                                "probabilities": probabilities});
-                            return (id.clone(), answer);
-                        }
-                        let yes = if id == "denied" { state.forbidden } else { true };
+                    .map(|(id, _)| {
+                        let yes = id == "denied" && state.forbidden;
                         let p = if yes { 0.9 } else { 0.05 };
                         (id.clone(), json!({"type": "noul", "noul": p}))
                     })
@@ -3807,15 +3796,13 @@ fn a_host_runs_exec_and_files_under_home() {
     );
     assert_eq!(put.status.code(), Some(0), "{put:?}");
     assert_eq!(fs::read_to_string(home.join("note.txt")).unwrap(), "hi");
-    // An agent's exec needs the owner's intent: citing none, it is refused.
-    let refused_exec = latch(
+    // An agent's exec citing nothing is judged without a conversation.
+    let agent_exec = latch(
         &agent,
         &["exec", "--host", "host", "--", "true"],
         &agent_env,
     );
-    let (code, refused) = answered(&refused_exec);
-    assert_eq!(code, Some(4), "{refused}");
-    assert_eq!(refused["error"]["reason"], "intent_required", "{refused}");
+    assert_eq!(agent_exec.status.code(), Some(0), "{agent_exec:?}");
     // What needs no folder still works: here, the owner's rule.
     let shown = latch(&owner, &["rules", "show", "--host", "host"], &[]);
     assert_eq!(shown.status.code(), Some(0), "{shown:?}");
@@ -4368,6 +4355,125 @@ fn an_agent_asks_for_a_login_by_phone_link_and_learns_only_its_state() {
     ] {
         assert!(!text.contains(secret), "the secret is in the {place}");
     }
+}
+
+/// An agent makes a login to sign up with, on the owner's ask: the host
+/// makes the password, and the agent learns only the new login's id. With
+/// no ask the host can read, or for any kind but a login, nothing is made.
+#[test]
+fn an_agent_creates_a_login_on_the_owners_ask_and_never_sees_its_password() {
+    let plow = LivePlow::start();
+    let (_runtime, relay) = local_relay();
+    let dir = test_dir();
+    let host = owner_host_on(&plow, dir.path());
+    let swarm = cited_on(&host, "Sign up for shop.example for me");
+    let agent_token = dir.path().join("agent.token");
+    fs::write(&agent_token, "agent-credential\n").unwrap();
+    let agent = dir.path().join("agent");
+    let agent_env = [("PLOW_TOKEN_FILE", agent_token.as_path())];
+    let login = latch(&agent, &["login", "--api-url", &plow.url], &agent_env);
+    assert_eq!(login.status.code(), Some(0), "{login:?}");
+    let mut serve = serve_command(&host, &relay);
+    serve.env("LATCH_SWARM", &swarm);
+    let (serve, _log, _) = serving_with(serve);
+    until_serving(&host, &serve);
+
+    let run = |intent: Option<&str>, kind: &str, field: &str| {
+        let mut args = vec!["vault", "--host", "host"];
+        if let Some(intent) = intent {
+            args.extend(["--intent", intent]);
+        }
+        args.extend([
+            "create",
+            "--kind",
+            kind,
+            "--title",
+            "Shop",
+            "--site",
+            "shop.example",
+            "--field",
+            field,
+        ]);
+        answered(&latch_command(&agent, &args, &agent_env).output().unwrap())
+    };
+    let (code, made) = run(Some("!dm:test/$ask"), "login", "username=ada@shop.example");
+    assert_eq!(code, Some(0), "{made}");
+    let keys: Vec<&String> = made.as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        ["audit_id", "host", "item", "kind", "next", "sites", "title"],
+        "{made}"
+    );
+    assert_eq!(made["item"], "v1", "{made}");
+    assert!(
+        made["next"]
+            .as_str()
+            .unwrap()
+            .contains("--field password=eN,eN"),
+        "{made}"
+    );
+    let judged = plow
+        .state
+        .lock()
+        .unwrap()
+        .decisions
+        .last()
+        .unwrap()
+        .to_string();
+    assert!(
+        judged.contains("vault.create") && judged.contains("ada@shop.example"),
+        "{judged}"
+    );
+
+    let (code, refused) = run(None, "login", "username=ada@shop.example");
+    assert_eq!(code, Some(4), "{refused}");
+    assert_eq!(refused["error"]["reason"], "intent_required", "{refused}");
+    let (code, refused) = run(Some("!dm:test/$ask"), "note", "notes=hello");
+    assert_eq!(
+        (code, &refused["error"]["code"]),
+        (Some(2), &json!("bad_item")),
+        "{refused}"
+    );
+    let (code, refused) = run(Some("!dm:test/$ask"), "login", "password=made-up-pass-3e7d");
+    assert_eq!(
+        (code, &refused["error"]["code"]),
+        (Some(2), &json!("secret_in_argv")),
+        "{refused}"
+    );
+    let (code, listed) = answered(&latch(
+        &agent,
+        &["vault", "--host", "host", "list"],
+        &agent_env,
+    ));
+    assert_eq!(code, Some(0), "{listed}");
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1, "{listed}");
+
+    // The owner sees the login holds a password; no record names its value.
+    let (_, shown) = answered(&latch(&host, &["vault", "show", "v1"], &[]));
+    assert!(shown.to_string().contains("\"password\""), "{shown}");
+    let records = audit_records(&host);
+    let creates: Vec<&Value> = records
+        .iter()
+        .filter(|r| r["op"] == "vault" && r["args"]["command"] == "create")
+        .collect();
+    let outcomes: Vec<&Value> = creates.iter().map(|r| &r["outcome"]).collect();
+    assert_eq!(
+        outcomes,
+        [
+            &json!("ok"),
+            &json!("gatekeeper_denied"),
+            &json!("bad_item")
+        ],
+        "{creates:?}"
+    );
+    assert_eq!(creates[0]["args"]["item"], "v1", "{:?}", creates[0]);
+    assert_eq!(creates[0]["args"]["username"], "ada@shop.example");
+    assert_eq!(creates[1]["gate"]["verdict"], "intent_required");
+    for record in &creates {
+        assert!(record["args"]["values"].is_null(), "{record}");
+        assert!(record["args"].get("password").is_none(), "{record}");
+    }
+    drop(serve);
 }
 
 /// `latch swarm signin` hands `swarm` the owner's Plow login in its
