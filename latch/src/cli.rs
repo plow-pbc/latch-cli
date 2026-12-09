@@ -84,12 +84,15 @@ fn version_line(package: &str, number: Option<&str>, about: &str) -> String {
 /// What `latch --help` adds after the commands: how an agent uses latch.
 const AGENT_HELP: &str = "\
 Agents:
-  On a machine that runs `latch serve`, just run latch commands, with no
-  --host: they reach this host as its owner. From another machine, log in
-  with your own Plow agent credential (`latch login` finds it). Never copy
-  a device login (a machine's state folder or its token) onto another
-  machine: hosts would take it for the owner's own request instead of
-  judging it as yours.
+  In the owner's own session on a machine that runs `latch serve`, just
+  run latch commands, with no --host: they reach this host as its owner.
+  An agent whose session sets LATCH_STATE_DIR keeps that folder, even on
+  the host, and never points latch at its owner's state folder. From
+  another machine, or with a
+  folder of your own, log in with your own Plow agent credential (`latch
+  login` finds it). Never copy a device login (a machine's state folder
+  or its token) onto another machine: hosts would take it for the owner's
+  own request instead of judging it as yours.
 
   Exit 4 means denied. Anything but a read is judged: it runs unless it
   clearly sends the owner's data somewhere unrelated to the work
