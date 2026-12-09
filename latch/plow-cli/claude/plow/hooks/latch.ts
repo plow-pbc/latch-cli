@@ -4,8 +4,9 @@ import type { On } from 'claude-code'
 // Plow agent, before the session's first Bash command. The variables go in the
 // session's environment, which every command started after inherits.
 //
-// Behind exe.dev's proxy (a `PLOW_API_BASE` and no token of plow's own),
-// `~/.latch` is already the agent's own: nothing changes. Anywhere else, as
+// On an exe.dev VM (a `PLOW_API_BASE`, no token of plow's own, and the image's
+// client-only `~/.latch`), that folder is already the agent's own: nothing
+// changes. Anywhere else, as
 // on the owner's Mac, latch gets a state folder of the agent's own beside
 // plow's, never the owner's `~/.latch`, with the agent's token from
 // `$PLOW_HOME/agent.env` when the environment has none, and the folder
@@ -30,7 +31,9 @@ export function giveLatch(on: On): void {
       } catch {}
       const ownToken = (await $.env.get('PLOW_AGENT_TOKEN')) || (await $.env.get('PLOW_TOKEN_FILE'))
       const base = await $.env.get('PLOW_API_BASE')
-      if (!ownToken && !file.PLOW_AGENT_TOKEN && base) return
+      // `install.sh --client-only` leaves this mark; an owner's host has none.
+      const clientOnly = await $.fs.exists(`${home}/.latch/plugins/client-only`)
+      if (!ownToken && !file.PLOW_AGENT_TOKEN && base && clientOnly) return
       await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
       // As plow resolves it: the file's token goes with the file's base, and
       // not at all where the environment sets another base.
