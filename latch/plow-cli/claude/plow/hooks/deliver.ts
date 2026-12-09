@@ -15,8 +15,12 @@ import { giveLatch } from './latch.ts'
 
 // The inbox exchange's version; the server's must be the same.
 const PROTOCOL = 2
+// This plugin's own server, by its key in plugin.json.
 const SERVER = 'plow'
 const INBOX = 'inbox'
+// The inbox as the model would see it: a plugin's server is named
+// `plugin:<plugin>:<server>`.
+const INBOX_TOOL = `mcp__plugin_plow_${SERVER}__${INBOX}`
 // How long one ask for the next turn may wait on the server, in seconds.
 const ASK = 20
 const RETRY = 5_000
@@ -44,21 +48,21 @@ const REFUSALS = ['folder_in_use', 'receiving_off']
 
 export const register: Register = on => {
   giveLatch(on)
-  on('tool.offer', { tool: `mcp__${SERVER}__${INBOX}` }, () => ({ isOffered: false }))
+  on('tool.offer', { tool: INBOX_TOOL }, () => ({ isOffered: false }))
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     // A server this session doesn't run (not listed here, or turned off) is
     // no outage. A failed check can't tell us that, so it goes on.
+    let server = `plugin:plow:${SERVER}`
     try {
-      const server = await $.mcp.connect(SERVER)
-      if (!server.isConnected && ['unlisted', 'disabled', 'unapproved', 'policy'].includes(server.reason)) {
-        return started
-      }
+      const connected = await $.mcp.connect(SERVER)
+      if (connected.isConnected) server = connected.server
+      else if (['unlisted', 'disabled', 'unapproved', 'policy'].includes(connected.reason)) return started
     } catch {}
 
     const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const result = await $.mcp.call(SERVER, INBOX, { protocol: PROTOCOL, ...args })
+      const result = await $.mcp.call(server, INBOX, { protocol: PROTOCOL, ...args })
       const block = result.content[0]
       const text = (block?.type === 'text' ? block.text : undefined) ?? ''
       let answer: Record<string, unknown>

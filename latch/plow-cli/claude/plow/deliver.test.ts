@@ -9,7 +9,7 @@ const start = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Hooks) =>
 }
 
 const connected = (on: Hooks) => {
-  on('mcp.connect', (_, e) => ({ value: { isConnected: true, server: e.server } }))
+  on('mcp.connect', () => ({ value: { isConnected: true, server: 'plugin:plow:plow' } }))
 }
 
 const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ protocol: 2, ...value }) }] } })
@@ -23,7 +23,7 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('state.set', (_, e, next) => (seen.order.push('record'), next(e)))
   on('mcp.call', (_, e) => {
     const args = e.args as { op: string; id?: string; protocol: number }
-    expect([e.server, e.tool, args.protocol]).toEqual(['plow', 'inbox', 2])
+    expect([e.server, e.tool, args.protocol]).toEqual(['plugin:plow:plow', 'inbox', 2])
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
@@ -81,7 +81,7 @@ test('a submit a hook drops is not acknowledged: the turn comes again and goes i
 test('the model is never offered the inbox tool', async ($, on) => {
   inbox(on, [])
   await start($, on)
-  expect(await $.tool.offer({ tool: 'mcp__plow__inbox' })).toMatchObject({ isOffered: false })
+  expect(await $.tool.offer({ tool: 'mcp__plugin_plow_plow__inbox' })).toMatchObject({ isOffered: false })
 })
 
 test('a server that fails is told once, and the warning clears when it answers', async ($, on) => {
