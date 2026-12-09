@@ -68,13 +68,7 @@ pub fn install(scope: Scope) -> Result<Value, Failure> {
         Failure::new(FAILED, "Can't tell where plow is.".into()).detail("cause", e.to_string())
     })?;
     let plow = plow_named(&exe)?;
-    // The server is told this folder, so a session started elsewhere, or
-    // with another PLOW_HOME, refreshes the plugin Claude Code reads.
-    let home = std::path::absolute(super::home()).map_err(|e| {
-        Failure::new(FAILED, "Can't tell where plow's folder is.".into())
-            .detail("cause", e.to_string())
-    })?;
-    install_with(Path::new("claude"), &plow, &home, scope)
+    install_with(Path::new("claude"), &plow, &super::home(), scope)
 }
 
 pub fn uninstall(scope: Scope) -> Result<Value, Failure> {
@@ -113,7 +107,9 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
     // The name goes before `-e`, which takes every word up to `--`.
     let mut add = vec!["mcp", "add", "-s", scope, "plow"];
     let home_env = format!("PLOW_HOME={}", home.display());
-    add.extend(["-e", &home_env]);
+    if std::env::var_os("PLOW_HOME").is_some() {
+        add.extend(["-e", &home_env]);
+    }
     let plow = plow.to_string_lossy();
     add.extend(["--", &plow, "mcp", "claude"]);
     run(claude, &add)?;
@@ -298,14 +294,13 @@ mod tests {
         for (path, text) in PLUGIN {
             assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
         }
-        // The server writes the plugin where this install registered it,
-        // whatever PLOW_HOME a later session has.
         let calls = calls(dir.path());
-        let server = format!(
-            "plow -e PLOW_HOME={} -- /opt/bin/plow mcp claude",
-            home.display()
+        assert!(
+            calls
+                .iter()
+                .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
+            "{calls:?}"
         );
-        assert!(calls.iter().any(|c| c.ends_with(&server)), "{calls:?}");
         assert_eq!(calls.last().unwrap(), "plugin install -s user plow@plow");
     }
 
