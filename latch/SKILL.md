@@ -299,7 +299,7 @@ the one thing to do:
   agree resend with `--confirm-conflict`.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat to make the account, naming the site, then retry
-  citing their reply.
+  citing their reply. A `details.chat` there is handled as above.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use the login only
   on its saved sites; the model is never asked to approve it elsewhere.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.

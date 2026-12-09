@@ -14,14 +14,16 @@ browser: the host opens pages, reads them and acts on them for you.
   latch command in a session.
 - Where plow holds your own agent token (your owner's Mac, or a Linux
   host running several agents), plow's Claude Code plugin sets
-  this session's `LATCH_STATE_DIR` to your own folder. Leave it set.
+  this session's `LATCH_STATE_DIR` to your own folder, `latch` in your
+  Plow home (on a shared host, each agent has its own). Leave it set.
   Never pass `--state-dir` or point latch at `~/.latch` there: that
   folder belongs to your owner, or another agent. If `latch status` says
   `not_logged_in` or `plow_denied`, ask your owner to check your Plow
   credential and API base, then restart this session.
 - Find an online host with `latch status`, and name it on every command
-  with `--host NAME`. Any host on your owner's Plow account works. Tell
-  your owner which host you used.
+  with `--host NAME`. Any host on your owner's Plow account works if it
+  has what the task needs (a browser engine for browser work). Tell your
+  owner which host you used.
 - When you act on something someone asked for in a Plow chat, cite that
   message with `--intent CHAT/MESSAGE`. Take `CHAT` and `MESSAGE` from the
   `chat` and `message` attributes of its `<plow-message>` tag; for

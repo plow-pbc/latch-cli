@@ -63,6 +63,10 @@ checks.
 Use a state folder of its own. A folder that already holds your own login
 uses yours, whatever the agent's credential says.
 
+With plow's Claude Code plugin, a `claude` session where plow holds the
+agent's token sets `LATCH_STATE_DIR` to `$PLOW_HOME/latch` itself; latch
+logs in there on its first command, so skip `~/latch-agent` for it.
+
 To revoke the agent, run `latch agents remove my-agent`.
 
 To move your agent to another phone line, run

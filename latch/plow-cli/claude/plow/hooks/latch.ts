@@ -32,7 +32,11 @@ export function giveLatch(on: On): void {
       const base = await $.env.get('PLOW_API_BASE')
       // `install.sh --client-only` leaves this mark; an owner's host has none.
       const clientOnly = await $.fs.exists(`${home}/.latch/plugins/client-only`)
-      if (!ownToken && !file.PLOW_AGENT_TOKEN && base && clientOnly) return
+      if (!ownToken && !file.PLOW_AGENT_TOKEN && base && clientOnly) {
+        // Never a folder the session inherited, which may be the owner's.
+        await $.env.set('LATCH_STATE_DIR', `${home}/.latch`)
+        return
+      }
       // Even over a folder the session was started with: that may be the owner's.
       await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
       // As plow resolves it: the file's token goes with the file's base, and

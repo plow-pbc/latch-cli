@@ -40,6 +40,12 @@ const PLUGIN: [(&str, &str); 7] = [
         "plow/.claude-plugin/plugin.json",
         include_str!("../../claude/plow/.claude-plugin/plugin.json"),
     ),
+    // Before the hooks that import it, so a write cut short never leaves
+    // deliver.ts importing a module that isn't there.
+    (
+        "plow/hooks/latch.ts",
+        include_str!("../../claude/plow/hooks/latch.ts"),
+    ),
     (
         "plow/hooks/hooks.json",
         include_str!("../../claude/plow/hooks/hooks.json"),
@@ -47,10 +53,6 @@ const PLUGIN: [(&str, &str); 7] = [
     (
         "plow/hooks/deliver.ts",
         include_str!("../../claude/plow/hooks/deliver.ts"),
-    ),
-    (
-        "plow/hooks/latch.ts",
-        include_str!("../../claude/plow/hooks/latch.ts"),
     ),
     (
         "plow/types/index.d.ts",

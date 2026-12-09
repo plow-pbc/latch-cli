@@ -60,7 +60,13 @@ const cases: [string, Record<string, string>, string | undefined, boolean, strin
     isolated,
   ],
   ["a base alone, on the owner's Mac, still keeps latch off the owner's ~/.latch", { ...installed, PLOW_API_BASE: 'http://plow.test' }, undefined, false, isolated],
-  ["on an exe.dev VM latch keeps the image's client-only ~/.latch", { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz' }, undefined, true, ['run ls']],
+  [
+    "on an exe.dev VM latch keeps the image's client-only ~/.latch, even over an inherited folder",
+    { PLOW_API_BASE: 'https://plow-vm.int.exe.xyz', LATCH_STATE_DIR: '/owner' },
+    undefined,
+    true,
+    ['set LATCH_STATE_DIR=/h/.latch', 'run ls'],
+  ],
   ['a state folder the session was started with is replaced', { ...installed, LATCH_STATE_DIR: '/owner' }, undefined, false, isolated],
 ]
 for (const [name, env, agentEnv, clientOnly, expected] of cases) {
