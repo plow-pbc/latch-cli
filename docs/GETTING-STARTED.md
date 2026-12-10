@@ -375,9 +375,10 @@ in the agent's folder, which answers them by text. Each agent has its own
 folder, `~/Plow/agents/NAME`, with its credential inside, so a second agent
 is a second folder. Below, the agent is `robin`.
 
-1. Install plow:
+1. Install Claude Code, if `claude` isn't on your `PATH` yet, and plow:
 
    ```sh
+   curl -fsSL https://claude.ai/install.sh | bash
    curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | sh
    ```
 
