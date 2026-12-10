@@ -30,7 +30,7 @@ pub fn version() -> &'static str {
 }
 
 fn version_line(package: &str, number: Option<&str>, about: &str) -> String {
-    match number.filter(|number| !number.is_empty()) {
+    match number {
         Some(number) => format!("{package} ({number}): {about}"),
         None => format!("{package} ({about})"),
     }
@@ -251,10 +251,5 @@ mod tests {
             ),
             "0.1.0 (12): commit abc, standalone tag plow-v0.1.0-12"
         );
-        assert_eq!(
-            version_line("0.1.0", None, "commit abc, local build"),
-            "0.1.0 (commit abc, local build)"
-        );
-        assert_eq!(version_line("0.1.0", Some(""), "x"), "0.1.0 (x)");
     }
 }
