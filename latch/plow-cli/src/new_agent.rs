@@ -101,14 +101,7 @@ pub fn make(
                     name: name.clone(),
                 };
                 let json = serde_json::to_vec(&pending).expect("serializes");
-                // A new file, never one a link there points to.
-                let _ = fs::remove_file(&pending_file);
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(&pending_file)
-                    .and_then(|mut file| file.write_all(&json))
+                crate::claude::replace_file(&pending_file, &json)
                     .map_err(|err| failed(&pending_file, err))?;
                 pending
             }
@@ -141,23 +134,13 @@ pub fn make(
                 &pending.key,
             ],
         );
-        let code = made.as_ref().err().map_or("", latch_code).to_string();
-        // Refused before anything was made: the next try is a new choice.
-        let relist = matches!(
-            code.as_str(),
-            "line_taken" | "line_restricted" | "no_such_line"
-        );
-        if made.is_ok() {
-            // The credential's name is on disk before the key that recovers it goes.
-            fs::File::open(&home)
-                .and_then(|dir| dir.sync_all())
-                .map_err(|err| failed(&home, err))?;
-        }
-        if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
-            let _ = fs::remove_file(&pending_file);
-        }
-        match made {
+        let failure = match made {
             Ok(made) => {
+                // The credential's name is on disk before the key that recovers it goes.
+                fs::File::open(&home)
+                    .and_then(|dir| dir.sync_all())
+                    .map_err(|err| failed(&home, err))?;
+                let _ = fs::remove_file(&pending_file);
                 return Ok(Agent {
                     folder,
                     name: text(&made, "/agent/name"),
@@ -165,27 +148,39 @@ pub fn make(
                     greeting: made["greeting"].as_str().map(Into::into),
                 });
             }
-            Err(_) if code == "no_text_handle" => {
+            Err(failure) => failure,
+        };
+        // Refusals before anything was made drop the pending create; any
+        // other failure keeps it, so the next run sends it again.
+        match latch_code(&failure) {
+            "line_taken" | "line_restricted" | "no_such_line" => {
+                let _ = fs::remove_file(&pending_file);
+                writeln!(out, "That number can't take your agent now; pick another.").ok();
+            }
+            "no_text_handle" => {
+                let _ = fs::remove_file(&pending_file);
                 let message = "Your Plow account has no phone number or Apple ID for your agent to text. Add one in Plow, then run plow setup again.";
                 return Err(Failure::new(NEEDS_SETUP, message.into()));
             }
-            Err(_) if relist => {
-                writeln!(out, "That number can't take your agent now; pick another.").ok();
+            "bad_name" => {
+                let _ = fs::remove_file(&pending_file);
+                return Err(failure);
             }
-            // The pending create stays, so the next run sends it again.
-            Err(_) if code == "outcome_unknown" => {
+            "outcome_unknown" => {
                 let message = "Plow may have made your agent, but its answer was lost: run plow setup again with the same name within 24 hours";
                 return Err(Failure::new(OUTCOME_UNKNOWN, message.into()).next("plow setup"));
             }
-            Err(_) if code == "credential_file_exists" => {
+            // With no agent.env there, what latch found is its own temporary
+            // file, left by a latch stopped mid-create.
+            "credential_file_exists" if fs::symlink_metadata(&env).is_err() => {
                 let message = format!(
-                    "An earlier setup of {} was interrupted. Once no plow setup and no `latch agents new` for it is running, move aside {} and run plow setup again with the same name",
+                    "An earlier setup of {} was interrupted. Once no plow setup and no `latch agents new` for it is running, move aside {} and run plow setup again with the same name, within 24 hours of that setup",
                     folder.display(),
                     home.join(".agent.env.latch-new").display()
                 );
                 return Err(Failure::new(NEEDS_SETUP, message));
             }
-            Err(failure) => return Err(failure),
+            _ => return Err(failure),
         }
     }
 }
@@ -484,7 +479,7 @@ esac
         fs::create_dir_all(dir.path().join("agents/ann/.plow")).unwrap();
         std::os::unix::fs::symlink(&outside, dir.path().join("agents/ann/.plow/setup.lock"))
             .unwrap();
-        assert!(run(dir.path(), "Ann\ny\n").0.is_err());
+        assert!(run(dir.path(), "Ann\ny\n\n").0.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
         assert_eq!(
             fs::read_to_string(&env).unwrap(),

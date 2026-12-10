@@ -36,7 +36,7 @@ pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
 
 /// Replaces `path` with `bytes` whole: a reader finds the old file or the
 /// new one, never part of either.
-fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a file in a folder"))?;
     staged.write_all(bytes)?;
