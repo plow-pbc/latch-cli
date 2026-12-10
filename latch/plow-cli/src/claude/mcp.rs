@@ -201,6 +201,13 @@ impl<S: Source> Server<S> {
     }
 
     async fn call(&self, tool: &str, params: &Value) -> Result<Value, Failure> {
+        if self.off {
+            return Err(Failure::new(
+                RECEIVING_OFF,
+                "PLOW_RECEIVE=off is set, so plow does nothing in this session.".into(),
+            )
+            .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
+        }
         if tool == "inbox" {
             return self.inbox(params).await;
         }
@@ -294,17 +301,9 @@ impl<S: Source> Server<S> {
         }
     }
 
-    /// Whether this session is its folder's agent: not under
-    /// `PLOW_RECEIVE=off`, its plugin called at this protocol, and not
-    /// turned away by another session's lock.
+    /// Whether this session is its folder's agent: its plugin called at
+    /// this protocol, and not turned away by another session's lock.
     fn standing(&self) -> Result<(), Failure> {
-        if self.off {
-            return Err(Failure::new(
-                RECEIVING_OFF,
-                "PLOW_RECEIVE=off is set, so plow does nothing in this session.".into(),
-            )
-            .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
-        }
         match &*self.plugin.borrow() {
             Plugin::Unheard => {
                 let message = "plow's plugin hasn't called its server in this session, so this session isn't the agent.";
@@ -1012,11 +1011,13 @@ mod tests {
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "one");
         say(chats.path(), "c1", "m3", "inbound", "two");
-        say(chats.path(), "c2", "n1", "inbound", "a new chat");
         assert!(first.take().await.unwrap().contains(">one<"));
-        // The second message is on offer, not acknowledged, when it dies.
+        // The second message is on offer, not acknowledged, when it dies,
+        // and a chat appears while it waits.
         let offered = first.offered().await;
         assert_eq!(offered["id"], json!("c1/m3"));
+        say(chats.path(), "c2", "n1", "inbound", "a new chat");
+        settle().await;
         first.end().await;
         say(chats.path(), "c1", "m4", "inbound", "while no one received");
 
@@ -1086,45 +1087,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_new_chats_first_turn_waits_until_its_chat_is_kept() {
-        let (home, chats) = folders();
-        say(chats.path(), "c1", "m0", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        read_only(home.path(), true);
-        say(chats.path(), "c2", "n1", "inbound", "new chat");
-        let held = first.offered().await;
-        read_only(home.path(), false);
-        assert_eq!(held, Value::Null);
-        // Offered, never acknowledged: the next holder still has it.
-        assert_eq!(first.offered().await["id"], json!("c2/n1"));
-        first.end().await;
-        let mut next = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        assert!(next.take().await.unwrap().contains(">new chat<"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_chat_that_appeared_while_a_turn_waited_is_delivered_by_the_next_session() {
-        let (home, chats) = folders();
-        say(chats.path(), "c1", "m0", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        say(chats.path(), "c1", "m1", "inbound", "one");
-        // Offered and never taken, as by a plugin that can't take turns.
-        assert_eq!(first.offered().await["id"], json!("c1/m1"));
-        say(chats.path(), "c2", "n1", "inbound", "a new chat");
-        settle().await;
-        first.end().await;
-
-        let mut next = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        assert!(next.take().await.unwrap().contains(">one<"));
-        assert!(next.take().await.unwrap().contains(">a new chat<"));
-        assert_eq!(next.take().await, None);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_session_with_receiving_off_never_receives_nor_takes_the_lock() {
         let (home, chats) = folders();
         let mut off = Session::start_with(home.path(), chats.path(), true).await;
@@ -1132,6 +1094,10 @@ mod tests {
         say(chats.path(), "c1", "m1", "inbound", "hello");
         let (refused, failed) = off.plugin(json!({"op": "next", "wait": 20})).await;
         assert!(failed);
+        assert_eq!(refused["error"]["code"], json!("receiving_off"));
+        // An older plugin is told the same, and stops as quietly.
+        let old = json!({"op": "next", "protocol": 1});
+        let (refused, _) = off.tool("inbox", old, "toolu_plugin_2").await;
         assert_eq!(refused["error"]["code"], json!("receiving_off"));
         let mut on = Session::start(home.path(), chats.path()).await;
         settle().await;
@@ -1142,7 +1108,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_the_plugin_may_call_the_inbox_and_only_at_its_protocol() {
         let (home, chats) = folders();
-        let mut session = Session::bare(home.path(), Dir::new(chats.path().to_path_buf()), false);
+        let mut session = Session::start(home.path(), chats.path()).await;
         let (answer, failed) = session
             .tool(
                 "inbox",
@@ -1152,57 +1118,53 @@ mod tests {
             .await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("usage"));
-        // 1 is the plugin before its latch setup: a session that loaded it
-        // would run latch as the owner, so it gets no turns, nor chats.
-        for old in [1, 99] {
-            let (answer, failed) = session
-                .tool(
-                    "inbox",
-                    json!({"op": "next", "protocol": old}),
-                    "toolu_plugin_1",
-                )
-                .await;
-            assert!(failed);
+    }
+
+    /// A session is the agent only once its plugin called at this protocol.
+    /// 1 is the plugin before its latch setup: a session that loaded it
+    /// would run latch as the owner. None: a plugin that never called.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_whose_plugin_is_outdated_or_silent_neither_receives_nor_reads_chats() {
+        for protocol in [None, Some(1), Some(99)] {
+            let (home, chats) = folders();
+            let source = Dir::new(chats.path().to_path_buf());
+            let mut session = Session::bare(home.path(), source, false);
+            if let Some(protocol) = protocol {
+                let args = json!({"op": "next", "protocol": protocol});
+                let (answer, failed) = session.tool("inbox", args, "toolu_plugin_1").await;
+                assert!(failed);
+                assert_eq!(answer["error"]["code"], json!("needs_setup"));
+                assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+            }
+            settle().await;
+            let (answer, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
+            assert!(failed, "{protocol:?}");
             assert_eq!(answer["error"]["code"], json!("needs_setup"));
-            assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+            // Nor did it take the folder's lock: a session with this plugin
+            // receives here.
+            let mut agent = Session::start(home.path(), chats.path()).await;
+            settle().await;
+            say(chats.path(), "c1", "m1", "inbound", "hello");
+            assert!(
+                agent.take().await.unwrap().contains(">hello<"),
+                "{protocol:?}"
+            );
         }
-        let (answer, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
-        assert!(failed);
-        assert_eq!(answer["error"]["code"], json!("needs_setup"));
-        // Nor did it take the folder's lock: a session with this plugin
-        // receives here.
-        let mut agent = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        say(chats.path(), "c1", "m1", "inbound", "hello");
-        assert!(agent.take().await.unwrap().contains(">hello<"));
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_session_whose_plugin_never_called_neither_receives_nor_reads_chats() {
+    async fn a_message_that_came_while_the_first_baseline_was_retried_is_delivered() {
         let (home, chats) = folders();
-        let mut bare = Session::bare(home.path(), Dir::new(chats.path().to_path_buf()), false);
+        say(chats.path(), "c1", "m1", "inbound", "history");
+        // c2 can't be read yet: the first baseline fails after c1's.
+        fs::create_dir(chats.path().join("c2.jsonl")).unwrap();
+        let mut session = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let (answer, failed) = bare.tool("list_chats", json!({}), "toolu_1").await;
-        assert!(failed);
-        assert_eq!(answer["error"]["code"], json!("needs_setup"));
-
-        let mut agent = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        say(chats.path(), "c1", "m1", "inbound", "hello");
-        assert!(agent.take().await.unwrap().contains(">hello<"));
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_first_chat_that_began_while_no_one_received_is_delivered() {
-        let (home, chats) = folders();
-        let first = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        first.end().await;
-        say(chats.path(), "c1", "m1", "inbound", "the first message");
-
-        let mut next = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        assert!(next.take().await.unwrap().contains(">the first message<"));
+        say(chats.path(), "c1", "m2", "inbound", "during the retry");
+        fs::remove_dir(chats.path().join("c2.jsonl")).unwrap();
+        say(chats.path(), "c2", "n1", "inbound", "more history");
+        assert!(session.take().await.unwrap().contains(">during the retry<"));
+        assert_eq!(session.take().await, None);
     }
 
     #[tokio::test]

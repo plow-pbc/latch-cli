@@ -40,8 +40,6 @@ struct Held {
     _lock: File,
     file: PathBuf,
     cursors: Cursors,
-    /// No record was kept yet: this agent never received in this folder.
-    fresh: bool,
 }
 
 pub struct Receiving {
@@ -68,13 +66,10 @@ impl Receiving {
 
     /// Take the lock on the agent `agent`, reached at `base`, in `folder`,
     /// once: refused for this server's whole life when another live server
-    /// holds it.
-    pub fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
-        let taken = match self.try_take(folder, base, agent) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(in_use()),
-            Err(failure) => Err(failure),
-        };
+    /// holds it. Whether no record was kept before: this agent never
+    /// received in this folder.
+    pub fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
+        let taken = self.try_take(folder, base, agent);
         if let Err(failure) = &taken {
             *self.refused.lock().unwrap() = Some(failure.clone());
         }
@@ -87,7 +82,6 @@ impl Receiving {
         let _ = self.decided.subscribe().wait_for(|decided| *decided).await;
     }
 
-    /// Whether it took the lock; false when another server holds it.
     fn try_take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
         let key = key(folder, base, agent);
         let path = self.home.join(format!("{key}.lock"));
@@ -102,7 +96,7 @@ impl Receiving {
             .map_err(|e| broken(&path, e))?;
         match lock.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::WouldBlock) => return Err(in_use()),
             Err(TryLockError::Error(e)) => return Err(broken(&path, e)),
         }
         // Who holds it, for `plow status`.
@@ -118,24 +112,18 @@ impl Receiving {
             .map_err(|e| broken(&path, e))?;
         let file = self.home.join(format!("{key}.json"));
         let record = read(&file)?;
+        let fresh = record.is_none();
         *self.held.lock().unwrap() = Some(Held {
             _lock: lock,
             file,
-            fresh: record.is_none(),
             cursors: record.unwrap_or_default().cursors,
         });
-        Ok(true)
+        Ok(fresh)
     }
 
     /// Why this server doesn't receive, once it knows.
     pub fn refused(&self) -> Option<Failure> {
         self.refused.lock().unwrap().clone()
-    }
-
-    /// Whether no record was kept before this server took the lock.
-    pub fn fresh(&self) -> bool {
-        let held = self.held.lock().unwrap();
-        held.as_ref().expect("the lock taken").fresh
     }
 
     /// The chats' cursors; only once this server took the lock.
