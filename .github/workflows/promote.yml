@@ -3,7 +3,7 @@ name: promote
 # releases.plow.co/latch-cli/install.sh, the stable copies of its macOS disk
 # images (Plow-Latch.dmg for Apple silicon, Plow-Latch-Intel.dmg), then
 # latest.json (which names the newest release), signed, last, and has
-# CloudFront drop its copies of them all. The
+# CloudFront drop its copies of install.sh and latest.json. The
 # release's own files were uploaded by the release workflow and are not
 # touched. Publishing the draft is the approval. It runs in the release
 # environment, the only place its key and upload role are available.
@@ -89,8 +89,7 @@ jobs:
           aws s3 cp latest.json.minisig "$RELEASES/latest.json.minisig" --cache-control no-cache
           aws s3 cp latest.json "$RELEASES/latest.json" --cache-control no-cache --content-type application/json
           aws cloudfront create-invalidation --distribution-id '${{ vars.AWS_LATCH_RELEASES_DISTRIBUTION_ID }}' \
-            --paths /latch-cli/install.sh /latch-cli/Plow-Latch.dmg /latch-cli/Plow-Latch-Intel.dmg \
-            /latch-cli/latest.json /latch-cli/latest.json.minisig
+            --paths /latch-cli/install.sh /latch-cli/latest.json /latch-cli/latest.json.minisig
   promote-plow:
     if: ${{ startsWith(github.event.release.tag_name, 'plow-') }}
     runs-on: ubuntu-24.04
