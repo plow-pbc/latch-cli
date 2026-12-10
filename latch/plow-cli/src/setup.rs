@@ -91,7 +91,9 @@ fn watch(folder: &Path, home: &Path, kitchen: &Path) -> String {
 /// trusted. Every other key is kept, and the file is replaced whole, private
 /// to this user: it can hold credentials.
 fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
-    // A linked config is changed where it is, not replaced by a copy.
+    // A linked config is changed where it is, not replaced by a copy; one
+    // linked to nothing is not made anew in the link's place.
+    let linked = config.symlink_metadata().is_ok();
     let config = &config.canonicalize().unwrap_or(config.to_path_buf());
     let not_json = || {
         Failure::new(
@@ -106,7 +108,7 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
         Ok(text) => {
             serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !linked => serde_json::json!({}),
         Err(e) => {
             let failure = Failure::new(FAILED, format!("Can't read {}.", config.display()));
             return Err(failure.detail("cause", e.to_string()));
@@ -493,5 +495,10 @@ mod tests {
             );
             assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
         }
+        // Nor is a link to nothing replaced.
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(dir.path().join("gone.json"), &link).unwrap();
+        assert!(claude_first_run_done(&link, Path::new("/a")).is_err());
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 }

@@ -295,20 +295,14 @@ fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result
 /// Runs latch and reads its JSON answer, or its error line as a failure
 /// with latch's code in `latch_code`.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let output = crate::background::for_owner(latch)
-        .args(args)
-        .output()
-        .map_err(|err| failed(latch, err))?;
-    if output.status.success() {
-        return serde_json::from_slice(&output.stdout)
-            .map_err(|_| fail("latch's answer was not JSON"));
-    }
-    let said: Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
-    let message = said["error"]["message"].as_str().unwrap_or("latch failed");
-    let failure = fail(message).detail("latch_code", said["error"]["code"].clone());
-    Err(match said["error"]["next"].as_str() {
-        Some(next) => failure.next(next),
-        None => failure,
+    let ran =
+        crate::background::run_json(crate::background::for_owner(latch), args, Path::new("."));
+    ran.map_err(|f| {
+        let code = f
+            .details
+            .get("error")
+            .map_or(Value::Null, |e| e["code"].clone());
+        f.detail("latch_code", code)
     })
 }
 

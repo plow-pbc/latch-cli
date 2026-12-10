@@ -226,7 +226,7 @@ fn with_installed(path: &str) -> String {
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
 /// carries the program's `error` and what it said.
-fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
+pub(crate) fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
     let command = format!("{} {}", program.get_program().display(), args.join(" "));
     let ran = program
         .args(args)
