@@ -38,7 +38,10 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let open = |args: &[&str]| run_json(kitchen(&tools.kitchen), args, folder);
+    let open = |args: &[&str]| {
+        let what = format!("kitchen {}", args.join(" "));
+        run_json(kitchen(&tools.kitchen), &what, args, folder)
+    };
     let opened = match open(&["open", "--detach", "--resume"]) {
         Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
         opened => opened,
@@ -153,11 +156,19 @@ fn merge(into: &mut Value, from: Value) {
 /// here. A host that runs is left alone; other failures propagate.
 pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    match run_json(host(latch), &["serve", "-d", "--again"], here) {
+    let serve = |args: &[&str]| {
+        run_json(
+            host(latch),
+            &format!("latch {}", args.join(" ")),
+            args,
+            here,
+        )
+    };
+    match serve(&["serve", "-d", "--again"]) {
         Ok(_) => {}
         Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
             Some("already_serving") => return Ok("latch is already running.".into()),
-            Some("nothing_to_start_again") => drop(run_json(host(latch), &["serve", "-d"], here)?),
+            Some("nothing_to_start_again") => drop(serve(&["serve", "-d"])?),
             _ => return Err(f),
         },
     }
@@ -220,9 +231,15 @@ fn with_installed(path: &str) -> String {
 }
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
-/// carries the program's `error` and what it said.
-pub(crate) fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
-    let command = format!("{} {}", program.get_program().display(), args.join(" "));
+/// names the command as `what`, which leaves out any argument that must not
+/// be shown, and carries the program's `error` and what it said.
+pub(crate) fn run_json(
+    mut program: Command,
+    what: &str,
+    args: &[&str],
+    dir: &Path,
+) -> Result<Value, Failure> {
+    let command = what;
     let ran = program
         .args(args)
         .current_dir(dir)

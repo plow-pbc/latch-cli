@@ -326,18 +326,15 @@ pub(crate) fn ask(
     }
 }
 
-/// Runs latch and reads its JSON answer. A failure says what latch said,
-/// never the command line, which holds the agent's name and its create's
-/// key.
+/// Runs latch and reads its JSON answer. A failure names only latch's
+/// command, never its arguments, which hold the agent's name and its
+/// create's key, nor what else latch printed: it goes to the log and stderr.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
     let for_owner = crate::background::for_owner(latch);
-    let ran = crate::background::run_json(for_owner, args, Path::new("."));
+    let what = format!("latch {}", args[..2].join(" "));
+    let ran = crate::background::run_json(for_owner, &what, args, Path::new("."));
     ran.map_err(|mut failure| {
-        let said = failure
-            .details
-            .get("error")
-            .and_then(|e| e["message"].as_str());
-        failure.message = said.unwrap_or("latch failed").to_string();
+        failure.details.remove("said");
         failure
     })
 }
@@ -388,6 +385,7 @@ case "$1 $2" in
   if [ -e '{d}/fail' ]; then
     read -r code status < '{d}/fail'
     rm '{d}/fail'
+    echo 'latch: creating Robin' >&2
     printf '{{"error": {{"code": "%s"}}}}' "$code" >&2
     exit "$status"
   fi
@@ -466,10 +464,12 @@ esac
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("fail"), "bad_name 2").unwrap();
         let failed = run(dir.path(), "Robin\n\n").0.unwrap_err();
-        assert_eq!(failed.message, "latch failed");
+        assert_eq!(failed.message, "`latch agents new` failed.");
         let said = failed.to_json();
         assert!(
-            said.contains("bad_name") && !said.contains("--idempotency-key"),
+            said.contains("bad_name")
+                && !said.contains("--idempotency-key")
+                && !said.contains("creating Robin"),
             "{said}"
         );
     }
