@@ -183,7 +183,7 @@ pub fn make(
         };
         // Refusals before anything was made drop the pending create; any
         // other failure keeps it, so the next run sends it again.
-        match latch_code(&failure) {
+        match crate::background::error_code(&failure) {
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
@@ -337,12 +337,6 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
         failure.details.remove("said");
         failure
     })
-}
-
-/// latch's error code in a failure of `latch_json`.
-fn latch_code(failure: &Failure) -> &str {
-    let error = failure.details.get("error");
-    error.and_then(|e| e["code"].as_str()).unwrap_or_default()
 }
 
 fn text(value: &Value, pointer: &str) -> String {

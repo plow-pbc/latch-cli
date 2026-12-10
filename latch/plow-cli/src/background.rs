@@ -166,9 +166,9 @@ pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     };
     match serve(&["serve", "-d", "--again"]) {
         Ok(_) => {}
-        Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
-            Some("already_serving") => return Ok("latch is already running.".into()),
-            Some("nothing_to_start_again") => drop(serve(&["serve", "-d"])?),
+        Err(f) => match error_code(&f) {
+            "already_serving" => return Ok("latch is already running.".into()),
+            "nothing_to_start_again" => drop(serve(&["serve", "-d"])?),
             _ => return Err(f),
         },
     }
@@ -228,6 +228,12 @@ fn with_installed(path: &str) -> String {
         .filter(|dir| !dir.is_empty() && !first.contains(dir));
     let dirs: Vec<_> = first.into_iter().chain(rest).collect();
     dirs.join(":")
+}
+
+/// The code of the program's own `error` in a failure of `run_json`.
+pub(crate) fn error_code(failure: &Failure) -> &str {
+    let error = failure.details.get("error");
+    error.and_then(|e| e["code"].as_str()).unwrap_or_default()
 }
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
