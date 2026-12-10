@@ -8,7 +8,7 @@
 //! cannot finish stops setup with one line, the log that holds the rest, and
 //! the command that fixes it.
 
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -54,7 +54,7 @@ fn run() -> Result<(), Failure> {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
-    progress::open_log(&home);
+    progress::open_log(&home)?;
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::bold("Plow setup", paint::SHINE);
     say(&format!(
@@ -118,7 +118,7 @@ fn run() -> Result<(), Failure> {
     let [tmux, claude, latch, kitchen] = found;
     if tmux.is_none() {
         install("tmux", "tmux", || {
-            Ok(installs(Command::new("brew").args(["install", "tmux"])))
+            Ok(run_logged(Command::new("brew").args(["install", "tmux"])))
         })?;
     }
     let claude = match claude {
@@ -148,24 +148,34 @@ fn run() -> Result<(), Failure> {
         background::run(&agent.folder, &tools)
     })?;
     progress::log(&started.join("\n"));
-    done(&format!("{name} is running"));
+    if !unfinished.is_empty() {
+        let message = format!(
+            "setup did the rest, but {} didn't work",
+            unfinished.join(" and ")
+        );
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
     let back = come_back(&agent, &home, &tools.kitchen);
+    say(&format!("  Opening {name}…"));
     // Until the person leaves it.
-    let attached = (background::kitchen(&tools.kitchen).arg("attach"))
-        .current_dir(&agent.folder)
-        .status();
+    let mut attach = background::kitchen(&tools.kitchen);
+    attach.arg("attach").current_dir(&agent.folder);
+    // A program reading setup's stderr gets only its error line.
+    if !std::io::stderr().is_terminal() {
+        attach.stderr(progress::to_log());
+    }
+    let attached = attach.status();
     if !attached.is_ok_and(|status| status.success()) {
         let message = format!("{name} is running, but setup couldn't open it here");
         return Err(Failure::new(FAILED, message).next(&back));
     }
     say("");
     done(&format!("{name} is still running in the background."));
-    say(&format!("  Text it at {}.", agent.number));
+    let number = &agent.number;
+    say(&format!(
+        "  Once you've answered Claude's setup questions, text it at {number}."
+    ));
     say(&format!("  To open it again:  {back}"));
-    if !unfinished.is_empty() {
-        let message = format!("setup did the rest, but {}", unfinished.join("; "));
-        return Err(Failure::new(FAILED, message).next(&again()));
-    }
     Ok(())
 }
 
@@ -221,11 +231,15 @@ fn handoff(
         "  {}\n",
         dim(&format!("╰{}╯", "─".repeat(width + 2)))
     ));
-    new_agent::ask(
-        input,
-        &mut std::io::stdout(),
-        &format!("  Press Enter to open {name} "),
-    )?;
+    print!("  Press Enter to open {name} ");
+    std::io::stdout().flush().ok();
+    // Only Enter itself: not a word, nor spaces with no Enter after them.
+    let mut answer = String::new();
+    let _ = input.read_line(&mut answer);
+    if !matches!(answer.as_str(), "\n" | "\r\n") {
+        let message = format!("setup stopped before opening {name}: it goes on only with Enter");
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
     say("");
     Ok(())
 }
@@ -256,9 +270,9 @@ fn shown(name: &str, label: &str, version: &str) -> String {
     }
 }
 
-/// Whether an installer ran and succeeded; all it prints goes to the log,
+/// Whether a program ran and succeeded; all it prints goes to the log,
 /// and it gets no input, so a question can't stop setup unseen.
-fn installs(command: &mut Command) -> bool {
+fn run_logged(command: &mut Command) -> bool {
     let command = command.stdin(Stdio::null()).stdout(progress::to_log());
     let status = command.stderr(progress::to_log()).status();
     status.is_ok_and(|status| status.success())
@@ -270,8 +284,14 @@ fn install_claude() -> Result<bool, Failure> {
     let dir = private_folder()?;
     let script = dir.path().join("install.sh");
     let url = "https://claude.ai/install.sh";
-    let downloaded = installs(Command::new("curl").args(["-fsSL", url, "-o"]).arg(&script));
-    Ok(downloaded && installs(Command::new("bash").arg(&script)))
+    // Not logged: curl's errors can name a proxy with its password.
+    let downloaded = Command::new("curl")
+        .args(["-fsSL", url, "-o"])
+        .arg(&script)
+        .stdin(Stdio::null())
+        .output();
+    let downloaded = downloaded.is_ok_and(|out| out.status.success());
+    Ok(downloaded && run_logged(Command::new("bash").arg(&script)))
 }
 
 /// A new folder only this user can open, so no one else can change an
@@ -337,7 +357,7 @@ impl Releases {
             let mut installer = (self.acting)(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
-            Ok(installs(&mut installer))
+            Ok(run_logged(&mut installer))
         };
         install(self.program, self.program, installer)
     }
@@ -362,7 +382,7 @@ impl Releases {
         // or, failing, its error.
         let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
         let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
-        let (answer, error) = (json(&out.stdout), json(&out.stderr));
+        let answer = json(&out.stdout);
         progress::log(&format!(
             "{name} update: {}",
             String::from_utf8_lossy(&out.stdout)
@@ -370,9 +390,7 @@ impl Releases {
         progress::log(&String::from_utf8_lossy(&out.stderr));
         match (out.status.success(), &answer["updated"]) {
             (false, _) => {
-                let printed = String::from_utf8_lossy(&out.stderr);
-                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
-                unfinished.push(format!("`{name} update` did not work: {why}"));
+                unfinished.push(format!("`{name} update`"));
                 progress::warn(&format!(
                     "{name} couldn't update; setup goes on with this one"
                 ));
@@ -533,15 +551,15 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     done("Signed in to Claude");
     let empty = private_folder()?;
     let answered = progress::spin("Making sure Claude can answer…", || {
-        Command::new(claude)
-            .args(["-p", "Reply with OK."])
-            .current_dir(empty.path())
-            // A plow plugin installed for every folder must not receive the agent's chats here.
-            .env("PLOW_RECEIVE", "off")
-            .stdin(Stdio::null())
-            .output()
+        run_logged(
+            Command::new(claude)
+                .args(["-p", "Reply with OK."])
+                .current_dir(empty.path())
+                // A plow plugin installed for every folder must not receive the agent's chats here.
+                .env("PLOW_RECEIVE", "off"),
+        )
     });
-    if !answered.is_ok_and(|out| out.status.success()) {
+    if !answered {
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());

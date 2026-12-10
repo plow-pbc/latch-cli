@@ -8,7 +8,8 @@ use std::process::{Command, Output};
 use sha2::Digest;
 
 /// Every program setup finds or installs: it notes the call, says
-/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
+/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`, or
+/// that it updated nothing; it fails while `$FAKES/update-fails` exists),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
 /// whose greeting is sent; as latch or kitchen it starts and attaches, noting
@@ -21,7 +22,12 @@ const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
-  update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
+  update*)
+    if [ -e "$FAKES/update-fails" ]; then echo 'update failed' >&2; exit 1
+    elif [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'
+    elif [ -e "$0.answer" ]; then cat "$0.answer"
+    else echo '{"updated":false}'
+    fi ;;
   auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
@@ -37,17 +43,18 @@ case "$1 $2" in
   "open --help") [ -e "$FAKES/old-kitchen" ] || echo '      --no-wait  With --detach, return once the sous starts' ;;
   "open --detach") [ "$3" != --no-wait ] && [ -e "$FAKES/first-run" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
-  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] ;;
+  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] || { echo 'open terminal failed: not a terminal' >&2; exit 1; } ;;
 esac
 "#;
 
 /// curl: latch's and kitchen's release files from `$FAKES/<host>/<path>`,
 /// and with `-o FILE` Claude's installer, which installs it at 1.0. With
-/// `$FAKES/cut`, that download breaks off after a first line that would run.
+/// `$FAKES/cut`, that download breaks off after a first line that would run,
+/// and curl names a proxy with its password.
 const CURL: &str = r#"#!/bin/sh
 echo "curl $*" >> "$HOME/calls"
 case "$2" in https://claude.ai/*) ;; *) exec cat "$FAKES/${2#https://}" ;; esac
-if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; exit 18; fi
+if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; echo 'curl: proxy http://me:pw@proxy' >&2; exit 18; fi
 echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/claude; echo 'claude 1.0' > ~/.local/bin/claude.version" > "$4"
 "#;
 
@@ -203,6 +210,25 @@ fn said(out: &Output) -> String {
 }
 
 #[test]
+fn a_log_that_leads_elsewhere_is_not_followed() {
+    let mac = Mac::new(true);
+    let logs = mac.home.path().join("Library/Logs/Plow");
+    std::fs::create_dir_all(&logs).unwrap();
+    let other = mac.home.path().join("other");
+    std::fs::write(&other, "theirs").unwrap();
+    std::fs::set_permissions(&other, PermissionsExt::from_mode(0o644)).unwrap();
+    symlink(&other, logs.join("setup.log")).unwrap();
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("Can't write"), "{line}");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "theirs");
+    let mode = std::fs::metadata(&other).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o644);
+    assert!(mac.calls().is_empty(), "{}", mac.calls());
+}
+
+#[test]
 fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater() {
     let mac = Mac::new(true);
     let out = mac.setup();
@@ -227,9 +253,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         log.contains("==> Pouring tmux bottle") && log.contains("Warning: brew noise"),
         "{log}"
     );
+    // Only the person reads the log, one left readable before too.
     let log = mac.home.path().join("Library/Logs/Plow/setup.log");
-    let mode = std::fs::metadata(log).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "only the person reads the log");
+    std::fs::set_permissions(&log, PermissionsExt::from_mode(0o644)).unwrap();
     let calls = mac.calls();
     assert!(calls.contains("brew install tmux"), "{calls}");
     assert!(
@@ -264,6 +290,8 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     }
     assert!(!again.contains("Install them now?"), "{again}");
     assert!(mac.log().contains("latch: its host stopped for the update"));
+    let mode = std::fs::metadata(&log).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     let calls = mac.calls();
     assert!(
         calls.contains("latch update") && calls.contains("kitchen update"),
@@ -334,6 +362,7 @@ fn an_installer_that_did_not_all_arrive_never_runs() {
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(line["error"]["message"], "Claude Code didn't install.");
     assert!(!mac.home.path().join("ran").exists());
+    assert!(!mac.log().contains("me:pw"), "{}", mac.log());
 }
 
 #[test]
@@ -375,11 +404,11 @@ fn a_key_that_overrides_claudes_login_is_named_not_logged_in_again() {
 fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     let mac = Mac::new(true);
     said(&mac.setup());
-    // With nothing newer and no answer to print, the fake updaters fail.
+    mac.write("update-fails", "");
     let out = mac.setup();
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
-    assert!(message.contains("`kitchen update` did not work"), "{line}");
+    assert!(message.contains("`kitchen update` didn't work"), "{line}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
     let calls = mac.calls();
     assert!(calls.contains("claude auth status"), "{calls}");
@@ -401,24 +430,20 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // person answers them, attached.
     mac.write("first-run", "");
     let first = said(&mac.answer(&mut in_session, "\nRobin\n\n\n"));
-    for program in ["latch", "kitchen"] {
-        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
-        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
-    }
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first.find("Press Enter to open Robin").expect(&first);
     for (line, after) in [
         ("• Robin gets +15550000001 and texts you hello.", false),
         (&format!("To open it again: {back}"), false),
         ("  ✓ Robin texted you\n", true),
-        ("  ✓ Robin is running\n", true),
+        ("  Opening Robin…\n", true),
     ] {
         let at = first.find(line).expect(&first);
         assert_eq!(at > handoff, after, "{line}: {first}");
     }
     let ending = format!(
         "  ✓ Robin is still running in the background.
-  Text it at +15550000001.
+  Once you've answered Claude's setup questions, text it at +15550000001.
   To open it again:  {back}
 "
     );
@@ -461,6 +486,21 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
 }
 
 #[test]
+fn anything_but_enter_at_the_handoff_makes_nothing() {
+    for handoff in ["no\n", " "] {
+        let mac = Mac::new(true);
+        let out = mac.answering(&format!("\nRobin\n\n{handoff}"));
+        assert!(!out.status.success(), "{handoff:?}");
+        let calls = mac.calls();
+        for call in ["agents new", "kitchen open", "attach"] {
+            assert!(!calls.contains(call), "{handoff:?} {call}: {calls}");
+        }
+        let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
+        assert!(!pending.exists(), "{handoff:?}");
+    }
+}
+
+#[test]
 fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let mac = Mac::new(true);
     // The input ends at "Press Enter": no agent is made, nothing texts.
@@ -499,4 +539,5 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     assert_eq!(line["error"]["next"], back, "{line}");
+    assert!(mac.log().contains("not a terminal"), "{}", mac.log());
 }

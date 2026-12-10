@@ -5,7 +5,7 @@
 
 use std::fs::File;
 use std::io::{IsTerminal, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,26 +13,34 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::failure::Failure;
+use crate::failure::{FAILED, Failure};
 use crate::paint::{self, AMBER, DIM, RED, SHINE, VOLT};
 
 /// The log, and its path as shown.
 static LOG: OnceLock<(File, String)> = OnceLock::new();
 
 /// Opens `~/Library/Logs/Plow/setup.log`, adding to what earlier runs left.
-/// Without it, what would go there is dropped.
-pub fn open_log(home: &Path) {
+pub fn open_log(home: &Path) -> Result<(), Failure> {
     let path = home.join("Library/Logs/Plow/setup.log");
     let opened = std::fs::create_dir_all(path.parent().expect("a folder")).and_then(|()| {
-        // Only the person's: installers and failures can say private things.
         let mut options = File::options();
+        // Never a link: setup would change and write to whatever it leads to.
+        options.custom_flags(libc::O_NOFOLLOW);
         options.create(true).append(true).mode(0o600).open(&path)
     });
-    if let Ok(mut file) = opened {
-        let _ = writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now());
-        let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());
-        let _ = LOG.set((file, shown));
-    }
+    // Only the person's, one an earlier setup left too: installers and
+    // failures can say private things.
+    let private = std::fs::Permissions::from_mode(0o600);
+    let opened = opened.and_then(|file| file.set_permissions(private).map(|()| file));
+    // A log that can't take this line can't take what installers print.
+    let opened = opened.and_then(|mut file| {
+        writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now()).map(|()| file)
+    });
+    let file =
+        opened.map_err(|e| Failure::new(FAILED, format!("Can't write {}: {e}", path.display())))?;
+    let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());
+    let _ = LOG.set((file, shown));
+    Ok(())
 }
 
 pub fn log(text: &str) {
