@@ -451,7 +451,11 @@ mod tests {
         });
         std::fs::write(&config, before.to_string()).unwrap();
         claude_first_run_done(&config, Path::new("/a")).unwrap();
-        claude_first_run_done(&config, Path::new("/b c")).unwrap();
+        // A linked config stays linked; what it leads to changes.
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&config, &link).unwrap();
+        claude_first_run_done(&link, Path::new("/b c")).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
         assert_eq!(
             after,
@@ -467,14 +471,6 @@ mod tests {
         );
         let mode = std::fs::metadata(&config).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-
-        // A linked config stays linked; what it leads to changes.
-        let link = dir.path().join("link.json");
-        std::os::unix::fs::symlink(&config, &link).unwrap();
-        claude_first_run_done(&link, Path::new("/d")).unwrap();
-        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
-        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        assert_eq!(after["projects"]["/d"]["hasTrustDialogAccepted"], true);
 
         // With no config yet, and no text style chosen, Claude Code's default.
         let config = dir.path().join("new/.claude.json");

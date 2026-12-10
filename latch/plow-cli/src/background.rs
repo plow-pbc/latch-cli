@@ -56,14 +56,14 @@ pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Fai
         // A kitchen that ran and failed left what it said, and a sous to
         // look at; one that never ran, neither.
         Err(mut f) if f.details.contains_key("said") => {
-            let words = f.details["said"].as_str().unwrap_or("");
-            let why = words
-                .lines()
-                .last()
-                .unwrap_or("")
-                .trim_start_matches("ERR_KITCHEN ");
-            let message = format!("Your agent didn't start. kitchen said: {why}");
-            let ran = std::mem::replace(&mut f.message, message);
+            let ran = f.message.clone();
+            if let Some(why) = f.details["said"]
+                .as_str()
+                .and_then(|said| said.lines().last())
+            {
+                let why = why.trim_start_matches("ERR_KITCHEN ");
+                f.message = format!("Your agent didn't start. kitchen said: {why}");
+            }
             return Err(f.detail("failed", ran).next(watch));
         }
         Err(f) => return Err(f),
