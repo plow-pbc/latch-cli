@@ -51,6 +51,8 @@ nonisolated struct LatchFailure: Decodable, Hashable {
     /// last saw it.
     var existingName: String?
     var lastSeenAt: Date?
+    /// `confirmation_required` from `agents remove`: what removing it does.
+    var detail: String?
 }
 
 /// One run of latch: argv only (never a shell), stdout for answers, stderr

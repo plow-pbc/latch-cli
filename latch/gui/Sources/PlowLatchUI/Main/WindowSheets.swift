@@ -30,7 +30,8 @@ enum MainSheet: Equatable {
 enum Confirmation: Equatable {
     case startHosting
     case stopHost
-    case removeAgent(AgentsList.Agent)
+    /// With what latch says removing it does.
+    case removeAgent(AgentsList.Agent, detail: String)
     case removeVaultItem(VaultList.Item, on: HostEntry)
     case removeDevice(DeviceList.Device)
 
@@ -38,7 +39,7 @@ enum Confirmation: Equatable {
         switch self {
         case .startHosting: "Start hosting on this Mac?"
         case .stopHost: "Stop Latch on this Mac?"
-        case let .removeAgent(agent): "Remove \(agent.displayName)?"
+        case let .removeAgent(agent, _): "Remove \(agent.displayName)?"
         case let .removeVaultItem(item, host): "Remove “\(item.title)” from \(host.name)?"
         case let .removeDevice(device): "Remove “\(device.name)” from your account?"
         }
@@ -48,9 +49,7 @@ enum Confirmation: Equatable {
         switch self {
         case .startHosting: "Latch runs in the background, and your agents can reach this Mac, judged by the gatekeeper."
         case .stopHost: "Your agents can't reach this Mac until you start it again."
-        case let .removeAgent(agent):
-            "Its credential stops working at once, its phone line is freed and its chats are closed."
-                + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
+        case let .removeAgent(_, detail): detail
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }

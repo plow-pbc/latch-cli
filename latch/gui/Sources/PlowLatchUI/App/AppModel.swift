@@ -134,7 +134,7 @@ final class AppModel {
         switch confirmation {
         case .startHosting: await startHosting()
         case .stopHost: await stopHost()
-        case let .removeAgent(agent): await removeAgent(agent)
+        case let .removeAgent(agent, _): await removeAgent(agent)
         case let .removeVaultItem(item, host): await removeVaultItem(item, on: host)
         case let .removeDevice(device): await removeDevice(device.name)
         }
@@ -868,6 +868,17 @@ final class AppModel {
 
     /// Why the last removal of an agent failed, until it's dismissed.
     var agentRemoveError: LatchError?
+
+    /// Remove…: asks first, with what latch says removing it does, unless
+    /// another sheet (Google's sign-in too) opened meanwhile; a refusal is kept for Agents to say,
+    /// as a removal's is.
+    func askToRemove(_ agent: AgentsList.Agent) async {
+        guard let said = await Self.result({ try await self.client.agentRemoval(agent.uid) }) else { return }
+        switch said {
+        case let .success(detail): if sheet == nil, googleSignIn == nil { ask(.removeAgent(agent, detail: detail)) }
+        case let .failure(error): agentRemoveError = error
+        }
+    }
 
     /// Removes an agent by its uid (never its name, which another agent
     /// may share), once the person has confirmed it; then the account's

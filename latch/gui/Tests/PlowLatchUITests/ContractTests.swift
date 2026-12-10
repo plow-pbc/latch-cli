@@ -155,6 +155,16 @@ final class ContractTests {
         }
         #expect(error.code == "not_logged_in")
     }
+
+    /// Asking what removing does is words latch takes too.
+    @Test func askingWhatRemovingAnAgentDoesIsALatchCommand() async throws {
+        let refusal = await AppModel.result { try await client.agentRemoval("00000000000000000000000000000001") }
+        guard case let .failure(error) = refusal else {
+            Issue.record("`agents remove` without --yes answered without a login: \(refusal)")
+            return
+        }
+        #expect(error.code == "not_logged_in")
+    }
 }
 
 /// The app's streams on latch, held by `LiveLatchClient` in a process of
