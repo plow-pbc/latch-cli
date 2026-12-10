@@ -34,8 +34,6 @@ pub struct Agent {
 struct Pending {
     key: String,
     line: String,
-    /// The line's number, as shown.
-    number: String,
     name: String,
 }
 
@@ -43,10 +41,11 @@ struct Pending {
 pub type Ready<'a> = dyn FnMut(&Agent, bool, &mut dyn BufRead) -> Result<(), Failure> + 'a;
 
 /// Asks for a name and a free number, and has `latch` create the agent in a
-/// folder under `root`, talking to the person over `input` and `out`. Before
-/// latch makes it, or the folder's agent is returned, `ready` has the
-/// agent, whether it is new, and the input: nothing texts the person until
-/// it returns.
+/// folder under `root`, talking to the person over `input` and `out`.
+/// `ready` has the agent, whether it is new, and the input: after each
+/// number the person picks and before latch makes the agent with it, so
+/// nothing texts them until it returns; otherwise before the agent is
+/// returned.
 pub fn make(
     latch: &Path,
     root: &Path,
@@ -111,25 +110,22 @@ pub fn make(
             Some(pending) => pending,
             None => {
                 let (line, number) = choose_line(latch, input, out)?;
+                let picked = Agent {
+                    folder: folder.clone(),
+                    name: name.clone(),
+                    number,
+                    greeting: None,
+                };
+                ready(&picked, true, input)?;
+                asked = true;
                 let key = format!("{:032x}", rand::random::<u128>());
                 Pending {
                     key,
                     line,
-                    number,
                     name: name.clone(),
                 }
             }
         };
-        if !asked {
-            let agent = Agent {
-                folder: folder.clone(),
-                name: pending.name.clone(),
-                number: pending.number.clone(),
-                greeting: None,
-            };
-            ready(&agent, true, input)?;
-            asked = true;
-        }
         if !resumed {
             let json = serde_json::to_vec(&pending).expect("serializes");
             crate::replace_file(&pending_file, &json).map_err(|err| failed(&pending_file, err))?;
@@ -144,7 +140,7 @@ pub fn make(
             "Hey! I'm {}, your new agent. You can text me here anytime.",
             pending.name
         );
-        let setting_up = format!("Setting up {} on {}…", pending.name, pending.number);
+        let setting_up = format!("Setting up {}…", pending.name);
         // `--name=`, so a name starting with `-` is still the name.
         let made = crate::progress::spin(&setting_up, || {
             latch_json(
@@ -181,6 +177,10 @@ pub fn make(
                     _ => crate::progress::warn(&format!(
                         "{name}'s hello didn't send; text {name} at {number} to say hi"
                     )),
+                }
+                // A create an earlier setup chose: no number was picked now.
+                if !asked {
+                    ready(&agent, true, input)?;
                 }
                 return Ok(agent);
             }

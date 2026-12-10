@@ -12,7 +12,8 @@ use sha2::Digest;
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
 /// whose greeting is sent; as latch or kitchen it starts, kitchen failing
-/// to while `$FAKES/stuck` exists, and attaches, noting the folder. A call
+/// to while `$FAKES/stuck` exists, and attaches, noting the folder, failing
+/// to while `$FAKES/no-tty` exists. A call
 /// whose environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
@@ -33,7 +34,7 @@ case "$1 $2" in
   "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
   "open --detach") [ -e "$FAKES/stuck" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
-  "attach ") echo "attached in $PWD" >> "$HOME/calls" ;;
+  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] ;;
 esac
 "#;
 
@@ -223,6 +224,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         log.contains("==> Pouring tmux bottle") && log.contains("Warning: brew noise"),
         "{log}"
     );
+    let log = mac.home.path().join("Library/Logs/Plow/setup.log");
+    let mode = std::fs::metadata(log).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600, "only the person reads the log");
     let calls = mac.calls();
     assert!(calls.contains("brew install tmux"), "{calls}");
     assert!(
@@ -467,9 +471,21 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     mac.write("stuck", "");
     let out = mac.answering("Robin\n\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(line["error"]["message"], "Robin couldn't start.", "{line}");
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(
+        message.ends_with("open --detach --resume` failed."),
+        "{line}"
+    );
     let calls = mac.calls();
     assert!(calls.contains("kitchen open --detach"), "{calls}");
     assert!(!calls.contains("attach"), "{calls}");
     assert!(mac.log().contains("timed out"), "{}", mac.log());
+
+    // An attach that fails says so, and how to open the agent.
+    std::fs::remove_file(mac.fakes.path().join("stuck")).unwrap();
+    mac.write("no-tty", "");
+    let out = mac.answering("Robin\n\n\n\n");
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
+    assert_eq!(line["error"]["next"], back, "{line}");
 }

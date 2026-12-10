@@ -5,6 +5,7 @@
 
 use std::fs::File;
 use std::io::{IsTerminal, Write};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,8 +23,11 @@ static LOG: OnceLock<(File, String)> = OnceLock::new();
 /// Without it, what would go there is dropped.
 pub fn open_log(home: &Path) {
     let path = home.join("Library/Logs/Plow/setup.log");
-    let opened = std::fs::create_dir_all(path.parent().expect("a folder"))
-        .and_then(|()| File::options().create(true).append(true).open(&path));
+    let opened = std::fs::create_dir_all(path.parent().expect("a folder")).and_then(|()| {
+        // Only the person's: installers and failures can say private things.
+        let mut options = File::options();
+        options.create(true).append(true).mode(0o600).open(&path)
+    });
     if let Ok(mut file) = opened {
         let _ = writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now());
         let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());

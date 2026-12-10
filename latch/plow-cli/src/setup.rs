@@ -55,7 +55,7 @@ fn run() -> Result<(), Failure> {
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
     progress::open_log(&home);
-    show_logo(color);
+    say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::bold("Plow setup", paint::SHINE);
     say(&format!(
         "  {title}  {}\n",
@@ -140,40 +140,28 @@ fn run() -> Result<(), Failure> {
         &home.join("Plow/agents"),
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
-        &mut |agent, made, input| {
-            let folder = tilde(&agent.folder, &home);
-            handoff(
-                agent,
-                made,
-                &folder,
-                &come_back(agent, &home, &kitchen),
-                input,
-            )
-        },
+        &mut |agent, made, input| handoff(agent, made, &home, &kitchen, input),
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
-    });
-    let started = started.map_err(|mut failure| {
-        failure.message = format!("{name} couldn't start.");
-        failure
     })?;
     progress::log(&started.join("\n"));
     done(&format!("{name} is running"));
-    // Until the person leaves it; whatever kitchen says, the agent runs on.
-    let _ = background::kitchen(&tools.kitchen)
-        .arg("attach")
+    let back = come_back(&agent, &home, &tools.kitchen);
+    // Until the person leaves it.
+    let attached = (background::kitchen(&tools.kitchen).arg("attach"))
         .current_dir(&agent.folder)
         .status();
+    if !attached.is_ok_and(|status| status.success()) {
+        let message = format!("{name} is running, but setup couldn't open it here");
+        return Err(Failure::new(FAILED, message).next(&back));
+    }
     say("");
     done(&format!("{name} is still running in the background."));
     say(&format!("  Text it at {}.", agent.number));
-    say(&format!(
-        "  To open it again:  {}",
-        come_back(&agent, &home, &tools.kitchen)
-    ));
+    say(&format!("  To open it again:  {back}"));
     if !unfinished.is_empty() {
         let message = format!("setup did the rest, but {}", unfinished.join("; "));
         return Err(Failure::new(FAILED, message).next(&again()));
@@ -181,32 +169,17 @@ fn run() -> Result<(), Failure> {
     Ok(())
 }
 
-/// The logo; drawn in, at a terminal with color.
-fn show_logo(color: bool) {
-    let frames = match color {
-        true => logo::frames(),
-        false => vec![(logo::finished(), 0)],
-    };
-    for (i, (pixels, ms)) in frames.iter().enumerate() {
-        if i > 0 {
-            print!("\x1b[{}A", logo::ROWS);
-        }
-        say(&logo::lines(pixels).join("\n"));
-        std::thread::sleep(std::time::Duration::from_millis(*ms));
-    }
-    say("");
-}
-
 /// What happens once the person presses Enter, and how to leave and come
 /// back; then Enter. `made` says whether the agent is new.
 fn handoff(
     agent: &Agent,
     made: bool,
-    folder: &str,
-    back: &str,
+    home: &Path,
+    kitchen: &Path,
     input: &mut dyn BufRead,
 ) -> Result<(), Failure> {
     let (name, number) = (&agent.name, &agent.number);
+    let (folder, back) = (tilde(&agent.folder, home), come_back(agent, home, kitchen));
     let first = match made {
         true => format!("• {name} gets {number} and texts you hello."),
         false => format!("• {name} is already set up, on {number}."),
