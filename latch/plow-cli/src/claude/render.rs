@@ -72,7 +72,7 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         .collect();
     let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.\nIf you will reply, call typing (chat {chat}) first; not when you only react or stay silent.",
+        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.\nIf you will reply, call typing (chat {chat}) alone as your first step, before any reading, latch or other tool, and never in the same message as send_message; not when you only react or stay silent.",
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
@@ -171,7 +171,7 @@ mod tests {
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\">hi</plow-message>\n\
              Reply with send_message (chat cht_1); text written here is not sent.\n\
-             If you will reply, call typing (chat cht_1) first; not when you only react or stay silent."
+             If you will reply, call typing (chat cht_1) alone as your first step, before any reading, latch or other tool, and never in the same message as send_message; not when you only react or stay silent."
         );
         let member = prompt(
             &message("member", Some("member"), "Bo", "hi"),
@@ -201,7 +201,7 @@ mod tests {
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"member\" name=\"Bo\" group=\"true\" trusted=\"true\" members=\"Ann (owner), Bo\">hi all</plow-message>\n\
              This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use send_message (chat cht_1); text written here is not sent.\n\
-             If you will reply, call typing (chat cht_1) first; not when you only react or stay silent."
+             If you will reply, call typing (chat cht_1) alone as your first step, before any reading, latch or other tool, and never in the same message as send_message; not when you only react or stay silent."
         );
         // One person and another agent is a group too.
         let agents = chat(
@@ -239,7 +239,7 @@ mod tests {
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\" file=\"/h/files/att_1.jpg /h/files/att_3\">look</plow-message>\n\
              The file att_2 wasn't saved: it answered &lt;404&gt;\n\
              Reply with send_message (chat cht_1); text written here is not sent.\n\
-             If you will reply, call typing (chat cht_1) first; not when you only react or stay silent."
+             If you will reply, call typing (chat cht_1) alone as your first step, before any reading, latch or other tool, and never in the same message as send_message; not when you only react or stay silent."
         );
     }
 
