@@ -149,7 +149,9 @@ pub fn make(
         );
         if made.is_ok() {
             // The credential's name is on disk before the key that recovers it goes.
-            sync_dirs(&home)?;
+            fs::File::open(&home)
+                .and_then(|dir| dir.sync_all())
+                .map_err(|err| failed(&home, err))?;
         }
         if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
             let _ = fs::remove_file(&pending_file);
@@ -284,6 +286,7 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
 /// Syncs `dir` and every folder above it, so the entries made in them
 /// survive a power loss.
 fn sync_dirs(dir: &Path) -> Result<(), Failure> {
+    let dir = std::path::absolute(dir).map_err(|err| failed(dir, err))?;
     for dir in dir.ancestors() {
         fs::File::open(dir)
             .and_then(|dir| dir.sync_all())
@@ -409,6 +412,12 @@ esac
             .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
+    }
+
+    #[test]
+    fn a_relative_folder_is_synced_up_to_the_root() {
+        // The test runs in the crate's folder, where `src` is.
+        sync_dirs(Path::new("src")).unwrap();
     }
 
     #[test]
