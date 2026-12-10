@@ -38,13 +38,7 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    // Run from inside a kitchen, kitchen would pick that kitchen.
-    let open = |args: &[&str]| {
-        let mut kitchen = for_owner(&tools.kitchen);
-        let path = with_installed(&std::env::var("PATH").unwrap_or_default());
-        kitchen.env_remove("KITCHEN_INSTANCE").env("PATH", path);
-        run_json(kitchen, args, folder)
-    };
+    let open = |args: &[&str]| run_json(kitchen(&tools.kitchen), args, folder);
     let opened = match open(&["open", "--detach", "--resume"]) {
         Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
         opened => opened,
@@ -60,6 +54,15 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     }];
     said.push(latch_host(&tools.latch)?);
     Ok(said)
+}
+
+/// kitchen acting for the owner, finding the programs it runs where
+/// installers put them. Run from inside a kitchen, it would pick that one.
+pub(crate) fn kitchen(kitchen: &Path) -> Command {
+    let mut command = for_owner(kitchen);
+    let path = with_installed(&std::env::var("PATH").unwrap_or_default());
+    command.env_remove("KITCHEN_INSTANCE").env("PATH", path);
+    command
 }
 
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
