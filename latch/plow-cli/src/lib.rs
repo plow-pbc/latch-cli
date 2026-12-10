@@ -24,6 +24,7 @@ pub mod owner_login;
 #[allow(dead_code)]
 #[path = "../../src/paint.rs"]
 mod paint;
+mod progress;
 mod setup;
 mod signature;
 
@@ -47,7 +48,7 @@ pub fn run() -> ExitCode {
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
-        Command::Setup => setup::run(),
+        Command::Setup => return setup::main(),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
