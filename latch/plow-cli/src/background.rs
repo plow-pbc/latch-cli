@@ -311,6 +311,11 @@ mod tests {
         r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
     const KITCHEN_NEW: &str = r#""open --detach --resume") echo 'ERR_KITCHEN No saved kitchen in this folder to resume. Run kitchen open here to start a new one.' >&2; exit 1;;
 *) echo '{"agent":"sous"}';;"#;
+    /// A first run, with a kitchen that can start without waiting for the
+    /// sous to take tickets.
+    const KITCHEN_NEW_NO_WAIT: &str = r#""open --help") echo '      --no-wait  With --detach, return once the sous starts';;
+"open --detach --no-wait --resume") echo 'ERR_KITCHEN No saved kitchen in this folder to resume.' >&2; exit 1;;
+*) echo '{"agent":"sous"}';;"#;
     const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
 
@@ -355,7 +360,8 @@ mod tests {
     /// After a restart either may have stopped: a rerun starts only that,
     /// the kitchen in the agent's folder. A sous already open is running
     /// however kitchen says so. On a first run, with no sous saved to
-    /// resume, a new one opens.
+    /// resume, a new one opens; a kitchen that can doesn't wait for it to
+    /// take tickets, so Claude's first-run screens can't time setup out.
     #[test]
     fn a_first_run_or_a_rerun_starts_only_what_stopped() {
         let opening = "Your agent is running in the background.";
@@ -363,6 +369,10 @@ mod tests {
         let (starting, started) = ("latch is running.", "latch is already running.");
         let resume = &["open --detach --resume"][..];
         let fresh = &["open --detach --resume", "open --detach"][..];
+        let no_wait = &[
+            "open --detach --no-wait --resume",
+            "open --detach --no-wait",
+        ][..];
         for (kitchen, latch, said, opens) in [
             (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], resume),
             (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], resume),
@@ -370,6 +380,12 @@ mod tests {
             (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], resume),
             (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], resume),
             (KITCHEN_NEW, LATCH_RUNNING, [opening, started], fresh),
+            (
+                KITCHEN_NEW_NO_WAIT,
+                LATCH_RUNNING,
+                [opening, started],
+                no_wait,
+            ),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
@@ -382,35 +398,6 @@ mod tests {
                 latch.len() == 1 && latch[0].ends_with(": serve -d --again"),
                 "{latch:?}"
             );
-        }
-    }
-
-    /// A kitchen that can start without waiting for the sous to take tickets
-    /// is asked to, so Claude's first-run screens can't time setup out.
-    #[test]
-    fn a_kitchen_that_can_returns_before_the_sous_takes_tickets() {
-        let help = r#""open --help") echo '      --no-wait  With --detach, return once the sous starts';;
-"#;
-        for (kitchen, opens) in [
-            (KITCHEN_STOPPED, &["open --detach --no-wait --resume"][..]),
-            (
-                KITCHEN_NEW,
-                &[
-                    "open --detach --no-wait --resume",
-                    "open --detach --no-wait",
-                ],
-            ),
-        ] {
-            let kitchen = format!(
-                "{help}{}",
-                kitchen.replace("--detach --resume", "--detach --no-wait --resume")
-            );
-            let (dir, folder, tools) = setup(&kitchen, LATCH_RUNNING);
-            run(&folder, &tools).unwrap();
-            let opens: Vec<_> = (["open --help"].iter().chain(opens))
-                .map(|open| format!("{}: {open}", folder.display()))
-                .collect();
-            assert_eq!(calls(dir.path(), "kitchen"), opens);
         }
     }
 
