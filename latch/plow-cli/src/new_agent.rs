@@ -90,7 +90,9 @@ pub fn make(
         return existing(latch, folder, &env);
     }
     loop {
-        let pending = match pending(&folder) {
+        let saved = pending(&folder);
+        let resumed = saved.is_some();
+        let pending = match saved {
             Some(pending) => pending,
             None => {
                 let line = choose_line(latch, input, out)?;
@@ -153,6 +155,16 @@ pub fn make(
         // Refusals before anything was made drop the pending create; any
         // other failure keeps it, so the next run sends it again.
         match latch_code(&failure) {
+            // A saved create whose line has left the list may still have
+            // made the agent, so its key stays for the person to check.
+            "no_such_line" if resumed => {
+                let message = format!(
+                    "The number an earlier setup of {} chose is gone, and that setup may have made your agent. Check with latch agents; if it isn't there, delete {} and run plow setup again",
+                    folder.display(),
+                    pending_file.display()
+                );
+                return Err(Failure::new(OUTCOME_UNKNOWN, message).next("latch agents"));
+            }
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
@@ -323,7 +335,7 @@ mod tests {
     /// A stand-in latch with three lines, the middle one held. `agents new`
     /// writes the credential file as latch does, unless a `refuse` or `lose`
     /// file in its folder says to refuse the number or lose the answer once,
-    /// or a `leftover` one stands for an interrupted create's temporary file.
+    /// or a `fail` file names the error to give while it is there.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
         let d = dir.display();
@@ -338,7 +350,7 @@ case "$1 $2" in
 "agents new")
   [ -e '{d}/refuse' ] && rm '{d}/refuse' && echo '{{"error": {{"code": "line_taken"}}}}' >&2 && exit 2
   [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
-  [ -e '{d}/leftover' ] && echo '{{"error": {{"code": "credential_file_exists"}}}}' >&2 && exit 2
+  [ -e '{d}/fail' ] && printf '{{"error": {{"code": "%s"}}}}' "$(cat '{d}/fail')" >&2 && exit 2
   while [ "$1" != --credential-file ]; do shift; done
   printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
   echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
@@ -440,14 +452,18 @@ esac
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
         // An interrupted latch's temporary file is the person's to move aside.
-        fs::write(dir.path().join("leftover"), "").unwrap();
+        fs::write(dir.path().join("fail"), "credential_file_exists").unwrap();
         let (stuck, _) = run(dir.path(), "robin\ny\n");
         assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
-        fs::remove_file(dir.path().join("leftover")).unwrap();
+        // A line gone from the list keeps the key: the agent may exist.
+        fs::write(dir.path().join("fail"), "no_such_line").unwrap();
+        let (gone, _) = run(dir.path(), "robin\ny\n");
+        assert_eq!(gone.unwrap_err().code.name, "outcome_unknown");
+        fs::remove_file(dir.path().join("fail")).unwrap();
         // Then no number is asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
         let creates = creates(dir.path());
-        assert_eq!(creates.len(), 3);
+        assert_eq!(creates.len(), 4);
         assert!(creates.iter().all(|create| *create == creates[0]));
     }
 
@@ -467,20 +483,18 @@ esac
         assert_eq!((made.name.as_str(), made.greeting), ("Robin", None));
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
 
-        // A link where the pending create goes is replaced, its target kept.
+        // A link where the pending create goes is replaced; one where the
+        // lock goes is refused. Either way its target is untouched.
         let outside = dir.path().join("outside");
         fs::write(&outside, "not json").unwrap();
-        fs::create_dir_all(dir.path().join("agents/tom/.plow")).unwrap();
-        std::os::unix::fs::symlink(&outside, dir.path().join("agents/tom/.plow/setup.json"))
-            .unwrap();
-        run(dir.path(), "Tom\ny\n\n").0.unwrap();
-        assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
-        // A link where the lock goes is refused, its target untouched.
-        fs::create_dir_all(dir.path().join("agents/ann/.plow")).unwrap();
-        std::os::unix::fs::symlink(&outside, dir.path().join("agents/ann/.plow/setup.lock"))
-            .unwrap();
-        assert!(run(dir.path(), "Ann\ny\n\n").0.is_err());
-        assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
+        for (name, file, succeeds) in [("Tom", "setup.json", true), ("Ann", "setup.lock", false)] {
+            let home = dir.path().join("agents").join(slug(name)).join(".plow");
+            fs::create_dir_all(&home).unwrap();
+            std::os::unix::fs::symlink(&outside, home.join(file)).unwrap();
+            let (made, _) = run(dir.path(), &format!("{name}\ny\n\n"));
+            assert_eq!(made.is_ok(), succeeds, "{file}");
+            assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
+        }
         assert_eq!(
             fs::read_to_string(&env).unwrap(),
             "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
