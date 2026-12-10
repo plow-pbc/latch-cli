@@ -66,7 +66,7 @@ fn help_json_describes_every_command_and_every_error() {
             "chat.create",
             "chat.download",
             "chat.react",
-            "claude",
+            "setup",
             "status",
             "install.claude",
             "uninstall.claude",
@@ -117,123 +117,53 @@ fn status_says_who_receives() {
     assert_eq!(status["version"], answer(&["--version"])["version"]);
 }
 
-/// A folder holding a stand-in `claude` that answers `plugin list --json`
-/// with `plugins` and otherwise prints its folder and arguments.
-fn fake_claude(plugins: &str) -> tempfile::TempDir {
-    let bin = tempfile::tempdir().unwrap();
-    let script = format!(
-        "#!/bin/sh\nif [ \"$*\" = 'plugin list --json' ]; then echo '{plugins}'; exit; fi\necho \"in $(pwd -P)\"\necho \"args $*\"\n"
-    );
-    let path = bin.path().join("claude");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    bin
-}
-
-const PLOW_INSTALLED: &str = r#"[{"id":"plow@plow","scope":"user"}]"#;
-
-/// `plow claude ARGS` with a throwaway home and only `bin` before the system's
-/// own programs on PATH.
-fn plow_claude(home: &std::path::Path, bin: &std::path::Path, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plow"))
-        .arg("claude")
-        .args(args)
-        .env("HOME", home)
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-        .env_remove("CLAUDE_CONFIG_DIR")
-        .env_remove("PLOW_HOME")
-        .output()
-        .unwrap()
-}
-
-fn trusted(config: &std::path::Path, dir: &std::path::Path) -> Value {
-    let config: Value = serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
-    config["projects"][dir.to_str().unwrap()]["hasTrustDialogAccepted"].clone()
-}
-
 #[test]
-fn plow_claude_becomes_claude_in_a_trusted_plow_folder() {
+fn the_mcp_server_brings_the_installed_plugin_up_to_this_plow() {
     let home = tempfile::tempdir().unwrap();
-    let bin = fake_claude(PLOW_INSTALLED);
-    let out = plow_claude(home.path(), bin.path(), &["--", "--continue", "hi"]);
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-
-    let dir = std::fs::canonicalize(home.path().join("plow")).unwrap();
-    let said = String::from_utf8(out.stdout).unwrap();
-    assert_eq!(said, format!("in {}\nargs --continue hi\n", dir.display()));
-    assert_eq!(trusted(&home.path().join(".claude.json"), &dir), true);
-}
-
-#[test]
-fn plow_claude_brings_an_installed_plugin_up_to_this_plow() {
-    let home = tempfile::tempdir().unwrap();
-    let plugin = home.path().join(".plow/claude/plugin/plow");
+    let plugin = home.path().join("claude/plugin/plow");
     let deliver = plugin.join("hooks/deliver.ts");
     std::fs::create_dir_all(deliver.parent().unwrap()).unwrap();
     std::fs::write(&deliver, "// an older plow's module").unwrap();
-    let bin = fake_claude(PLOW_INSTALLED);
-    let out = plow_claude(home.path(), bin.path(), &[]);
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
-
-    let built = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("claude/plow");
-    for file in [
-        "hooks/deliver.ts",
-        "hooks/hooks.json",
-        ".claude-plugin/plugin.json",
-        "hooks/latch.ts",
-        "skills/latch/SKILL.md",
-    ] {
-        let on_disk = std::fs::read(plugin.join(file)).unwrap();
-        assert_eq!(on_disk, std::fs::read(built.join(file)).unwrap(), "{file}");
-    }
-}
-
-#[test]
-fn plow_claude_trusts_a_folders_real_path_in_claudes_config_dir() {
-    let home = tempfile::tempdir().unwrap();
-    let bin = fake_claude(PLOW_INSTALLED);
-    let real = home.path().join("real");
-    std::fs::create_dir(&real).unwrap();
-    std::os::unix::fs::symlink(&real, home.path().join("link")).unwrap();
-    let config_dir = home.path().join("config");
+    // Claude Code starts it with stdin piped; here stdin ends at once.
     let out = Command::new(env!("CARGO_BIN_EXE_plow"))
-        .args(["claude", "link"])
-        .current_dir(home.path())
-        .env("HOME", home.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.path().display()))
-        .env("CLAUDE_CONFIG_DIR", &config_dir)
-        .env_remove("PLOW_HOME")
+        .args(["mcp", "claude"])
+        .env("PLOW_HOME", home.path())
+        .env("PLOW_CHAT_SOURCE", format!("dir:{}", home.path().display()))
+        .env("PLOW_RECEIVE", "off")
+        .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
 
-    let real = std::fs::canonicalize(real).unwrap();
-    assert_eq!(trusted(&config_dir.join(".claude.json"), &real), true);
-    assert!(!home.path().join(".claude.json").exists());
+    let ours = include_bytes!("../claude/plow/hooks/deliver.ts");
+    let on_disk = std::fs::read(&deliver).unwrap();
+    assert!(on_disk == ours, "deliver.ts is not this plow's: {out:?}");
 }
 
 #[test]
-fn plow_claude_installs_plow_first_when_claude_lacks_it() {
-    let home = tempfile::tempdir().unwrap();
-    let bin = fake_claude("[]");
-    let error = {
-        let out = plow_claude(home.path(), bin.path(), &[]);
-        assert!(out.stdout.is_empty(), "{out:?}");
-        let line: Value = serde_json::from_slice(&out.stderr).unwrap();
-        line["error"].clone()
-    };
-    // The test binary is a debug build, which plow install claude refuses.
-    assert_eq!(error["code"], "debug_build");
-    assert!(!home.path().join(".claude.json").exists());
-}
-
-#[test]
-fn plow_claude_without_claude_says_so() {
-    let home = tempfile::tempdir().unwrap();
-    let empty = tempfile::tempdir().unwrap();
-    let out = plow_claude(home.path(), empty.path(), &[]);
-    assert!(out.stdout.is_empty(), "{out:?}");
-    let line: Value = serde_json::from_slice(&out.stderr).unwrap();
-    assert_eq!(line["error"]["code"], "claude_not_found");
-    assert_eq!(out.status.code(), Some(1));
+fn install_files_only_writes_the_plugin_and_runs_no_claude() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    // The home as given, and the plugin_dir it must come out as: whole,
+    // for a harness that starts Claude Code from another folder.
+    let absolute = dir.join("home");
+    for (home, plugin) in [
+        (absolute.clone(), absolute.join("claude/plugin/plow")),
+        ("agent".into(), dir.join("agent/claude/plugin/plow")),
+    ] {
+        // No `claude` on PATH: nothing is registered with Claude Code.
+        let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+            .args(["install", "claude", "--files-only"])
+            .env("PLOW_HOME", &home)
+            .env("PATH", &dir)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        let done: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(done["plugin_dir"], serde_json::json!(plugin));
+        let manifest = std::fs::read(plugin.join(".claude-plugin/plugin.json")).unwrap();
+        let ours = include_bytes!("../claude/plow/.claude-plugin/plugin.json");
+        assert!(manifest == ours);
+    }
 }

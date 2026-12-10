@@ -7,14 +7,24 @@
 
 pub mod api;
 pub mod auth;
+pub mod background;
 mod chat;
 mod claude;
 mod cli;
 pub mod failure;
 mod help;
 pub mod listen;
+// latch's Plow logo, which `plow setup` opens with.
+#[allow(dead_code)]
+#[path = "../../src/logo.rs"]
+mod logo;
 pub mod new_agent;
 mod output;
+pub mod owner_login;
+#[allow(dead_code)]
+#[path = "../../src/paint.rs"]
+mod paint;
+mod setup;
 mod signature;
 
 use std::process::ExitCode;
@@ -22,7 +32,7 @@ use std::process::ExitCode;
 use clap::error::ErrorKind;
 use clap::{CommandFactory, FromArgMatches};
 
-use cli::{Cli, Command, Server, Tool};
+use cli::{Cli, Command, InstallTool, Server, Tool};
 use failure::{Failure, USAGE};
 
 /// Runs the command line this process was given.
@@ -37,14 +47,16 @@ pub fn run() -> ExitCode {
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
-        Command::Claude(args) => Err(claude::start(args.dir, args.args)),
+        Command::Setup => setup::run(),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
         }),
-        Command::Install(Tool::Claude(args)) => {
-            claude::install(args.scope).map(|done| output::print_json(&done, cli.pretty))
+        Command::Install(InstallTool::Claude(args)) => match args.files_only {
+            true => claude::write_files(),
+            false => claude::install(args.scope.scope),
         }
+        .map(|done| output::print_json(&done, cli.pretty)),
         Command::Uninstall(Tool::Claude(args)) => {
             claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
         }

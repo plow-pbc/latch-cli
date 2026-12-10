@@ -29,6 +29,11 @@ minisign-verify = "0.3.0"
 rand = "0.10.3"
 # When a session started receiving (RFC 3339).
 jiff = "0.2.38"
+# `plow setup` stages latch's checked installer in a private folder, and
+# each file of the plugin is replaced whole.
+tempfile = "3.27.0"
+# `plow setup` draws the code to text as a QR code.
+qrcode = { version = "0.14.1", default-features = false }
 # `plow status` asks whether a lock's holder still runs.
 libc = "0.2.190"
 # Names a receiver's files by its folder, API base and agent.
@@ -42,7 +47,6 @@ tokio-websockets = { version = "0.13", features = ["client", "getrandom", "rand"
 
 [dev-dependencies]
 minisign = "0.10.0"
-tempfile = "3.27.0"
 # A stub Plow for the tests: a few routes over plain HTTP, and its socket.
 tokio = { version = "1.53.3", features = ["io-util", "net", "sync", "test-util"] }
 tokio-websockets = { version = "0.13", features = ["server"] }

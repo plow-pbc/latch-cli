@@ -8,7 +8,7 @@ use std::process::{Command, Output};
 use clap::ValueEnum;
 use serde_json::{Value, json};
 
-use crate::failure::{CLAUDE_NOT_FOUND, DEBUG_BUILD, FAILED, Failure};
+use crate::failure::{CLAUDE_NOT_FOUND, FAILED, Failure};
 
 /// Claude Code's config scopes: `user` for every folder, `local` and
 /// `project` for the current one.
@@ -65,64 +65,35 @@ const PLUGIN: [(&str, &str); 7] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
+const INSTALLED: &str = "In this folder, start or resume Claude Code with plow on its PATH and the agent's PLOW_HOME, if configured: plow's server and the plugin take both from the session. Run claude to start, or use /exit then claude --resume if it's already open.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
-    if cfg!(debug_assertions) {
-        return Err(Failure::new(
-            DEBUG_BUILD,
-            "This is a debug build of plow, which every Claude Code session would start.".into(),
-        )
-        .next("cargo build --release -p plow-cli"));
-    }
-    let exe = std::env::current_exe().map_err(|e| {
-        Failure::new(FAILED, "Can't tell where plow is.".into()).detail("cause", e.to_string())
-    })?;
-    let plow = plow_named(&exe)?;
-    install_with(Path::new("claude"), &plow, &super::home(), scope)
+    install_with(Path::new("claude"), &super::home(), scope)
+}
+
+/// Writes the plugin and says which folder it is, registering nothing.
+pub fn write_files() -> Result<Value, Failure> {
+    // Whole, for a harness that starts Claude Code from another folder.
+    let home = std::path::absolute(super::home())
+        .map_err(|e| Failure::new(FAILED, format!("cannot find plow's folder: {e}")))?;
+    let plugin = write_plugin(&home)?.join("plow");
+    Ok(json!({
+        "target": "claude",
+        "plugin_dir": plugin,
+        "next": "Start Claude Code with --plugin-dir and plugin_dir, plow on its PATH, and this PLOW_HOME, if set, as an absolute path.",
+    }))
 }
 
 pub fn uninstall(scope: Scope) -> Result<Value, Failure> {
     uninstall_with(Path::new("claude"), scope)
 }
 
-/// The path Claude Code starts plow by. Its file name is `plow`, so the
-/// server is `plow mcp claude` however this executable is linked, and it
-/// is the link the installer keeps, not the file behind it, so it outlives
-/// an update.
-fn plow_named(exe: &Path) -> Result<PathBuf, Failure> {
-    if exe.file_name().is_some_and(|name| name == "plow") {
-        return Ok(exe.to_path_buf());
-    }
-    let beside = exe.with_file_name("plow");
-    let same = |path: &Path| fs::canonicalize(path).ok();
-    if same(&beside).is_some_and(|it| Some(it) == same(exe)) {
-        return Ok(beside);
-    }
-    Err(Failure::new(
-        FAILED,
-        format!(
-            "{} is not named plow, and no plow beside it is the same program.",
-            exe.display()
-        ),
-    )
-    .next("Run plow install claude through the plow command."))
-}
-
-fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result<Value, Failure> {
+fn install_with(claude: &Path, home: &Path, scope: Scope) -> Result<Value, Failure> {
     let plugin = write_plugin(home)?;
     let scope = scope.name();
     // What an earlier install registered goes first, and Claude Code reads
-    // the plugin's files afresh.
+    // the plugin's files afresh. The plugin brings its own MCP server.
     remove(claude, scope)?;
-    // The name goes before `-e`, which takes every word up to `--`.
-    let mut add = vec!["mcp", "add", "-s", scope, "plow"];
-    let home_env = format!("PLOW_HOME={}", home.display());
-    if std::env::var_os("PLOW_HOME").is_some() {
-        add.extend(["-e", &home_env]);
-    }
-    let plow = plow.to_string_lossy();
-    add.extend(["--", &plow, "mcp", "claude"]);
-    run(claude, &add)?;
     let marketplace = plugin.to_string_lossy();
     run(
         claude,
@@ -141,7 +112,7 @@ fn install_with(claude: &Path, plow: &Path, home: &Path, scope: Scope) -> Result
         "scope": scope,
         "plugin": plugin,
         "restart_required": true,
-        "next": RESTART,
+        "next": INSTALLED,
     }))
 }
 
@@ -205,8 +176,9 @@ fn absent(ran: &Output) -> bool {
 /// Writes plow's plugin under `home` as this plow has it, and returns its
 /// folder. Claude Code reads the plugin from there, so this is all an
 /// installed plugin needs to match an updated plow. A file that already
-/// matches is left alone.
-pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+/// matches is left alone; one that doesn't is replaced whole, so a session
+/// starting meanwhile never reads half of it.
+pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);
@@ -219,7 +191,7 @@ pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
     let written = fs::create_dir_all(path.parent().expect("each file is in a folder"))
-        .and_then(|()| fs::write(path, text));
+        .and_then(|()| super::replace_file(path, text.as_bytes()));
     written.map_err(|e| {
         Failure::new(FAILED, format!("Can't write {}.", path.display()))
             .detail("cause", e.to_string())
@@ -245,18 +217,6 @@ fn failed(args: &[&str], ran: &Output) -> Failure {
         .detail("said", String::from_utf8_lossy(said).trim())
 }
 
-/// The plugins Claude Code has installed, as `claude plugin list --json`
-/// lists them.
-pub(super) fn list_plugins(claude: &Path) -> Result<Vec<Value>, Failure> {
-    let args = ["plugin", "list", "--json"];
-    let ran = start(claude, &args)?;
-    let plugins = ran
-        .status
-        .success()
-        .then(|| serde_json::from_slice(&ran.stdout).ok());
-    plugins.flatten().ok_or_else(|| failed(&args, &ran))
-}
-
 fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
     Command::new(claude)
         .args(args)
@@ -264,7 +224,7 @@ fn start(claude: &Path, args: &[&str]) -> Result<Output, Failure> {
         .map_err(claude_not_found)
 }
 
-pub(super) fn claude_not_found(e: std::io::Error) -> Failure {
+fn claude_not_found(e: std::io::Error) -> Failure {
     Failure::new(
         CLAUDE_NOT_FOUND,
         "Can't run Claude Code's `claude` command.".into(),
@@ -275,7 +235,7 @@ pub(super) fn claude_not_found(e: std::io::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -309,27 +269,23 @@ mod tests {
     /// A first install, and one where plow's plugin is installed for
     /// another folder or scope, which is nothing to remove here.
     #[test]
-    fn install_writes_the_plugin_and_registers_plow_by_its_name() {
+    fn install_writes_the_plugin_and_installs_it_with_its_own_server() {
         let elsewhere = r#""plugin uninstall"*) echo '{"failureCode":"not_installed_at_scope","installedScope":"local"}'; exit 1;;"#;
         for (scope, cases) in [(Scope::User, NOTHING_THERE), (Scope::Local, elsewhere)] {
             let dir = tempfile::tempdir().unwrap();
             let claude = fake_claude(dir.path(), cases);
             let home = dir.path().join("home");
-            let done = install_with(&claude, Path::new("/opt/bin/plow"), &home, scope).unwrap();
+            let done = install_with(&claude, &home, scope).unwrap();
 
             let plugin = home.join("claude/plugin");
             assert_eq!(done["plugin"], json!(plugin));
             assert_eq!(done["restart_required"], json!(true));
+            assert_eq!(done["next"], json!(INSTALLED));
             for (path, text) in PLUGIN {
                 assert_eq!(fs::read_to_string(plugin.join(path)).unwrap(), text);
             }
             let calls = calls(dir.path());
-            assert!(
-                calls
-                    .iter()
-                    .any(|c| c.ends_with("plow -- /opt/bin/plow mcp claude")),
-                "{calls:?}"
-            );
+            assert!(!calls.iter().any(|c| c.starts_with("mcp add")), "{calls:?}");
             let last = format!("plugin install -s {} plow@plow", scope.name());
             assert_eq!(calls.last().unwrap(), &last);
         }
@@ -360,8 +316,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let claude = fake_claude(dir.path(), "\"plugin install\"*) echo nope >&2; exit 1;;");
         let home = dir.path().join("home");
-        let failed =
-            install_with(&claude, Path::new("/opt/bin/plow"), &home, Scope::Local).unwrap_err();
+        let failed = install_with(&claude, &home, Scope::Local).unwrap_err();
         assert_eq!(failed.code.name, "failed");
         assert_eq!(failed.details["said"], json!("nope"));
     }
@@ -392,26 +347,7 @@ mod tests {
     fn without_claude_installing_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("no-claude");
-        let failed = install_with(
-            &missing,
-            Path::new("/opt/bin/plow"),
-            dir.path(),
-            Scope::User,
-        )
-        .unwrap_err();
+        let failed = install_with(&missing, dir.path(), Scope::User).unwrap_err();
         assert_eq!(failed.code.name, "claude_not_found");
-    }
-
-    #[test]
-    fn plow_is_registered_by_a_name_that_is_plow() {
-        let dir = tempfile::tempdir().unwrap();
-        let real = dir.path().join("latch");
-        fs::write(&real, "").unwrap();
-        assert_eq!(plow_named(&real).unwrap_err().code.name, "failed");
-
-        symlink(&real, dir.path().join("plow")).unwrap();
-        assert_eq!(plow_named(&real).unwrap(), dir.path().join("plow"));
-        let link = dir.path().join("plow");
-        assert_eq!(plow_named(&link).unwrap(), link);
     }
 }

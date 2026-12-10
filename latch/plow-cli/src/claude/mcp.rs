@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 use super::inbox::Inbox;
 use super::receive;
@@ -17,16 +17,16 @@ use super::source::{self, Source};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
-const PROTOCOL: u64 = 1;
+/// 2: the plugin sets up the session's latch as the agent.
+const PROTOCOL: u64 = 2;
 /// How a tool call's `_meta` id starts when a plugin made it; a model's
 /// call never does, and nothing the model can reach sets it.
 const PLUGIN_CALL: &str = "toolu_plugin_";
 /// The longest an ask for the next turn is held open.
 const LONGEST_ASK: u64 = 25;
-const INSTALL: &str =
-    "Run plow install claude, then restart this session (/exit, then claude --resume).";
+const RESTART: &str = "Restart this session with the same launch command and the agent's PLOW_HOME, if configured (/exit, then claude --resume). If that doesn't help, run plow install claude again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -36,6 +36,10 @@ pub fn serve() -> Result<(), Failure> {
         )
         .next("plow install claude"));
     }
+    // An update replaces plow but not the plugin it wrote; the two must match.
+    // Claude Code has read this session's copy by now: the next session reads
+    // this one.
+    super::install::write_plugin(&super::home())?;
     let source = source::configured()?;
     // The folder Claude Code runs this session in, as one name for it.
     let folder = std::env::current_dir()
@@ -58,6 +62,7 @@ pub fn serve() -> Result<(), Failure> {
         folder,
         // Only ever a way out: no value turns receiving on.
         off: std::env::var("PLOW_RECEIVE").is_ok_and(|value| value == "off"),
+        plugin: watch::Sender::new(Plugin::Unheard),
     });
     let served = runtime.block_on(async {
         tokio::spawn(server.clone().receive());
@@ -82,12 +87,32 @@ pub struct Server<S> {
     pub folder: PathBuf,
     /// `PLOW_RECEIVE=off`: never receive, nor take the folder's lock.
     pub off: bool,
+    /// What the session's plugin has shown by its inbox calls.
+    pub plugin: watch::Sender<Plugin>,
+}
+
+/// Only a session whose plugin called at this server's protocol is the
+/// agent: another plugin may lack what the server relies on, such as the
+/// session's latch set up as the agent.
+#[derive(Clone)]
+pub enum Plugin {
+    Unheard,
+    Current,
+    /// Called at another protocol: why the session gets no turns or chats.
+    Outdated(Failure),
 }
 
 impl<S: Source> Server<S> {
-    /// Take the folder's lock, then hand the session its messages.
+    /// Once the plugin called at this protocol, take the folder's lock,
+    /// then hand the session its messages.
     pub async fn receive(self: Arc<Self>) {
         if self.off {
+            return;
+        }
+        let mut plugin = self.plugin.subscribe();
+        let current = (plugin.wait_for(|p| !matches!(p, Plugin::Unheard)).await)
+            .is_ok_and(|heard| matches!(*heard, Plugin::Current));
+        if !current {
             return;
         }
         receive::run(
@@ -176,6 +201,13 @@ impl<S: Source> Server<S> {
     }
 
     async fn call(&self, tool: &str, params: &Value) -> Result<Value, Failure> {
+        if self.off {
+            return Err(Failure::new(
+                RECEIVING_OFF,
+                "PLOW_RECEIVE=off is set, so plow does nothing in this session.".into(),
+            )
+            .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
+        }
         if tool == "inbox" {
             return self.inbox(params).await;
         }
@@ -269,15 +301,16 @@ impl<S: Source> Server<S> {
         }
     }
 
-    /// Whether this session is its folder's agent: not under
-    /// `PLOW_RECEIVE=off`, nor turned away by another session's lock.
+    /// Whether this session is its folder's agent: its plugin called at
+    /// this protocol, and not turned away by another session's lock.
     fn standing(&self) -> Result<(), Failure> {
-        if self.off {
-            return Err(Failure::new(
-                RECEIVING_OFF,
-                "PLOW_RECEIVE=off is set, so plow does nothing in this session.".into(),
-            )
-            .next("Start Claude Code without PLOW_RECEIVE=off to use plow here."));
+        match &*self.plugin.borrow() {
+            Plugin::Unheard => {
+                let message = "plow's plugin hasn't called its server in this session, so this session isn't the agent.";
+                return Err(Failure::new(NEEDS_SETUP, message.into()).next(RESTART));
+            }
+            Plugin::Outdated(outdated) => return Err(outdated.clone()),
+            Plugin::Current => {}
         }
         match self.receiving.refused() {
             Some(refused) => Err(refused),
@@ -301,13 +334,22 @@ impl<S: Source> Server<S> {
         let args = &params["arguments"];
         if args["protocol"].as_u64() != Some(PROTOCOL) {
             let message = format!(
-                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}.",
+                "plow's plugin in this session speaks protocol {}, and its server speaks {PROTOCOL}. {RESTART}",
                 args["protocol"]
             );
-            return Err(Failure::new(NEEDS_SETUP, message)
-                .next(INSTALL)
-                .detail("protocol", PROTOCOL));
+            let outdated = Failure::new(NEEDS_SETUP, message)
+                .next(RESTART)
+                .detail("protocol", PROTOCOL);
+            self.plugin.send_replace(Plugin::Outdated(outdated.clone()));
+            return Err(outdated);
         }
+        self.plugin.send_if_modified(|plugin| {
+            let unheard = matches!(plugin, Plugin::Unheard);
+            if unheard {
+                *plugin = Plugin::Current;
+            }
+            unheard
+        });
         self.standing()?;
         match args["op"].as_str() {
             Some("next") => {
@@ -325,6 +367,9 @@ impl<S: Source> Server<S> {
 }
 
 fn tools() -> Value {
+    // Claude Code defers an MCP server's tools behind tool search, and an
+    // agent that loads only send_message never sees typing: these two load
+    // upfront (anthropic/alwaysLoad, Claude Code's MCP docs).
     let chat = json!({"type": "string", "description": "The chat's uid (`cht_…`)."});
     json!([
         {
@@ -343,12 +388,13 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` and `files` to a chat as the agent, once. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "create_chat",
@@ -375,6 +421,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "react",
@@ -418,23 +465,32 @@ mod tests {
     const FOLDER: &str = "/work/agent";
 
     impl Session {
-        fn start(home: &Path, chats: &Path) -> Session {
-            Session::start_with(home, chats, false)
+        async fn start(home: &Path, chats: &Path) -> Session {
+            Session::start_with(home, chats, false).await
         }
 
         /// `off`: started with `PLOW_RECEIVE=off`.
-        fn start_with(home: &Path, chats: &Path, off: bool) -> Session {
-            Session::on(home, Dir::new(chats.to_path_buf()), off)
+        async fn start_with(home: &Path, chats: &Path, off: bool) -> Session {
+            Session::on(home, Dir::new(chats.to_path_buf()), off).await
         }
 
-        /// A server on `source`.
-        fn on(home: &Path, source: impl Source, off: bool) -> Session {
+        /// A server on `source`, called by plow's plugin as the session
+        /// starts.
+        async fn on(home: &Path, source: impl Source, off: bool) -> Session {
+            let mut session = Session::bare(home, source, off);
+            session.plugin(json!({"op": "ack", "id": ""})).await;
+            session
+        }
+
+        /// A server on `source` that no plugin has called.
+        fn bare(home: &Path, source: impl Source, off: bool) -> Session {
             let server = Arc::new(Server {
                 source: Arc::new(source),
                 receiving: Arc::new(Receiving::new(home)),
                 inbox: Arc::new(Inbox::new()),
                 folder: FOLDER.into(),
                 off,
+                plugin: watch::Sender::new(Plugin::Unheard),
             });
             let receiving = tokio::spawn(server.clone().receive());
             let (to, server_in) = tokio::io::duplex(1 << 16);
@@ -531,7 +587,7 @@ mod tests {
         let stub = Stub::start("/plow");
         stub.inbound("before this session");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
 
         // Codes and links keep their underscores both ways.
@@ -571,6 +627,9 @@ mod tests {
         let (reacted, failed) = agent.tool("react", react, "toolu_5").await;
         assert!(!failed, "{reacted}");
         assert_eq!(reacted["reactions"][0]["custom_emoji"], "👍");
+        let read = json!({"chat": CHAT, "limit": 5});
+        let (page, _) = agent.tool("read_chat", read, "toolu_8").await;
+        assert_eq!(page["messages"][1]["reactions"], reacted["reactions"]);
         let (unsaid, failed) = (agent.tool(
             "react",
             json!({"chat": CHAT, "message": "msg_2"}),
@@ -598,7 +657,7 @@ mod tests {
 
         // A later server's tools wait for its answer from the lock, even
         // one called before it has one.
-        let mut other = Session::on(home.path(), live(&stub), false);
+        let mut other = Session::on(home.path(), live(&stub), false).await;
         let sends = || {
             (stub.requests().iter())
                 .filter(|r| r.method == "POST")
@@ -610,6 +669,53 @@ mod tests {
         assert!(failed);
         assert_eq!(refused["error"]["code"], "folder_in_use");
         assert_eq!(sends(), before);
+    }
+
+    #[tokio::test]
+    async fn a_reaction_added_is_a_turn_quoting_its_message_and_one_removed_is_none() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        connected(&stub).await;
+        let send = json!({"chat": CHAT, "text": "Shall I book it?"});
+        let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
+        let message = &sent["message"]["uid"];
+        let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        let cedar =
+            json!({"type": "agent", "relationship": "peer", "line": {"display_name": "Cedar"}});
+        let frames = [
+            ("evt_1", "reaction_removed", "love", &pat),
+            ("evt_2", "reaction_added", "like", &pat),
+            ("evt_3", "reaction_added", "love", &pat),
+            ("evt_4", "reaction_added", "laugh", &cedar),
+        ];
+        for (id, event, kind, actor) in frames {
+            let reaction = json!({"uid": "rct_9", "type": kind, "actor": actor});
+            let data = json!({"chat_uid": CHAT, "message_uid": message, "reaction": reaction});
+            stub.frame(&json!({"event_id": id, "event_type": event, "data": data}));
+        }
+        // A replaced reaction keeps its uid, and is a turn of its own.
+        let uid = message.as_str().unwrap();
+        // An agent is named by its line.
+        let turns = [
+            ("evt_2", "owner\" name=\"Pat", "👍"),
+            ("evt_3", "owner\" name=\"Pat", "❤️"),
+            ("evt_4", "agent\" name=\"Cedar", "😂"),
+        ];
+        for (event, from, emoji) in turns {
+            let turn = agent.offered().await;
+            assert_eq!(turn["id"], format!("{CHAT}/{uid}/{event}"));
+            assert!(
+                turn["text"].as_str().unwrap().starts_with(&format!(
+                    "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"{from}\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"
+                )),
+                "{turn}"
+            );
+            agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        }
+        let none = json!({"op": "next", "wait": 3});
+        assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
     }
 
     #[tokio::test]
@@ -626,7 +732,7 @@ mod tests {
             ]),
         );
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let hello = stub.inbound("Morning, all");
         stub.push(&hello);
@@ -646,7 +752,7 @@ mod tests {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("/plow");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let photo = stub.inbound_file(Some("map.jpg"), b"jpg");
         let odd = stub.inbound_file(Some("notes.t xt\""), b"txt");
@@ -704,7 +810,7 @@ mod tests {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let first = stub.inbound_file(Some("a.jpg"), b"a");
         stub.inbound_file(Some("b.jpg"), b"b");
@@ -729,7 +835,7 @@ mod tests {
         use crate::claude::stub::{CHAT, Stub};
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let typing = || {
             (stub.requests().iter())
@@ -782,7 +888,8 @@ mod tests {
                 .find(|(var, _)| *var == name)
                 .map(|(_, value)| value.clone())
         });
-        let mut agent = Session::on(home.path(), crate::claude::live::Live::new(sources), false);
+        let mut agent =
+            Session::on(home.path(), crate::claude::live::Live::new(sources), false).await;
         connected(&stub).await;
         fs::write(&token, "two").unwrap();
         stub.drop_sockets();
@@ -811,7 +918,7 @@ mod tests {
         let stub = Stub::start("");
         stub.inbound("seen");
         let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false);
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub).await;
         let mut last = Value::Null;
         for n in 1..=101 {
@@ -832,7 +939,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let plow_home = home.path().join("plow").display().to_string();
         let sources = Sources::from_vars(|name| (name == "PLOW_HOME").then(|| plow_home.clone()));
-        let mut session = Session::on(home.path(), Live::new(sources), false);
+        let mut session = Session::on(home.path(), Live::new(sources), false).await;
         for id in ["toolu_1", "toolu_2"] {
             let (answer, failed) = session.tool("list_chats", json!({}), id).await;
             assert!(failed);
@@ -868,9 +975,9 @@ mod tests {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m1", "inbound", "before receiving");
         say(chats.path(), "c2", "n1", "inbound", "before receiving");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let mut second = Session::start(home.path(), chats.path());
+        let mut second = Session::start(home.path(), chats.path()).await;
         settle().await;
 
         say(chats.path(), "c1", "m2", "inbound", "hello");
@@ -905,19 +1012,21 @@ mod tests {
     async fn the_next_session_after_the_holder_dies_neither_replays_nor_skips() {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m1", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path());
+        let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "one");
         say(chats.path(), "c1", "m3", "inbound", "two");
-        say(chats.path(), "c2", "n1", "inbound", "a new chat");
         assert!(first.take().await.unwrap().contains(">one<"));
-        // The second message is on offer, not acknowledged, when it dies.
+        // The second message is on offer, not acknowledged, when it dies,
+        // and a chat appears while it waits.
         let offered = first.offered().await;
         assert_eq!(offered["id"], json!("c1/m3"));
+        say(chats.path(), "c2", "n1", "inbound", "a new chat");
+        settle().await;
         first.end().await;
         say(chats.path(), "c1", "m4", "inbound", "while no one received");
 
-        let mut next = Session::start(home.path(), chats.path());
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         let again = next.offered().await;
         // The same turn, by the same id: a plugin that took it only acks it.
@@ -936,9 +1045,9 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_refused_session_stays_refused_after_the_lock_frees() {
         let (home, chats) = folders();
-        let first = Session::start(home.path(), chats.path());
+        let first = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let mut refused = Session::start(home.path(), chats.path());
+        let mut refused = Session::start(home.path(), chats.path()).await;
         settle().await;
         first.end().await;
         settle().await;
@@ -946,10 +1055,11 @@ mod tests {
         let (answer, failed) = refused.plugin(json!({"op": "next", "wait": 20})).await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("folder_in_use"));
-        // Only a server started now takes it.
-        let mut next = Session::start(home.path(), chats.path());
+        // Only a server started now takes it, from the chat's first message.
+        let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "again");
+        assert!(next.take().await.unwrap().contains(">hello<"));
         assert!(next.take().await.unwrap().contains(">again<"));
     }
 
@@ -966,7 +1076,7 @@ mod tests {
         let (home, chats) = folders();
         say(chats.path(), "c1", "m0", "inbound", "zero");
         say(chats.path(), "c2", "n0", "inbound", "zero");
-        let mut receiver = Session::start(home.path(), chats.path());
+        let mut receiver = Session::start(home.path(), chats.path()).await;
         settle().await;
         read_only(home.path(), true);
         say(chats.path(), "c2", "n1", "inbound", "one");
@@ -982,34 +1092,19 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_new_chats_first_turn_waits_until_its_chat_is_kept() {
-        let (home, chats) = folders();
-        say(chats.path(), "c1", "m0", "inbound", "zero");
-        let mut first = Session::start(home.path(), chats.path());
-        settle().await;
-        read_only(home.path(), true);
-        say(chats.path(), "c2", "n1", "inbound", "new chat");
-        let held = first.offered().await;
-        read_only(home.path(), false);
-        assert_eq!(held, Value::Null);
-        // Offered, never acknowledged: the next holder still has it.
-        assert_eq!(first.offered().await["id"], json!("c2/n1"));
-        first.end().await;
-        let mut next = Session::start(home.path(), chats.path());
-        settle().await;
-        assert!(next.take().await.unwrap().contains(">new chat<"));
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_session_with_receiving_off_never_receives_nor_takes_the_lock() {
         let (home, chats) = folders();
-        let mut off = Session::start_with(home.path(), chats.path(), true);
+        let mut off = Session::start_with(home.path(), chats.path(), true).await;
         settle().await;
         say(chats.path(), "c1", "m1", "inbound", "hello");
         let (refused, failed) = off.plugin(json!({"op": "next", "wait": 20})).await;
         assert!(failed);
         assert_eq!(refused["error"]["code"], json!("receiving_off"));
-        let mut on = Session::start(home.path(), chats.path());
+        // An older plugin is told the same, and stops as quietly.
+        let old = json!({"op": "next", "protocol": 1});
+        let (refused, _) = off.tool("inbox", old, "toolu_plugin_2").await;
+        assert_eq!(refused["error"]["code"], json!("receiving_off"));
+        let mut on = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "again");
         assert!(on.take().await.unwrap().contains(">again<"));
@@ -1018,7 +1113,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn only_the_plugin_may_call_the_inbox_and_only_at_its_protocol() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::start(home.path(), chats.path()).await;
         let (answer, failed) = session
             .tool(
                 "inbox",
@@ -1028,16 +1123,38 @@ mod tests {
             .await;
         assert!(failed);
         assert_eq!(answer["error"]["code"], json!("usage"));
-        let (answer, failed) = session
-            .tool(
-                "inbox",
-                json!({"op": "next", "protocol": 99}),
-                "toolu_plugin_1",
-            )
-            .await;
-        assert!(failed);
-        assert_eq!(answer["error"]["code"], json!("needs_setup"));
-        assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+    }
+
+    /// A session is the agent only once its plugin called at this protocol.
+    /// 1 is the plugin before its latch setup: a session that loaded it
+    /// would run latch as the owner. None: a plugin that never called.
+    #[tokio::test(start_paused = true)]
+    async fn a_session_whose_plugin_is_outdated_or_silent_neither_receives_nor_reads_chats() {
+        for protocol in [None, Some(1), Some(99)] {
+            let (home, chats) = folders();
+            let source = Dir::new(chats.path().to_path_buf());
+            let mut session = Session::bare(home.path(), source, false);
+            if let Some(protocol) = protocol {
+                let args = json!({"op": "next", "protocol": protocol});
+                let (answer, failed) = session.tool("inbox", args, "toolu_plugin_1").await;
+                assert!(failed);
+                assert_eq!(answer["error"]["code"], json!("needs_setup"));
+                assert_eq!(answer["error"]["protocol"], json!(PROTOCOL));
+            }
+            settle().await;
+            let (answer, failed) = session.tool("list_chats", json!({}), "toolu_2").await;
+            assert!(failed, "{protocol:?}");
+            assert_eq!(answer["error"]["code"], json!("needs_setup"));
+            // Nor did it take the folder's lock: a session with this plugin
+            // receives here.
+            let mut agent = Session::start(home.path(), chats.path()).await;
+            settle().await;
+            say(chats.path(), "c1", "m1", "inbound", "hello");
+            assert!(
+                agent.take().await.unwrap().contains(">hello<"),
+                "{protocol:?}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1049,6 +1166,7 @@ mod tests {
             inbox: Arc::new(Inbox::new()),
             folder: FOLDER.into(),
             off: false,
+            plugin: watch::Sender::new(Plugin::Unheard),
         });
         let input = (1..=3)
             .map(|id| format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"tools/list\"}}\n"))
@@ -1061,7 +1179,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn notifications_get_no_reply_and_the_tools_have_their_names() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::start(home.path(), chats.path()).await;
         let note = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
         session
             .to
@@ -1069,23 +1187,28 @@ mod tests {
             .await
             .unwrap();
         let listed = session.request("tools/list", json!({})).await;
-        let names: Vec<&str> = listed["result"]["tools"]
+        // Claude Code defers MCP tools behind tool search, so an agent that
+        // loads only send_message never sees typing: both load upfront.
+        let tools: Vec<(&str, bool)> = listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
+            .map(|tool| {
+                let upfront = tool["_meta"]["anthropic/alwaysLoad"] == true;
+                (tool["name"].as_str().unwrap(), upfront)
+            })
             .collect();
         assert_eq!(
-            names,
+            tools,
             [
-                "list_chats",
-                "read_chat",
-                "send_message",
-                "create_chat",
-                "get_attachment",
-                "typing",
-                "react",
-                "inbox"
+                ("list_chats", false),
+                ("read_chat", false),
+                ("send_message", true),
+                ("create_chat", false),
+                ("get_attachment", false),
+                ("typing", true),
+                ("react", false),
+                ("inbox", false),
             ]
         );
     }
@@ -1094,7 +1217,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_instructions_say_a_sender_is_answered_with_send_message() {
         let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
+        let mut session = Session::start(home.path(), chats.path()).await;
         let started = session
             .request("initialize", json!({"protocolVersion": "2025-06-18"}))
             .await;

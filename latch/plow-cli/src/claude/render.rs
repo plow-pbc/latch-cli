@@ -1,10 +1,10 @@
 //! A chat message as the prompt a session is handed: a `<plow-message>` tag
 //! whose attributes and text can't close it or forge another one, then how
-//! to answer it, since the sender never sees the session. A group's tag says
-//! so, gives its trusted setting in Plow and who is in it; its prompt asks
-//! for a reply only when the message is meant for the agent. The files on
-//! the message are already saved: their paths are in the tag's `file`, and
-//! a file that couldn't be saved is named after it.
+//! to answer it, since the sender never sees the session, typing first. A
+//! group's tag says so, gives its trusted setting in Plow and who is in it;
+//! its prompt asks for a reply only when the message is meant for the
+//! agent. The files on the message are already saved: their paths are in
+//! the tag's `file`, and a file that couldn't be saved is named after it.
 
 use std::path::PathBuf;
 
@@ -24,7 +24,11 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         ("member", Some("owner")) => "owner",
         (kind, _) => kind,
     };
-    let name = match &sender.name {
+    let line = sender
+        .line
+        .as_ref()
+        .and_then(|line| line.display_name.as_deref());
+    let name = match sender.name.as_deref().or(line) {
         Some(name) => format!(" name=\"{}\"", escape(name)),
         None => String::new(),
     };
@@ -38,6 +42,13 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
             "This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use",
         ),
         false => (String::new(), "Reply with"),
+    };
+    let (reaction, ask) = match &message.reaction {
+        Some(emoji) => (
+            format!(" reaction=\"{}\"", escape(emoji)),
+            "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use",
+        ),
+        None => (String::new(), ask),
     };
     let saved: Vec<String> = (files.iter())
         .filter_map(|file| match file {
@@ -61,7 +72,7 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         .collect();
     let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.",
+        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.\nIf you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message.",
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
@@ -111,8 +122,10 @@ mod tests {
                 kind: kind.into(),
                 role: role.map(str::to_owned),
                 name: Some(name.into()),
+                line: None,
             },
             attachments: Vec::new(),
+            reaction: None,
         }
     }
 
@@ -157,7 +170,8 @@ mod tests {
                 &[]
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\">hi</plow-message>\n\
-             Reply with send_message (chat cht_1); text written here is not sent."
+             Reply with send_message (chat cht_1); text written here is not sent.\n\
+             If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
         let member = prompt(
             &message("member", Some("member"), "Bo", "hi"),
@@ -186,7 +200,8 @@ mod tests {
                 &[]
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"member\" name=\"Bo\" group=\"true\" trusted=\"true\" members=\"Ann (owner), Bo\">hi all</plow-message>\n\
-             This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use send_message (chat cht_1); text written here is not sent."
+             This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use send_message (chat cht_1); text written here is not sent.\n\
+             If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
         // One person and another agent is a group too.
         let agents = chat(
@@ -223,7 +238,8 @@ mod tests {
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\" file=\"/h/files/att_1.jpg /h/files/att_3\">look</plow-message>\n\
              The file att_2 wasn't saved: it answered &lt;404&gt;\n\
-             Reply with send_message (chat cht_1); text written here is not sent."
+             Reply with send_message (chat cht_1); text written here is not sent.\n\
+             If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
     }
 

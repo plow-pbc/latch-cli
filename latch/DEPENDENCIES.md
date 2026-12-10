@@ -80,14 +80,14 @@ The `plow` command (`plow-cli/`). Its crates are latch's own, at latch's
 versions and on the rows above: `clap`, `serde`, `serde_json`, `tokio`,
 `reqwest` (Plow's chat API), `tokio-websockets` (Plow's WebSocket, here over
 `wss://` with its `rustls-platform-verifier` feature, the system's roots as
-reqwest uses them) and `futures-util`. One more, pulled 2026-12-07:
+reqwest uses them), `futures-util` and `tempfile` (each file of the Claude
+Code plugin, and the receiver's cursor record, replaced whole). One more, pulled 2026-12-07:
 
 | Crate | Used for | Downloads (all / 90 d) | Stars | Owner | Version (released) | License |
 |---|---|---|---|---|---|---|
 | `rustls` (aws_lc_rs) | Installs AWS-LC as the crypto provider the WebSocket's TLS uses; already built in through reqwest, so still one crypto library | 1,227M / 331M | 8.0k | rustls org | 0.23.46 (2026-10-14) | Apache-2.0/ISC/MIT |
 
-Tests only: `tempfile` (row above) for throwaway homes and credential files,
-and `tokio-websockets`' `server` feature for the stub Plow's socket.
+Tests only: `tokio-websockets`' `server` feature for the stub Plow's socket.
 
 ## The Messages reader (messages-reader/, Swift)
 

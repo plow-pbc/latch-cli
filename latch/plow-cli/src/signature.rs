@@ -21,6 +21,7 @@ pub fn run(args: &VerifyArgs, pretty: bool) -> Result<(), Failure> {
     signature.push(".minisig");
     check(
         &args.key,
+        "plow",
         &args.tag,
         &read(&args.file)?,
         &read(Path::new(&signature))?,
@@ -31,10 +32,16 @@ pub fn run(args: &VerifyArgs, pretty: bool) -> Result<(), Failure> {
 }
 
 /// Why `signature`, a `.minisig` file, does not sign `bytes` with `key` as
-/// plow release `tag`. Its trusted comment, which the signature covers,
-/// must be exactly `plow <tag>`: the key signs other programs' releases
-/// too, and none of them, nor another plow release, may pass for this one.
-fn check(key: &str, tag: &str, bytes: &[u8], signature: &[u8]) -> Result<(), String> {
+/// `program`'s release `tag`. Its trusted comment, which the signature
+/// covers, must be exactly `<program> <tag>`: the key signs latch's and
+/// plow's releases, and none may pass for another.
+pub fn check(
+    key: &str,
+    program: &str,
+    tag: &str,
+    bytes: &[u8],
+    signature: &[u8],
+) -> Result<(), String> {
     let key = PublicKey::from_base64(key).map_err(|_| format!("has no key: {key} is not one"))?;
     let signature = std::str::from_utf8(signature)
         .ok()
@@ -43,8 +50,8 @@ fn check(key: &str, tag: &str, bytes: &[u8], signature: &[u8]) -> Result<(), Str
     key.verify(bytes, &signature, false)
         .map_err(|_| "is not signed with the release key")?;
     let comment = signature.trusted_comment();
-    if comment != format!("plow {tag}") {
-        return Err(format!("is signed for {comment:?}, not plow {tag}"));
+    if comment != format!("{program} {tag}") {
+        return Err(format!("is signed for {comment:?}, not {program} {tag}"));
     }
     Ok(())
 }
@@ -70,7 +77,7 @@ mod tests {
         };
         let key = pair.pk.to_base64();
         let tag = "plow-v0.1.0-7";
-        let passes = |signature: String| check(&key, tag, b"sums\n", signature.as_bytes());
+        let passes = |signature: String| check(&key, "plow", tag, b"sums\n", signature.as_bytes());
         assert_eq!(passes(sign(&pair, "plow plow-v0.1.0-7")), Ok(()));
         for comment in [
             "latch plow-v0.1.0-7",
@@ -84,6 +91,7 @@ mod tests {
         assert!(
             check(
                 &key,
+                "plow",
                 tag,
                 b"other\n",
                 sign(&pair, "plow plow-v0.1.0-7").as_bytes()

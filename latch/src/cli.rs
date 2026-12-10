@@ -1230,8 +1230,8 @@ pub enum AgentsAction {
     /// from a public image (--image), or an agent you run yourself (--own). It
     /// returns at once; `agents show` follows a cloud agent's start.
     ///
-    /// For --own, --credential-file names a new file, in a folder that already
-    /// exists, for the agent's environment: `PLOW_API_BASE`,
+    /// For --own, --credential-file names a new file for the agent's
+    /// environment (a missing folder is made, private): `PLOW_API_BASE`,
     /// `PLOW_AGENT_TOKEN`, and the agent's uid in a comment. Load it into the
     /// agent's environment, with Docker Compose's `env_file` or
     /// `set -a; . FILE; set +a` in a shell, and `latch login` there logs the
@@ -1316,8 +1316,9 @@ pub struct NewAgentArgs {
     #[arg(long, requires = "credential_file")]
     pub own: bool,
     /// Where to write your own agent's credential, as an environment file:
-    /// a new file in a folder that already exists, private (mode 600), that
-    /// appears whole once the agent is created and is never overwritten
+    /// a new file, private (mode 600), that appears whole once the agent is
+    /// created and is never overwritten. A missing folder is made, private
+    /// (mode 700)
     // clap drops a requirement on an argument that conflicts with one
     // given, so `requires = "own"` would let a cloud target through: each
     // own option conflicts with the cloud targets itself.

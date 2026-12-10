@@ -1,7 +1,6 @@
 //! The command line: each command is a plain struct, and these definitions
 //! are also the inputs `plow help --json` lists.
 
-use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
@@ -25,7 +24,7 @@ pub fn version() -> &'static str {
 #[command(
     name = "plow",
     version = version(),
-    about = "Plow for agents. Every command answers in JSON; `plow help --json` describes them all.",
+    about = "Plow for agents. Run `plow help --json` for command details.",
     disable_help_subcommand = true,
     subcommand_required = true
 )]
@@ -46,13 +45,13 @@ pub enum Command {
     /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one, react to a message
     #[command(subcommand)]
     Chat(ChatCommand),
-    /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
-    Claude(ClaudeArgs),
+    /// On a Mac, at a terminal: install what a Plow agent runs on, and sign in to Claude Code; safe to run again
+    Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,
     /// Add plow to an agent tool
     #[command(subcommand, subcommand_required = true)]
-    Install(Tool),
+    Install(InstallTool),
     /// Take plow out of an agent tool
     #[command(subcommand, subcommand_required = true)]
     Uninstall(Tool),
@@ -76,21 +75,25 @@ pub struct VerifyArgs {
     pub file: PathBuf,
 }
 
-#[derive(Args, Debug)]
-pub struct ClaudeArgs {
-    /// The folder Claude Code works in, made if missing; ~/plow if none
-    #[arg(value_name = "DIR")]
-    pub dir: Option<PathBuf>,
-
-    /// Arguments for `claude` itself, after `--`
-    #[arg(last = true, value_name = "CLAUDE_ARGS")]
-    pub args: Vec<OsString>,
-}
-
 #[derive(Subcommand, Debug)]
 pub enum Tool {
     /// Claude Code: plow's MCP server, and the plugin that hands one session the agent's chat messages
     Claude(ScopeArgs),
+}
+
+#[derive(Subcommand, Debug)]
+pub enum InstallTool {
+    /// Claude Code: plow's plugin, which brings plow's MCP server and hands one session the agent's chat messages
+    Claude(InstallArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct InstallArgs {
+    #[command(flatten)]
+    pub scope: ScopeArgs,
+    /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone
+    #[arg(long, conflicts_with = "scope")]
+    pub files_only: bool,
 }
 
 #[derive(Args, Debug)]
