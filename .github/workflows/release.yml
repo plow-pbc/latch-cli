@@ -106,10 +106,13 @@ jobs:
       # Who the app is (latch/macos/identity.sh), for every step after this.
       - name: Identity
         run: env -i /bin/sh -c 'set -a; . latch/macos/identity.sh; env' | grep '^LATCH_' >> "$GITHUB_ENV"
+      # The credentials reach only the step that imports them into a
+      # temporary keychain; later steps sign and notarize from that keychain.
       - name: Load signing credentials
+        id: credentials
         uses: 1password/load-secrets-action@v2
         with:
-          export-env: true
+          export-env: false
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           APPLE_CERTIFICATE_P12_BASE64: op://terraform/GitHub Actions Release Secrets/APPLE_CERTIFICATE_P12_BASE64
@@ -119,6 +122,12 @@ jobs:
           APPLE_NOTARY_PASSWORD: op://terraform/GitHub Actions Release Secrets/APPLE_NOTARY_PASSWORD  # pragma: allowlist secret
       - name: Import signing identity
         shell: bash
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ steps.credentials.outputs.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ steps.credentials.outputs.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ steps.credentials.outputs.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ steps.credentials.outputs.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ steps.credentials.outputs.APPLE_NOTARY_PASSWORD }}
         run: |
           KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
@@ -206,17 +215,10 @@ jobs:
           entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - -)
           echo "$entitlements"
           grep -F "<string>$LATCH_TEAM_ID.co.plow.latch</string>" <<< "$entitlements"
-          notarized() {
-            local assessment
-            # Printed whatever spctl answers; the source line decides.
-            assessment=$(spctl --assess -vvv "$@" 2>&1) || true
-            echo "$assessment"
-            grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
-          }
-          notarized --type execute "$app"
+          sh scripts/macos-notarized.sh --type execute "$app"
           # Gatekeeper rejects any bare program as "not an app" under
           # --type execute, so the reader is assessed by its own signature.
-          notarized --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
+          sh scripts/macos-notarized.sh --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
           "unpacked/$NAME/latch" --version
           tar -czf "dist/$NAME.tar.gz" -C unpacked "$NAME"
       - uses: actions/setup-python@v5
@@ -227,7 +229,8 @@ jobs:
       # laid out as latch/macos/dmg-settings.py says. dmgbuild writes the
       # Finder window's .DS_Store itself, with no Finder to drive. The image
       # is signed, notarized and stapled too, so a quarantined copy opens
-      # offline; the app inside keeps its own ticket once dragged out.
+      # offline; the app inside keeps its own ticket once dragged out. The
+      # check stage assesses the image as downloaded.
       - name: Disk image
         shell: bash
         run: |
@@ -237,15 +240,10 @@ jobs:
           "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
             -D app="unpacked/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
             "$LATCH_APP_NAME" "$dmg"
-          "$RUNNER_TEMP/dmgbuild/bin/python" scripts/check-dmg.py "$dmg" "$LATCH_APP_NAME"
           codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$dmg"
           sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"
           xcrun stapler staple "$dmg"
-          xcrun stapler validate "$dmg"
           codesign -dvvv "$dmg" 2>&1 | grep -Fx "TeamIdentifier=$LATCH_TEAM_ID"
-          assessment=$(spctl --assess -vvv --type open --context context:primary-signature "$dmg" 2>&1) || true
-          echo "$assessment"
-          grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
       - uses: actions/upload-artifact@v4
         with:
           name: latch-${{ matrix.target }}

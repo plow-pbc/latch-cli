@@ -151,14 +151,13 @@ jobs:
             . "$GITHUB_WORKSPACE/latch/macos/identity.sh"
             codesign --verify --deep --strict --verbose=2 "$folder/$LATCH_APP_NAME.app"
             # The disk image: notarized with its ticket stapled, holding the
-            # same signed app.
+            # same signed app beside a link to /Applications.
             dmg="$folder.dmg"
             xcrun stapler validate "$dmg"
-            assessment=$(spctl --assess -vvv --type open --context context:primary-signature "$dmg" 2>&1) || true
-            echo "$assessment"
-            grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
+            sh "$GITHUB_WORKSPACE/scripts/macos-notarized.sh" --type open --context context:primary-signature "$dmg"
             volume=$(mktemp -d)
             hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$volume" "$dmg"
+            test "$(readlink "$volume/Applications")" = /Applications
             codesign --verify --deep --strict --verbose=2 "$volume/$LATCH_APP_NAME.app"
             xcrun stapler validate "$volume/$LATCH_APP_NAME.app"
             hdiutil detach "$volume"
