@@ -30,6 +30,18 @@ pub fn registrable(site: &str) -> Result<String, String> {
     domain_of(host).map_err(|why| format!("{site:?}: {why}"))
 }
 
+/// The package an Android app's address names: Chrome's
+/// `android://HASH@PACKAGE/` and Bitwarden's `androidapp://PACKAGE`. Such
+/// an address reads as a site (`dropbox.android`) but is never a page.
+pub fn android_app(address: &str) -> Option<&str> {
+    let (scheme, rest) = address.trim().split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("android") && !scheme.eq_ignore_ascii_case("androidapp") {
+        return None;
+    }
+    let package = rest.rsplit_once('@').map_or(rest, |(_, package)| package);
+    package.split('/').next().filter(|p| !p.is_empty())
+}
+
 /// The site a page is on, for what a session did where: its registrable
 /// domain, or for a host without one (an IP address, a
 /// local host) the host itself. None for a page with no host.

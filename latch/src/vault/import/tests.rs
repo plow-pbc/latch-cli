@@ -108,7 +108,8 @@ fn onepassword_csv_skips_archived_rows() {
         [Skipped {
             title: "Dead account".into(),
             reason: "archived in 1Password".into(),
-            vault: None
+            vault: None,
+            group: None,
         }]
     );
 }
@@ -983,4 +984,106 @@ fn only_picked_rows_are_saved_and_a_bad_row_does_not_sink_the_rest() {
     assert_eq!(outcome.failed.len(), 2);
     assert!(outcome.failed[0].reason.contains("title"));
     assert!(outcome.failed[1].reason.contains("no such row"));
+}
+
+const CHROME_ANDROID: &str = "name,url,username,password,note\n\
+    com.dropbox.android,android://Jzj5T2E45Hb33D-lk-EHZVCrb7a064dEicTwrTYQYBCH5eqmA3e4A==@com.dropbox.android/,so@example.com,drop-secret,\n\
+    com.google.android.gm,android://hDq4v1ylEmqf5EBj4XMgzZW3TDBbNJjK-T8qeyQLGJZbrRd1-YtKjOHBe0Y9Yoql93H9fgrQuoQ==@com.google.android.gm/,so@example.com,gmail-secret,\n\
+    GitHub,https://github.com/login,so,gh-secret,";
+
+#[test]
+fn a_login_saved_only_for_an_android_app_is_set_aside_not_filed_under_a_made_up_site() {
+    let parsed = parse_text(CHROME_ANDROID).unwrap();
+    assert_eq!(parsed.source, "Chrome");
+    let sites: Vec<&[String]> = parsed
+        .items
+        .iter()
+        .map(|i| i.item.sites.as_slice())
+        .collect();
+    assert_eq!(sites, [["github.com".to_string()]]);
+    let reasons: Vec<(&str, &str, Option<&str>)> = parsed
+        .skipped
+        .iter()
+        .map(|s| (s.title.as_str(), s.reason.as_str(), s.group))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (
+                "com.dropbox.android",
+                "saved for the Android app com.dropbox.android, not a website; add it by hand under dropbox.com if you use it there",
+                Some("Saved for an Android app"),
+            ),
+            (
+                "com.google.android.gm",
+                "saved for the Android app com.google.android.gm, not a website; add it by hand under google.com if you use it there",
+                Some("Saved for an Android app"),
+            ),
+        ]
+    );
+    let json = serde_json::to_string(&parsed.skipped).unwrap();
+    assert!(!json.contains("secret"), "{json}");
+
+    // Bitwarden writes androidapp://; alone it is set aside, beside a
+    // website it is dropped without a word.
+    let bitwarden = json!({"items": [
+        {"type": 1, "name": "Dropbox app", "login": {"username": "so", "password": "a-secret",
+            "uris": [{"uri": "androidapp://com.dropbox.android"}]}},
+        {"type": 1, "name": "Dropbox", "login": {"username": "so", "password": "b-secret",
+            "uris": [{"uri": "androidapp://com.dropbox.android"}, {"uri": "https://www.dropbox.com/login"}]}},
+    ]});
+    let parsed = parse(bitwarden.to_string().as_bytes()).unwrap();
+    assert_eq!(parsed.skipped.len(), 1);
+    assert_eq!(parsed.skipped[0].title, "Dropbox app");
+    assert!(parsed.skipped[0].reason.contains("under dropbox.com"));
+    let [dropbox] = parsed.items.as_slice() else {
+        panic!("one row")
+    };
+    assert_eq!(dropbox.item.sites, ["dropbox.com"]);
+    assert_eq!(dropbox.url, "https://www.dropbox.com/login");
+    assert!(dropbox.warnings.is_empty(), "{:?}", dropbox.warnings);
+    assert_eq!(login_of(dropbox).uris.len(), 1);
+}
+
+#[test]
+fn only_web_addresses_are_read_and_a_cell_of_lines_is_several() {
+    let parsed = parse_text(
+        "Title,URL,Username,Password,Notes,OTPAuth\n\
+         Two,\"https://a.example.com\nwww.b.example.org\n\",jon,pw,,\n\
+         Files,ftp://files.example.com,jon,pw,,\n\
+         Mixed,\"https://shop.example.com\nftp://files.example.com\",jon,pw,,",
+    )
+    .unwrap();
+    let rows: Vec<(&str, &[String], usize)> = parsed
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.item.raw.name.as_str(),
+                i.item.sites.as_slice(),
+                i.warnings.len(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "Two",
+                &["example.com".to_string(), "example.org".to_string()][..],
+                0
+            ),
+            ("Mixed", &["example.com".to_string()][..], 1),
+        ]
+    );
+    let skipped: Vec<(&str, &str)> = parsed
+        .skipped
+        .iter()
+        .map(|s| (s.title.as_str(), s.reason.as_str()))
+        .collect();
+    assert_eq!(
+        skipped,
+        [("Files", "its website address could not be read"),]
+    );
+    assert!(parsed.skipped.iter().all(|s| s.group.is_none()));
 }

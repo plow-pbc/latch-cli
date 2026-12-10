@@ -81,7 +81,13 @@ and the new revision, never a value.
 CSV, Chrome's CSV and Bitwarden's CSV and unencrypted JSON. Logins come
 from all of them; a 1PUX's credit cards come along as cards, and a Bitwarden
 JSON's cards, identities and notes as themselves (1Password's CSV carries no
-card details). It shows every
+card details). A login's addresses are its websites: `http(s)` URLs or
+bare hosts, one per line of a cell. A login saved only for an Android app
+(`android://…@com.dropbox.android/`) is set aside with the site its
+package suggests, for you to add by hand; beside a website, the app's
+address is dropped. A login already filed under such an app
+(`dropbox.android`) list with `cant_fill`, so you can edit or remove them.
+It shows every
 row (values reduced to whether they are there), marks rows the vault
 already holds (a login by its title, username, site and secrets; a card
 or note only when every field it keeps is the same, custom fields
