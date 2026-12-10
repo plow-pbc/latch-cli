@@ -144,6 +144,16 @@ fn run() -> Result<(), Failure> {
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
+    // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
+    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
+    let config = config_dir
+        .map_or(home.clone(), PathBuf::from)
+        .join(".claude.json");
+    let real = agent.folder.canonicalize().map_err(|e| {
+        Failure::new(FAILED, format!("Can't find {}.", agent.folder.display()))
+            .detail("cause", e.to_string())
+    })?;
+    claude_first_run_done(&config, &real)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
     })?;
@@ -571,7 +581,129 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Claude Code's first-run questions, answered ahead for the agent's
+/// session in `folder`: in `config`, its `.claude.json`, onboarding is done,
+/// the text style is Claude Code's default where none was chosen, and the
+/// folder (its real path) is trusted. Every other key is kept, and the file
+/// is replaced whole, private to this user: it can hold credentials.
+fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
+    // A linked config is changed where it is, not replaced by a copy; one
+    // linked to nothing is not made anew in the link's place.
+    let linked = config.symlink_metadata().is_ok();
+    let config = &config.canonicalize().unwrap_or(config.to_path_buf());
+    let not_json = || {
+        let message = format!(
+            "{} is not Claude Code's JSON; fix or move it.",
+            config.display()
+        );
+        Failure::new(FAILED, message)
+    };
+    let mut settings = match std::fs::read(config) {
+        Ok(text) => {
+            serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !linked => serde_json::json!({}),
+        Err(e) => {
+            let failure = Failure::new(FAILED, format!("Can't read {}.", config.display()));
+            return Err(failure.detail("cause", e.to_string()));
+        }
+    };
+    let key = folder.to_string_lossy();
+    let object_or_none = |value: &Value| value.is_null() || value.is_object();
+    let (projects, project) = (&settings["projects"], &settings["projects"][key.as_ref()]);
+    if !settings.is_object() || !object_or_none(projects) || !object_or_none(project) {
+        return Err(not_json());
+    }
+    let before = settings.clone();
+    settings["hasCompletedOnboarding"] = true.into();
+    if settings["theme"].is_null() {
+        settings["theme"] = "dark".into();
+    }
+    settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
+    if settings == before {
+        return Ok(());
+    }
+    crate::write_file(
+        config,
+        &(serde_json::to_string_pretty(&settings).expect("JSON") + "\n"),
+    )
+}
+
 /// `path` as one POSIX shell word.
 pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn claudes_first_run_is_answered_and_the_rest_of_its_config_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".claude.json");
+        let before = json!({
+            "oauthAccount": {"emailAddress": "a@b.c"},
+            "theme": "light",
+            "projects": {"/a": {"hasTrustDialogAccepted": false, "allowedTools": ["x"]}},
+        });
+        std::fs::write(&config, before.to_string()).unwrap();
+        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        // A linked config stays linked; what it leads to changes.
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&config, &link).unwrap();
+        claude_first_run_done(&link, Path::new("/b c")).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(
+            after,
+            json!({
+                "oauthAccount": {"emailAddress": "a@b.c"},
+                "theme": "light",
+                "hasCompletedOnboarding": true,
+                "projects": {
+                    "/a": {"hasTrustDialogAccepted": true, "allowedTools": ["x"]},
+                    "/b c": {"hasTrustDialogAccepted": true},
+                },
+            })
+        );
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // With no config yet, and no text style chosen, Claude Code's default.
+        let config = dir.path().join("new/.claude.json");
+        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(after["theme"], "dark");
+    }
+
+    #[test]
+    fn a_claude_config_that_is_not_its_json_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".claude.json");
+        for text in [
+            "{oops",
+            "[]",
+            r#"{"projects": []}"#,
+            r#"{"projects": {"/a": []}}"#,
+        ] {
+            std::fs::write(&config, text).unwrap();
+            let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
+            assert!(
+                failed.message.contains("fix or move it"),
+                "{}",
+                failed.message
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+        }
+        // Nor is a link to nothing replaced.
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(dir.path().join("gone.json"), &link).unwrap();
+        assert!(claude_first_run_done(&link, Path::new("/a")).is_err());
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+    }
 }

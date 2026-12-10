@@ -81,16 +81,8 @@ fn signed_in(name: &str) {
 /// The machine's name, when `latch status --local` says latch holds the
 /// owner's login (Plow calls it a device's).
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
-    let out = crate::background::for_owner(latch)
-        .args(["status", "--local"])
-        .output()
-        .map_err(|e| cannot_run(latch, &e))?;
-    let status: Value = serde_json::from_slice(&out.stdout).unwrap_or_default();
-    if !out.status.success() || status.is_null() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        let message = format!("`latch status --local` failed: {}", why.trim());
-        return Err(Failure::new(FAILED, message));
-    }
+    let for_owner = crate::background::for_owner(latch);
+    let status = crate::background::run_json(for_owner, &["status", "--local"], Path::new("."))?;
     let name = status["this_machine"]["name"].as_str().unwrap_or_default();
     Ok((status["login"]["kind"] == "device").then(|| name.to_string()))
 }
