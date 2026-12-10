@@ -66,10 +66,10 @@ fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => quoted(&agent.folder),
     };
-    // By name when the person's shell finds this kitchen by it from the
-    // agent's folder too.
-    let absolute = on_path().filter(|dir| dir.is_absolute());
-    let kitchen = match find_in(absolute, "kitchen").as_deref() == Some(kitchen) {
+    // By name when the person's shell finds this kitchen by it, from the
+    // agent's folder too: a relative PATH folder could find another there.
+    let absolute = on_path().all(|dir| dir.is_absolute());
+    let kitchen = match absolute && find_in(on_path(), "kitchen").as_deref() == Some(kitchen) {
         true => "kitchen".to_string(),
         false => quoted(kitchen),
     };

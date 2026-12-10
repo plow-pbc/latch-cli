@@ -113,6 +113,9 @@ pub fn make(
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
         sync_dirs(&home)?;
+        // Before latch can make it, so an agent setup made is marked new
+        // even if setup stops right after.
+        crate::claude::mark_new(&home)?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
@@ -142,7 +145,6 @@ pub fn make(
                     .and_then(|dir| dir.sync_all())
                     .map_err(|err| failed(&home, err))?;
                 let _ = fs::remove_file(&pending_file);
-                crate::claude::mark_new(&home)?;
                 return Ok(Agent {
                     folder,
                     name: text(&made, "/agent/name"),

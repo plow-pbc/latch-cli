@@ -95,12 +95,19 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     crate::claude::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
 
-/// `from` laid over `into`, object by object.
+/// `from` laid over `into`, object by object; a list gains what it lacks.
 fn merge(into: &mut Value, from: Value) {
     match (into, from) {
         (Value::Object(into), Value::Object(from)) => {
             for (key, value) in from {
                 merge(into.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (Value::Array(into), Value::Array(from)) => {
+            for value in from {
+                if !into.contains(&value) {
+                    into.push(value);
+                }
             }
         }
         (into, from) => *into = from,
@@ -127,7 +134,13 @@ fn latch_host(latch: &Path) -> Result<String, Failure> {
 /// inside one, carries.
 pub(crate) fn for_owner(program: &Path) -> Command {
     let mut command = Command::new(program);
-    for name in ["LATCH_STATE_DIR", "PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE"] {
+    let session = [
+        "LATCH_STATE_DIR",
+        "PLOW_AGENT_TOKEN",
+        "PLOW_TOKEN_FILE",
+        "PLOW_API_BASE",
+    ];
+    for name in session {
         command.env_remove(name);
     }
     command
@@ -152,21 +165,17 @@ fn with_installed(path: &str) -> String {
 /// carries the program's `error` and what it said.
 fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure> {
     let command = format!("{} {}", program.display(), args.join(" "));
-    let ran = Command::new(program)
+    let ran = for_owner(program)
         .args(args)
         .current_dir(dir)
         .env(
             "PATH",
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
-        // Run from inside a kitchen or an agent's session, kitchen would pick
-        // that kitchen and latch that session's state folder, not the owner's,
-        // and the owner's host would keep the agent's credential: a host's
-        // launchd job holds the environment it was started in.
+        // Run from inside a kitchen, kitchen would pick that kitchen; and the
+        // owner's host would keep an agent's credential: a host's launchd job
+        // holds the environment it was started in.
         .env_remove("KITCHEN_INSTANCE")
-        .env_remove("LATCH_STATE_DIR")
-        .env_remove("PLOW_AGENT_TOKEN")
-        .env_remove("PLOW_TOKEN_FILE")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
@@ -248,7 +257,8 @@ mod tests {
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
         let (_dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
         // What the person set is kept; what setup sets is setup's.
-        let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus", "pluginDirs": ["old"]}}});
+        let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus"}},
+            "cooks": {"claude": {"settings": {"deniedMcpServers": [{"serverName": "mail"}]}}}});
         fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
         run(&folder, &tools).unwrap();
 
@@ -274,7 +284,7 @@ mod tests {
                 }},
                 "cooks": {"claude": {"settings": {
                     "enabledPlugins": {"plow@plow": false},
-                    "deniedMcpServers": [{"serverName": "plow"}],
+                    "deniedMcpServers": [{"serverName": "mail"}, {"serverName": "plow"}],
                     "env": cooks,
                 }}},
             })
