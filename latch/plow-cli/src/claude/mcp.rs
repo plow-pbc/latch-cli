@@ -26,7 +26,7 @@ const LONGEST_ASK: u64 = 25;
 const INSTALL: &str =
     "Run plow install claude, then restart this session (/exit, then claude --resume).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. When you will reply in a chat, call typing on it alone as your first step, before any other work (reading, latch, tools) and never in the same message as send_message, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -346,7 +346,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` and `files` to a chat as the agent, once. If you reply, call typing on the chat alone as your first step, before any other work, never in the same message as send_message. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "text": {"type": "string", "description": "Required unless `files` is given."},
@@ -375,7 +375,7 @@ fn tools() -> Value {
         },
         {
             "name": "typing",
-            "description": "Show the agent typing in a chat. Call it alone as your first step when you will reply there, never in the same message as send_message, and again if you are still working after about a minute; skip it when you only react or stay silent. It lapses after about 90 seconds, and your send or reaction there clears it.",
+            "description": "Show the agent typing in a chat. Call it once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. It lapses after about 90 seconds, and your send or reaction there clears it.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
