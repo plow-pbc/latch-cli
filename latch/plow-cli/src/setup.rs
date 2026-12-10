@@ -142,7 +142,7 @@ impl Releases {
     ) -> Result<PathBuf, Failure> {
         let install = || {
             let (dir, tag) = self.installer()?;
-            let mut installer = crate::background::for_owner(Path::new("/bin/sh"));
+            let mut installer = acting(self.program, Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
             Ok(installs(&mut installer))
@@ -209,6 +209,15 @@ impl Releases {
     }
 }
 
+/// `program` acting for the owner on `name`'s behalf: latch's installer and
+/// update can start its host, so they get only a host's environment.
+fn acting(name: &str, program: &Path) -> Command {
+    match name {
+        "latch" => crate::background::host(program),
+        _ => crate::background::for_owner(program),
+    }
+}
+
 /// `name` where it is, else installed by `install`. With `update`, one
 /// already there is updated by its own `NAME update`, which installs only a
 /// newer release: setup never installs over one. An update that fails is
@@ -225,11 +234,10 @@ fn tool(
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
-        let mut update = match name {
-            "latch" => crate::background::host(&path),
-            _ => crate::background::for_owner(&path),
-        };
-        let update = update.arg("update").stdin(Stdio::null()).output();
+        let update = acting(name, &path)
+            .arg("update")
+            .stdin(Stdio::null())
+            .output();
         // An update can move what the old path led to.
         let path = find(name).unwrap_or(path);
         // Each updater answers one JSON object: `updated`, and latch's

@@ -52,8 +52,8 @@ cp "$FAKES/fake" "$FAKES/$2"
 /// A release's install.sh: it installs `program` at 1.0.
 fn install_sh(program: &str) -> String {
     format!(
-        "echo \"{program} install.sh $*\" >> \"$HOME/calls\"
-mkdir -p ~/.local/bin; cp \"$FAKES/fake\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
+        "echo \"{program} install.sh $*${{A_SHELL_SECRET:+ holding a secret}}${{LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}}\" >> \"$HOME/calls\"
+mkdir -p ~/.local/bin; cp \"$(command -v fake)\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
 "
     )
 }
@@ -205,7 +205,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     );
     assert!(calls.contains("claude auth login"), "{calls}");
     assert!(
-        calls.contains(&format!("latch install.sh {TAG} --non-interactive")),
+        calls.contains(&format!(
+            "latch install.sh {TAG} --non-interactive apps in /Apps"
+        )),
         "{calls}"
     );
 

@@ -41,7 +41,8 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     // Run from inside a kitchen, kitchen would pick that kitchen.
     let open = |args: &[&str]| {
         let mut kitchen = for_owner(&tools.kitchen);
-        kitchen.env_remove("KITCHEN_INSTANCE");
+        let path = with_installed(&std::env::var("PATH").unwrap_or_default());
+        kitchen.env_remove("KITCHEN_INSTANCE").env("PATH", path);
         run_json(kitchen, args, folder)
     };
     let opened = match open(&["open", "--detach", "--resume"]) {
@@ -165,8 +166,8 @@ pub(crate) fn for_owner(program: &Path) -> Command {
     command
 }
 
-/// latch, as a command that may start its host (`serve -d`, or `update`
-/// starting again the host it stopped), with only what a host needs of
+/// latch, or its installer, as a command that may start its host (`serve
+/// -d`, or an install or update starting again the host it stopped), with only what a host needs of
 /// this environment: the host's launchd job keeps the environment it starts
 /// in, so an agent's credential, or any secret the shell holds, would
 /// outlive setup there.
@@ -207,10 +208,6 @@ fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Fa
     let ran = program
         .args(args)
         .current_dir(dir)
-        .env(
-            "PATH",
-            with_installed(&std::env::var("PATH").unwrap_or_default()),
-        )
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {
