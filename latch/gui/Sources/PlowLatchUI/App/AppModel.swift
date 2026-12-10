@@ -686,12 +686,10 @@ final class AppModel {
         defer { installingUpdate = false }
         finishTag = tag
         finishInstall = .running
-        if case let .failure(error)? = await Self.result({ try await self.client.update(tag: tag) }) {
-            finishInstall = .failed(error)
-        } else {
-            finishInstall = nil
-        }
+        let result = await Self.result({ try await self.client.update(tag: tag) })
         await refreshStatus()
+        // Said once the guard is about to let Try Again through.
+        if case let .failure(error)? = result { finishInstall = .failed(error) } else { finishInstall = nil }
     }
 
     func finishInstallingAgain() async {

@@ -613,7 +613,7 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::create_dir_all(&app).unwrap();
     let exe = app.join("latch");
     std::fs::write(&exe, "").unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.tag, "v0.1.0-1328");
     assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
 
@@ -625,23 +625,39 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     let gog = state.join("plugins/gog").join(&crate::google::PIN.version);
     std::fs::create_dir_all(&gog).unwrap();
     std::fs::write(gog.join("gog"), "").unwrap();
-    assert_eq!(unfinished_in(state, home.path(), &exe, "v0.1.0-1328"), None);
+    assert_eq!(
+        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
+        None
+    );
 
     std::fs::remove_file(bin.join("latch")).unwrap();
     std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.missing, ["messages"]);
     let reader = crate::messages::host::reader(state);
     std::fs::create_dir_all(reader.parent().unwrap()).unwrap();
     std::fs::write(&reader, "").unwrap();
-    assert_eq!(unfinished_in(state, home.path(), &exe, "v0.1.0-1328"), None);
+    assert_eq!(
+        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
+        None
+    );
+
+    // Another app in the installer's folders: nothing, link or none.
+    std::fs::remove_file(&reader).unwrap();
+    std::fs::remove_file(bin.join("latch")).unwrap();
+    let other = home.path().join("other-latch");
+    let installed = [exe.canonicalize().unwrap(), other.canonicalize().unwrap()];
+    assert_eq!(
+        unfinished_in(state, home.path(), &exe, &installed, "v0.1.0-1328"),
+        None
+    );
 
     // Installed alone, latch has no helpers to lack.
     let alone = World::new();
     std::fs::create_dir_all(alone.state.path.join("plugins")).unwrap();
     std::fs::write(alone.state.path.join("plugins/client-only"), "").unwrap();
     assert_eq!(
-        unfinished_in(&alone.state.path, home.path(), &exe, "v0.1.0-1328"),
+        unfinished_in(&alone.state.path, home.path(), &exe, &[], "v0.1.0-1328"),
         None
     );
 }

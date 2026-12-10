@@ -609,8 +609,9 @@ fn missing_helpers(state: &Path) -> Vec<&'static str> {
 
 /// What the installer puts in beside a release's app that this Mac lacks:
 /// all of it for an app copied into place from the disk image, which no
-/// installer ran for. Only while no `~/.local/bin/latch` leads to another
-/// latch: an app copy opened beside an install, perhaps an older build,
+/// installer ran for. Only with no other install here: no other app in the
+/// installer's folders, and no `~/.local/bin/latch` leading to another
+/// latch. An app copy opened beside an install, perhaps an older build,
 /// must not install itself over it. `latch update TAG`, this build's own tag, installs
 /// this build again, which puts them in; install-binary.sh keeps an app
 /// identical to the one it installs where it is, its window open.
@@ -632,17 +633,27 @@ pub fn unfinished(state: &Path) -> Option<Unfinished> {
     let exe = std::env::current_exe().ok()?;
     crate::app::bundle_of(&exe)?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    unfinished_in(state, &home, &exe, tag)
+    unfinished_in(state, &home, &exe, &installations(), tag)
 }
 
-fn unfinished_in(state: &Path, home: &Path, exe: &Path, tag: &str) -> Option<Unfinished> {
-    if state.join("plugins/client-only").is_file() {
+/// `installed`: the latch of each app in the installer's folders, and this one.
+fn unfinished_in(
+    state: &Path,
+    home: &Path,
+    exe: &Path,
+    installed: &[PathBuf],
+    tag: &str,
+) -> Option<Unfinished> {
+    let me = exe.canonicalize().ok();
+    if state.join("plugins/client-only").is_file()
+        || installed.iter().any(|latch| Some(latch) != me.as_ref())
+    {
         return None;
     }
     let mut missing = Vec::new();
     match home.join(".local/bin/latch").canonicalize() {
         Err(_) => missing.push("latch"),
-        Ok(linked) if exe.canonicalize().ok().as_ref() != Some(&linked) => return None,
+        Ok(linked) if me.as_ref() != Some(&linked) => return None,
         Ok(_) => {}
     }
     if crate::google::host::gog_program(state, &crate::google::PIN.version).is_err() {
