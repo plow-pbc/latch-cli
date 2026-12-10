@@ -8,7 +8,7 @@
 //! cannot finish stops setup with one line, the log that holds the rest, and
 //! the command that fixes it.
 
-use std::io::{BufRead, IsTerminal};
+use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
@@ -118,7 +118,7 @@ fn run() -> Result<(), Failure> {
     let [tmux, claude, latch, kitchen] = found;
     if tmux.is_none() {
         install("tmux", "tmux", || {
-            Ok(installs(Command::new("brew").args(["install", "tmux"])))
+            Ok(run_logged(Command::new("brew").args(["install", "tmux"])))
         })?;
     }
     let claude = match claude {
@@ -231,12 +231,12 @@ fn handoff(
         "  {}\n",
         dim(&format!("╰{}╯", "─".repeat(width + 2)))
     ));
-    let answer = new_agent::ask(
-        input,
-        &mut std::io::stdout(),
-        &format!("  Press Enter to open {name} "),
-    )?;
-    if !answer.is_empty() {
+    print!("  Press Enter to open {name} ");
+    std::io::stdout().flush().ok();
+    // Only Enter itself: not a word, nor spaces with no Enter after them.
+    let mut answer = String::new();
+    let _ = input.read_line(&mut answer);
+    if !matches!(answer.as_str(), "\n" | "\r\n") {
         let message = format!("setup stopped before opening {name}: it goes on only with Enter");
         return Err(Failure::new(FAILED, message).next(&again()));
     }
@@ -270,9 +270,9 @@ fn shown(name: &str, label: &str, version: &str) -> String {
     }
 }
 
-/// Whether an installer ran and succeeded; all it prints goes to the log,
+/// Whether a program ran and succeeded; all it prints goes to the log,
 /// and it gets no input, so a question can't stop setup unseen.
-fn installs(command: &mut Command) -> bool {
+fn run_logged(command: &mut Command) -> bool {
     let command = command.stdin(Stdio::null()).stdout(progress::to_log());
     let status = command.stderr(progress::to_log()).status();
     status.is_ok_and(|status| status.success())
@@ -284,8 +284,14 @@ fn install_claude() -> Result<bool, Failure> {
     let dir = private_folder()?;
     let script = dir.path().join("install.sh");
     let url = "https://claude.ai/install.sh";
-    let downloaded = installs(Command::new("curl").args(["-fsSL", url, "-o"]).arg(&script));
-    Ok(downloaded && installs(Command::new("bash").arg(&script)))
+    // Not logged: curl's errors can name a proxy with its password.
+    let downloaded = Command::new("curl")
+        .args(["-fsSL", url, "-o"])
+        .arg(&script)
+        .stdin(Stdio::null())
+        .output();
+    let downloaded = downloaded.is_ok_and(|out| out.status.success());
+    Ok(downloaded && run_logged(Command::new("bash").arg(&script)))
 }
 
 /// A new folder only this user can open, so no one else can change an
@@ -351,7 +357,7 @@ impl Releases {
             let mut installer = (self.acting)(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
-            Ok(installs(&mut installer))
+            Ok(run_logged(&mut installer))
         };
         install(self.program, self.program, installer)
     }
@@ -545,17 +551,15 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     done("Signed in to Claude");
     let empty = private_folder()?;
     let answered = progress::spin("Making sure Claude can answer…", || {
-        Command::new(claude)
-            .args(["-p", "Reply with OK."])
-            .current_dir(empty.path())
-            // A plow plugin installed for every folder must not receive the agent's chats here.
-            .env("PLOW_RECEIVE", "off")
-            .stdin(Stdio::null())
-            .stdout(progress::to_log())
-            .stderr(progress::to_log())
-            .status()
+        run_logged(
+            Command::new(claude)
+                .args(["-p", "Reply with OK."])
+                .current_dir(empty.path())
+                // A plow plugin installed for every folder must not receive the agent's chats here.
+                .env("PLOW_RECEIVE", "off"),
+        )
     });
-    if !answered.is_ok_and(|status| status.success()) {
+    if !answered {
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());

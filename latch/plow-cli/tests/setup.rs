@@ -46,11 +46,12 @@ esac
 
 /// curl: latch's and kitchen's release files from `$FAKES/<host>/<path>`,
 /// and with `-o FILE` Claude's installer, which installs it at 1.0. With
-/// `$FAKES/cut`, that download breaks off after a first line that would run.
+/// `$FAKES/cut`, that download breaks off after a first line that would run,
+/// and curl names a proxy with its password.
 const CURL: &str = r#"#!/bin/sh
 echo "curl $*" >> "$HOME/calls"
 case "$2" in https://claude.ai/*) ;; *) exec cat "$FAKES/${2#https://}" ;; esac
-if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; exit 18; fi
+if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; echo 'curl: proxy http://me:pw@proxy' >&2; exit 18; fi
 echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/claude; echo 'claude 1.0' > ~/.local/bin/claude.version" > "$4"
 "#;
 
@@ -358,6 +359,7 @@ fn an_installer_that_did_not_all_arrive_never_runs() {
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     assert_eq!(line["error"]["message"], "Claude Code didn't install.");
     assert!(!mac.home.path().join("ran").exists());
+    assert!(!mac.log().contains("me:pw"), "{}", mac.log());
 }
 
 #[test]
@@ -476,15 +478,17 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
 
 #[test]
 fn anything_but_enter_at_the_handoff_makes_nothing() {
-    let mac = Mac::new(true);
-    let out = mac.answering("\nRobin\n\nno\n");
-    assert!(!out.status.success());
-    let calls = mac.calls();
-    for call in ["agents new", "kitchen open", "attach"] {
-        assert!(!calls.contains(call), "{call}: {calls}");
+    for handoff in ["no\n", " "] {
+        let mac = Mac::new(true);
+        let out = mac.answering(&format!("\nRobin\n\n{handoff}"));
+        assert!(!out.status.success(), "{handoff:?}");
+        let calls = mac.calls();
+        for call in ["agents new", "kitchen open", "attach"] {
+            assert!(!calls.contains(call), "{handoff:?} {call}: {calls}");
+        }
+        let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
+        assert!(!pending.exists(), "{handoff:?}");
     }
-    let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
-    assert!(!pending.exists());
 }
 
 #[test]
