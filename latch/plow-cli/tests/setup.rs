@@ -417,6 +417,8 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
         calls.contains("kitchen open --detach --no-wait --resume"),
         "{calls}"
     );
+    // Still opened, so the person can answer Claude's first-run screens.
+    assert!(calls.contains("kitchen attach"), "{calls}");
 }
 
 #[test]
