@@ -893,6 +893,10 @@ package enum SnapshotRunner {
                                      file: output.appending(path: "\(name)-inspector-\(dark ? "dark" : "light").png"))
                 }
             }
+            try await render(MenuStill(width: 270) {
+                ForEach(ImportSource.allCases) { source in Button(source.title) {} }
+            }.padding(24), size: CGSize(width: 330, height: 190), dark: dark, background: false,
+                             file: output.appending(path: "17-vault-import-menu-\(dark ? "dark" : "light").png"))
             let app = AppModel(client: FakeLatchClient(), still: true)
             app.stage(status: try Fixtures.decode(Fixtures.serving))
             app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
@@ -902,25 +906,36 @@ package enum SnapshotRunner {
             let editCard = VaultEditor(editing: try Fixtures.decode(Fixtures.vaultShows["v3"]!), on: studio)
             let stale = VaultEditor(editing: try Fixtures.decode(Fixtures.vaultShows["v1"]!), on: studio)
             stale.values["username"] = "ada2"; stale.error = .unreachable(AppModel.itemChangedElsewhere)
-            let preview = (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
-            let previewing = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            previewing.stage(preview: preview)
-            let imported = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            imported.stage(preview: preview, result: try Fixtures.decode(Fixtures.importResult))
-            let stalePreview = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            stalePreview.stage(preview: preview, notice: VaultImport.changedSincePreview)
             let sheets: [(String, AnyView)] = [
                 ("18-vault-new-login", AnyView(VaultItemSheet(editor: newLogin))),
                 ("18-vault-new-identity", AnyView(VaultItemSheet(editor: VaultEditor(kind: .identity, on: studio)))),
                 ("18-vault-edit-card", AnyView(VaultItemSheet(editor: editCard))),
                 ("18-vault-edit-changed-elsewhere", AnyView(VaultItemSheet(editor: stale))),
-                ("18-vault-import-preview", AnyView(ImportSheet(importer: previewing))),
-                ("18-vault-import-done", AnyView(ImportSheet(importer: imported))),
-                ("18-vault-import-changed-since-preview", AnyView(ImportSheet(importer: stalePreview))),
             ]
+            // Import's guide: where the passwords are, each source's steps,
+            // and a Chrome export's review, import and what it saved.
+            let chromeExport = URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv")
+            let preview = (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
+            func guide(_ source: ImportSource?, _ stage: (ImportGuide) -> Void = { _ in }) -> ImportGuide {
+                let guide = ImportGuide(on: studio, from: source)
+                stage(guide)
+                return guide
+            }
+            var guides: [(String, ImportGuide)] = [("18-vault-import-0-sources", guide(nil))]
+            guides += ImportSource.allCases.map { ("18-vault-import-1-export-\($0.rawValue)", guide($0)) }
+            guides += [
+                ("18-vault-import-2-review", guide(.chrome) { $0.stage(file: chromeExport, preview: preview) }),
+                ("18-vault-import-3-importing", guide(.chrome) { $0.stage(file: chromeExport, preview: preview, importing: true) }),
+                ("18-vault-import-4-done", guide(.chrome) {
+                    $0.stage(file: chromeExport, preview: preview, result: try? Fixtures.decode(Fixtures.importResult))
+                }),
+            ]
+            for (name, guide) in guides {
+                try await render(ImportGuideSheet(guide: guide).environment(app), size: CGSize(width: 620, height: 640), dark: dark,
+                                 file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+            }
             for (name, sheet) in sheets {
-                let size = name.contains("import") ? CGSize(width: 560, height: 460)
-                    : name.contains("identity") ? CGSize(width: 480, height: 640) : CGSize(width: 480, height: 520)
+                let size = name.contains("identity") ? CGSize(width: 480, height: 640) : CGSize(width: 480, height: 520)
                 try await render(sheet.environment(app), size: size, dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -1167,13 +1182,14 @@ package enum SnapshotRunner {
 }
 /// A menu's items as an open menu shows them, for a still.
 private struct MenuStill<Items: View>: View {
+    var width: CGFloat = 210
     @ViewBuilder var items: Items
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { items }
             .buttonStyle(Item())
             .padding(5)
-            .frame(width: 210, alignment: .leading)
+            .frame(width: width, alignment: .leading)
             .background(.regularMaterial, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.separator))
             .shadow(color: .black.opacity(0.2), radius: 12, y: 6)

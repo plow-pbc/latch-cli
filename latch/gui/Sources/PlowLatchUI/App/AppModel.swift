@@ -426,11 +426,10 @@ final class AppModel {
         }
     }
 
-    /// Import…'s export, chosen: what it holds, in the import sheet.
-    func beginImport(_ file: URL, on host: HostEntry) {
-        let importer = VaultImport(file: file, on: host)
-        sheet = .vaultImport(importer)
-        Task { await importer.load(app: self) }
+    /// Import, into this host's vault: the guide, at the source's steps,
+    /// or asking where the passwords are now when nil.
+    func beginImport(on host: HostEntry, from source: ImportSource?) {
+        sheet = .importGuide(ImportGuide(on: host, from: source))
     }
 
     /// `latch vault import FILE --preview` on a host.

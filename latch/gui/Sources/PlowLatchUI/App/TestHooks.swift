@@ -183,13 +183,16 @@ enum TestHooks {
             guard let item = vaultItem(id), let host = app.host else { return }
             Task { await app.removeVaultItem(item, on: host) }
         }
-        on("vault-choose") { _ in if let host = app.host { app.sheet = .choosingExport(host) } }
+        // Import's guide, at a source's steps ("chrome") or asking which.
+        on("vault-choose") { source in
+            if let host = app.host { app.beginImport(on: host, from: source.flatMap(ImportSource.init(rawValue:))) }
+        }
         on("vault-import") { path in
-            guard let path, let host = app.host else { return }
-            app.beginImport(URL(filePath: path), on: host)
+            guard let path, case let .importGuide(guide)? = app.sheet else { return }
+            guide.chose(URL(filePath: path), app: app)
         }
         on("vault-import-run") { _ in
-            guard case let .vaultImport(importer)? = app.sheet else { return }
+            guard case let .importGuide(guide)? = app.sheet, let importer = guide.importer else { return }
             Task { await importer.run(app: app) }
         }
         on("sheet-close") { _ in app.sheet = nil }
