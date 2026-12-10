@@ -141,7 +141,7 @@ pub fn make(
             .map_err(|err| failed(&pending_file, err))?;
         crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
         let greeting = format!(
-            "Hey, I'm {}, your agent. Text me here anytime.",
+            "Hey! I'm {}, your new agent. You can text me here anytime.",
             pending.name
         );
         let setting_up = format!("Setting up {} on {}…", pending.name, pending.number);
@@ -462,7 +462,9 @@ esac
         let create = &creates(dir.path())[0];
         assert!(create.contains("--name=Robin Hood --line ln_"), "{create}");
         assert!(
-            create.contains("--greeting Hey, I'm Robin Hood, your agent."),
+            create.contains(
+                "--greeting Hey! I'm Robin Hood, your new agent. You can text me here anytime."
+            ),
             "{create}"
         );
         assert!(!made.folder.join(".plow/setup.json").exists());

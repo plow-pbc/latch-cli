@@ -1019,7 +1019,7 @@ mod tests {
             "c1",
             "m1",
             "outbound",
-            "Hey, I'm Robin, your agent.",
+            "Hey! I'm Robin, your new agent. You can text me here anytime.",
         );
         say(chats.path(), "c1", "m2", "inbound", "hi Robin");
         let base = format!("dir:{}", chats.path().display());
