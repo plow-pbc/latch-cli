@@ -172,7 +172,8 @@ fn in_use() -> Failure {
 /// Marks the agent whose plow folder is `home` new, as setup makes it: its
 /// first session delivers each chat from its first message, so a reply to
 /// its greeting sent before that session started is not taken as history.
-pub fn mark_new(home: &Path) -> Result<(), Failure> {
+/// Returns the folder the mark is in.
+pub fn mark_new(home: &Path) -> Result<PathBuf, Failure> {
     let dir = home.join("claude").join("receive");
     let file = dir.join("new");
     // Empty, and never through a link that could point elsewhere.
@@ -181,7 +182,7 @@ pub fn mark_new(home: &Path) -> Result<(), Failure> {
     open.create(true).truncate(false).write(true);
     open.custom_flags(libc::O_NOFOLLOW);
     (std::fs::create_dir_all(&dir).and_then(|()| open.open(&file)))
-        .map(drop)
+        .map(|_| dir)
         .map_err(|e| broken(&file, e))
 }
 

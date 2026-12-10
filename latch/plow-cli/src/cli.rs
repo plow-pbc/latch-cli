@@ -46,6 +46,8 @@ pub enum Command {
     #[command(subcommand)]
     Chat(ChatCommand),
     /// On a Mac, at a terminal: install what a Plow agent runs on, sign in, make your agent and start it in the background; safe to run again
+    ///
+    /// The agent runs under your macOS account: through latch's host it acts on this Mac as you, and latch's gatekeeper judges requests such as running commands and writing files.
     Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,

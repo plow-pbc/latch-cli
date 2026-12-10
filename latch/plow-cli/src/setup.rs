@@ -254,9 +254,10 @@ fn tool(
             },
             (true, _) => format!("{name}: {before}, unchanged"),
         });
-        // Started again at once, with the flags it had, whatever later
+        // latch's `host.running` is false when its update stopped the host:
+        // started again at once, with the flags it had, whatever later
         // steps do.
-        if answer["host"]["next"].is_string() {
+        if answer["host"]["running"] == false {
             say(&format!("{name}: its host stopped for the update"));
             say(&crate::background::latch_host(&path)?);
         }

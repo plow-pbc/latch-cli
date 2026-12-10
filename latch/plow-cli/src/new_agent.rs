@@ -112,10 +112,10 @@ pub fn make(
         fs::File::open(&pending_file)
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
-        sync_dirs(&home)?;
-        // Before latch can make it, so an agent setup made is marked new
-        // even if setup stops right after.
-        crate::claude::mark_new(&home)?;
+        // Marked new before latch can make it, so an agent setup made is
+        // marked even if setup stops right after; synced with the rest.
+        let marked = crate::claude::mark_new(&home)?;
+        sync_dirs(&marked)?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name

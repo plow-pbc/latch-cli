@@ -149,7 +149,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "setup",
-        output: "On a Mac. Text for a person at a terminal, not JSON: the Plow logo, a line for each step, its questions (the agent's name, its number), and how to watch the agent: `cd ~/Plow/agents/<slug> && kitchen attach`.",
+        output: "On a Mac. Text for a person at a terminal, not JSON: the Plow logo, a line for each step, its questions (the agent's name, its number), and the command that shows the agent at work (`kitchen attach` in its folder).",
         side_effects: Some(
             "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin); latch's and kitchen's run only once their release's signed SHA256SUMS lists them. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out. Signs latch in to Plow as the owner by text, unless it is; plow never holds that login. Has latch make the agent on the chosen number, with a greeting text to the owner, its credential in `~/Plow/agents/<slug>/.plow/agent.env`. Writes that folder's `.kitchen.json` and plow's plugin files, starts the agent there as kitchen's sous in the background, and starts latch's host if it isn't running. The agent runs under your macOS account: through that host it acts on this Mac as you, and latch's gatekeeper judges requests such as running commands and writing files.",
         ),
