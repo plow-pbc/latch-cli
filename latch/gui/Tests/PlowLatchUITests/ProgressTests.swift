@@ -16,8 +16,11 @@ struct ResumeTests {
 
     @Test func loggedInResumesAtTheFirstScreenNotPassed() {
         #expect(Progress().destination(loggedIn: true) == .onboarding(.privacy))
-        let pastPrivacy = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued])
-        #expect(pastPrivacy.destination(loggedIn: true) == .onboarding(.access))
+        // Saved when setup still had the gatekeeper screen: its key is ignored.
+        let memory = ProgressStore.Memory()
+        let store = ProgressStore(memory: memory, stateDir: "/Users/me/.latch")
+        memory.all[store.stateDir] = ["passed": ["privacy": "continued", "rules": "continued"]]
+        #expect(store.load().destination(loggedIn: true) == .onboarding(.access))
         let allPassed = Progress(passed: [.privacy: .continued, .access: .skipped, .start: .continued])
         #expect(allPassed.destination(loggedIn: true) == .onboarding(.done))
     }
@@ -129,16 +132,6 @@ struct OnboardingFlowTests {
         flow.primary()
         #expect(flow.step == .access)
         #expect(client.saved.isEmpty)
-    }
-
-    /// Progress saved when setup still had the gatekeeper screen resumes at
-    /// the next screen not passed.
-    @Test func progressNamingAScreenSetupNoLongerHasStillResumes() {
-        let memory = ProgressStore.Memory()
-        memory.all["/Users/me/.latch"] = ["passed": ["welcome": "continued", "login": "continued", "privacy": "continued", "rules": "continued"],
-                                         "finished": false, "rerun": false]
-        let progress = ProgressStore(memory: memory, stateDir: "/Users/me/.latch").load()
-        #expect(progress.destination(loggedIn: true) == .onboarding(.access))
     }
 
     @Test func startAtLoginOnlyWithRunInTheBackground() async {

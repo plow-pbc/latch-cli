@@ -42,7 +42,8 @@ and walks you through it.
 3. **Optional, Mac only: turn on Messages and Contacts.** Grant Full Disk
    Access to Plow Latch.
 4. **Say what agents are always denied** on this host ("Never touch my tax
-   returns"), or nothing.
+   returns"), or nothing. `latch setup` asks; in the Mac app, set it in
+   Rules.
 5. **Start the host.**
 
 Change that list any time:

@@ -104,7 +104,6 @@ nonisolated protocol LatchClient: Sendable {
 }
 
 extension LatchClient {
-    func rulesShow() async throws -> RulesShow { try await rulesShow(host: nil) }
     func update() async throws -> UpdateResult { try await update(tag: nil) }
 }
 
