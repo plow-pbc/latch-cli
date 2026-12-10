@@ -111,8 +111,46 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
-# Claude Code starts plow's server by the name plow, on the session's PATH.
-case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to PATH: Claude Code starts plow by that name" >&2 ;; esac
+# Claude Code starts plow's server by the name plow, on the session's PATH,
+# so a bin folder off PATH goes on it in the shell's profiles, as latch's
+# installer does. A profile that already puts it there (latch's own line, or
+# this one) is left alone.
+case ":$PATH:" in
+  *":$bin:"*) ;;
+  *)
+    case "$bin" in
+      "$HOME"/*) word="\$HOME/$(printf '%s' "${bin#"$HOME"/}" | sed 's/[\\"$`]/\\&/g')" ;;
+      *) word=$(printf '%s' "$bin" | sed 's/[\\"$`]/\\&/g') ;;
+    esac
+    export="export PATH=\"$word:\$PATH\""
+    case "$(basename "${SHELL:-}")" in
+      zsh) profiles="${ZDOTDIR:-$HOME}/.zprofile" ;;
+      # A login shell reads the first of the last three; one that isn't a
+      # login, ~/.bashrc.
+      bash)
+        login="$HOME/.profile"
+        [ ! -f "$HOME/.bash_login" ] || login="$HOME/.bash_login"
+        [ ! -f "$HOME/.bash_profile" ] || login="$HOME/.bash_profile"
+        profiles="$HOME/.bashrc
+$login" ;;
+      *) profiles="" ;;
+    esac
+    old_ifs=$IFS
+    IFS='
+'
+    for profile in $profiles; do
+      [ -f "$profile" ] && grep -qF "$export" "$profile" && continue
+      {
+        # A profile that doesn't end in a newline gets one first.
+        if [ -s "$profile" ] && [ -n "$(tail -c 1 "$profile")" ]; then echo; fi
+        printf '%s  # added by plow'"'"'s installer\n' "$export"
+      } >> "$profile" && echo "added $bin to your PATH in $profile" ||
+        echo "could not write $profile" >&2
+    done
+    IFS=$old_ifs
+    echo "to run plow in this terminal, open a new one or run: $export"
+    ;;
+esac
 # On a Mac, the next command, as one shell word: the bin folder may hold
 # spaces or quotes.
 [ "$(uname -s)" != Darwin ] || printf "next: run '%s' setup\n" "$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")"
