@@ -721,10 +721,7 @@ impl CredentialFile {
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let unwritable = |err: std::io::Error| {
-            let message = format!(
-                "couldn't create credential file {} ({err}): its folder must be writable",
-                path.display()
-            );
+            let message = format!("couldn't create credential file {} ({err})", path.display());
             Failure::new(code::credential_file_unwritable, message)
         };
         // A missing folder is made private; one that exists is left as it is.

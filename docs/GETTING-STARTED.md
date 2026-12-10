@@ -258,8 +258,10 @@ latch status
 for every command the agent runs: Latch doesn't copy the credential into its
 state folder.
 
-**An agent you run yourself** needs a free phone line in your account. From
-one of your own machines:
+**An agent you run yourself** needs a free phone line in your account. To
+run it in Claude Code on your Mac, follow
+[Run your agent on your Mac](#run-your-agent-on-your-mac) instead. Otherwise,
+from one of your own machines:
 
 ```sh
 latch agents lines
@@ -387,8 +389,14 @@ is a second folder. Below, the agent is `robin`.
    latch agents new --own --name Robin --line LINE --credential-file ~/Plow/agents/robin/.plow/agent.env
    ```
 
-   If you already created the agent with its credential at that path, go on
-   to step 3.
+   If you already created the agent with the `agents new` above, copy its
+   credential into the folder instead, then go on to step 3. `cp -n` never
+   replaces a file that is already there:
+
+   ```sh
+   mkdir -p -m 700 ~/Plow/agents/robin/.plow
+   cp -n my-agent.env ~/Plow/agents/robin/.plow/agent.env
+   ```
 
 3. Set up the folder. Its Claude Code sessions get `PLOW_HOME`, the agent's
    plow folder, from `.claude/settings.local.json`, and plow is installed
@@ -424,7 +432,10 @@ is a second folder. Below, the agent is `robin`.
    ```
 
 5. Text the agent's number from your phone. Each `latch` command the session
-   runs logs in as the agent, so your hosts judge it as the agent's.
+   runs logs in as the agent, so your hosts judge it as the agent's. A
+   session running as the same Mac user as a host can still reach that
+   host as you, the owner, through its local connection: for agent-only
+   authority, run the agent under a separate macOS account or in a VM.
 
 ## 5. Update
 
