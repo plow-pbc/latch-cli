@@ -90,11 +90,12 @@ struct AgentsHubTests {
     // for it, found by the uid its folder notes, and how to stop it; with
     // none found, it says only that its program keeps running.
     @Test func removingAnOwnAgentSaysHowToStopItsSession() throws {
-        let agents = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let agents = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString) Sam's")
         defer { try? FileManager.default.removeItem(at: agents) }
-        for (folder, uid) in [("elm", "u-other"), ("cypress", "u1")] {
+        for (folder, uid) in [("by-hand", "u1"), ("elm", "u-other"), ("cypress", "u1")] {
             let home = agents.appending(path: "\(folder)/.plow")
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            if folder != "by-hand" { try Data("{}".utf8).write(to: agents.appending(path: "\(folder)/.kitchen.json")) }
             try "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: \(uid)\n"
                 .write(to: home.appending(path: "agent.env"), atomically: true, encoding: .utf8)
         }
@@ -102,7 +103,7 @@ struct AgentsHubTests {
         let folder = try #require(own.sessionFolder(under: agents))
         #expect(folder.lastPathComponent == "cypress")
         #expect(Confirmation.removeAgent(own, folder: folder).detail.hasSuffix(
-            "A Claude Code session that plow setup started for it keeps running; to stop it, run: cd \(folder.path) && kitchen close"))
+            "A Claude Code session that plow setup started for it keeps running; to stop it, run: cd '\(folder.path.replacingOccurrences(of: "'", with: #"'\''"#))' && kitchen close"))
         let other: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u2","name":"Oak","kind":"own"}"#)
         #expect(other.sessionFolder(under: agents) == nil)
         #expect(Confirmation.removeAgent(other, folder: nil).detail.hasSuffix("The program you run for it keeps running until you stop it."))

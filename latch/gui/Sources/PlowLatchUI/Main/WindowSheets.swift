@@ -53,11 +53,18 @@ enum Confirmation: Equatable {
         case let .removeAgent(agent, folder):
             "Its credential stops working at once, its phone line is freed and its chats are closed."
                 + (agent.kind == "cloud" ? ""
-                    : folder.map { " A Claude Code session that plow setup started for it keeps running; to stop it, run: cd \($0.path) && kitchen close" }
+                    : folder.map { " A Claude Code session that plow setup started for it keeps running; to stop it, run: cd \(shellQuoted($0.path)) && kitchen close" }
                     ?? " The program you run for it keeps running until you stop it.")
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
+    }
+
+    /// `word` as one shell word: in single quotes unless it needs none.
+    private func shellQuoted(_ word: String) -> String {
+        let plain = CharacterSet(charactersIn: "-._/:@%+=,").union(.alphanumerics)
+        return !word.isEmpty && word.unicodeScalars.allSatisfy(plain.contains)
+            ? word : "'" + word.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
     }
 
     var action: String {

@@ -715,7 +715,7 @@ fn removal_detail(own: bool, folder: Option<&Path>) -> String {
         (true, Some(folder)) => format!(
             " A Claude Code session that plow setup started for it keeps running; to stop it, \
              run: cd {} && kitchen close",
-            folder.display()
+            login::shell_quoted(&folder.display().to_string())
         ),
         (true, None) => " The program you run for it keeps running until you stop it.".into(),
     };
@@ -725,9 +725,14 @@ fn removal_detail(own: bool, folder: Option<&Path>) -> String {
 }
 
 /// The folder under `agents` (plow setup's `~/Plow/agents`) whose
-/// `.plow/agent.env` notes `uid`, read for that note alone.
+/// `.plow/agent.env` notes `uid`, read for that note alone, and which holds
+/// the `.kitchen.json` setup writes: an agent run by `claude` started there
+/// by hand has the credential but no kitchen to close.
 fn session_folder(agents: &Path, uid: &str) -> Option<PathBuf> {
     std::fs::read_dir(agents).ok()?.flatten().find_map(|entry| {
+        if !entry.path().join(".kitchen.json").is_file() {
+            return None;
+        }
         let env = std::fs::read_to_string(entry.path().join(".plow/agent.env")).ok()?;
         env.lines()
             .any(|line| line.strip_prefix("# plow-agent-uid: ").map(str::trim) == Some(uid))
@@ -934,9 +939,12 @@ mod tests {
     #[test]
     fn an_agent_plow_setup_made_is_found_by_the_uid_its_folder_notes() {
         let agents = tempfile::tempdir().unwrap();
-        for (folder, uid) in [("elm", "u-other"), ("cypress", UID)] {
+        for (folder, uid) in [("elm", "u-other"), ("cypress", UID), ("by-hand", UID)] {
             let home = agents.path().join(folder).join(".plow");
             std::fs::create_dir_all(&home).unwrap();
+            if folder != "by-hand" {
+                std::fs::write(agents.path().join(folder).join(".kitchen.json"), "{}").unwrap();
+            }
             let env = format!(
                 "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: {uid}\n"
             );
@@ -953,12 +961,12 @@ mod tests {
 
     #[test]
     fn removing_names_the_session_to_stop_when_plow_setup_made_one() {
-        let folder = Path::new("/Users/sam/Plow/agents/cypress");
+        let folder = Path::new("/Users/Sam Lee/Plow/agents/cypress");
         let found = removal_detail(true, Some(folder));
         assert!(
             found.ends_with(
                 "A Claude Code session that plow setup started for it keeps running; to stop it, \
-                 run: cd /Users/sam/Plow/agents/cypress && kitchen close"
+                 run: cd '/Users/Sam Lee/Plow/agents/cypress' && kitchen close"
             ),
             "{found}"
         );
