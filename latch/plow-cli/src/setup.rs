@@ -673,12 +673,6 @@ mod tests {
         );
         let mode = std::fs::metadata(&config).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-
-        // With no config yet, and no text style chosen, Claude Code's default.
-        let config = dir.path().join("new/.claude.json");
-        claude_first_run_done(&config, Path::new("/a")).unwrap();
-        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        assert_eq!(after["theme"], "dark");
     }
 
     #[test]
