@@ -11,7 +11,7 @@ use sha2::Digest;
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`, or
 /// that it updated nothing; it fails while `$FAKES/update-fails` exists),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
-/// As latch it is signed in to Plow, has one free number and makes agents
+/// As latch it is signed in to Plow, has one free number, Elm's, and makes agents
 /// whose greeting is sent; as latch or kitchen it starts and attaches, noting
 /// the folder, failing to while `$FAKES/no-tty` exists. As kitchen it can
 /// start without waiting for the sous, unless `$FAKES/old-kitchen` exists;
@@ -31,7 +31,7 @@ case "$1 $2" in
   auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
-  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","available":true}]}' ;;
+  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","name":"Elm","available":true}]}' ;;
   "agents new")
     for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
     while [ "$1" != --credential-file ]; do shift; done
@@ -432,7 +432,16 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // Claude has never run: its first-run screens hold the sous until the
     // person answers them, attached.
     mac.write("first-run", "");
-    let first = said(&mac.answer(&mut in_session, "\nRobin\n\n\n"));
+    let first = said(&mac.answer(&mut in_session, "\n\nRobin\n\n"));
+    // The number first, its persona's name the default, and a word on it
+    // when the agent is named otherwise.
+    let picked = first.find("* 1) Elm  +15550000001\n").expect(&first);
+    let named = first.find("Name your agent [Elm]: ").expect(&first);
+    assert!(picked < named, "{first}");
+    assert!(
+        first.contains("Texts from Robin will show Elm, its number's name.\n"),
+        "{first}"
+    );
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first.find("Press Enter to open Robin").expect(&first);
     for (line, after) in [
@@ -486,7 +495,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     assert!(latch.count() > 4, "{calls}");
 
     // The same name: the agent is kept, nothing new is made.
-    let again = said(&mac.answering("Robin\ny\n\n"));
+    let again = said(&mac.answering("\nRobin\ny\n\n"));
     assert!(
         again.contains("• Robin is already set up, on +15550000001."),
         "{again}"
@@ -497,7 +506,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // config $CLAUDE_CONFIG_DIR names.
     let config_dir = mac.home.path().join("claude config");
     let mut wren = mac.command();
-    said(&mac.answer(wren.env("CLAUDE_CONFIG_DIR", &config_dir), "Wren\n\n\n"));
+    said(&mac.answer(wren.env("CLAUDE_CONFIG_DIR", &config_dir), "\nWren\n\n"));
     assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
     let second = mac.home.path().join("Plow/agents/wren");
     assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
@@ -510,7 +519,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
 fn anything_but_enter_at_the_handoff_makes_nothing() {
     for handoff in ["no\n", " "] {
         let mac = Mac::new(true);
-        let out = mac.answering(&format!("\nRobin\n\n{handoff}"));
+        let out = mac.answering(&format!("\n\nRobin\n{handoff}"));
         assert!(!out.status.success(), "{handoff:?}");
         let calls = mac.calls();
         for call in ["agents new", "kitchen open", "attach"] {
@@ -525,7 +534,7 @@ fn anything_but_enter_at_the_handoff_makes_nothing() {
 fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let mac = Mac::new(true);
     // The input ends at "Press Enter": no agent is made, nothing texts.
-    let out = mac.answering("\nRobin\n\n");
+    let out = mac.answering("\n\nRobin\n");
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stdout).contains("Press Enter to open Robin"));
     let calls = mac.calls();
@@ -537,11 +546,11 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
     assert!(!pending.exists(), "no create is pending either");
 
-    // Then yes to its folder, the number, and Enter; a kitchen that waits
+    // Then the number, yes to its folder, and Enter; a kitchen that waits
     // for Claude's first-run screens can't start it.
     mac.write("first-run", "");
     mac.write("old-kitchen", "");
-    let out = mac.answering("Robin\n\n\n\n");
+    let out = mac.answering("\nRobin\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
     assert!(
@@ -556,7 +565,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     // An attach that fails says so, and how to open the agent.
     std::fs::remove_file(mac.fakes.path().join("first-run")).unwrap();
     mac.write("no-tty", "");
-    let out = mac.answering("Robin\n\n\n\n");
+    let out = mac.answering("\nRobin\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     assert_eq!(line["error"]["next"], back, "{line}");
