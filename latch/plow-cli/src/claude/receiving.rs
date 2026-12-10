@@ -256,7 +256,7 @@ fn read(file: &Path) -> Result<Option<Record>, Failure> {
 /// Written whole, then renamed over the old record.
 fn write(file: &Path, record: &Record) -> Result<(), Failure> {
     let bytes = serde_json::to_vec(record).expect("a record is JSON");
-    super::replace_file(file, &bytes).map_err(|e| broken(file, e))
+    crate::replace_file(file, &bytes).map_err(|e| broken(file, e))
 }
 
 fn broken(file: &Path, cause: impl ToString) -> Failure {

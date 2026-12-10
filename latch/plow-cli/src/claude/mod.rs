@@ -35,15 +35,6 @@ pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
     receiving::holders(&home())
 }
 
-/// Replaces `path` with `bytes` whole: a reader finds the old file or the
-/// new one, never part of either.
-pub(crate) fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a file in a folder"))?;
-    staged.write_all(bytes)?;
-    staged.persist(path).map(drop).map_err(|e| e.error)
-}
-
 /// plow's own folder: `$PLOW_HOME`, else `~/.plow`.
 pub(crate) fn home() -> std::path::PathBuf {
     match std::env::var_os("PLOW_HOME").filter(|home| !home.is_empty()) {

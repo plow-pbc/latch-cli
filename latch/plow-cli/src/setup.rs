@@ -361,7 +361,7 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
 }
 
 /// `path` as one POSIX shell word.
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 

@@ -106,7 +106,7 @@ pub fn make(
                     name: name.clone(),
                 };
                 let json = serde_json::to_vec(&pending).expect("serializes");
-                crate::claude::replace_file(&pending_file, &json)
+                crate::replace_file(&pending_file, &json)
                     .map_err(|err| failed(&pending_file, err))?;
                 pending
             }
@@ -157,12 +157,14 @@ pub fn make(
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
+                let check = format!("{} agents", crate::setup::quoted(latch));
                 let message = format!(
-                    "The number an earlier setup of {} chose is gone, and that setup may have made your agent. Check with latch agents; if it isn't there, delete {} and run plow setup again",
+                    "The number an earlier setup of {} chose is gone, and that setup may have made your agent {}. Look for it with {check}; if it isn't there, delete {} and run plow setup again",
                     folder.display(),
+                    pending.name,
                     pending_file.display()
                 );
-                return Err(Failure::new(OUTCOME_UNKNOWN, message).next("latch agents"));
+                return Err(Failure::new(OUTCOME_UNKNOWN, message).next(&check));
             }
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
@@ -357,9 +359,8 @@ mod tests {
     use super::*;
 
     /// A stand-in latch with three lines, the middle one held. `agents new`
-    /// writes the credential file as latch does, unless a `refuse` or `lose`
-    /// file in its folder says to refuse the number or lose the answer once,
-    /// or a `fail` file names the error to give while it is there.
+    /// writes the credential file as latch does, unless a `fail` file in its
+    /// folder holds an error code and exit status to answer with once.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
         let d = dir.display();
@@ -372,9 +373,12 @@ case "$1 $2" in
   {{"uid": "ln_3", "number": "+15550000003", "available": true}}]}}';;
 "agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
 "agents new")
-  [ -e '{d}/refuse' ] && rm '{d}/refuse' && echo '{{"error": {{"code": "line_taken"}}}}' >&2 && exit 2
-  [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
-  [ -e '{d}/fail' ] && printf '{{"error": {{"code": "%s"}}}}' "$(cat '{d}/fail')" >&2 && exit 2
+  if [ -e '{d}/fail' ]; then
+    read -r code status < '{d}/fail'
+    rm '{d}/fail'
+    printf '{{"error": {{"code": "%s"}}}}' "$code" >&2
+    exit "$status"
+  fi
   while [ "$1" != --credential-file ]; do shift; done
   printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
   echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
@@ -454,7 +458,7 @@ esac
     #[test]
     fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("refuse"), "").unwrap();
+        fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
         let (made, said) = run(dir.path(), "Robin\n1\n2\n");
         made.unwrap();
         assert!(said.contains("pick another"), "{said}");
@@ -466,7 +470,7 @@ esac
     #[test]
     fn a_lost_create_is_sent_again_with_its_key_on_the_next_run() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("lose"), "").unwrap();
+        fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
         let (made, _) = run(dir.path(), "Robin\n\n");
         assert_eq!(made.unwrap_err().code.name, "outcome_unknown");
         // While another setup holds the folder, this one stops.
@@ -476,14 +480,19 @@ esac
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
         // An interrupted latch's temporary file is the person's to move aside.
-        fs::write(dir.path().join("fail"), "credential_file_exists").unwrap();
+        fs::write(dir.path().join("fail"), "credential_file_exists 2").unwrap();
         let (stuck, _) = run(dir.path(), "robin\ny\n");
         assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
         // A line gone from the list keeps the key: the agent may exist.
-        fs::write(dir.path().join("fail"), "no_such_line").unwrap();
+        fs::write(dir.path().join("fail"), "no_such_line 2").unwrap();
         let (gone, _) = run(dir.path(), "robin\ny\n");
-        assert_eq!(gone.unwrap_err().code.name, "outcome_unknown");
-        fs::remove_file(dir.path().join("fail")).unwrap();
+        let gone = gone.unwrap_err();
+        assert_eq!(gone.code.name, "outcome_unknown");
+        assert!(
+            gone.message.contains("your agent Robin"),
+            "{}",
+            gone.message
+        );
         // Then no number is asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
         // Its first session will deliver from each chat's first message.

@@ -191,7 +191,7 @@ pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
 
 fn write(path: &Path, text: &str) -> Result<(), Failure> {
     let written = fs::create_dir_all(path.parent().expect("each file is in a folder"))
-        .and_then(|()| super::replace_file(path, text.as_bytes()));
+        .and_then(|()| crate::replace_file(path, text.as_bytes()));
     written.map_err(|e| {
         Failure::new(FAILED, format!("Can't write {}.", path.display()))
             .detail("cause", e.to_string())
