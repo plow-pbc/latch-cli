@@ -2,7 +2,9 @@
 //! latch creates it with their owner login (plow never holds that login), the
 //! agent's line greets them, and its credential lands in
 //! `ROOT/<slug>/.plow/agent.env`. Safe to rerun: an unfinished create is
-//! replayed with its key, and an agent's credential is never overwritten.
+//! replayed with its key, and an agent's credential is never overwritten. A
+//! latch stopped mid-create leaves its temporary file, which the person moves
+//! aside before the replay.
 
 use std::fs;
 use std::io::{BufRead, Write};
@@ -13,7 +15,7 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::failure::{FAILED, Failure, NEEDS_SETUP};
+use crate::failure::{FAILED, Failure, NEEDS_SETUP, code::outcome_unknown as OUTCOME_UNKNOWN};
 
 /// An agent with its folder ready.
 #[derive(Debug)]
@@ -66,10 +68,21 @@ pub fn make(
     let home = folder.join(".plow");
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
+    fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
+    // One setup per folder at a time, so none replaces another's pending
+    // create; held until this one returns.
+    let lock_file = home.join("setup.lock");
+    let lock = fs::File::create(&lock_file).map_err(|err| failed(&lock_file, err))?;
+    if lock.try_lock().is_err() {
+        let message = format!(
+            "another plow setup is using {}; let it finish",
+            folder.display()
+        );
+        return Err(fail(message));
+    }
     if env.exists() {
         return existing(latch, folder, &env);
     }
-    fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
     loop {
         let pending = match pending(&folder) {
             Some(pending) => pending,
@@ -140,6 +153,19 @@ pub fn make(
             }
             Err(_) if relist => {
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
+            }
+            // The pending create stays, so the next run sends it again.
+            Err(_) if code == "outcome_unknown" => {
+                let message = "Plow may have made your agent, but its answer was lost";
+                return Err(Failure::new(OUTCOME_UNKNOWN, message.into()).next("plow setup"));
+            }
+            Err(_) if code == "credential_file_exists" => {
+                let message = format!(
+                    "An earlier setup of {} was interrupted. Once no plow setup is running, move aside {} and run plow setup again with the same name",
+                    folder.display(),
+                    home.join(".agent.env.latch-new").display()
+                );
+                return Err(Failure::new(NEEDS_SETUP, message));
             }
             Err(failure) => return Err(failure),
         }
@@ -271,7 +297,8 @@ mod tests {
 
     /// A stand-in latch with three lines, the middle one held. `agents new`
     /// writes the credential file as latch does, unless a `refuse` or `lose`
-    /// file in its folder says to refuse the number or lose the answer once.
+    /// file in its folder says to refuse the number or lose the answer once,
+    /// or a `leftover` one stands for an interrupted create's temporary file.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
         let d = dir.display();
@@ -286,6 +313,7 @@ case "$1 $2" in
 "agents new")
   [ -e '{d}/refuse' ] && rm '{d}/refuse' && echo '{{"error": {{"code": "line_taken"}}}}' >&2 && exit 2
   [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
+  [ -e '{d}/leftover' ] && echo '{{"error": {{"code": "credential_file_exists"}}}}' >&2 && exit 2
   while [ "$1" != --credential-file ]; do shift; done
   printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
   echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
@@ -373,11 +401,23 @@ esac
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("lose"), "").unwrap();
         let (made, _) = run(dir.path(), "Robin\n\n");
-        assert_eq!(made.unwrap_err().details["latch_code"], "outcome_unknown");
-        // No number asked again: the same create, the same key.
+        assert_eq!(made.unwrap_err().code.name, "outcome_unknown");
+        // While another setup holds the folder, this one stops.
+        let lock = fs::File::open(dir.path().join("agents/robin/.plow/setup.lock")).unwrap();
+        lock.lock().unwrap();
+        let (busy, _) = run(dir.path(), "robin\ny\n");
+        assert!(busy.unwrap_err().message.contains("another plow setup"));
+        drop(lock);
+        // An interrupted latch's temporary file is the person's to move aside.
+        fs::write(dir.path().join("leftover"), "").unwrap();
+        let (stuck, _) = run(dir.path(), "robin\ny\n");
+        assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
+        fs::remove_file(dir.path().join("leftover")).unwrap();
+        // Then no number is asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
         let creates = creates(dir.path());
-        assert_eq!(creates[0], creates[1]);
+        assert_eq!(creates.len(), 3);
+        assert!(creates.iter().all(|create| *create == creates[0]));
     }
 
     #[test]
