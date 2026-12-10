@@ -803,6 +803,7 @@ mod tests {
             other_top_sites: vec![],
             fields: fields.iter().map(|(l, h)| field(l, *h)).collect(),
             totp,
+            cant_fill: None,
         }
     }
 

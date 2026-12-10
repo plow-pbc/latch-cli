@@ -109,6 +109,10 @@ pub struct Meta {
     /// The item's fields by label, and whether each is secret.
     pub fields: Vec<super::classify::Field>,
     pub totp: bool,
+    /// Why this login can never be filled: its every site is an Android
+    /// app's (an import's `dropbox.android`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cant_fill: Option<&'static str>,
 }
 
 pub fn kind_name(kind: u8) -> &'static str {
@@ -290,7 +294,32 @@ impl Item {
             totp: login
                 .and_then(|l| l.totp.as_deref())
                 .is_some_and(|t| !t.is_empty()),
+            cant_fill: self.only_for_apps().then_some("not a website"),
         }
+    }
+
+    /// Whether every site of a login was read from an Android app's
+    /// address and none from a website's, as imports once filed
+    /// `android://…@com.dropbox.android/` under `dropbox.android`: such a
+    /// login never fills.
+    fn only_for_apps(&self) -> bool {
+        let Some(login) = self.raw.login.as_ref().filter(|_| self.raw.kind == LOGIN) else {
+            return false;
+        };
+        let (mut apps, mut webs) = (Vec::new(), Vec::new());
+        for address in login.uris.iter().filter_map(|u| u.uri.as_deref()) {
+            if let Ok(domain) = super::sites::registrable(address) {
+                match super::sites::android_app(address) {
+                    Some(_) => apps.push(domain),
+                    None => webs.push(domain),
+                }
+            }
+        }
+        !self.sites.is_empty()
+            && self
+                .sites
+                .iter()
+                .all(|site| apps.contains(site) && !webs.contains(site))
     }
 
     /// Which of `CARD_NEEDS` a card lacks.
@@ -399,6 +428,54 @@ pub fn card_digits(number: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_login_filed_only_under_an_android_app_is_flagged_in_the_list() {
+        const APP: &str = "android://Jzj5T2E45Hb33D-lk-EHZVCrb7a064dEicTwrTYQYBCH5eqmA3e4A==@com.dropbox.android/";
+        let login = |sites: &[&str], uris: &[&str]| Item {
+            id: "v1".into(),
+            revision: 1,
+            sites: sites.iter().map(|s| s.to_string()).collect(),
+            other_top_sites: vec![],
+            raw: Raw {
+                kind: LOGIN,
+                name: "Dropbox".into(),
+                login: Some(Login {
+                    uris: uris
+                        .iter()
+                        .map(|u| Uri {
+                            uri: Some(u.to_string()),
+                        })
+                        .collect(),
+                    ..Login::default()
+                }),
+                ..Raw::default()
+            },
+        };
+        let flag = |sites: &[&str], uris: &[&str]| {
+            serde_json::to_value(login(sites, uris).meta()).unwrap()["cant_fill"].clone()
+        };
+        assert_eq!(flag(&["dropbox.android"], &[APP]), "not a website");
+        assert_eq!(
+            flag(
+                &["dropbox.android", "android.gm"],
+                &[APP, "androidapp://com.google.android.gm"]
+            ),
+            "not a website"
+        );
+        // A site the owner added, or one a website's address names, fills.
+        for (sites, uris) in [
+            (&["dropbox.android", "dropbox.com"][..], &[APP][..]),
+            (&["dropbox.com"][..], &["https://www.dropbox.com"][..]),
+            (&["dropbox.com"][..], &[][..]),
+            (
+                &["dropbox.android"][..],
+                &["https://www.dropbox.android"][..],
+            ),
+        ] {
+            assert!(flag(sites, uris).is_null(), "{sites:?} {uris:?}");
+        }
+    }
 
     #[test]
     fn entry_labels_are_secret_as_the_classifier_says() {

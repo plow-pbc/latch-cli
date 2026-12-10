@@ -67,6 +67,10 @@ pub struct Skipped {
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vault: Option<Source>,
+    /// One heading for rows set aside for the same cause, where each
+    /// reason names its own row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<&'static str>,
 }
 
 pub struct Parsed {
@@ -206,6 +210,7 @@ fn parse_csv(text: &str) -> Result<Parsed, Failure> {
                 },
                 reason: "not a login".into(),
                 vault: None,
+                group: None,
             });
             continue;
         }
@@ -255,7 +260,12 @@ fn truthy(cell: &str) -> bool {
     matches!(cell.trim().to_lowercase().as_str(), "true" | "yes" | "1")
 }
 
-fn skip(parsed: &mut Parsed, title: &str, reason: &str, vault: Option<Source>) {
+fn skip<'a>(
+    parsed: &'a mut Parsed,
+    title: &str,
+    reason: &str,
+    vault: Option<Source>,
+) -> &'a mut Skipped {
     parsed.skipped.push(Skipped {
         title: if title.is_empty() {
             "(untitled)".into()
@@ -264,7 +274,9 @@ fn skip(parsed: &mut Parsed, title: &str, reason: &str, vault: Option<Source>) {
         },
         reason: reason.into(),
         vault,
+        group: None,
     });
+    parsed.skipped.last_mut().expect("just pushed")
 }
 
 fn blank(kind: u8, title: &str) -> Item {
@@ -281,16 +293,49 @@ fn blank(kind: u8, title: &str) -> Item {
     }
 }
 
-/// A site as `https://host`, and its registrable domain; `None` when no
-/// site latch fills on can be read from it.
-fn read_site(raw: &str) -> Option<(String, String)> {
-    let candidate = if raw.contains("://") {
-        raw.to_string()
-    } else {
-        format!("https://{raw}")
+/// What one address in an export names.
+enum Address {
+    /// A website: the address as `https://host…`, and its registrable domain.
+    Web(String, String),
+    /// An Android app, by its package name.
+    Android(String),
+    Unreadable,
+}
+
+const ANDROID_APP: &str = "Saved for an Android app";
+
+/// Reads an address: an `http(s)` URL or a bare host is a site, an
+/// Android app's address an app; any other scheme is neither.
+fn read_address(raw: &str) -> Address {
+    if let Some(package) = sites::android_app(raw) {
+        return Address::Android(package.to_string());
+    }
+    let address = match raw.split_once("://") {
+        Some((scheme, _))
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
+        {
+            raw.to_string()
+        }
+        Some(_) => return Address::Unreadable,
+        None => format!("https://{raw}"),
     };
-    let domain = sites::registrable(&candidate).ok()?;
-    Some((candidate, domain))
+    match sites::registrable(&address) {
+        Ok(domain) => Address::Web(address, domain),
+        Err(_) => Address::Unreadable,
+    }
+}
+
+/// Why an Android app's login is set aside, with the site its package
+/// name suggests (`com.dropbox.android`: dropbox.com) for the owner to
+/// judge; latch never files it there itself.
+fn android_reason(package: &str) -> String {
+    let reversed: Vec<&str> = package.split('.').rev().collect();
+    let under = sites::registrable(&reversed.join("."))
+        .map(|site| format!(" under {site}"))
+        .unwrap_or_default();
+    format!(
+        "saved for the Android app {package}, not a website; add it by hand{under} if you use it there"
+    )
 }
 
 /// The last mile every login row walks: sites read (one bad one does not
@@ -307,7 +352,15 @@ fn login_row(
     vault: Option<Source>,
     mut warnings: Vec<String>,
 ) {
-    if urls.is_empty() {
+    // A cell may hold several addresses, one to a line.
+    let addresses: Vec<Address> = urls
+        .iter()
+        .flat_map(|u| u.lines())
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+        .map(read_address)
+        .collect();
+    if addresses.is_empty() {
         skip(
             parsed,
             title,
@@ -316,17 +369,35 @@ fn login_row(
         );
         return;
     }
-    let read: Vec<(String, String)> = urls.iter().filter_map(|u| read_site(u)).collect();
+    let read: Vec<(String, String)> = addresses
+        .iter()
+        .filter_map(|a| match a {
+            Address::Web(url, domain) => Some((url.clone(), domain.clone())),
+            _ => None,
+        })
+        .collect();
     if read.is_empty() {
-        skip(
-            parsed,
-            title,
-            "its website address could not be read",
-            vault,
-        );
+        let package = addresses.iter().find_map(|a| match a {
+            Address::Android(package) => Some(package),
+            _ => None,
+        });
+        match package {
+            Some(package) => {
+                skip(parsed, title, &android_reason(package), vault).group = Some(ANDROID_APP);
+            }
+            None => {
+                skip(
+                    parsed,
+                    title,
+                    "its website address could not be read",
+                    vault,
+                );
+            }
+        }
         return;
     }
-    if read.len() < urls.len() {
+    // An app's address beside a website's is left off without a word.
+    if addresses.iter().any(|a| matches!(a, Address::Unreadable)) {
         warnings.push("one of its website addresses could not be read and was left off".into());
     }
     let host = url::Url::parse(&read[0].0)
@@ -809,12 +880,14 @@ fn parse_bitwarden_json(root: &Value) -> Result<Parsed, Failure> {
                 }
                 push_other(&mut parsed, item, None);
             }
-            _ => skip(
-                &mut parsed,
-                &title,
-                "an SSH key or another kind latch does not keep",
-                None,
-            ),
+            _ => {
+                skip(
+                    &mut parsed,
+                    &title,
+                    "an SSH key or another kind latch does not keep",
+                    None,
+                );
+            }
         }
     }
     Ok(parsed)
@@ -1100,6 +1173,7 @@ pub fn commit(vault: &mut dyn Backend, parsed: &Parsed, picks: &[usize]) -> Outc
                 title: format!("#{pick}"),
                 reason: "there is no such row".into(),
                 vault: None,
+                group: None,
             });
             continue;
         };
@@ -1112,6 +1186,7 @@ pub fn commit(vault: &mut dyn Backend, parsed: &Parsed, picks: &[usize]) -> Outc
                 title: row.item.raw.name.clone(),
                 reason: failure.message,
                 vault: row.vault.clone(),
+                group: None,
             });
         };
         if let Some(update) = &row.update {
@@ -1164,6 +1239,7 @@ pub fn commit(vault: &mut dyn Backend, parsed: &Parsed, picks: &[usize]) -> Outc
                 title: row.item.raw.name.clone(),
                 reason: failure.message.clone(),
                 vault: row.vault.clone(),
+                group: None,
             });
         }
     }

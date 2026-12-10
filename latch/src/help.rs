@@ -1020,7 +1020,7 @@ const ENTRIES: &[Entry] = &[
             Ok(Some(_)) => RunsOn::Host,
             _ => RunsOn::Either,
         },
-        output: "`items`: for the owner, each item's metadata: id, kind, title, a login's username, sites, field labels, revision; for an agent, judged by the gatekeeper like its other work, each item's id, kind, title and saved sites, and `next`, how to use one. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
+        output: "`items`: for the owner, each item's metadata: id, kind, title, a login's username, sites, field labels, revision, and `cant_fill` (\"not a website\") for a login an import filed under an Android app instead of a site; for an agent, judged by the gatekeeper like its other work, each item's id, kind, title and saved sites, and `next`, how to use one. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
         effect: ReadOnly,
         owner_only: false,
         connector: None,
@@ -1268,7 +1268,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "vault.import",
         runs_on: |_| RunsOn::Either,
-        output: "How many rows were `saved`, `updated` (a changed password or authenticator key), left as `duplicates`, and which `failed` and why, with the `source` and the rows `picked`. With --preview, only `preview`: its `source`, its `expect` token for --pick --expect, and `items`, each row's `pick` number, kind, title, username and site, whether it holds a password or authenticator key, whether the vault already holds it or it would update one, and the rows set aside; never a secret.",
+        output: "How many rows were `saved`, `updated` (a changed password or authenticator key), left as `duplicates`, and which `failed` and why, with the `source` and the rows `picked`. With --preview, only `preview`: its `source`, its `expect` token for --pick --expect, and `items`, each row's `pick` number, kind, title, username and site, whether it holds a password or authenticator key, whether the vault already holds it or it would update one, and the rows set aside, each with its `reason` and, when many rows share a cause, its `group` (\"Saved for an Android app\"); never a secret.",
         effect: Once(
             "adds the rows picked at the prompt or with --pick; --preview adds nothing and is not audited",
         ),
