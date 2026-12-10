@@ -1,6 +1,6 @@
-//! Setup's agent step: the person picks a free number, shown with the name
-//! texts from it carry (its persona's), and names their agent, that name
-//! by default;
+//! Setup's agent step: the person picks a free number, shown with its
+//! persona's name (the one on its contact card), and names their agent,
+//! that name by default;
 //! latch creates it with their owner login (plow never holds that login), the
 //! agent's line greets them, and its credential lands in
 //! `ROOT/<slug>/.plow/agent.env`. Safe to rerun: an unfinished create is
@@ -62,11 +62,7 @@ pub fn make(
     // The number first, so its persona's name can be the agent's. With
     // none free, an agent already made here is still kept; a new one fails
     // when it needs a number.
-    let free = free_lines(latch)?;
-    let mut picked = match free.is_empty() {
-        true => None,
-        false => Some(pick_line(free, input, out)?),
-    };
+    let mut picked = pick_line(free_lines(latch)?, input, out)?;
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
     let default = default.unwrap_or_else(|| "Agent".into());
@@ -125,17 +121,15 @@ pub fn make(
         let pending = match saved {
             Some(pending) => pending,
             None => {
-                let line = match picked.take() {
-                    Some(line) => line,
-                    None => pick_line(free_lines(latch)?, input, out)?,
-                };
+                let line = picked.take().ok_or_else(|| {
+                    fail("Plow has no free number for an agent right now; try again later")
+                })?;
                 if !line.persona.is_empty() && line.persona != name {
                     let persona = &line.persona;
-                    writeln!(
-                        out,
-                        "  Texts from {name} will show {persona}, its number's name."
-                    )
-                    .ok();
+                    let note = format!(
+                        "  Note: {name}'s number goes by {persona}; its contact card shows that name."
+                    );
+                    writeln!(out, "{note}").ok();
                 }
                 let Line {
                     uid: line, number, ..
@@ -233,6 +227,7 @@ pub fn make(
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
+                picked = pick_line(free_lines(latch)?, input, out)?;
             }
             "no_text_handle" => {
                 let _ = fs::remove_file(&pending_file);
@@ -315,16 +310,14 @@ fn free_lines(latch: &Path) -> Result<Vec<Line>, Failure> {
 
 /// Lists the free numbers, each with its persona's name, one picked at
 /// random so not everyone lands on the first, and returns the line the
-/// person takes.
+/// person takes; none when none is free.
 fn pick_line(
     mut free: Vec<Line>,
     input: &mut impl BufRead,
     out: &mut impl Write,
-) -> Result<Line, Failure> {
+) -> Result<Option<Line>, Failure> {
     if free.is_empty() {
-        return Err(fail(
-            "Plow has no free number for an agent right now; try again later",
-        ));
+        return Ok(None);
     }
     let picked = rand::random_range(0..free.len());
     let width = free.iter().map(|line| line.persona.chars().count()).max();
@@ -342,7 +335,7 @@ fn pick_line(
             number => number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)),
         };
         if let Some(i) = chosen.filter(|&i| i < free.len()) {
-            return Ok(free.swap_remove(i));
+            return Ok(Some(free.swap_remove(i)));
         }
     }
 }
@@ -517,6 +510,7 @@ esac
                 let free = free_lines(&latch).unwrap();
                 pick_line(free, &mut &b"\n"[..], &mut Vec::new())
                     .unwrap()
+                    .unwrap()
                     .uid
             })
             .collect();
@@ -529,22 +523,10 @@ esac
         let (made, said) = run(dir.path(), "2\n\n");
         assert!(said.contains("1) Elm      +15550000001\n"), "{said}");
         assert!(said.contains("2) Juniper  +15550000003\n"), "{said}");
-        let (number, name) = (
-            said.find("Enter option").unwrap(),
-            said.find("Name your").unwrap(),
-        );
-        assert!(number < name, "{said}");
         assert!(said.contains("Name your agent [Juniper]: "), "{said}");
-        assert!(!said.contains("Texts from"), "{said}");
+        assert!(!said.contains("Note:"), "{said}");
         assert_eq!(made.unwrap().folder, dir.path().join("agents/juniper"));
         assert!(creates(dir.path())[0].contains("--name=Juniper --line ln_3"));
-        // Another name is taken, with a word on the name texts show.
-        let (_, said) = run(dir.path(), "1\nCypress\n");
-        assert!(
-            said.contains("Texts from Cypress will show Elm, its number's name.\n"),
-            "{said}"
-        );
-        assert!(creates(dir.path())[1].contains("--name=Cypress --line ln_1"));
     }
 
     #[test]

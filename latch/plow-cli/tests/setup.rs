@@ -439,7 +439,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     let named = first.find("Name your agent [Elm]: ").expect(&first);
     assert!(picked < named, "{first}");
     assert!(
-        first.contains("Texts from Robin will show Elm, its number's name.\n"),
+        first.contains("Note: Robin's number goes by Elm; its contact card shows that name.\n"),
         "{first}"
     );
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
@@ -479,6 +479,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     for call in [
         "latch status --local",
         "latch agents new --own --credential-file",
+        "--name=Robin --line ln_1",
         "kitchen open --detach --no-wait --resume",
         "latch serve -d --again",
         "kitchen attach",
