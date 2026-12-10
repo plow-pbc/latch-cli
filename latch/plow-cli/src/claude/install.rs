@@ -65,7 +65,7 @@ const PLUGIN: [(&str, &str); 7] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const INSTALLED: &str = "Run claude in this folder, with the PLOW_HOME this install had, if any: the plugin sets up latch from the session's. If Claude Code is already open here, use /exit, then run claude --resume.";
+const INSTALLED: &str = "In this folder, start or resume Claude Code with the agent's PLOW_HOME, if configured. Run claude to start, or use /exit then claude --resume if it's already open.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     if cfg!(debug_assertions) {

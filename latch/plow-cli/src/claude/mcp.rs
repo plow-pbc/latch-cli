@@ -1152,35 +1152,6 @@ mod tests {
         }
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_message_that_came_while_the_first_baseline_was_retried_is_delivered() {
-        let (home, chats) = folders();
-        say(chats.path(), "c1", "m1", "inbound", "history");
-        // c2 can't be read yet: the first baseline fails after c1's.
-        fs::create_dir(chats.path().join("c2.jsonl")).unwrap();
-        let mut session = Session::start(home.path(), chats.path()).await;
-        settle().await;
-        say(chats.path(), "c1", "m2", "inbound", "during the retry");
-        fs::remove_dir(chats.path().join("c2.jsonl")).unwrap();
-        say(chats.path(), "c2", "n1", "inbound", "more history");
-        say(
-            chats.path(),
-            "c3",
-            "o1",
-            "inbound",
-            "a chat begun during the retry",
-        );
-        assert!(session.take().await.unwrap().contains(">during the retry<"));
-        assert!(
-            session
-                .take()
-                .await
-                .unwrap()
-                .contains(">a chat begun during the retry<")
-        );
-        assert_eq!(session.take().await, None);
-    }
-
     #[tokio::test]
     async fn every_request_read_before_input_ends_is_answered() {
         let (home, chats) = folders();

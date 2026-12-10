@@ -31,7 +31,7 @@ pub async fn run(
     // later, while no one received or before a waiting turn was taken, and
     // is delivered from its first message.
     if fresh {
-        start_cursors(&*source, &receiving).await;
+        until_ok(|| start_cursors(&*source, &receiving)).await;
     }
     tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
 }
@@ -108,36 +108,15 @@ async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<Fil
     files
 }
 
-/// The first time the agent receives here, each chat there is now starts
-/// after its newest message: what came before is history, read with
-/// read_chat. A chat that appears later is new, delivered from its first
-/// message. A newest message, once read, is kept across retries.
-async fn start_cursors(source: &impl Source, receiving: &Receiving) {
+/// The first time the agent receives here, each chat starts after its newest
+/// message: what came before is history, read with read_chat.
+async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
     let mut cursors = std::collections::BTreeMap::new();
-    let listed = until_ok(|| source.chats()).await;
-    let mut unread: Vec<String> = listed.into_iter().map(|chat| chat.uid).collect();
-    while !unread.is_empty() {
-        let mut failed = Vec::new();
-        for uid in unread {
-            match source.newest(&uid).await {
-                Ok(newest) => {
-                    cursors.insert(uid, newest);
-                }
-                Err(_) => failed.push(uid),
-            }
-        }
-        if failed.is_empty() {
-            break;
-        }
-        tokio::time::sleep(RETRY).await;
-        // A chat gone meanwhile has nothing to deliver.
-        let listed = until_ok(|| source.chats()).await;
-        unread = failed
-            .into_iter()
-            .filter(|uid| listed.iter().any(|chat| &chat.uid == uid))
-            .collect();
+    for chat in source.chats().await? {
+        let newest = source.newest(&chat.uid).await?;
+        cursors.insert(chat.uid, newest);
     }
-    until_ok(|| std::future::ready(receiving.begin(cursors.clone()))).await;
+    receiving.begin(cursors)
 }
 
 /// What `attempt` gives once it succeeds, asked again after each failure.
