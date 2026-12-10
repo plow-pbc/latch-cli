@@ -22,7 +22,7 @@ const ASK = 20
 const RETRY = 5_000
 // Failed calls in a row before the session is told.
 const FAILED = 3
-const FIX = "Restart this session (/exit, then claude --resume). If that doesn't help, run `plow install claude` again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents)."
+const FIX = "Restart this session with the same launch command and the agent's PLOW_HOME, if configured (/exit, then claude --resume). If that doesn't help, run `plow install claude` again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents)."
 
 // The id of the last turn this session took. A turn's id is its message's,
 // so it is the same however often it is offered. Shaped: a change of what is
