@@ -88,8 +88,7 @@ pub fn make(
     if env.exists() {
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
-            seed_receiving(&folder, &env)?;
-            let _ = fs::remove_file(&pending_file);
+            finish_create(&folder, &env)?;
         }
         return existing(latch, folder, &env);
     }
@@ -142,12 +141,7 @@ pub fn make(
         );
         let failure = match made {
             Ok(made) => {
-                // The credential's name is on disk before the key that recovers it goes.
-                fs::File::open(&home)
-                    .and_then(|dir| dir.sync_all())
-                    .map_err(|err| failed(&home, err))?;
-                seed_receiving(&folder, &env)?;
-                let _ = fs::remove_file(&pending_file);
+                finish_create(&folder, &env)?;
                 return Ok(Agent {
                     folder,
                     name: text(&made, "/agent/name"),
@@ -212,15 +206,24 @@ fn uid(env: &Path) -> Result<String, Failure> {
     Ok(uid.trim().to_string())
 }
 
-/// The new agent's first session in `folder` delivers what was said to it
-/// since it was made, as kitchen's sous will see it: the folder's real path,
-/// and the base of the credential its `.plow` holds.
-fn seed_receiving(folder: &Path, env: &Path) -> Result<(), Failure> {
+/// Ends the create pending in `folder`, whose credential latch saved: the
+/// new agent's first session there will deliver what was said to it since
+/// it was made (its record kept under the key kitchen's sous will use: the
+/// folder's real path, the base of the credential in its `.plow`). The
+/// credential's entry and that record are on disk before the pending
+/// create, the key that recovers them, goes.
+fn finish_create(folder: &Path, env: &Path) -> Result<(), Failure> {
     let home = folder.join(".plow");
     let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
     let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
     let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
-    crate::claude::seed(&home, &real, &base, &uid(env)?)
+    let record = crate::claude::seed(&home, &real, &base, &uid(env)?)?;
+    fs::File::open(&record)
+        .and_then(|file| file.sync_all())
+        .map_err(|err| failed(&record, err))?;
+    sync_dirs(record.parent().expect("a record in a folder"))?;
+    let _ = fs::remove_file(home.join("setup.json"));
+    Ok(())
 }
 
 /// The folder's agent, already made: shown by latch from the uid its file

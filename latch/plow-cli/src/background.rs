@@ -38,10 +38,16 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let opened = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
-        Err(f) if said(&f, "No saved kitchen in this folder") => {
-            run_json(&tools.kitchen, &["open", "--detach"], folder)
-        }
+    // This plow's own folder first: the sous's plugin runs `plow` by name.
+    let exe = std::env::current_exe().ok();
+    let own = exe
+        .as_deref()
+        .and_then(Path::parent)
+        .unwrap_or(Path::new(""));
+    let path = with_installed(own, &std::env::var("PATH").unwrap_or_default());
+    let kitchen = |args: &[&str]| run_json(&tools.kitchen, args, folder, &path);
+    let opened = match kitchen(&["open", "--detach", "--resume"]) {
+        Err(f) if said(&f, "No saved kitchen in this folder") => kitchen(&["open", "--detach"]),
         opened => opened,
     };
     let running = match opened {
@@ -139,11 +145,12 @@ fn merge(into: &mut Value, from: Value) {
 /// here. A host that runs is left alone; other failures propagate.
 pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    match run_json(latch, &["serve", "-d", "--again"], here) {
+    let path = with_installed(Path::new(""), &std::env::var("PATH").unwrap_or_default());
+    match run_json(latch, &["serve", "-d", "--again"], here, &path) {
         Ok(_) => {}
         Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
             Some("already_serving") => return Ok("latch is already running.".into()),
-            Some("nothing_to_start_again") => drop(run_json(latch, &["serve", "-d"], here)?),
+            Some("nothing_to_start_again") => drop(run_json(latch, &["serve", "-d"], here, &path)?),
             _ => return Err(f),
         },
     }
@@ -161,41 +168,38 @@ pub(crate) fn for_owner(program: &Path) -> Command {
     command
 }
 
-/// This PATH with where installers put programs ahead of it (plow's own
-/// installer gets tmux from pixi on some Macs): kitchen, and the sous it
-/// starts with its own PATH, need tmux and claude, which a shell whose
-/// profile was never edited may not find.
-fn with_installed(path: &str) -> String {
+/// This PATH with `own` (when not empty) and where installers put programs
+/// ahead of it (plow's own installer gets tmux from pixi on some Macs):
+/// kitchen, and the sous it starts with its own PATH, need tmux and claude,
+/// which a shell whose profile was never edited may not find.
+fn with_installed(own: &Path, path: &str) -> String {
     let home = std::env::home_dir().unwrap_or_default();
     let [local, pixi] = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir).display().to_string());
-    // This plow's own folder first: the sous's plugin runs `plow` by name.
-    let exe = std::env::current_exe().ok();
-    let own = exe
-        .as_deref()
-        .and_then(Path::parent)
-        .map(|dir| dir.display().to_string());
-    let own = own.unwrap_or_default();
-    let first = [&own, &local, &pixi, "/opt/homebrew/bin", "/usr/local/bin"];
-    let mut first: Vec<&str> = first.into_iter().filter(|dir| !dir.is_empty()).collect();
-    first.dedup();
-    let rest = path
-        .split(':')
-        .filter(|dir| !dir.is_empty() && !first.contains(dir));
-    let dirs: Vec<_> = first.iter().copied().chain(rest).collect();
+    let own = own.display().to_string();
+    let first = [
+        own.as_str(),
+        &local,
+        &pixi,
+        "/opt/homebrew/bin",
+        "/usr/local/bin",
+    ];
+    let rest = path.split(':').filter(|dir| !first.contains(dir));
+    let dirs: Vec<_> = first
+        .into_iter()
+        .chain(rest)
+        .filter(|dir| !dir.is_empty())
+        .collect();
     dirs.join(":")
 }
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
 /// carries the program's `error` and what it said.
-fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure> {
+fn run_json(program: &Path, args: &[&str], dir: &Path, path: &str) -> Result<Value, Failure> {
     let command = format!("{} {}", program.display(), args.join(" "));
     let ran = for_owner(program)
         .args(args)
         .current_dir(dir)
-        .env(
-            "PATH",
-            with_installed(&std::env::var("PATH").unwrap_or_default()),
-        )
+        .env("PATH", path)
         // Run from inside a kitchen, kitchen would pick that kitchen; and the
         // owner's host would keep an agent's credential: a host's launchd job
         // holds the environment it was started in.
@@ -433,7 +437,8 @@ mod tests {
         );
         let said = failed.details["said"].as_str().unwrap();
         assert!(said.starts_with(&first), "{said}");
-        let path = with_installed("/usr/bin:/opt/homebrew/bin:");
+        let own = std::env::current_exe().unwrap();
+        let path = with_installed(own.parent().unwrap(), "/usr/bin:/opt/homebrew/bin:");
         assert_eq!(path, format!("{first}/usr/bin"));
     }
 }

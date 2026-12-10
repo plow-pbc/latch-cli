@@ -168,14 +168,15 @@ fn in_use() -> Failure {
 /// unless one is kept: setup does, for an agent it just made, so the first
 /// session there delivers each chat from its first message, and a reply to
 /// the agent's greeting sent before that session is not taken as history.
-pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
+/// Returns the record's path.
+pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<PathBuf, Failure> {
     let dir = home.join("claude").join("receive");
     let file = dir.join(format!("{}.json", key(folder, base, agent)));
     std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
-    if std::fs::symlink_metadata(&file).is_ok() {
-        return Ok(());
+    if std::fs::symlink_metadata(&file).is_err() {
+        write(&file, &Record::default())?;
     }
-    write(&file, &Record::default())
+    Ok(file)
 }
 
 /// Who receives on this machine, for `plow status`: each lock a live
