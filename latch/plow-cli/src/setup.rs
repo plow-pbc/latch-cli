@@ -171,7 +171,10 @@ fn run() -> Result<(), Failure> {
     }
     say("");
     done(&format!("{name} is still running in the background."));
-    say(&format!("  Text it at {}.", agent.number));
+    let number = &agent.number;
+    say(&format!(
+        "  Once you've answered Claude's setup questions, text it at {number}."
+    ));
     say(&format!("  To open it again:  {back}"));
     Ok(())
 }
