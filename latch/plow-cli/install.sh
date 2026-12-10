@@ -114,18 +114,20 @@ mv -f "$new" "$bin/plow"
 # Claude Code starts plow's server by the name plow, on the session's PATH,
 # so a bin folder off PATH goes on it in the shell's profiles, as latch's
 # installer does. A profile that already puts it there (latch's own line, or
-# this one) is left alone.
-case ":$PATH:" in
-  *":$bin:"*) ;;
+# this one) is left alone. A folder with a colon can't be a PATH entry.
+colon=
+case "$bin" in *:*) colon=1; printf '%s\n' "PATH can't name $bin, which holds a colon: run plow as $bin/plow" ;; esac
+case "$colon:$PATH:" in
+  1:* | *":$bin:"*) ;;
   *)
-    case "$bin" in
-      "$HOME"/*) word="\$HOME/$(printf '%s' "${bin#"$HOME"/}" | sed 's/[\\"$`]/\\&/g')" ;;
-      *) word=$(printf '%s' "$bin" | sed 's/[\\"$`]/\\&/g') ;;
-    esac
-    export="export PATH=\"$word:\$PATH\""
+    dir=$bin prefix=
+    case "$bin" in "$HOME"/*) dir=${bin#"$HOME"/} prefix='$HOME/' ;; esac
+    export="export PATH=\"$prefix$(printf '%s' "$dir" | sed 's/[\\"$`]/\\&/g'):\$PATH\""
     line="$export  # added by plow's installer"
     case "$(basename "${SHELL:-}")" in
-      zsh) set -- "${ZDOTDIR:-$HOME}/.zprofile" ;;
+      # A Mac's terminals are login shells; Linux's read ~/.zshrc.
+      zsh) set -- "${ZDOTDIR:-$HOME}/.zprofile"
+        [ "$(uname -s)" = Darwin ] || set -- "$@" "${ZDOTDIR:-$HOME}/.zshrc" ;;
       # A login shell reads the first of the last three; one that isn't a
       # login, ~/.bashrc.
       bash)
@@ -135,20 +137,20 @@ case ":$PATH:" in
         set -- "$HOME/.bashrc" "$login" ;;
       *) set -- ;;
     esac
+    hint="open a new terminal, or run: $export"
+    [ $# != 0 ] || hint="add $bin to your shell's PATH to run plow by name: $export"
     for profile do
       [ -f "$profile" ] && grep -qxF -e "$export" -e "$line" -e "$export  # added by latch's installer" "$profile" && continue
       {
         # A profile that doesn't end in a newline gets one first.
         if [ -s "$profile" ] && [ -n "$(tail -c 1 "$profile")" ]; then echo; fi
         printf '%s\n' "$line"
-      } >> "$profile" && echo "added $bin to your PATH in $profile" ||
+      } >> "$profile" && echo "added $bin to your PATH in $profile" || {
         echo "could not write $profile" >&2
+        hint="add $bin to your shell's PATH to run plow by name: $export"
+      }
     done
-    if [ $# = 0 ]; then
-      echo "add $bin to your shell's PATH to run plow by name: $export"
-    else
-      echo "to run plow in this terminal, open a new one or run: $export"
-    fi
+    printf 'to run plow in this terminal, %s\n' "$hint"
     ;;
 esac
 # On a Mac, the next command, as one shell word: the bin folder may hold

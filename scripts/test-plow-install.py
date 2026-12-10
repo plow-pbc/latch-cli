@@ -79,7 +79,8 @@ class PlowInstall(unittest.TestCase):
             )
             result.profiles = {path.name: path.read_text() for path in root.glob(".*")
                                if path.is_file()}
-            installed = caller / "tools bin/plow"
+            named = args[args.index("--bin-dir") + 1] if "--bin-dir" in args[:-1] else None
+            installed = caller / named / "plow" if named else root / ".local/bin/plow"
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
@@ -150,11 +151,15 @@ class PlowInstall(unittest.TestCase):
     def test_the_bin_folder_goes_on_path_in_the_shells_profiles_once(self):
         export = 'export PATH="$HOME/caller/tools bin:$PATH"'
         plows, latchs = f"{export}  # added by plow's installer\n", f"{export}  # added by latch's installer"
+        # A Mac's terminals are login shells; Linux's read ~/.zshrc.
+        zsh = [".zprofile", *[".zshrc"] * (SYSTEM == "Linux")]
         for shell, before, on_path, after, said in [
-            ("/bin/zsh", (), False, {".zprofile": plows}, f"open a new one or run: {export}"),
+            ("/bin/zsh", (), False, dict.fromkeys(zsh, plows), f"open a new terminal, or run: {export}"),
             # A rerun, and a line commented out, which puts nothing on PATH.
-            ("/bin/zsh", [(".zprofile", plows)], False, {".zprofile": plows}, export),
-            ("/bin/zsh", [(".zprofile", f"# {export}")], False, {".zprofile": f"# {export}\n{plows}"}, export),
+            ("/bin/zsh", [(".zprofile", plows), (".zshrc", plows)], False,
+             {".zprofile": plows, ".zshrc": plows}, export),
+            ("/bin/zsh", [(".zprofile", f"# {export}")], False,
+             {**dict.fromkeys(zsh, plows), ".zprofile": f"# {export}\n{plows}"}, export),
             ("/bin/zsh", (), True, {}, None),
             ("/bin/bash", [(".bash_profile", latchs)], False,
              {".bash_profile": latchs, ".bashrc": plows}, export),
@@ -168,6 +173,16 @@ class PlowInstall(unittest.TestCase):
                     self.assertIn(said, result.stdout)
                 else:
                     self.assertNotIn("PATH", result.stdout)
+
+    def test_a_bin_folders_name_is_printed_as_the_profile_has_it_or_not_at_all(self):
+        # The hint keeps the profile's backslashes, which dash's echo would not.
+        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "back\\slash"))
+        self.assertIn('run: export PATH="$HOME/caller/back\\\\slash:$PATH"\n', result.stdout)
+        # PATH can't hold a folder with a colon: nothing names it there.
+        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "a:b"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("which holds a colon: run plow as", result.stdout)
+        self.assertEqual(result.profiles, {})
 
     def test_install_sh_carries_the_key_latch_update_checks(self):
         update = (ROOT / "latch/src/update.rs").read_text()
