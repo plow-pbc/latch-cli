@@ -1243,45 +1243,7 @@ pub enum AgentsAction {
     ///
     /// Latch doesn't build or publish images: --image takes one already on a
     /// public registry, named by its digest.
-    #[command(group(clap::ArgGroup::new("target").required(true).args(["cloud", "image", "own"])))]
-    New {
-        /// A cloud agent of this kind, from `latch agents catalog`
-        #[arg(long, value_name = "KIND")]
-        cloud: Option<String>,
-        /// A public image for Plow to run, in the form
-        /// REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in
-        /// DIGEST. Plow pulls it without signing in
-        #[arg(long, value_name = "REF")]
-        image: Option<String>,
-        /// An agent you run yourself, with --credential-file
-        #[arg(long, requires = "credential_file")]
-        own: bool,
-        /// Where to write your own agent's credential, as an environment file:
-        /// a new file in a folder that already exists, made private (mode 600)
-        /// before the agent is created, never overwritten
-        // clap drops a requirement on an argument that conflicts with one
-        // given, so `requires = "own"` would let a cloud target through: each
-        // own option conflicts with the cloud targets itself.
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["cloud", "image"])]
-        credential_file: Option<PathBuf>,
-        /// The Plow address written to the file as PLOW_API_BASE. By default,
-        /// the one you're logged in to. Use an address the agent can reach,
-        /// without /v1; Latch still creates the agent through your own login
-        #[arg(
-            long,
-            value_name = "URL",
-            requires = "credential_file",
-            conflicts_with_all = ["cloud", "image"]
-        )]
-        agent_api_url: Option<String>,
-        /// The agent's name; names need not be unique
-        #[arg(long)]
-        name: String,
-        /// The phone line it answers on: a line's uid or number, from
-        /// `latch agents lines`
-        #[arg(long)]
-        line: String,
-    },
+    New(NewAgentArgs),
     /// Save the contact card of an agent's line, by the agent's uid or exact name
     ///
     /// A vCard, its persona's photo included
@@ -1337,6 +1299,60 @@ pub enum AgentsAction {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Args, Debug)]
+#[command(group(clap::ArgGroup::new("target").required(true).args(["cloud", "image", "own"])))]
+pub struct NewAgentArgs {
+    /// A cloud agent of this kind, from `latch agents catalog`
+    #[arg(long, value_name = "KIND")]
+    pub cloud: Option<String>,
+    /// A public image for Plow to run, in the form
+    /// REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in
+    /// DIGEST. Plow pulls it without signing in
+    #[arg(long, value_name = "REF")]
+    pub image: Option<String>,
+    /// An agent you run yourself, with --credential-file
+    #[arg(long, requires = "credential_file")]
+    pub own: bool,
+    /// Where to write your own agent's credential, as an environment file:
+    /// a new file in a folder that already exists, private (mode 600), that
+    /// appears whole once the agent is created and is never overwritten
+    // clap drops a requirement on an argument that conflicts with one
+    // given, so `requires = "own"` would let a cloud target through: each
+    // own option conflicts with the cloud targets itself.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["cloud", "image"])]
+    pub credential_file: Option<PathBuf>,
+    /// The Plow address written to the file as PLOW_API_BASE. By default,
+    /// the one you're logged in to. Use an address the agent can reach,
+    /// without /v1; Latch still creates the agent through your own login
+    #[arg(
+        long,
+        value_name = "URL",
+        requires = "credential_file",
+        conflicts_with_all = ["cloud", "image"]
+    )]
+    pub agent_api_url: Option<String>,
+    /// The agent's name; names need not be unique
+    #[arg(long)]
+    pub name: String,
+    /// The phone line it answers on: a line's uid or number, from
+    /// `latch agents lines`
+    #[arg(long)]
+    pub line: String,
+    /// A first text to your linked phone number or Apple ID, from your own
+    /// agent's line, opening your chat with it; the output's `greeting`
+    /// reports the result
+    #[arg(long, value_name = "TEXT", conflicts_with_all = ["cloud", "image"])]
+    pub greeting: Option<String>,
+    /// Names this create, so repeating it (same key, same request, its line
+    /// still listed) within 24 hours, before the agent's credential is used,
+    /// gives the same agent (an own agent with a fresh credential) and sends
+    /// no second greeting. Retry with a free credential path: once no create
+    /// is running, move aside the temporary file an interrupted create left
+    /// beside it (`.agent.env.latch-new` beside `agent.env`)
+    #[arg(long, value_name = "KEY")]
+    pub idempotency_key: Option<String>,
 }
 
 #[derive(Args, Debug)]

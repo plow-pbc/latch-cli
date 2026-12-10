@@ -233,6 +233,9 @@ pub struct CreatedAgent {
     pub agent: ListedAgent,
     /// An own agent's credential, which Plow shows only now.
     pub token: Option<String>,
+    /// What became of the create's greeting: `sent`, `unconfirmed`,
+    /// `failed` or `none`; absent when it asked for none.
+    pub greeting: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -550,9 +553,12 @@ impl Plow {
         line_uid: &str,
         name: &str,
         provider: &str,
+        greeting: Option<&str>,
+        idempotency_key: Option<&str>,
     ) -> Result<CreatedAgent, Failure> {
         let url = format!("{}/v1/agents", self.api_url);
-        let body = serde_json::json!({"line_uid": line_uid, "name": name, "provider": provider});
+        let body = serde_json::json!({"line_uid": line_uid, "name": name, "provider": provider,
+                                      "greeting": greeting, "idempotency_key": idempotency_key});
         let response = self.send(self.http.post(url).json(&body)).await?;
         response.json().await.map_err(|_| bad_answer())
     }
