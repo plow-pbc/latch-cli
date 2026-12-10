@@ -290,3 +290,20 @@ fn a_key_that_overrides_claudes_login_is_named_not_logged_in_again() {
     );
     assert!(!mac.calls().contains("auth login"), "{}", mac.calls());
 }
+
+#[test]
+fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
+    let mac = Mac::new(true);
+    said(&mac.setup());
+    // With nothing newer and no answer to print, the fake updaters fail.
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(message.contains("`kitchen update` did not work"), "{line}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
+    assert!(
+        mac.calls().contains("claude auth status"),
+        "{}",
+        mac.calls()
+    );
+}

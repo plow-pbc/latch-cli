@@ -19,35 +19,20 @@ use crate::{logo, output, paint, signature};
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
-    tool(
-        "tmux",
-        || Ok(installs(Command::new("brew").args(["install", "tmux"]))),
-        false,
-    )?;
-    let claude = tool(
-        "claude",
-        || fetched("https://claude.ai/install.sh", "bash"),
-        false,
-    )?;
+    let mut unfinished = Vec::new();
+    let brew = || Ok(installs(Command::new("brew").args(["install", "tmux"])));
+    tool("tmux", brew, false, &mut unfinished)?;
+    let claude = tool("claude", install_claude, false, &mut unfinished)?;
     // Its own setup and login are left to plow's.
-    let latch = || {
-        let (dir, tag) = LATCH.installer()?;
-        let script = dir.path().join("install.sh");
-        Ok(installs(
-            Command::new("/bin/sh")
-                .arg(script)
-                .args([&tag, "--non-interactive"]),
-        ))
-    };
-    tool("latch", latch, true)?;
-    let kitchen = || {
-        let (dir, _) = KITCHEN.installer()?;
-        Ok(installs(
-            Command::new("/bin/sh").arg(dir.path().join("install.sh")),
-        ))
-    };
-    tool("kitchen", kitchen, true)?;
+    LATCH.ensure(&mut unfinished, |latch, tag| {
+        latch.args([tag, "--non-interactive"]);
+    })?;
+    KITCHEN.ensure(&mut unfinished, |_, _| {})?;
     claude_signed_in(&claude)?;
+    if !unfinished.is_empty() {
+        let message = format!("setup did the rest, but {}", unfinished.join("; "));
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
     say(&format!("Done. Run {} again any time.", again()));
     Ok(())
 }
@@ -59,13 +44,14 @@ fn installs(command: &mut Command) -> bool {
     status.is_ok_and(|status| status.success())
 }
 
-/// Downloads the installer at `url` into a private folder, then runs it
-/// with `shell`: none of it runs unless all of it arrived.
-fn fetched(url: &str, shell: &str) -> Result<bool, Failure> {
+/// Downloads Claude Code's installer into a private folder, then runs it:
+/// none of it runs unless all of it arrived.
+fn install_claude() -> Result<bool, Failure> {
     let dir = private_folder()?;
     let script = dir.path().join("install.sh");
+    let url = "https://claude.ai/install.sh";
     let downloaded = installs(Command::new("curl").args(["-fsSL", url, "-o"]).arg(&script));
-    Ok(downloaded && installs(Command::new(shell).arg(&script)))
+    Ok(downloaded && installs(Command::new("bash").arg(&script)))
 }
 
 /// A new folder only this user can open, so no one else can change an
@@ -83,12 +69,11 @@ fn private_folder() -> Result<tempfile::TempDir, Failure> {
     })
 }
 
-/// Where a program's signed releases are, below `base`: `latest`, naming
-/// the newest, and each release's `SHA256SUMS` and `install.sh` in
-/// `folder/<tag>/`, both signatures' trusted comments `<program> <tag>`.
+/// Where a program's signed releases are: `latest`, naming the newest, and
+/// each release's `SHA256SUMS` and `install.sh` in `folder/<tag>/`, both
+/// signatures' trusted comments `<program> <tag>`.
 struct Releases {
     program: &'static str,
-    base: &'static str,
     latest: &'static str,
     folder: &'static str,
     /// The minisign public key; a debug build takes another from
@@ -98,21 +83,36 @@ struct Releases {
 
 const LATCH: Releases = Releases {
     program: "latch",
-    base: "https://releases.plow.co/latch-cli",
-    latest: "latest.json",
-    folder: "releases",
+    latest: "https://releases.plow.co/latch-cli/latest.json",
+    folder: "https://releases.plow.co/latch-cli/releases",
     key: "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu",
 };
 
 const KITCHEN: Releases = Releases {
     program: "kitchen",
-    base: "https://github.com/plow-pbc/kitchen/releases",
-    latest: "latest/download/latest.json",
-    folder: "download",
+    latest: "https://github.com/plow-pbc/kitchen/releases/latest/download/latest.json",
+    folder: "https://github.com/plow-pbc/kitchen/releases/download",
     key: "RWSedcUWMQFtSqUudjZcwrlSNZhdpiJg41KYmGVXvc9oR1B8+ww7f4eF",
 };
 
 impl Releases {
+    /// The program where it is, else installed by its checked installer,
+    /// given its arguments by `arguments` with the release's tag.
+    fn ensure(
+        &self,
+        unfinished: &mut Vec<String>,
+        arguments: impl FnOnce(&mut Command, &str),
+    ) -> Result<PathBuf, Failure> {
+        let install = || {
+            let (dir, tag) = self.installer()?;
+            let mut installer = Command::new("/bin/sh");
+            installer.arg(dir.path().join("install.sh"));
+            arguments(&mut installer, &tag);
+            Ok(installs(&mut installer))
+        };
+        tool(self.program, install, true, unfinished)
+    }
+
     /// The newest release's tag, and a folder only this user can open holding
     /// its install.sh, once that checks out: `latest` names the release and its
     /// `SHA256SUMS` lists the installer's hash, each signed with the key. The
@@ -123,13 +123,10 @@ impl Releases {
         let key = test_key.filter(|_| cfg!(debug_assertions));
         let key = key.as_deref().unwrap_or(self.key);
         let get = |path: &str| {
-            let out = Command::new("curl")
-                .args(["-fsSL", &format!("{}/{path}", self.base)])
-                .output();
+            let out = Command::new("curl").args(["-fsSL", path]).output();
             let out = out.ok().filter(|out| out.status.success());
-            out.map(|out| out.stdout).ok_or_else(|| {
-                Failure::new(FAILED, format!("could not download {program}'s {path}"))
-            })
+            out.map(|out| out.stdout)
+                .ok_or_else(|| Failure::new(FAILED, format!("could not download {path}")))
         };
         let refused = |why: String| {
             Failure::new(
@@ -175,13 +172,15 @@ impl Releases {
     }
 }
 
-/// `name` where it is, else installed by `install`. With
-/// `update`, one already there is updated by its own `NAME update`, which
-/// installs only a newer release: setup never installs over one.
+/// `name` where it is, else installed by `install`. With `update`, one
+/// already there is updated by its own `NAME update`, which installs only a
+/// newer release: setup never installs over one. An update that fails is
+/// added to `unfinished`, and setup goes on with the one installed.
 fn tool(
     name: &str,
     install: impl FnOnce() -> Result<bool, Failure>,
     update: bool,
+    unfinished: &mut Vec<String>,
 ) -> Result<PathBuf, Failure> {
     if let Some(path) = find(name) {
         let before = version(&path);
@@ -205,6 +204,7 @@ fn tool(
             (false, _) => {
                 let printed = String::from_utf8_lossy(&out.stderr);
                 let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
+                unfinished.push(format!("`{name} update` did not work: {why}"));
                 format!(
                     "{name}: {}; `{name} update` did not work: {why}",
                     version(&path)
@@ -235,7 +235,7 @@ fn tool(
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
     }
     say(&format!("Installing {name}…"));
-    let installed = install()?;
+    let installed = install().map_err(|failure| failure.next(&again()))?;
     let path = find(name).filter(|_| installed);
     let failed = || Failure::new(FAILED, format!("{name} did not install")).next(&again());
     let path = path.ok_or_else(failed)?;
