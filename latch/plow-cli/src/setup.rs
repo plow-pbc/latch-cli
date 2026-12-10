@@ -593,7 +593,7 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
     let config = &config.canonicalize().unwrap_or(config.to_path_buf());
     let not_json = || {
         let message = format!(
-            "{} is not Claude Code's JSON; fix or move it.",
+            "Can't use {} as Claude Code's config. Fix or move the file.",
             config.display()
         );
         Failure::new(FAILED, message)
@@ -694,7 +694,7 @@ mod tests {
             std::fs::write(&config, text).unwrap();
             let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
             assert!(
-                failed.message.contains("fix or move it"),
+                failed.message.contains("Fix or move the file."),
                 "{}",
                 failed.message
             );
