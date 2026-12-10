@@ -181,10 +181,12 @@ fn run() -> Result<(), Failure> {
         return Err(Failure::new(FAILED, message).next(&again()));
     }
     say("");
-    done(&format!("{name} is still running in the background."));
+    done(&format!(
+        "{name}'s kitchen is still running in the background."
+    ));
     let number = &agent.number;
-    say(&format!("  Text it at {number}."));
-    say(&format!("  To open it again:  {back}"));
+    say(&format!("  Text {name} at {number} anytime."));
+    say(&format!("  To drop back in: {back}"));
     Ok(())
 }
 
@@ -198,21 +200,20 @@ fn handoff(
     input: &mut dyn BufRead,
 ) -> Result<(), Failure> {
     let (name, number) = (&agent.name, &agent.number);
-    let (folder, back) = (tilde(&agent.folder, home), come_back(agent, home, kitchen));
+    let back = come_back(agent, home, kitchen);
     let first = match made {
-        true => format!("• {name} gets {number} and texts you hello."),
-        false => format!("• {name} is already set up, on {number}."),
+        true => format!("• {name} gets {number} and sends you a quick hello."),
+        false => format!("• {name} is already set up on {number}."),
     };
     let lines = [
-        "Almost there. When you press Enter:".to_string(),
+        format!("You're almost set. Next, we'll launch {name}'s kitchen:"),
         String::new(),
         first,
-        format!("• We launch {name}'s kitchen and open it here,"),
-        format!("  in its folder ({folder})."),
+        format!("• {name}'s kitchen opens right here in this window."),
+        "• If Claude asks a question or two, just answer to finish up.".into(),
         String::new(),
-        format!("{name} keeps running in the background: close this"),
-        "  window whenever you like to leave it running.".into(),
-        format!("To open it again: {back}"),
+        format!("Feel free to close this window anytime — {name} stays running."),
+        format!("To drop back in: {back}"),
         String::new(),
         "(Or press Ctrl-b then d to step out and keep this window.)".into(),
     ];
@@ -238,7 +239,7 @@ fn handoff(
         "  {}\n",
         dim(&format!("╰{}╯", "─".repeat(width + 2)))
     ));
-    print!("  Press Enter to open {name} ");
+    print!("  Press Enter to launch {name}'s kitchen ");
     std::io::stdout().flush().ok();
     // Only Enter itself: not a word, nor spaces with no Enter after them.
     let mut answer = String::new();
