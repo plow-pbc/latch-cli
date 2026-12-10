@@ -144,11 +144,11 @@ impl Receiving {
 
     /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
     /// where it was.
-    pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {
+    pub fn advance(&self, chat: &str, id: &str) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
-        cursors.insert(chat.into(), id.map(str::to_owned));
+        cursors.insert(chat.into(), Some(id.to_owned()));
         let record = Record { cursors };
         write(&held.file, &record)?;
         held.cursors = record.cursors;
@@ -253,7 +253,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
         here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", Some("m1")).unwrap();
+        here.advance("c1", "m1").unwrap();
         let there = Receiving::new(home.path());
         there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
         assert_eq!(there.cursors(), Cursors::new());

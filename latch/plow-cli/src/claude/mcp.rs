@@ -1163,7 +1163,21 @@ mod tests {
         say(chats.path(), "c1", "m2", "inbound", "during the retry");
         fs::remove_dir(chats.path().join("c2.jsonl")).unwrap();
         say(chats.path(), "c2", "n1", "inbound", "more history");
+        say(
+            chats.path(),
+            "c3",
+            "o1",
+            "inbound",
+            "a chat begun during the retry",
+        );
         assert!(session.take().await.unwrap().contains(">during the retry<"));
+        assert!(
+            session
+                .take()
+                .await
+                .unwrap()
+                .contains(">a chat begun during the retry<")
+        );
         assert_eq!(session.take().await, None);
     }
 

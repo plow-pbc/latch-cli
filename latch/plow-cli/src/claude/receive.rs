@@ -69,8 +69,7 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
                 }
                 // Nothing later is offered until the cursor is kept: the
                 // plugin knows only the last turn it took.
-                until_ok(|| std::future::ready(receiving.advance(&chat.uid, Some(&message.uid))))
-                    .await;
+                until_ok(|| std::future::ready(receiving.advance(&chat.uid, &message.uid))).await;
             }
         }
         // After the messages, so a reaction comes after the one it is on.
@@ -109,28 +108,36 @@ async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<Fil
     files
 }
 
-/// The first time the agent receives here, each chat starts after its newest
-/// message: what came before is history, read with read_chat. A chat's
-/// newest, once read, is kept across retries: one that came meanwhile is
-/// delivered.
+/// The first time the agent receives here, each chat there is now starts
+/// after its newest message: what came before is history, read with
+/// read_chat. A chat that appears later is new, delivered from its first
+/// message. A newest message, once read, is kept across retries.
 async fn start_cursors(source: &impl Source, receiving: &Receiving) {
     let mut cursors = std::collections::BTreeMap::new();
-    loop {
-        let read = async {
-            for chat in source.chats().await? {
-                if let std::collections::btree_map::Entry::Vacant(cursor) = cursors.entry(chat.uid)
-                {
-                    let newest = source.newest(cursor.key()).await?;
-                    cursor.insert(newest);
+    let listed = until_ok(|| source.chats()).await;
+    let mut unread: Vec<String> = listed.into_iter().map(|chat| chat.uid).collect();
+    while !unread.is_empty() {
+        let mut failed = Vec::new();
+        for uid in unread {
+            match source.newest(&uid).await {
+                Ok(newest) => {
+                    cursors.insert(uid, newest);
                 }
+                Err(_) => failed.push(uid),
             }
-            receiving.begin(cursors.clone())
-        };
-        match read.await {
-            Ok(()) => return,
-            Err(_) => tokio::time::sleep(RETRY).await,
         }
+        if failed.is_empty() {
+            break;
+        }
+        tokio::time::sleep(RETRY).await;
+        // A chat gone meanwhile has nothing to deliver.
+        let listed = until_ok(|| source.chats()).await;
+        unread = failed
+            .into_iter()
+            .filter(|uid| listed.iter().any(|chat| &chat.uid == uid))
+            .collect();
     }
+    until_ok(|| std::future::ready(receiving.begin(cursors.clone()))).await;
 }
 
 /// What `attempt` gives once it succeeds, asked again after each failure.
