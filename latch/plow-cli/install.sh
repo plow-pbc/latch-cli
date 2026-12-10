@@ -114,13 +114,14 @@ mv -f "$new" "$bin/plow"
 # plow as one shell word, to paste: the bin folder may hold spaces or quotes.
 word="'$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")'"
 # Claude Code starts plow's server by the name plow, on the session's PATH,
-# so a bin folder off PATH goes on it in the shell's profiles, as latch's
-# installer does. A profile that already puts it there (latch's own line, or
-# this one) is left alone. A folder with a colon can't be a PATH entry.
+# so its folder goes on it in the shell's profiles, as latch's installer
+# does, even when this terminal's PATH has it: that may be an export of this
+# terminal's only. A profile that already puts it there (latch's own line,
+# or this one) is left alone. A folder with a colon can't be a PATH entry.
 colon=
 case "$bin" in *:*) colon=1; printf '%s\n' "PATH can't name $bin, which holds a colon: run plow as $word" ;; esac
-case "$colon:$PATH:" in
-  1:* | *":$bin:"*) ;;
+case "$colon" in
+  1) ;;
   *)
     dir=$bin prefix=
     case "$bin" in "$HOME"/*) dir=${bin#"$HOME"/} prefix='$HOME/' ;; esac
@@ -152,7 +153,7 @@ case "$colon:$PATH:" in
         hint="add $bin to your shell's PATH to run plow by name: $export"
       }
     done
-    printf 'to run plow in this terminal, %s\n' "$hint"
+    case ":$PATH:" in *":$bin:"*) ;; *) printf 'to run plow in this terminal, %s\n' "$hint" ;; esac
     ;;
 esac
 # On a Mac, the next command.

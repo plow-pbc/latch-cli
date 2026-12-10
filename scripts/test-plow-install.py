@@ -161,7 +161,8 @@ class PlowInstall(unittest.TestCase):
              {".zprofile": plows, ".zshrc": plows}, export),
             ("/bin/zsh", [(".zprofile", f"# {export}")], False,
              {**dict.fromkeys(zsh, plows), ".zprofile": f"# {export}\n{plows}"}, export),
-            ("/bin/zsh", (), True, {}, None),
+            # This terminal's PATH may be an export of its own: no hint, but the profile.
+            ("/bin/zsh", (), True, dict.fromkeys(zsh, plows), None),
             ("/bin/bash", [(".bash_profile", latchs)], False,
              {".bash_profile": latchs, ".bashrc": plows}, export),
             ("/bin/fish", (), False, {}, f"to your shell's PATH to run plow by name: {export}"),
@@ -173,7 +174,7 @@ class PlowInstall(unittest.TestCase):
                 if said:
                     self.assertIn(said, result.stdout)
                 else:
-                    self.assertNotIn("PATH", result.stdout)
+                    self.assertNotIn("this terminal", result.stdout)
 
     def test_a_bin_folders_name_is_printed_as_the_profile_has_it_or_not_at_all(self):
         # The hint keeps the profile's backslashes, which dash's echo would not.
