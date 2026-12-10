@@ -183,9 +183,7 @@ fn run() -> Result<(), Failure> {
     say("");
     done(&format!("{name} is still running in the background."));
     let number = &agent.number;
-    say(&format!(
-        "  If Claude asks anything first, answer it there; then text it at {number}."
-    ));
+    say(&format!("  Text it at {number}."));
     say(&format!("  To open it again:  {back}"));
     Ok(())
 }
@@ -209,12 +207,11 @@ fn handoff(
         "Almost there. When you press Enter:".to_string(),
         String::new(),
         first,
-        format!("• {name} starts in the background, and we open it here,"),
+        format!("• We launch {name}'s kitchen and open it here,"),
         format!("  in its folder ({folder})."),
-        "• If Claude asks anything first, answer it here.".into(),
         String::new(),
-        "To leave: close this tab or window whenever you like.".into(),
-        format!("  {name} keeps running in the background."),
+        format!("{name} keeps running in the background: close this"),
+        "  window whenever you like to leave it running.".into(),
         format!("To open it again: {back}"),
         String::new(),
         "(Or press Ctrl-b then d to step out and keep this window.)".into(),
