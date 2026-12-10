@@ -1348,9 +1348,9 @@ pub struct NewAgentArgs {
     /// Names this create, so repeating it (same key, same request, its line
     /// still listed) within 24 hours, before the agent's credential is used,
     /// gives the same agent (an own agent with a fresh credential) and sends
-    /// no second greeting. The repeat needs its --credential-file free, and
-    /// the `.NAME.latch-new` beside it that latch writes it through: once no
-    /// create is running, move aside one an interrupted create left
+    /// no second greeting. Retry with a free credential path: once no create
+    /// is running, move aside the temporary file an interrupted create left
+    /// beside it (`.agent.env.latch-new` beside `agent.env`)
     #[arg(long, value_name = "KEY")]
     pub idempotency_key: Option<String>,
 }
