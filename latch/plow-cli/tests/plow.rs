@@ -38,6 +38,7 @@ fn version_is_json_on_one_line_or_indented_with_the_same_content() {
     let version = answer(&["--version"]);
     let text = version["version"].as_str().unwrap();
     assert!(text.starts_with("0.1.0 (commit "), "{text}");
+    assert!(text.ends_with(", local build)"), "{text}");
     let pretty = plow(&["--version", "--pretty"]);
     assert!(String::from_utf8_lossy(&pretty.stdout).lines().count() > 1);
     assert_eq!(answer(&["--version", "--pretty"]), version);
