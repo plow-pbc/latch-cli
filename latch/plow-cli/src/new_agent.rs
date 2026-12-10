@@ -22,9 +22,6 @@ pub struct Agent {
     pub folder: PathBuf,
     pub name: String,
     pub number: String,
-    /// What became of this run's greeting (`sent`, `unconfirmed`, `failed`);
-    /// none when the folder already held the agent.
-    pub greeting: Option<String>,
 }
 
 /// A create sent but not known to have finished, kept until the credential
@@ -113,7 +110,6 @@ pub fn make(
                     folder: folder.clone(),
                     name: name.clone(),
                     number,
-                    greeting: None,
                 };
                 ready(&picked, true, input)?;
                 let key = format!("{:032x}", rand::random::<u128>());
@@ -166,11 +162,10 @@ pub fn make(
                     folder,
                     name: text(&made, "/agent/name"),
                     number: text(&made, "/agent/line/number"),
-                    greeting: made["greeting"].as_str().map(Into::into),
                 };
                 let (name, number) = (&agent.name, &agent.number);
                 crate::progress::done(&format!("{name} is {number}"));
-                match agent.greeting.as_deref() {
+                match made["greeting"].as_str() {
                     Some("sent") => crate::progress::done(&format!("{name} texted you")),
                     Some("failed") => crate::progress::warn(&format!("{name}'s hello didn't send")),
                     _ => crate::progress::warn(&format!(
@@ -267,7 +262,6 @@ fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure>
         folder,
         name: text(&shown, "/agent/name"),
         number: text(&shown, "/agent/line/number"),
-        greeting: None,
     })
 }
 
@@ -455,10 +449,7 @@ esac
         );
         assert_eq!(made.folder, dir.path().join("agents/robin-hood"));
         assert_eq!(made.name, "Made", "the name as latch made it");
-        assert_eq!(
-            (made.greeting.as_deref(), made.number.as_str()),
-            (Some("sent"), "+15550000003")
-        );
+        assert_eq!(made.number, "+15550000003");
         let create = &creates(dir.path())[0];
         assert!(create.contains("--name=Robin Hood --line ln_"), "{create}");
         assert!(
@@ -554,7 +545,7 @@ esac
 
         let (made, _) = run(dir.path(), "Robin\ny\n");
         let made = made.unwrap();
-        assert_eq!((made.name.as_str(), made.greeting), ("Robin", None));
+        assert_eq!(made.name, "Robin");
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
 
         // A link where the pending create goes is replaced; one where the

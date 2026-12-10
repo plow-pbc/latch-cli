@@ -231,11 +231,15 @@ fn handoff(
         "  {}\n",
         dim(&format!("╰{}╯", "─".repeat(width + 2)))
     ));
-    new_agent::ask(
+    let answer = new_agent::ask(
         input,
         &mut std::io::stdout(),
         &format!("  Press Enter to open {name} "),
     )?;
+    if !answer.is_empty() {
+        let message = format!("setup stopped before opening {name}: it goes on only with Enter");
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
     say("");
     Ok(())
 }
@@ -414,10 +418,7 @@ impl Releases {
         let key = test_key.filter(|_| cfg!(debug_assertions));
         let key = key.as_deref().unwrap_or(self.key);
         let get = |path: &str| {
-            let out = Command::new("curl")
-                .args(["-fsSL", path])
-                .stderr(progress::to_log())
-                .output();
+            let out = Command::new("curl").args(["-fsSL", path]).output();
             let out = out.ok().filter(|out| out.status.success());
             out.map(|out| out.stdout)
                 .ok_or_else(|| Failure::new(FAILED, format!("could not download {path}")))
@@ -550,7 +551,7 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
             // A plow plugin installed for every folder must not receive the agent's chats here.
             .env("PLOW_RECEIVE", "off")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(progress::to_log())
             .stderr(progress::to_log())
             .status()
     });

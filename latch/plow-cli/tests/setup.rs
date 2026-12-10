@@ -475,6 +475,19 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
 }
 
 #[test]
+fn anything_but_enter_at_the_handoff_makes_nothing() {
+    let mac = Mac::new(true);
+    let out = mac.answering("\nRobin\n\nno\n");
+    assert!(!out.status.success());
+    let calls = mac.calls();
+    for call in ["agents new", "kitchen open", "attach"] {
+        assert!(!calls.contains(call), "{call}: {calls}");
+    }
+    let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
+    assert!(!pending.exists());
+}
+
+#[test]
 fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let mac = Mac::new(true);
     // The input ends at "Press Enter": no agent is made, nothing texts.
