@@ -545,7 +545,7 @@ esac
             creates.iter().all(|create| !create.contains("ln_1")),
             "{creates:?}"
         );
-        assert!(!creates[1].contains("k1"), "{creates:?}");
+        assert_ne!(key(&creates[1]), "k1");
         // Unless the agent there may be that create's own, which its key
         // answers with.
         fs::write(home.join("setup.json"), saved).unwrap();
