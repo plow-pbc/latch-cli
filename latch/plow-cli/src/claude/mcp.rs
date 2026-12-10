@@ -1124,42 +1124,30 @@ mod tests {
             .await
             .unwrap();
         let listed = session.request("tools/list", json!({})).await;
-        let names: Vec<&str> = listed["result"]["tools"]
+        // Claude Code defers MCP tools behind tool search, so an agent that
+        // loads only send_message never sees typing: both load upfront.
+        let tools: Vec<(&str, bool)> = listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
+            .map(|tool| {
+                let upfront = tool["_meta"]["anthropic/alwaysLoad"] == true;
+                (tool["name"].as_str().unwrap(), upfront)
+            })
             .collect();
         assert_eq!(
-            names,
+            tools,
             [
-                "list_chats",
-                "read_chat",
-                "send_message",
-                "create_chat",
-                "get_attachment",
-                "typing",
-                "react",
-                "inbox"
+                ("list_chats", false),
+                ("read_chat", false),
+                ("send_message", true),
+                ("create_chat", false),
+                ("get_attachment", false),
+                ("typing", true),
+                ("react", false),
+                ("inbox", false),
             ]
         );
-    }
-
-    /// Claude Code defers an MCP server's tools behind tool search, so an
-    /// agent that loads only send_message never sees typing: both load upfront.
-    #[tokio::test(start_paused = true)]
-    async fn typing_and_send_message_load_upfront() {
-        let (home, chats) = folders();
-        let mut session = Session::start(home.path(), chats.path());
-        let listed = session.request("tools/list", json!({})).await;
-        let upfront: Vec<&str> = listed["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        assert_eq!(upfront, ["send_message", "typing"]);
     }
 
     /// Claude Code puts these in the session's system prompt.
