@@ -712,19 +712,20 @@ fn move_refused(failure: Failure, name: &str, uid: &str, to: &PlowLine) -> Failu
 /// running: the Claude Code session plow setup started for it, when `home`'s
 /// `Plow/agents` has its folder, with the command that stops it.
 fn removal_detail(own: bool, uid: &str, home: &Path, path: &OsStr) -> String {
-    let program = match (own, session_folder(&home.join("Plow/agents"), uid)) {
-        (false, _) => String::new(),
-        (true, Some(folder)) => format!(
-            " If the Claude Code session plow setup started for it is still running, stop it \
-             with: cd {} && {} close",
+    let effect =
+        "Its credential stops working at once, its line is freed and its chats are closed.";
+    if !own {
+        return effect.into();
+    }
+    match session_folder(&home.join("Plow/agents"), uid) {
+        Some(folder) => format!(
+            "{effect} If the Claude Code session plow setup started for it is still running, stop \
+             it with: cd {} && {} close",
             shell_word(&folder, home),
             find_kitchen(home, path).map_or("kitchen".into(), |kitchen| shell_word(&kitchen, home))
         ),
-        (true, None) => " The program you run for it keeps running until you stop it.".into(),
-    };
-    format!(
-        "Its credential stops working at once, its line is freed and its chats are closed.{program}"
-    )
+        None => format!("{effect} The program you run for it keeps running until you stop it."),
+    }
 }
 
 /// The folder under `agents` (plow setup's `~/Plow/agents`) whose
@@ -744,12 +745,14 @@ fn session_folder(agents: &Path, uid: &str) -> Option<PathBuf> {
 }
 
 /// kitchen in a folder on `path`, else in `~/.local/bin`, where setup
-/// installs it whether or not PATH has it yet.
+/// installs it whether or not PATH has it yet; absolute, so it runs after
+/// the `cd`.
 fn find_kitchen(home: &Path, path: &OsStr) -> Option<PathBuf> {
     std::env::split_paths(path)
         .chain([home.join(".local/bin")])
         .map(|dir| dir.join("kitchen"))
         .find(|file| file.is_file())
+        .and_then(|file| std::path::absolute(file).ok())
 }
 
 /// `path` as one shell word, from `~` when what follows needs no quoting.

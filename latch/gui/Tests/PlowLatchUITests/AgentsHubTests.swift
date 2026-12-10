@@ -73,6 +73,10 @@ struct AgentsHubTests {
         await app.askToRemove(agent)
         #expect(app.sheet == .confirm(.removeAgent(agent, detail: "What removing 00000000000000000000000000000002 does.")))
         #expect(client.removals.isEmpty)
+        // A sheet opened while latch was asked stays.
+        app.sheet = .choosingExport(try #require(app.hosts.first))
+        await app.askToRemove(agent)
+        #expect(app.sheet == .choosingExport(try #require(app.hosts.first)))
         app.sheet = nil
         client.refuse = .failed(LatchFailure(code: "plow_unreachable", message: "Plow can't be reached"))
         await app.askToRemove(agent)
