@@ -134,7 +134,7 @@ final class AppModel {
         switch confirmation {
         case .startHosting: await startHosting()
         case .stopHost: await stopHost()
-        case let .removeAgent(agent): await removeAgent(agent)
+        case let .removeAgent(agent, _): await removeAgent(agent)
         case let .removeVaultItem(item, host): await removeVaultItem(item, on: host)
         case let .removeDevice(device): await removeDevice(device.name)
         }

@@ -707,6 +707,34 @@ fn move_refused(failure: Failure, name: &str, uid: &str, to: &PlowLine) -> Failu
     failure
 }
 
+/// What removing an agent does, and for an own agent what it leaves
+/// running: the Claude Code session in `folder`, when plow setup made one.
+fn removal_detail(own: bool, folder: Option<&Path>) -> String {
+    let program = match (own, folder) {
+        (false, _) => String::new(),
+        (true, Some(folder)) => format!(
+            " A Claude Code session that plow setup started for it keeps running; to stop it, \
+             run: cd {} && kitchen close",
+            folder.display()
+        ),
+        (true, None) => " The program you run for it keeps running until you stop it.".into(),
+    };
+    format!(
+        "Its credential stops working at once, its line is freed and its chats are closed.{program}"
+    )
+}
+
+/// The folder under `agents` (plow setup's `~/Plow/agents`) whose
+/// `.plow/agent.env` notes `uid`, read for that note alone.
+fn session_folder(agents: &Path, uid: &str) -> Option<PathBuf> {
+    std::fs::read_dir(agents).ok()?.flatten().find_map(|entry| {
+        let env = std::fs::read_to_string(entry.path().join(".plow/agent.env")).ok()?;
+        env.lines()
+            .any(|line| line.strip_prefix("# plow-agent-uid: ").map(str::trim) == Some(uid))
+            .then(|| entry.path())
+    })
+}
+
 /// Removes `agent`, once its owner says so.
 async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Failure> {
     let own = agent.provider == OWN;
@@ -719,15 +747,9 @@ async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Fai
             failure.next = Some(format!("latch agents remove {} --yes", agent.uid).into());
             return Err(failure);
         }
-        let program = if own {
-            " The program you run for it keeps running until you stop it."
-        } else {
-            ""
-        };
-        let question = format!(
-            "Remove {what}? Its credential stops working at once, its line is freed and its \
-             chats are closed.{program}"
-        );
+        let folder = std::env::home_dir()
+            .and_then(|home| session_folder(&home.join("Plow/agents"), &agent.uid));
+        let question = format!("Remove {what}? {}", removal_detail(own, folder.as_deref()));
         if !term::confirm(&question) {
             let message = format!("kept {what}");
             return Err(Failure::new(code::not_removed, message));
@@ -907,5 +929,44 @@ mod tests {
             assert_eq!(error.code, "bad_host_answer", "{rules}");
             assert!(error.message.contains("studio"), "{error:?}");
         }
+    }
+
+    #[test]
+    fn an_agent_plow_setup_made_is_found_by_the_uid_its_folder_notes() {
+        let agents = tempfile::tempdir().unwrap();
+        for (folder, uid) in [("elm", "u-other"), ("cypress", UID)] {
+            let home = agents.path().join(folder).join(".plow");
+            std::fs::create_dir_all(&home).unwrap();
+            let env = format!(
+                "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: {uid}\n"
+            );
+            std::fs::write(home.join("agent.env"), env).unwrap();
+        }
+        std::fs::create_dir_all(agents.path().join("empty")).unwrap();
+        assert_eq!(
+            session_folder(agents.path(), UID),
+            Some(agents.path().join("cypress"))
+        );
+        assert_eq!(session_folder(agents.path(), "u-none"), None);
+        assert_eq!(session_folder(&agents.path().join("missing"), UID), None);
+    }
+
+    #[test]
+    fn removing_names_the_session_to_stop_when_plow_setup_made_one() {
+        let folder = Path::new("/Users/sam/Plow/agents/cypress");
+        let found = removal_detail(true, Some(folder));
+        assert!(
+            found.ends_with(
+                "A Claude Code session that plow setup started for it keeps running; to stop it, \
+                 run: cd /Users/sam/Plow/agents/cypress && kitchen close"
+            ),
+            "{found}"
+        );
+        let unknown = removal_detail(true, None);
+        assert!(unknown.ends_with("The program you run for it keeps running until you stop it."));
+        assert_eq!(
+            removal_detail(false, Some(folder)),
+            "Its credential stops working at once, its line is freed and its chats are closed."
+        );
     }
 }

@@ -86,6 +86,31 @@ struct AgentsHubTests {
         #expect(agent.displayName == shown ?? PhoneNumber("+16505550136")?.formatted())
     }
 
+    // Removing an own agent names the Claude Code session plow setup made
+    // for it, found by the uid its folder notes, and how to stop it; with
+    // none found, it says only that its program keeps running.
+    @Test func removingAnOwnAgentSaysHowToStopItsSession() throws {
+        let agents = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: agents) }
+        for (folder, uid) in [("elm", "u-other"), ("cypress", "u1")] {
+            let home = agents.appending(path: "\(folder)/.plow")
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            try "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: \(uid)\n"
+                .write(to: home.appending(path: "agent.env"), atomically: true, encoding: .utf8)
+        }
+        let own: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"Cypress","kind":"own"}"#)
+        let folder = try #require(own.sessionFolder(under: agents))
+        #expect(folder.lastPathComponent == "cypress")
+        #expect(Confirmation.removeAgent(own, folder: folder).detail.hasSuffix(
+            "A Claude Code session that plow setup started for it keeps running; to stop it, run: cd \(folder.path) && kitchen close"))
+        let other: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u2","name":"Oak","kind":"own"}"#)
+        #expect(other.sessionFolder(under: agents) == nil)
+        #expect(Confirmation.removeAgent(other, folder: nil).detail.hasSuffix("The program you run for it keeps running until you stop it."))
+        let cloud: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"Cypress","kind":"cloud"}"#)
+        #expect(Confirmation.removeAgent(cloud, folder: folder).detail
+            == "Its credential stops working at once, its phone line is freed and its chats are closed.")
+    }
+
     @Test func phoneNumbersAreWrittenAsTheirRegionWritesThem() {
         #expect(PhoneNumber("+16505550136")?.formatted(region: "US") == "(650) 555-0136")
         #expect(PhoneNumber("+16505550136")?.formatted(region: "GB") == "+1 650-555-0136")
