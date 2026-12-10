@@ -507,22 +507,28 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
 }
 
 #[test]
-fn the_numbers_persona_is_the_name_offered_and_another_is_told_what_texts_show() {
+fn the_numbers_persona_is_the_name_offered() {
     let mac = Mac::new(true);
     mac.write("persona", "\"Cypress\"");
-    let first = said(&mac.answering("\n\n\n\n"));
-    let listed = first.find("* 1) +15550000001  Cypress").expect(&first);
-    let asked = first.find("Name your agent [Cypress]:").expect(&first);
-    assert!(listed < asked, "{first}");
-    assert!(first.contains("• Cypress gets +15550000001"), "{first}");
-    assert!(!first.contains("will show"), "{first}");
+    let said = said(&mac.setup());
+    let listed = said.find("* 1) +15550000001  Cypress").expect(&said);
+    let asked = said.find("Name your agent [Cypress]:").expect(&said);
+    assert!(listed < asked, "{said}");
+    assert!(said.contains("• Cypress gets +15550000001"), "{said}");
+    assert!(!said.contains("contact card"), "{said}");
     assert!(mac.calls().contains("--name=Cypress"), "{}", mac.calls());
+}
 
-    let second = said(&mac.answering("\nRobin\n\n"));
+#[test]
+fn another_name_is_told_the_numbers_contact_card() {
+    let mac = Mac::new(true);
+    mac.write("persona", "\"Cypress\"");
+    let said = said(&mac.answering("\n\nRobin\n\n"));
     assert!(
-        second.contains("Texts from +15550000001 will show the name Cypress."),
-        "{second}"
+        said.contains("Texts from +15550000001 carry its contact card, named Cypress."),
+        "{said}"
     );
+    assert!(said.contains("• Robin gets +15550000001"), "{said}");
     assert!(mac.calls().contains("--name=Robin"), "{}", mac.calls());
 }
 
