@@ -137,6 +137,12 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
         Err(e) => return Err(cant(&path, e)),
     };
     merge(&mut kept, file);
+    // A renderer chosen means Claude Code never asks which to try; the
+    // person's choice, if the file has one, stands.
+    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
+    if tui.is_null() {
+        *tui = "default".into();
+    }
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
     crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
@@ -232,7 +238,7 @@ fn with_installed(path: &str) -> String {
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
 /// carries the program's `error` and what it said.
-fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
+pub(crate) fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
     let command = format!("{} {}", program.get_program().display(), args.join(" "));
     let ran = program
         .args(args)
@@ -248,9 +254,17 @@ fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Fa
     }
     let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
     let error: Value = serde_json::from_str(said.lines().last().unwrap_or("")).unwrap_or_default();
-    Err(Failure::new(FAILED, format!("`{command}` failed."))
-        .detail("error", error["error"].clone())
-        .detail("said", said))
+    // A program that says why in its JSON error, as latch does, says it here.
+    let message = match error["error"]["message"].as_str() {
+        Some(why) => format!("`{command}` failed: {why}"),
+        None => format!("`{command}` failed."),
+    };
+    let failure = Failure::new(FAILED, message).detail("error", error["error"].clone());
+    let failure = failure.detail("said", said);
+    Err(match error["error"]["next"].as_str() {
+        Some(next) => failure.next(next),
+        None => failure,
+    })
 }
 
 fn cant(path: &Path, e: impl ToString) -> Failure {
@@ -346,7 +360,7 @@ mod tests {
                 "sous": {"claude": {
                     "model": "opus",
                     "pluginDirs": [plugin],
-                    "settings": {"env": env},
+                    "settings": {"env": env, "tui": "default"},
                 }},
                 "cooks": {"claude": {"settings": {
                     "enabledPlugins": {"plow@plow": false},
@@ -355,6 +369,14 @@ mod tests {
                 }}},
             })
         );
+        // A renderer the person chose there stands.
+        let mut chosen = file;
+        chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
+        fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
+        run(&folder, &tools).unwrap();
+        let file: Value =
+            serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
+        assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
     }
 
     /// After a restart either may have stopped: a rerun starts only that,
@@ -407,14 +429,20 @@ mod tests {
     fn only_a_host_that_never_ran_starts_plainly() {
         for (code, plain) in [("nothing_to_start_again", true), ("bad_serve_args", false)] {
             let latch = format!(
-                r#""serve -d --again") echo '{{"error":{{"code":"{code}"}}}}' >&2; exit 2;;
+                r#""serve -d --again") echo '{{"error":{{"code":"{code}","message":"no","next":"latch serve -d --x"}}}}' >&2; exit 2;;
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools).map_err(|f| f.details["error"]["code"].clone());
+            let said = run(&folder, &tools).map_err(|f| f.error());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
-                false => assert_eq!(said.unwrap_err(), code),
+                // With latch's own words and its next step.
+                false => {
+                    let error = said.unwrap_err();
+                    assert_eq!(error["error"]["code"], code);
+                    assert!(error["message"].as_str().unwrap().ends_with("failed: no"));
+                    assert_eq!(error["next"], "latch serve -d --x");
+                }
             }
             let latch = calls(dir.path(), "latch");
             assert_eq!(
