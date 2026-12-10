@@ -2,9 +2,9 @@
 //! the background, and latch's host runs. Neither starts at login: after a
 //! restart, setup run again starts whichever stopped.
 //!
-//! The sous gets plow's plugin and MCP server through the folder's
-//! `.kitchen.json`, with `PLOW_HOME` the folder's own `.plow`; cooks never get
-//! plow. Nothing is registered with Claude Code.
+//! The sous gets plow's plugin, which brings its MCP server, through the
+//! folder's `.kitchen.json`, with `PLOW_HOME` the folder's own `.plow`; cooks
+//! never get plow. Nothing is registered with Claude Code.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,6 @@ use crate::failure::{FAILED, Failure};
 
 /// The programs setup works with.
 pub struct Tools {
-    pub plow: PathBuf,
     pub kitchen: PathBuf,
     pub latch: PathBuf,
 }
@@ -24,7 +23,7 @@ pub struct Tools {
 /// Starts the agent in `folder` and latch's host; returns what to tell the
 /// person, a line each.
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
-    write_kitchen_json(folder, &folder.join(".plow"), &tools.plow)?;
+    write_kitchen_json(folder, &folder.join(".plow"))?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open.
     let running = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
@@ -50,7 +49,7 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
 /// `.plow`, whose plugin also gives its latch the agent's own state folder;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
 /// `latch` never acts as the owner.
-fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Failure> {
+fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     let pinned = |home: &Path| {
         json!({"PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "",
                "PLOW_API_BASE": "", "PLOW_API_URL": ""})
@@ -62,7 +61,6 @@ fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Fai
     let file = json!({
         "sous": {"claude": {
             "pluginDirs": [crate::claude::write_plugin(home)?.join("plow")],
-            "mcpServers": {"plow": {"command": plow, "args": ["mcp", "claude"], "env": env}},
             "settings": {"env": env},
         }},
         "cooks": {"claude": {"settings": {
@@ -187,7 +185,6 @@ mod tests {
         // As the programs see it from inside, /private/var for /var.
         let folder = folder.canonicalize().unwrap();
         let tools = Tools {
-            plow: PathBuf::from("/opt/bin/plow"),
             kitchen: fake(dir.path(), "kitchen", kitchen),
             latch: fake(dir.path(), "latch", latch),
         };
@@ -217,13 +214,11 @@ mod tests {
         let mut cooks = unset;
         cooks["PLOW_HOME"] = json!(home.join("cooks"));
         cooks["LATCH_STATE_DIR"] = json!(home.join("cooks/latch"));
-        let plow = json!({"command": "/opt/bin/plow", "args": ["mcp", "claude"], "env": env});
         assert_eq!(
             file,
             json!({
                 "sous": {"claude": {
                     "pluginDirs": [plugin],
-                    "mcpServers": {"plow": plow},
                     "settings": {"env": env},
                 }},
                 "cooks": {"claude": {"settings": {

@@ -171,9 +171,9 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "install.claude",
-        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
+        output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`. With --files-only: `target`, `plugin_dir` (the plugin's own folder, for --plugin-dir) and `next`.",
         side_effects: Some(
-            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. After plow is updated, `plow mcp claude` brings the plugin under its PLOW_HOME up to date for the next session; where that isn't the install's PLOW_HOME, rerun plow install claude with the install's scope and PLOW_HOME. Updating a Mac from a plow whose plugin didn't set up latch as the agent: rerun plow install claude with the original scope and PLOW_HOME before starting or resuming a session, so no session runs the old plugin. Claude Code itself must start with the agent's PLOW_HOME, if it has one: the plugin sets up latch from the session's, not the server's. Several agents on one machine: install with PLOW_HOME unset, and give each agent's session its own PLOW_HOME (for example through your harness); an install run with PLOW_HOME set saves it for every session at its scope.",
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), and installs the plugin at the scope given, through the `claude` command. The plugin brings its MCP server, `plow mcp claude`, started by the name `plow` on the session's PATH with the session's environment, PLOW_HOME included. Running Claude Code sessions take it up once restarted. After plow is updated, `plow mcp claude` brings the plugin under its PLOW_HOME up to date for the next session; where that isn't the install's PLOW_HOME, rerun `plow install claude` from the original folder with the original scope and PLOW_HOME, or, for a plugin written with --files-only, `plow install claude --files-only` with its PLOW_HOME. Updating a Mac from a plow whose plugin didn't set up latch as the agent: rerun `plow install claude` with the original scope and PLOW_HOME before starting or resuming a session, so no session runs the old plugin. Upgrading from an install that registered `plow` as an MCP server of its own: rerun `plow install claude` once, at its original scope, before restarting; until then a session runs two plow servers. That install's PLOW_HOME is not kept: start the session with it, or the server uses ~/.plow and its agent. Several agents on one machine: give each agent's session its own PLOW_HOME (for example through your harness). With --files-only it only writes the plugin and leaves Claude Code's settings unchanged: start Claude Code with --plugin-dir and plugin_dir, plow on its PATH, and this PLOW_HOME, if set, as an absolute path.",
         ),
         retry: "Safe to run again: it replaces what an earlier install registered.",
         examples: &[
@@ -184,6 +184,10 @@ const ENTRIES: &[Entry] = &[
             Example {
                 what: "For this folder only",
                 args: &["install", "claude", "--scope", "local"],
+            },
+            Example {
+                what: "Only write the plugin, for a harness's --plugin-dir",
+                args: &["install", "claude", "--files-only"],
             },
         ],
     },
@@ -205,7 +209,7 @@ const ENTRIES: &[Entry] = &[
         side_effects: Some(
             "Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's; the next Claude Code session reads it when its PLOW_HOME is the one plow install claude had. Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
-        retry: "Claude Code starts it; run plow install claude to register it.",
+        retry: "Claude Code starts it from plow's plugin; run plow install claude to install that.",
         examples: &[],
     },
 ];
