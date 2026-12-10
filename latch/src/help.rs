@@ -299,7 +299,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "agents.remove",
         runs_on: |_| RunsOn::Local,
-        output: "`removed`: the agent as it was.",
+        output: "`removed`: the agent as it was. Asks first at a terminal; with no one there it fails with `confirmation_required`, unless given --yes, and its `detail` says what removing it does and, for your own agent, what keeps running: the Claude Code session plow setup started for it (found by the uid its `~/Plow/agents` folder notes), with the command that stops it.",
         effect: Once(
             "removes the agent from Plow: its credential stops working, its line is freed and its chats are closed",
         ),

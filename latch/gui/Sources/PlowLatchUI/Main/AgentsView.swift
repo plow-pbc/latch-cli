@@ -187,7 +187,7 @@ struct AgentMenuItems: View {
         }
         Button("Copy Handle") { app.copy(agent.name) }
         Divider()
-        Button("Remove \(agent.displayName)…", role: .destructive) { app.ask(.removeAgent(agent, folder: agent.sessionFolder())) }
+        Button("Remove \(agent.displayName)…", role: .destructive) { Task { await app.askToRemove(agent) } }
     }
 }
 
@@ -267,21 +267,6 @@ extension AgentsList.Agent {
         if let name = line?.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
         if !name.isEmpty { return name }
         return phone ?? line?.number ?? ""
-    }
-
-    /// The folder under `agents` (plow setup's ~/Plow/agents) whose
-    /// `.plow/agent.env` notes its uid, read for that note alone, and which
-    /// holds the `.kitchen.json` setup writes: an agent run by `claude`
-    /// started there by hand has the credential but no kitchen to close.
-    func sessionFolder(under agents: URL = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Plow/agents")) -> URL? {
-        let folders = (try? FileManager.default.contentsOfDirectory(at: agents, includingPropertiesForKeys: nil)) ?? []
-        return folders.first { folder in
-            guard FileManager.default.fileExists(atPath: folder.appending(path: ".kitchen.json").path),
-                  let env = try? String(contentsOf: folder.appending(path: ".plow/agent.env"), encoding: .utf8) else { return false }
-            return env.split(separator: "\n").contains { line in
-                line.hasPrefix("# plow-agent-uid: ") && line.dropFirst("# plow-agent-uid: ".count).trimmingCharacters(in: .whitespaces) == uid
-            }
-        }
     }
 
     /// Its line's number, when it's a phone number.

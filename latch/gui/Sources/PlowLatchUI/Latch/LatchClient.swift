@@ -102,6 +102,10 @@ nonisolated protocol LatchClient: Sendable {
     func agentStartByText() async throws -> AgentStartByText
     /// `latch agents card UID --output FILE`: its line's contact card, a vCard.
     func agentCard(_ uid: String) async throws -> Data
+    /// `latch agents remove UID`, without --yes: what removing it does, as
+    /// its `confirmation_required` refusal says. latch, never on a
+    /// terminal here, asks rather than removes.
+    func agentRemoval(_ uid: String) async throws -> String
     /// `latch agents remove UID --yes`: its credential stops working and
     /// its line is freed. Always by uid: names need not be unique.
     func removeAgent(_ uid: String) async throws
@@ -341,6 +345,15 @@ nonisolated struct LiveLatchClient: LatchClient {
 
     func agentStartByText() async throws -> AgentStartByText {
         try decode(AgentStartByText.self, try await run(["agents", "start-by-text"]))
+    }
+
+    func agentRemoval(_ uid: String) async throws -> String {
+        do {
+            _ = try await run(["agents", "remove", uid])
+        } catch let LatchError.failed(failure) where failure.code == "confirmation_required" {
+            if let detail = failure.detail { return detail }
+        }
+        throw LatchError.unreachable("latch didn't say what removing the agent does")
     }
 
     func removeAgent(_ uid: String) async throws {

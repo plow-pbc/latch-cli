@@ -28,6 +28,10 @@ struct AgentsHubTests {
             if let refuse { throw refuse }
             removed.withLock { $0.append(uid) }
         }
+        func agentRemoval(_ uid: String) async throws -> String {
+            if let refuse { throw refuse }
+            return "What removing \(uid) does."
+        }
     }
 
     private func app(_ client: TwinsClient) async throws -> AppModel {
@@ -60,6 +64,51 @@ struct AgentsHubTests {
         #expect(app.agents?.count == 2)
     }
 
+    // Remove… asks with what latch says removing the agent does, and
+    // removes nothing; a refusal to say is kept as a removal's is.
+    @Test func removeAsksWithWhatLatchSaysRemovingDoes() async throws {
+        let client = TwinsClient()
+        let app = try await app(client)
+        let agent = try #require(app.agents?.last)
+        await app.askToRemove(agent)
+        #expect(app.sheet == .confirm(.removeAgent(agent, detail: "What removing 00000000000000000000000000000002 does.")))
+        #expect(client.removals.isEmpty)
+        app.sheet = nil
+        client.refuse = .failed(LatchFailure(code: "plow_unreachable", message: "Plow can't be reached"))
+        await app.askToRemove(agent)
+        #expect(app.sheet == nil)
+        #expect(app.agentRemoveError?.code == "plow_unreachable")
+    }
+
+    // latch is asked without --yes, so it says rather than removes, and its
+    // refusal's detail is the question's; any other refusal is the app's.
+    @Test(arguments: [true, false])
+    func theRemovalDetailIsLatchsConfirmationRefusal(_ asks: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let latch = folder.appending(path: "latch")
+        let error = asks
+            ? #"{"error":{"detail":"It stops; cd ~/Plow/agents/cypress && kitchen close","code":"confirmation_required","message":"m","exit":2}}"#
+            : #"{"error":{"code":"not_logged_in","message":"log in first","exit":2}}"#
+        try """
+            #!/bin/sh
+            printf '%s\\n' "$@" > "\(folder.path)/argv"
+            echo '\(error)' >&2
+            exit 2
+            """.write(to: latch, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: latch.path)
+        let said = await AppModel.result { try await LiveLatchClient(executable: latch, stateDir: folder.path).agentRemoval("u1") }
+        if asks {
+            #expect(try said?.get() == "It stops; cd ~/Plow/agents/cypress && kitchen close")
+        } else {
+            guard case let .failure(error)? = said else { Issue.record("\(String(describing: said))"); return }
+            #expect(error.code == "not_logged_in")
+        }
+        let argv = try String(contentsOf: folder.appending(path: "argv"), encoding: .utf8).split(separator: "\n")
+        #expect(Array(argv.suffix(3)) == ["agents", "remove", "u1"])
+    }
+
     // The one picked stays picked on a return to Agents; with none picked,
     // or the picked one gone, the first is shown.
     @Test func agentsShowsThePickedAgentWhileItsListed() async throws {
@@ -84,32 +133,6 @@ struct AgentsHubTests {
     func anAgentIsCalledByItsLinesNameThenItsHandleThenItsNumber(_ line: String, _ handle: String, _ shown: String?) throws {
         let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"\#(handle)","kind":"cloud","line":\#(line)}"#)
         #expect(agent.displayName == shown ?? PhoneNumber("+16505550136")?.formatted())
-    }
-
-    // Removing an own agent names the Claude Code session plow setup made
-    // for it, found by the uid its folder notes, and how to stop it; with
-    // none found, it says only that its program keeps running.
-    @Test func removingAnOwnAgentSaysHowToStopItsSession() throws {
-        let agents = FileManager.default.temporaryDirectory.appending(path: "\(UUID().uuidString) Sam's")
-        defer { try? FileManager.default.removeItem(at: agents) }
-        for (folder, uid) in [("by-hand", "u1"), ("elm", "u-other"), ("cypress", "u1")] {
-            let home = agents.appending(path: "\(folder)/.plow")
-            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-            if folder != "by-hand" { try Data("{}".utf8).write(to: agents.appending(path: "\(folder)/.kitchen.json")) }
-            try "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: \(uid)\n"
-                .write(to: home.appending(path: "agent.env"), atomically: true, encoding: .utf8)
-        }
-        let own: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"Cypress","kind":"own"}"#)
-        let folder = try #require(own.sessionFolder(under: agents))
-        #expect(folder.lastPathComponent == "cypress")
-        #expect(Confirmation.removeAgent(own, folder: folder).detail.hasSuffix(
-            "A Claude Code session that plow setup started for it keeps running; to stop it, run: cd '\(folder.path.replacingOccurrences(of: "'", with: #"'\''"#))' && kitchen close"))
-        let other: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u2","name":"Oak","kind":"own"}"#)
-        #expect(other.sessionFolder(under: agents) == nil)
-        #expect(Confirmation.removeAgent(other, folder: nil).detail.hasSuffix("The program you run for it keeps running until you stop it."))
-        let cloud: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"Cypress","kind":"cloud"}"#)
-        #expect(Confirmation.removeAgent(cloud, folder: folder).detail
-            == "Its credential stops working at once, its phone line is freed and its chats are closed.")
     }
 
     @Test func phoneNumbersAreWrittenAsTheirRegionWritesThem() {

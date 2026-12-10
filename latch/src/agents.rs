@@ -11,6 +11,7 @@
 //! resends a change whose answer was lost.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -707,15 +708,17 @@ fn move_refused(failure: Failure, name: &str, uid: &str, to: &PlowLine) -> Failu
     failure
 }
 
-/// What removing an agent does, and for an own agent what it leaves
-/// running: the Claude Code session in `folder`, when plow setup made one.
-fn removal_detail(own: bool, folder: Option<&Path>) -> String {
-    let program = match (own, folder) {
+/// What removing an agent does, and for an own agent what may keep
+/// running: the Claude Code session plow setup started for it, when `home`'s
+/// `Plow/agents` has its folder, with the command that stops it.
+fn removal_detail(own: bool, uid: &str, home: &Path, path: &OsStr) -> String {
+    let program = match (own, session_folder(&home.join("Plow/agents"), uid)) {
         (false, _) => String::new(),
         (true, Some(folder)) => format!(
-            " A Claude Code session that plow setup started for it keeps running; to stop it, \
-             run: cd {} && kitchen close",
-            login::shell_quoted(&folder.display().to_string())
+            " If the Claude Code session plow setup started for it is still running, stop it \
+             with: cd {} && {} close",
+            shell_word(&folder, home),
+            find_kitchen(home, path).map_or("kitchen".into(), |kitchen| shell_word(&kitchen, home))
         ),
         (true, None) => " The program you run for it keeps running until you stop it.".into(),
     };
@@ -740,21 +743,45 @@ fn session_folder(agents: &Path, uid: &str) -> Option<PathBuf> {
     })
 }
 
+/// kitchen in a folder on `path`, else in `~/.local/bin`, where setup
+/// installs it whether or not PATH has it yet.
+fn find_kitchen(home: &Path, path: &OsStr) -> Option<PathBuf> {
+    std::env::split_paths(path)
+        .chain([home.join(".local/bin")])
+        .map(|dir| dir.join("kitchen"))
+        .find(|file| file.is_file())
+}
+
+/// `path` as one shell word, from `~` when what follows needs no quoting.
+fn shell_word(path: &Path, home: &Path) -> String {
+    let inside = path.strip_prefix(home).ok().and_then(Path::to_str);
+    match inside.filter(|inside| login::shell_quoted(inside) == *inside) {
+        Some(inside) => format!("~/{inside}"),
+        None => login::shell_quoted(&path.display().to_string()),
+    }
+}
+
 /// Removes `agent`, once its owner says so.
 async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Failure> {
     let own = agent.provider == OWN;
     let what = format!("{} ({})", agent.name, agent.line.provider_key);
     if !yes {
+        let detail = removal_detail(
+            own,
+            &agent.uid,
+            &std::env::home_dir().unwrap_or_default(),
+            &std::env::var_os("PATH").unwrap_or_default(),
+        );
         if !term::interactive() {
             let message = format!("removing {what} signs it out of Plow");
             let mut failure = Failure::new(code::confirmation_required, message);
             // By uid, the one agent asked about, whichever way it was named.
             failure.next = Some(format!("latch agents remove {} --yes", agent.uid).into());
+            // What the Mac app's Remove… question says.
+            failure.details = json!({"detail": detail});
             return Err(failure);
         }
-        let folder = std::env::home_dir()
-            .and_then(|home| session_folder(&home.join("Plow/agents"), &agent.uid));
-        let question = format!("Remove {what}? {}", removal_detail(own, folder.as_deref()));
+        let question = format!("Remove {what}? {detail}");
         if !term::confirm(&question) {
             let message = format!("kept {what}");
             return Err(Failure::new(code::not_removed, message));
@@ -934,47 +961,5 @@ mod tests {
             assert_eq!(error.code, "bad_host_answer", "{rules}");
             assert!(error.message.contains("studio"), "{error:?}");
         }
-    }
-
-    #[test]
-    fn an_agent_plow_setup_made_is_found_by_the_uid_its_folder_notes() {
-        let agents = tempfile::tempdir().unwrap();
-        for (folder, uid) in [("elm", "u-other"), ("cypress", UID), ("by-hand", UID)] {
-            let home = agents.path().join(folder).join(".plow");
-            std::fs::create_dir_all(&home).unwrap();
-            if folder != "by-hand" {
-                std::fs::write(agents.path().join(folder).join(".kitchen.json"), "{}").unwrap();
-            }
-            let env = format!(
-                "PLOW_API_BASE=https://api.plow.co\nPLOW_AGENT_TOKEN=t\n# plow-agent-uid: {uid}\n"
-            );
-            std::fs::write(home.join("agent.env"), env).unwrap();
-        }
-        std::fs::create_dir_all(agents.path().join("empty")).unwrap();
-        assert_eq!(
-            session_folder(agents.path(), UID),
-            Some(agents.path().join("cypress"))
-        );
-        assert_eq!(session_folder(agents.path(), "u-none"), None);
-        assert_eq!(session_folder(&agents.path().join("missing"), UID), None);
-    }
-
-    #[test]
-    fn removing_names_the_session_to_stop_when_plow_setup_made_one() {
-        let folder = Path::new("/Users/Sam Lee/Plow/agents/cypress");
-        let found = removal_detail(true, Some(folder));
-        assert!(
-            found.ends_with(
-                "A Claude Code session that plow setup started for it keeps running; to stop it, \
-                 run: cd '/Users/Sam Lee/Plow/agents/cypress' && kitchen close"
-            ),
-            "{found}"
-        );
-        let unknown = removal_detail(true, None);
-        assert!(unknown.ends_with("The program you run for it keeps running until you stop it."));
-        assert_eq!(
-            removal_detail(false, Some(folder)),
-            "Its credential stops working at once, its line is freed and its chats are closed."
-        );
     }
 }

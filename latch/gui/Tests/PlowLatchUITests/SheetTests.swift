@@ -189,7 +189,7 @@ struct SheetTests {
         (.host(.settings), { _ in .stopHost }, "stop", { $0.hostActionError }),
         (.account(.agents), { app in
             await waitUntil { app.agents != nil }
-            return .removeAgent(try #require(app.agents?.last), folder: nil)
+            return .removeAgent(try #require(app.agents?.last), detail: "Its credential stops working at once.")
         }, "agents remove ", { $0.agentRemoveError }),
         (.host(.vault), { app in
             await waitUntil { AppModel.held(app.summaries["pi-kitchen"]?.vault) }
