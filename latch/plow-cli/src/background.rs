@@ -174,11 +174,20 @@ pub(crate) fn for_owner(program: &Path) -> Command {
 pub(crate) fn host(latch: &Path) -> Command {
     let mut command = Command::new(latch);
     command.env_clear();
-    // LATCH_APPLICATIONS: where latch's installer puts its app, for a dev install.
-    let kept = [
-        "HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
-    ];
-    for name in kept.into_iter().chain(["LATCH_APPLICATIONS"]) {
+    // latch's own last: where its installer puts its app for a dev install,
+    // and whether its host checks for releases.
+    for name in [
+        "HOME",
+        "PATH",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "LATCH_APPLICATIONS",
+        "LATCH_NO_UPDATE_CHECK",
+    ] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
