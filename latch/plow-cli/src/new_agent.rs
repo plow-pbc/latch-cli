@@ -10,7 +10,6 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -87,6 +86,10 @@ pub fn make(
         return Err(fail(message));
     }
     if env.exists() {
+        // A create that finished as an earlier setup stopped.
+        if pending_file.exists() {
+            finish_create(&folder, &env)?;
+        }
         return existing(latch, folder, &env);
     }
     loop {
@@ -103,7 +106,7 @@ pub fn make(
                     name: name.clone(),
                 };
                 let json = serde_json::to_vec(&pending).expect("serializes");
-                crate::claude::replace_file(&pending_file, &json)
+                crate::replace_file(&pending_file, &json)
                     .map_err(|err| failed(&pending_file, err))?;
                 pending
             }
@@ -113,7 +116,7 @@ pub fn make(
         fs::File::open(&pending_file)
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
-        sync_dirs(&home)?;
+        crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
@@ -138,11 +141,7 @@ pub fn make(
         );
         let failure = match made {
             Ok(made) => {
-                // The credential's name is on disk before the key that recovers it goes.
-                fs::File::open(&home)
-                    .and_then(|dir| dir.sync_all())
-                    .map_err(|err| failed(&home, err))?;
-                let _ = fs::remove_file(&pending_file);
+                finish_create(&folder, &env)?;
                 return Ok(Agent {
                     folder,
                     name: text(&made, "/agent/name"),
@@ -158,12 +157,14 @@ pub fn make(
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
+                let check = format!("{} agents", crate::setup::quoted(latch));
                 let message = format!(
-                    "The number an earlier setup of {} chose is gone, and that setup may have made your agent. Check with latch agents; if it isn't there, delete {} and run plow setup again",
+                    "The number an earlier setup of {} chose is gone, and that setup may have made your agent {}. Look for it with {check}; if it isn't there, delete {} and run plow setup again",
                     folder.display(),
+                    pending.name,
                     pending_file.display()
                 );
-                return Err(Failure::new(OUTCOME_UNKNOWN, message).next("latch agents"));
+                return Err(Failure::new(OUTCOME_UNKNOWN, message).next(&check));
             }
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
@@ -197,15 +198,36 @@ pub fn make(
     }
 }
 
-/// The folder's agent, already made: shown by latch from the uid its file
-/// keeps.
-fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
+/// The agent `env` keeps the credential of, by the uid latch notes in it.
+fn uid(env: &Path) -> Result<String, Failure> {
     let file = fs::read_to_string(env).map_err(|err| failed(env, err))?;
     let uid = file
         .lines()
         .find_map(|line| line.strip_prefix("# plow-agent-uid: "));
     let uid = uid.ok_or_else(|| fail(format!("{} names no agent", env.display())))?;
-    let shown = latch_json(latch, &["agents", "show", uid.trim()])?;
+    Ok(uid.trim().to_string())
+}
+
+/// Ends the create pending in `folder`, whose credential latch saved: the
+/// new agent's first session there will deliver what was said to it since
+/// it was made (its record kept under the key kitchen's sous will use: the
+/// folder's real path, the base of the credential in its `.plow`). The
+/// credential's entry and that record are on disk before the pending
+/// create, the key that recovers them, goes.
+fn finish_create(folder: &Path, env: &Path) -> Result<(), Failure> {
+    let home = folder.join(".plow");
+    let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
+    let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
+    let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
+    crate::claude::seed(&home, &real, &base, &uid(env)?)?;
+    let _ = fs::remove_file(home.join("setup.json"));
+    Ok(())
+}
+
+/// The folder's agent, already made: shown by latch from the uid its file
+/// keeps.
+fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
+    let shown = latch_json(latch, &["agents", "show", &uid(env)?])?;
     Ok(Agent {
         folder,
         name: text(&shown, "/agent/name"),
@@ -273,7 +295,7 @@ fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result
 /// Runs latch and reads its JSON answer, or its error line as a failure
 /// with latch's code in `latch_code`.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let output = Command::new(latch)
+    let output = crate::background::for_owner(latch)
         .args(args)
         .output()
         .map_err(|err| failed(latch, err))?;
@@ -288,18 +310,6 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
         Some(next) => failure.next(next),
         None => failure,
     })
-}
-
-/// Syncs `dir` and every folder above it, so the entries made in them
-/// survive a power loss.
-fn sync_dirs(dir: &Path) -> Result<(), Failure> {
-    let dir = std::path::absolute(dir).map_err(|err| failed(dir, err))?;
-    for dir in dir.ancestors() {
-        fs::File::open(dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|err| failed(dir, err))?;
-    }
-    Ok(())
 }
 
 fn latch_code(failure: &Failure) -> &str {
@@ -333,9 +343,8 @@ mod tests {
     use super::*;
 
     /// A stand-in latch with three lines, the middle one held. `agents new`
-    /// writes the credential file as latch does, unless a `refuse` or `lose`
-    /// file in its folder says to refuse the number or lose the answer once,
-    /// or a `fail` file names the error to give while it is there.
+    /// writes the credential file as latch does, unless a `fail` file in its
+    /// folder holds an error code and exit status to answer with once.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
         let d = dir.display();
@@ -348,9 +357,12 @@ case "$1 $2" in
   {{"uid": "ln_3", "number": "+15550000003", "available": true}}]}}';;
 "agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
 "agents new")
-  [ -e '{d}/refuse' ] && rm '{d}/refuse' && echo '{{"error": {{"code": "line_taken"}}}}' >&2 && exit 2
-  [ -e '{d}/lose' ] && rm '{d}/lose' && echo '{{"error": {{"code": "outcome_unknown"}}}}' >&2 && exit 5
-  [ -e '{d}/fail' ] && printf '{{"error": {{"code": "%s"}}}}' "$(cat '{d}/fail')" >&2 && exit 2
+  if [ -e '{d}/fail' ]; then
+    read -r code status < '{d}/fail'
+    rm '{d}/fail'
+    printf '{{"error": {{"code": "%s"}}}}' "$code" >&2
+    exit "$status"
+  fi
   while [ "$1" != --credential-file ]; do shift; done
   printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
   echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": "sent"}}';;
@@ -422,15 +434,9 @@ esac
     }
 
     #[test]
-    fn a_relative_folder_is_synced_up_to_the_root() {
-        // The test runs in the crate's folder, where `src` is.
-        sync_dirs(Path::new("src")).unwrap();
-    }
-
-    #[test]
     fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("refuse"), "").unwrap();
+        fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
         let (made, said) = run(dir.path(), "Robin\n1\n2\n");
         made.unwrap();
         assert!(said.contains("pick another"), "{said}");
@@ -442,7 +448,7 @@ esac
     #[test]
     fn a_lost_create_is_sent_again_with_its_key_on_the_next_run() {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("lose"), "").unwrap();
+        fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
         let (made, _) = run(dir.path(), "Robin\n\n");
         assert_eq!(made.unwrap_err().code.name, "outcome_unknown");
         // While another setup holds the folder, this one stops.
@@ -452,16 +458,28 @@ esac
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
         // An interrupted latch's temporary file is the person's to move aside.
-        fs::write(dir.path().join("fail"), "credential_file_exists").unwrap();
+        fs::write(dir.path().join("fail"), "credential_file_exists 2").unwrap();
         let (stuck, _) = run(dir.path(), "robin\ny\n");
         assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
         // A line gone from the list keeps the key: the agent may exist.
-        fs::write(dir.path().join("fail"), "no_such_line").unwrap();
+        fs::write(dir.path().join("fail"), "no_such_line 2").unwrap();
         let (gone, _) = run(dir.path(), "robin\ny\n");
-        assert_eq!(gone.unwrap_err().code.name, "outcome_unknown");
-        fs::remove_file(dir.path().join("fail")).unwrap();
+        let gone = gone.unwrap_err();
+        assert_eq!(gone.code.name, "outcome_unknown");
+        assert!(
+            gone.message.contains("your agent Robin"),
+            "{}",
+            gone.message
+        );
         // Then no number is asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
+        // Its first session will deliver from each chat's first message.
+        let receive = dir.path().join("agents/robin/.plow/claude/receive");
+        let records = fs::read_dir(receive).unwrap().flatten();
+        let records: Vec<_> = records
+            .map(|entry| fs::read_to_string(entry.path()).unwrap())
+            .collect();
+        assert_eq!(records, [r#"{"cursors":{}}"#]);
         let creates = creates(dir.path());
         assert_eq!(creates.len(), 4);
         assert!(creates.iter().all(|create| *create == creates[0]));

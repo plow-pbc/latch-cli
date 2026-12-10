@@ -10,13 +10,27 @@ use sha2::Digest;
 /// Every program setup finds or installs: it notes the call, says
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
+/// As latch it is signed in to Plow, has one free number and makes agents
+/// whose greeting is sent; as latch or kitchen it starts. A call whose
+/// environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*" >> "$HOME/calls"
-case "$1" in
-  --version) cat "$0.version" ;;
-  update) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
-  auth) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
-  -p) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}" >> "$HOME/calls"
+case "$1 $2" in
+  --version*) cat "$0.version" ;;
+  update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
+  auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
+  -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
+  "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
+  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","available":true}]}' ;;
+  "agents new")
+    for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
+    while [ "$1" != --credential-file ]; do shift; done
+    printf 'PLOW_AGENT_TOKEN=secret
+# plow-agent-uid: u1
+' > "$2"
+    echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
+  "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
+  "serve -d"|"open --detach") echo '{}' ;;
 esac
 "#;
 
@@ -38,8 +52,8 @@ cp "$FAKES/fake" "$FAKES/$2"
 /// A release's install.sh: it installs `program` at 1.0.
 fn install_sh(program: &str) -> String {
     format!(
-        "echo \"{program} install.sh $*\" >> \"$HOME/calls\"
-mkdir -p ~/.local/bin; cp \"$FAKES/fake\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
+        "echo \"{program} install.sh $*${{A_SHELL_SECRET:+ holding a secret}}${{LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}}\" >> \"$HOME/calls\"
+mkdir -p ~/.local/bin; cp \"$(command -v fake)\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
 "
     )
 }
@@ -125,8 +139,25 @@ impl Mac {
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
     }
 
+    /// Setup answering its questions with Enter: the default name, the
+    /// preselected number, and yes to a folder already there.
     fn setup(&self) -> Output {
-        self.command().output().unwrap()
+        self.answering("\n\n\n")
+    }
+
+    fn answering(&self, input: &str) -> Output {
+        self.answer(&mut self.command(), input)
+    }
+
+    fn answer(&self, setup: &mut Command, input: &str) -> Output {
+        setup.stdin(std::process::Stdio::piped());
+        setup.stdout(std::process::Stdio::piped());
+        setup.stderr(std::process::Stdio::piped());
+        let mut child = setup.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+        drop(stdin);
+        child.wait_with_output().unwrap()
     }
 
     fn command(&self) -> Command {
@@ -138,6 +169,8 @@ impl Mac {
             .env("PATH", self.fakes.path())
             .env("FAKES", self.fakes.path())
             .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
+            .env("A_SHELL_SECRET", "hunter2")
+            .env("LATCH_APPLICATIONS", "/Apps")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN");
         command
@@ -172,7 +205,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     );
     assert!(calls.contains("claude auth login"), "{calls}");
     assert!(
-        calls.contains(&format!("latch install.sh {TAG} --non-interactive")),
+        calls.contains(&format!(
+            "latch install.sh {TAG} --non-interactive apps in /Apps"
+        )),
         "{calls}"
     );
 
@@ -187,10 +222,7 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     let again = said(&mac.setup());
     for line in [
         "latch: latch 9.0, repaired",
-        &format!(
-            "start it again with '{}' serve and the flags it had",
-            bin.join("latch").display()
-        ),
+        "latch: its host stopped for the update",
         "kitchen: updated from kitchen 1.0 to kitchen 1.1",
         "Claude Code: signed in",
     ] {
@@ -201,6 +233,18 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         calls.contains("latch update") && calls.contains("kitchen update"),
         "{calls}"
     );
+    // The stopped host starts again straight after latch's update.
+    let restart = calls.find("latch serve -d --again").unwrap();
+    assert!(restart < calls.find("kitchen update").unwrap(), "{calls}");
+    // A host's launchd job keeps the environment it starts in, whether latch's
+    // update or setup starts it: none of the shell's secrets.
+    let latch = |call: &&str| call.starts_with("latch update") || call.starts_with("latch serve");
+    assert!(
+        (calls.lines().filter(latch))
+            .all(|call| !call.contains("secret") && call.ends_with("apps in /Apps")),
+        "{calls}"
+    );
+    assert!(calls.contains("kitchen update holding a secret"), "{calls}");
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
     }
@@ -301,9 +345,63 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     let message = line["error"]["message"].as_str().unwrap();
     assert!(message.contains("`kitchen update` did not work"), "{line}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
-    assert!(
-        mac.calls().contains("claude auth status"),
-        "{}",
-        mac.calls()
+    let calls = mac.calls();
+    assert!(calls.contains("claude auth status"), "{calls}");
+    assert!(calls.contains("kitchen open --detach --resume"), "{calls}");
+}
+
+#[test]
+fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
+    let mac = Mac::new(true);
+    // Run from an agent's session: latch still acts for the owner.
+    let mut in_session = mac.command();
+    in_session.env("LATCH_STATE_DIR", mac.home.path().join("session"));
+    in_session.env("PLOW_API_BASE", "https://session.example");
+    in_session.env("PLOW_API_URL", "https://session.example");
+    let first = said(&mac.answer(&mut in_session, "Robin\n\n"));
+    let kitchen = mac.home.path().join(".local/bin/kitchen");
+    for program in ["latch", "kitchen"] {
+        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
+        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
+    }
+    let ending = format!(
+        "Done. Robin is running and just texted you. Check your phone.
+Robin runs in the background. To watch it work:
+   cd ~/Plow/agents/robin && '{}' attach
+",
+        kitchen.display()
     );
+    assert!(first.ends_with(&ending), "{first}");
+    let folder = mac.home.path().join("Plow/agents/robin");
+    assert!(folder.join(".plow/agent.env").is_file());
+    assert!(folder.join(".kitchen.json").is_file());
+    let calls = mac.calls();
+    for call in [
+        "latch status --local",
+        "latch agents new --own --credential-file",
+        "kitchen open --detach --resume",
+        "latch serve -d --again",
+    ] {
+        assert!(calls.contains(call), "{call}: {calls}");
+    }
+    let latch = calls.lines().filter(|call| call.starts_with("latch "));
+    assert!(
+        latch.clone().all(|call| !call.contains("session")),
+        "{calls}"
+    );
+    assert!(latch.count() > 4, "{calls}");
+
+    // The same name: the agent is kept, nothing new is made.
+    let again = said(&mac.answering("Robin\ny\n"));
+    assert!(
+        again.contains("Done. Text Robin at +15550000001 to say hi."),
+        "{again}"
+    );
+    assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
+
+    // A new name: a second agent, in its own folder.
+    said(&mac.answering("Wren\n\n"));
+    assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
+    let second = mac.home.path().join("Plow/agents/wren");
+    assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
 }

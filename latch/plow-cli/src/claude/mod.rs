@@ -28,19 +28,11 @@ mod stub;
 pub(crate) use install::write_plugin;
 pub use install::{Scope, install, uninstall, write_files};
 pub use mcp::serve;
+pub(crate) use receiving::seed;
 
 /// Who receives each agent's chats on this machine: each live lock.
 pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {
     receiving::holders(&home())
-}
-
-/// Replaces `path` with `bytes` whole: a reader finds the old file or the
-/// new one, never part of either.
-pub(crate) fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a file in a folder"))?;
-    staged.write_all(bytes)?;
-    staged.persist(path).map(drop).map_err(|e| e.error)
 }
 
 /// plow's own folder: `$PLOW_HOME`, else `~/.plow`.

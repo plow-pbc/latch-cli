@@ -164,6 +164,37 @@ fn in_use() -> Failure {
     .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
 }
 
+/// Keeps an empty record for the agent `agent` at `base` in `folder`,
+/// unless one is kept: setup does, for an agent it just made, so the first
+/// session there delivers each chat from its first message, and a reply to
+/// the agent's greeting sent before that session is not taken as history.
+/// The record kept, and its entry in each folder above it, are on disk when
+/// this returns.
+pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
+    let dir = home.join("claude").join("receive");
+    let file = dir.join(format!("{}.json", key(folder, base, agent)));
+    std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
+    // Published whole, and never over a record a receiver already keeps.
+    let bytes = serde_json::to_vec(&Record::default()).expect("a record is JSON");
+    let staged = tempfile::NamedTempFile::new_in(&dir).and_then(|mut staged| {
+        staged.write_all(&bytes)?;
+        staged.as_file().sync_all()?;
+        Ok(staged)
+    });
+    match staged
+        .map_err(|e| broken(&file, e))?
+        .persist_noclobber(&file)
+    {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(broken(&file, e.error)),
+    }
+    File::open(&file)
+        .and_then(|kept| kept.sync_all())
+        .and_then(|()| crate::sync_dirs(&dir))
+        .map_err(|e| broken(&file, e))
+}
+
 /// Who receives on this machine, for `plow status`: each lock a live
 /// server holds, as its holder wrote it.
 pub fn holders(home: &Path) -> Result<Vec<Value>, Failure> {
@@ -230,7 +261,7 @@ fn read(file: &Path) -> Result<Option<Record>, Failure> {
 /// Written whole, then renamed over the old record.
 fn write(file: &Path, record: &Record) -> Result<(), Failure> {
     let bytes = serde_json::to_vec(record).expect("a record is JSON");
-    super::replace_file(file, &bytes).map_err(|e| broken(file, e))
+    crate::replace_file(file, &bytes).map_err(|e| broken(file, e))
 }
 
 fn broken(file: &Path, cause: impl ToString) -> Failure {

@@ -1008,6 +1008,28 @@ mod tests {
         );
     }
 
+    /// Setup seeds an empty record for an agent it just made: the owner's
+    /// reply to its greeting, sent before its first session, is delivered,
+    /// not history.
+    #[tokio::test(start_paused = true)]
+    async fn a_new_agents_first_session_gets_what_came_before_it() {
+        let (home, chats) = folders();
+        say(
+            chats.path(),
+            "c1",
+            "m1",
+            "outbound",
+            "Hey, I'm Robin, your agent.",
+        );
+        say(chats.path(), "c1", "m2", "inbound", "hi Robin");
+        let base = format!("dir:{}", chats.path().display());
+        super::super::seed(home.path(), Path::new(FOLDER), &base, "agt_test").unwrap();
+        let mut first = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        assert!(first.take().await.unwrap().contains(">hi Robin<"));
+        assert_eq!(first.take().await, None);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn the_next_session_after_the_holder_dies_neither_replays_nor_skips() {
         let (home, chats) = folders();

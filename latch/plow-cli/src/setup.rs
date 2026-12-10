@@ -1,8 +1,10 @@
 //! `plow setup`: at a terminal, from nothing to a Plow agent running on this
-//! Mac. It shows the Plow logo, installs what the agent runs on, and signs
-//! in to Claude Code. Each step looks first and does only what is missing,
-//! so setup can run again at any time. A step that cannot finish stops
-//! setup with the one command that fixes it.
+//! Mac. It shows the Plow logo, installs what the agent runs on, signs in to
+//! Claude Code and, through latch, to Plow, has the person name their agent
+//! and pick its number, and starts it in the background. Each step looks
+//! first and does only what is missing, so setup can run again at any time:
+//! with the same name it keeps that agent, with a new one it adds another. A
+//! step that cannot finish stops setup with the one command that fixes it.
 
 use std::io::IsTerminal;
 use std::os::unix::fs::PermissionsExt;
@@ -13,8 +15,10 @@ use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
+use crate::background::{self, Tools};
 use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
-use crate::{logo, output, paint, signature};
+use crate::new_agent::{self, Agent};
+use crate::{logo, output, owner_login, paint, signature};
 
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
@@ -24,17 +28,50 @@ pub fn run() -> Result<(), Failure> {
     tool("tmux", brew, false, &mut unfinished)?;
     let claude = tool("claude", install_claude, false, &mut unfinished)?;
     // Its own setup and login are left to plow's.
-    LATCH.ensure(&mut unfinished, |latch, tag| {
+    let latch = LATCH.ensure(&mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
     })?;
-    KITCHEN.ensure(&mut unfinished, |_, _| {})?;
+    let kitchen = KITCHEN.ensure(&mut unfinished, |_, _| {})?;
     claude_signed_in(&claude)?;
+    owner_login::sign_in(&latch)?;
+    let home = std::env::home_dir().expect("a home folder");
+    let root = home.join("Plow/agents");
+    let agent = new_agent::make(
+        &latch,
+        &root,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout(),
+    )?;
+    let tools = Tools { kitchen, latch };
+    for line in background::run(&agent.folder, &tools)? {
+        say(&line);
+    }
     if !unfinished.is_empty() {
         let message = format!("setup did the rest, but {}", unfinished.join("; "));
         return Err(Failure::new(FAILED, message).next(&again()));
     }
-    say(&format!("Done. Run {} again any time.", again()));
+    say(&ending(&agent, &home, &tools.kitchen));
     Ok(())
+}
+
+/// The last words: whether the agent just texted, and how to watch it.
+fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
+    let name = &agent.name;
+    let first = match agent.greeting.as_deref() {
+        Some("sent") => format!("Done. {name} is running and just texted you. Check your phone."),
+        _ => format!("Done. Text {name} at {} to say hi.", agent.number),
+    };
+    // A slug needs no quoting; a home might.
+    let folder = match agent.folder.strip_prefix(home) {
+        Ok(inside) => format!("~/{}", inside.display()),
+        Err(_) => quoted(&agent.folder),
+    };
+    // By its path: after the `cd`, a name could find a program in the
+    // agent's folder.
+    let kitchen = quoted(kitchen);
+    format!(
+        "{first}\n{name} runs in the background. To watch it work:\n   cd {folder} && {kitchen} attach"
+    )
 }
 
 /// Whether an installer ran and succeeded. stderr is plow's own error line,
@@ -105,7 +142,7 @@ impl Releases {
     ) -> Result<PathBuf, Failure> {
         let install = || {
             let (dir, tag) = self.installer()?;
-            let mut installer = Command::new("/bin/sh");
+            let mut installer = acting(self.program, Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
             Ok(installs(&mut installer))
@@ -172,6 +209,15 @@ impl Releases {
     }
 }
 
+/// `program` acting for the owner on `name`'s behalf: latch's installer and
+/// update can start its host, so they get only a host's environment.
+fn acting(name: &str, program: &Path) -> Command {
+    match name {
+        "latch" => crate::background::host(program),
+        _ => crate::background::for_owner(program),
+    }
+}
+
 /// `name` where it is, else installed by `install`. With `update`, one
 /// already there is updated by its own `NAME update`, which installs only a
 /// newer release: setup never installs over one. An update that fails is
@@ -188,7 +234,7 @@ fn tool(
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
-        let update = Command::new(&path)
+        let update = acting(name, &path)
             .arg("update")
             .stdin(Stdio::null())
             .output();
@@ -217,12 +263,12 @@ fn tool(
             },
             (true, _) => format!("{name}: {before}, unchanged"),
         });
-        // latch's own hint drops the flags the host had, such as --deny-exec.
-        if answer["host"]["next"].is_string() {
-            let serve = format!("{} serve", quoted(&path));
-            say(&format!(
-                "{name}: its host stopped for the update; start it again with {serve} and the flags it had"
-            ));
+        // latch's `host.running` is false when its update stopped the host:
+        // started again at once, with the flags it had, whatever later
+        // steps do.
+        if answer["host"]["running"] == false {
+            say(&format!("{name}: its host stopped for the update"));
+            say(&crate::background::latch_host(&path)?);
         }
         return Ok(path);
     }
@@ -266,7 +312,7 @@ fn find(name: &str) -> Option<PathBuf> {
 /// What `PROGRAM --version` says, as `kitchen 0.1.0 (28)` or the version in
 /// latch's `{"version": …}`; empty if it says nothing (tmux).
 fn version(program: &Path) -> String {
-    let out = Command::new(program)
+    let out = crate::background::for_owner(program)
         .arg("--version")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
@@ -324,7 +370,7 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
 }
 
 /// `path` as one POSIX shell word.
-fn quoted(path: &Path) -> String {
+pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
 }
 

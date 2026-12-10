@@ -95,3 +95,30 @@ fn usage_error(err: clap::Error) -> ExitCode {
             .report(),
     }
 }
+
+/// Replaces `path` with `bytes` whole: a reader finds the old file or the
+/// new one, never part of either.
+fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a file in a folder"))?;
+    staged.write_all(bytes)?;
+    staged.persist(path).map(drop).map_err(|e| e.error)
+}
+
+/// Syncs `dir` and every folder above it, so the entries made in them
+/// survive a power loss.
+fn sync_dirs(dir: &std::path::Path) -> std::io::Result<()> {
+    for dir in std::path::absolute(dir)?.ancestors() {
+        std::fs::File::open(dir)?.sync_all()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_relative_folder_is_synced_up_to_the_root() {
+        // The test runs in the crate's folder, where `src` is.
+        super::sync_dirs(std::path::Path::new("src")).unwrap();
+    }
+}

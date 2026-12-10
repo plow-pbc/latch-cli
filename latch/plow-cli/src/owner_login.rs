@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, IsTerminal};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::Value;
 
@@ -16,7 +16,7 @@ use crate::failure::{FAILED, Failure};
 /// login Plow has since revoked still counts, until a request with it fails.
 pub fn sign_in(latch: &Path) -> Result<String, Failure> {
     if let Some(name) = owner(latch)? {
-        eprintln!("Signed in to Plow as {name}.");
+        signed_in(&name);
         return Ok(name);
     }
     // The code to text is shown only to a person at a terminal, never to
@@ -31,7 +31,7 @@ pub fn sign_in(latch: &Path) -> Result<String, Failure> {
 /// latch's sign-in by text: the machine's name once the owner has texted
 /// the code.
 fn by_text(latch: &Path) -> Result<String, Failure> {
-    let mut login = Command::new(latch)
+    let mut login = crate::background::for_owner(latch)
         .args(["login", "--events"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -65,14 +65,19 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
         let message = "latch signed in, but not with your own Plow login".to_string();
         Failure::new(FAILED, message).next("latch status --local")
     })?;
-    eprintln!("Signed in to Plow as {name}.");
+    signed_in(name);
     Ok(name.to_string())
+}
+
+/// Said with setup's other steps, on stdout: stderr is for its error.
+fn signed_in(name: &str) {
+    crate::output::print_text(&format!("Signed in to Plow as {name}.\n"));
 }
 
 /// The machine's name, when `latch status --local` says latch holds the
 /// owner's login (Plow calls it a device's).
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
-    let out = Command::new(latch)
+    let out = crate::background::for_owner(latch)
         .args(["status", "--local"])
         .output()
         .map_err(|e| cannot_run(latch, &e))?;
