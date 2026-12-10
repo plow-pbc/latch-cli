@@ -72,7 +72,13 @@ pub fn make(
     // One setup per folder at a time, so none replaces another's pending
     // create; held until this one returns.
     let lock_file = home.join("setup.lock");
-    let lock = fs::File::create(&lock_file).map_err(|err| failed(&lock_file, err))?;
+    let lock = fs::File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&lock_file)
+        .map_err(|err| failed(&lock_file, err))?;
     if lock.try_lock().is_err() {
         let message = format!(
             "another plow setup is using {}; let it finish",
@@ -102,8 +108,11 @@ pub fn make(
                     .create_new(true)
                     .mode(0o600)
                     .open(&pending_file)
-                    .and_then(|mut file| file.write_all(&json))
+                    .and_then(|mut file| file.write_all(&json).and_then(|()| file.sync_all()))
                     .map_err(|err| failed(&pending_file, err))?;
+                // On disk before Plow is asked: the key is how a lost create
+                // is found again, even after a power loss.
+                sync_dirs(&folder)?;
                 pending
             }
         };
@@ -136,6 +145,8 @@ pub fn make(
             "line_taken" | "line_restricted" | "no_such_line"
         );
         if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
+            // The credential's name is on disk before the key that recovers it goes.
+            sync_dirs(&folder)?;
             let _ = fs::remove_file(&pending_file);
         }
         match made {
@@ -156,12 +167,12 @@ pub fn make(
             }
             // The pending create stays, so the next run sends it again.
             Err(_) if code == "outcome_unknown" => {
-                let message = "Plow may have made your agent, but its answer was lost";
+                let message = "Plow may have made your agent, but its answer was lost: run plow setup again with the same name within 24 hours";
                 return Err(Failure::new(OUTCOME_UNKNOWN, message.into()).next("plow setup"));
             }
             Err(_) if code == "credential_file_exists" => {
                 let message = format!(
-                    "An earlier setup of {} was interrupted. Once no plow setup is running, move aside {} and run plow setup again with the same name",
+                    "An earlier setup of {} was interrupted. Once no plow setup and no `latch agents new` for it is running, move aside {} and run plow setup again with the same name",
                     folder.display(),
                     home.join(".agent.env.latch-new").display()
                 );
@@ -262,7 +273,23 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
     }
     let said: Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
     let message = said["error"]["message"].as_str().unwrap_or("latch failed");
-    Err(fail(message).detail("latch_code", said["error"]["code"].clone()))
+    let failure = fail(message).detail("latch_code", said["error"]["code"].clone());
+    Err(match said["error"]["next"].as_str() {
+        Some(next) => failure.next(next),
+        None => failure,
+    })
+}
+
+/// Syncs the agent folder's `.plow`, the folder and its parent, so the
+/// entries made in them survive a power loss.
+fn sync_dirs(folder: &Path) -> Result<(), Failure> {
+    let parent = folder.parent().unwrap_or(folder);
+    for dir in [&folder.join(".plow"), folder, parent] {
+        fs::File::open(dir)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|err| failed(dir, err))?;
+    }
+    Ok(())
 }
 
 fn latch_code(failure: &Failure) -> &str {
@@ -443,6 +470,12 @@ esac
         std::os::unix::fs::symlink(&outside, dir.path().join("agents/tom/.plow/setup.json"))
             .unwrap();
         run(dir.path(), "Tom\ny\n\n").0.unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
+        // A link where the lock goes is refused, its target untouched.
+        fs::create_dir_all(dir.path().join("agents/ann/.plow")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.path().join("agents/ann/.plow/setup.lock"))
+            .unwrap();
+        assert!(run(dir.path(), "Ann\ny\n").0.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
         assert_eq!(
             fs::read_to_string(&env).unwrap(),
