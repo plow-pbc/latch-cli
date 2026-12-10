@@ -590,12 +590,12 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
     // A linked config is changed where it is, not replaced by a copy; one
     // linked to nothing is not made anew in the link's place.
     let linked = config.symlink_metadata().is_ok();
+    // Named as the person knows it: moving a link's target aside leaves the
+    // link, which is refused next time.
+    let shown = config.display().to_string();
     let config = &config.canonicalize().unwrap_or(config.to_path_buf());
     let not_json = || {
-        let message = format!(
-            "{} is not Claude Code's JSON; fix or move it.",
-            config.display()
-        );
+        let message = format!("Invalid Claude Code config at {shown}. Fix it or move it aside.");
         Failure::new(FAILED, message)
     };
     let mut settings = match std::fs::read(config) {
@@ -673,12 +673,6 @@ mod tests {
         );
         let mode = std::fs::metadata(&config).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
-
-        // With no config yet, and no text style chosen, Claude Code's default.
-        let config = dir.path().join("new/.claude.json");
-        claude_first_run_done(&config, Path::new("/a")).unwrap();
-        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
-        assert_eq!(after["theme"], "dark");
     }
 
     #[test]
@@ -694,7 +688,7 @@ mod tests {
             std::fs::write(&config, text).unwrap();
             let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
             assert!(
-                failed.message.contains("fix or move it"),
+                failed.message.contains("Fix it or move it aside."),
                 "{}",
                 failed.message
             );

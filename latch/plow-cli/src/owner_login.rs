@@ -82,7 +82,8 @@ fn signed_in(name: &str) {
 /// owner's login (Plow calls it a device's).
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
     let for_owner = crate::background::for_owner(latch);
-    let status = crate::background::run_json(for_owner, &["status", "--local"], Path::new("."))?;
+    let (what, args) = ("latch status --local", ["status", "--local"]);
+    let status = crate::background::run_json(for_owner, what, &args, Path::new("."))?;
     let name = status["this_machine"]["name"].as_str().unwrap_or_default();
     Ok((status["login"]["kind"] == "device").then(|| name.to_string()))
 }

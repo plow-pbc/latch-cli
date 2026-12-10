@@ -183,7 +183,7 @@ pub fn make(
         };
         // Refusals before anything was made drop the pending create; any
         // other failure keeps it, so the next run sends it again.
-        match latch_code(&failure) {
+        match crate::background::error_code(&failure) {
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
@@ -326,32 +326,17 @@ pub(crate) fn ask(
     }
 }
 
-/// Runs latch and reads its JSON answer, or its error line as a failure
-/// with latch's code in `latch_code`.
+/// Runs latch and reads its JSON answer. A failure names only latch's
+/// command, never its arguments, which hold the agent's name and its
+/// create's key, nor what else latch printed: it goes to the log and stderr.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let output = crate::background::for_owner(latch)
-        .args(args)
-        .output()
-        .map_err(|err| failed(latch, err))?;
-    if output.status.success() {
-        return serde_json::from_slice(&output.stdout)
-            .map_err(|_| fail("latch's answer was not JSON"));
-    }
-    let said: Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
-    let message = said["error"]["message"].as_str().unwrap_or("latch failed");
-    let failure = fail(message).detail("latch_code", said["error"]["code"].clone());
-    Err(match said["error"]["next"].as_str() {
-        Some(next) => failure.next(next),
-        None => failure,
+    let for_owner = crate::background::for_owner(latch);
+    let what = format!("latch {}", args[..2].join(" "));
+    let ran = crate::background::run_json(for_owner, &what, args, Path::new("."));
+    ran.map_err(|mut failure| {
+        failure.details.remove("said");
+        failure
     })
-}
-
-fn latch_code(failure: &Failure) -> &str {
-    failure
-        .details
-        .get("latch_code")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
 }
 
 fn text(value: &Value, pointer: &str) -> String {
@@ -394,6 +379,7 @@ case "$1 $2" in
   if [ -e '{d}/fail' ]; then
     read -r code status < '{d}/fail'
     rm '{d}/fail'
+    echo 'latch: creating Robin' >&2
     printf '{{"error": {{"code": "%s"}}}}' "$code" >&2
     exit "$status"
   fi
@@ -465,6 +451,21 @@ esac
             .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
+    }
+
+    #[test]
+    fn a_refused_create_says_what_latch_said_and_never_its_command_line() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fail"), "bad_name 2").unwrap();
+        let failed = run(dir.path(), "Robin\n\n").0.unwrap_err();
+        assert_eq!(failed.message, "`latch agents new` failed.");
+        let said = failed.to_json();
+        assert!(
+            said.contains("bad_name")
+                && !said.contains("--idempotency-key")
+                && !said.contains("creating Robin"),
+            "{said}"
+        );
     }
 
     #[test]
