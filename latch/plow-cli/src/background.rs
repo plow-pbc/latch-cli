@@ -173,9 +173,11 @@ pub(crate) fn for_owner(program: &Path) -> Command {
 pub(crate) fn host(latch: &Path) -> Command {
     let mut command = Command::new(latch);
     command.env_clear();
-    for name in [
+    // LATCH_APPLICATIONS: where latch's installer puts its app, for a dev install.
+    let kept = [
         "HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
-    ] {
+    ];
+    for name in kept.into_iter().chain(["LATCH_APPLICATIONS"]) {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }

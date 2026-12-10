@@ -14,7 +14,7 @@ use sha2::Digest;
 /// whose greeting is sent; as latch or kitchen it starts. A call whose
 /// environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
@@ -170,6 +170,7 @@ impl Mac {
             .env("FAKES", self.fakes.path())
             .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
             .env("A_SHELL_SECRET", "hunter2")
+            .env("LATCH_APPLICATIONS", "/Apps")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN");
         command
@@ -237,7 +238,8 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     // update or setup starts it: none of the shell's secrets.
     let latch = |call: &&str| call.starts_with("latch update") || call.starts_with("latch serve");
     assert!(
-        (calls.lines().filter(latch)).all(|call| !call.ends_with("holding a secret")),
+        (calls.lines().filter(latch))
+            .all(|call| !call.contains("secret") && call.ends_with("apps in /Apps")),
         "{calls}"
     );
     assert!(calls.contains("kitchen update holding a secret"), "{calls}");
