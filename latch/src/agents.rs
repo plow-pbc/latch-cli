@@ -518,13 +518,23 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
         None => None,
     };
     let own = credential_file.is_some();
-    Ok(json!({
+    let mut shown = json!({
         "agent": agent_shown(created.agent, None),
         "credential_file": credential_file,
         "api_url": own.then_some(agent_api_url),
         "greeting": created.greeting,
-    }))
+    });
+    if own {
+        shown["next"] = json!(OWN_NEXT);
+    }
+    Ok(shown)
 }
+
+/// How an own agent starts answering texts, as Claude Code on this computer.
+const OWN_NEXT: &str = "To run it in Claude Code on this Mac, follow \"Run your agent on your \
+    Mac\" in https://github.com/plow-pbc/latch-cli/blob/main/docs/GETTING-STARTED.md: the agent's \
+    folder holds its credential at .plow/agent.env (~/Plow/agents/NAME/.plow/agent.env), and \
+    `claude` started in that folder is the agent. It receives texts only there";
 
 /// The phone line `named` names, as `lines` lists it: by its uid, or its
 /// number.
@@ -749,8 +759,12 @@ struct CredentialFile {
 
 impl CredentialFile {
     fn reserve(path: &Path) -> Result<CredentialFile, Failure> {
-        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let unwritable = |err: std::io::Error| {
+            let message = format!("couldn't create credential file {} ({err})", path.display());
+            Failure::new(code::credential_file_unwritable, message)
+        };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let reserved = path.with_file_name(format!(".{name}.latch-new"));
         let exists = |taken: &Path| {
@@ -770,6 +784,14 @@ impl CredentialFile {
             );
             return Err(Failure::new(code::credential_file_unwritable, message));
         }
+        // A missing folder is made private; one that exists is left as it is.
+        if let Some(folder) = path.parent() {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(folder)
+                .map_err(unwritable)?;
+        }
         let opened = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -782,13 +804,7 @@ impl CredentialFile {
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
                 return exists(&reserved);
             }
-            Err(err) => {
-                let message = format!(
-                    "couldn't create credential file {} ({err}): its folder must exist and be writable",
-                    path.display()
-                );
-                return Err(Failure::new(code::credential_file_unwritable, message));
-            }
+            Err(err) => return Err(unwritable(err)),
         };
         // Looked for again now the reservation is this create's: a create
         // that held it before may have just published.

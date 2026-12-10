@@ -258,8 +258,10 @@ latch status
 for every command the agent runs: Latch doesn't copy the credential into its
 state folder.
 
-**An agent you run yourself** needs a free phone line in your account. From
-one of your own machines:
+**An agent you run yourself** needs a free phone line in your account. To
+run it in Claude Code on your Mac, follow
+[Run your agent on your Mac](#run-your-agent-on-your-mac) instead. Otherwise,
+from one of your own machines:
 
 ```sh
 latch agents lines
@@ -267,8 +269,8 @@ latch agents new --own --name my-agent --line LINE --credential-file my-agent.en
 ```
 
 - `LINE` is a line's number or uid from `latch agents lines`.
-- `my-agent.env` is a new file, in a folder that already exists. Latch makes
-  it private (mode 600) and never overwrites a file.
+- `my-agent.env` is a new file. Latch makes it private (mode 600), and its
+  folder too (mode 700) if it is missing. It never overwrites a file.
 
 Treat the file like a password. Give it to the agent. It sets
 `PLOW_API_BASE` and `PLOW_AGENT_TOKEN`; its program loads them and logs in,
@@ -364,6 +366,77 @@ there. `--deny-exec=AGENT_UID` stops one agent.
 If the host can't use the agent's citation (it maps the agent to no Swarm
 account, say: run `latch agents map` on that host), the agent's actions
 are judged without your conversation.
+
+### Run your agent on your Mac
+
+Claude Code on your Mac can be your agent, with plow, Plow's command for
+agents. plow brings texts to the agent's number into a Claude Code session
+in the agent's folder, which answers them by text. Each agent has its own
+folder, `~/Plow/agents/NAME`, with its credential inside, so a second agent
+is a second folder. Below, the agent is `robin`.
+
+1. Install Claude Code, if `claude` isn't on your `PATH` yet, and plow:
+
+   ```sh
+   curl -fsSL https://claude.ai/install.sh | bash
+   curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | sh
+   ```
+
+2. Create the agent with its credential in its folder. Latch makes the
+   folders. Do this instead of the `agents new` above.
+
+   ```sh
+   latch agents lines
+   latch agents new --own --name Robin --line LINE --credential-file ~/Plow/agents/robin/.plow/agent.env
+   ```
+
+   If you already created the agent with the `agents new` above, copy its
+   credential into an unused agent folder instead. `cp -n` never replaces a
+   file: go on to step 3 only once yours is that folder's `.plow/agent.env`.
+
+   ```sh
+   mkdir -p -m 700 ~/Plow/agents/robin/.plow
+   cp -n my-agent.env ~/Plow/agents/robin/.plow/agent.env
+   ```
+
+3. Set up the folder. Its Claude Code sessions get `PLOW_HOME`, the agent's
+   plow folder, from `.claude/settings.local.json`, and plow is installed
+   for this folder only. Write the settings first: the install adds to
+   them. `env -u PLOW_HOME` keeps a `PLOW_HOME` from your shell out of the
+   install.
+
+   ```sh
+   cd ~/Plow/agents/robin && mkdir .claude &&
+     printf '{"env": {"PLOW_HOME": "%s"}}\n' "$PWD/.plow" > .claude/settings.local.json &&
+     env -u PLOW_HOME plow install claude --scope local
+   ```
+
+   `mkdir .claude` stops there if the folder already has Claude Code
+   settings. Add the `env` entry to its `settings.local.json` yourself, then
+   run the install line.
+
+   The agent receives texts only in a Claude Code session started in this
+   folder. Your other Claude Code sessions on the Mac don't load plow and
+   don't become the agent. If you installed plow for every folder before
+   (`plow install claude` without `--scope`), take that out with
+   `plow uninstall claude --scope user`, and restart the Claude Code sessions
+   that are running. When plow asks you to run `plow install claude` again,
+   run the install line above in this folder.
+
+4. Start Claude Code in the folder, and leave it running. The first time, it
+   asks whether you trust the folder: choose Yes. Start it from a terminal
+   that hasn't loaded another agent's credential (the `set -a` lines above),
+   or its texts come to this session.
+
+   ```sh
+   claude
+   ```
+
+5. Text the agent's number from your phone. Each `latch` command the session
+   runs logs in as the agent, so your hosts judge it as the agent's. A
+   session running as the same Mac user as a host can still reach that
+   host as you, the owner, through its local connection: for agent-only
+   authority, run the agent under a separate macOS account or in a VM.
 
 ## 5. Update
 

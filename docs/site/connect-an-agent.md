@@ -38,8 +38,8 @@ latch agents new --own --name my-agent --line LINE --credential-file my-agent.en
 ```
 
 `LINE` is a line's number from `latch agents lines`. `my-agent.env` is a new
-file, in a folder that already exists. Latch makes it private (mode 600) and
-never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
+file. Latch makes it private (mode 600), and its folder too (mode 700) if it
+is missing. It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
 
 **3. Give the agent its credential.** Copy the file to the agent's home
