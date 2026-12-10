@@ -66,8 +66,10 @@ fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => quoted(&agent.folder),
     };
-    // By name when the person's shell finds this kitchen by it.
-    let kitchen = match find_in(on_path(), "kitchen").as_deref() == Some(kitchen) {
+    // By name when the person's shell finds this kitchen by it from the
+    // agent's folder too.
+    let absolute = on_path().filter(|dir| dir.is_absolute());
+    let kitchen = match find_in(absolute, "kitchen").as_deref() == Some(kitchen) {
         true => "kitchen".to_string(),
         false => quoted(kitchen),
     };
@@ -227,7 +229,7 @@ fn tool(
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
-        let update = Command::new(&path)
+        let update = crate::background::for_owner(&path)
             .arg("update")
             .stdin(Stdio::null())
             .output();
@@ -256,12 +258,9 @@ fn tool(
             },
             (true, _) => format!("{name}: {before}, unchanged"),
         });
-        // latch's own hint drops the flags the host had, such as --deny-exec.
+        // Setup's last step starts it again with the flags it had.
         if answer["host"]["next"].is_string() {
-            let serve = format!("{} serve", quoted(&path));
-            say(&format!(
-                "{name}: its host stopped for the update; start it again with {serve} and the flags it had"
-            ));
+            say(&format!("{name}: its host stopped for the update"));
         }
         return Ok(path);
     }
@@ -312,7 +311,7 @@ fn find_in(dirs: impl Iterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
 /// What `PROGRAM --version` says, as `kitchen 0.1.0 (28)` or the version in
 /// latch's `{"version": …}`; empty if it says nothing (tmux).
 fn version(program: &Path) -> String {
-    let out = Command::new(program)
+    let out = crate::background::for_owner(program)
         .arg("--version")
         .stdin(Stdio::null())
         .stderr(Stdio::null())

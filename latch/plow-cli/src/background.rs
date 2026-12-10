@@ -96,6 +96,17 @@ fn latch_host(latch: &Path) -> Result<String, Failure> {
     Ok("latch is running.".into())
 }
 
+/// `program` (latch, or one that runs it) acting for the owner: without the
+/// state folder or agent credential that an agent's session, or a kitchen
+/// inside one, carries.
+pub(crate) fn for_owner(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    for name in ["LATCH_STATE_DIR", "PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE"] {
+        command.env_remove(name);
+    }
+    command
+}
+
 /// This PATH with where installers put programs ahead of it (plow's own
 /// installer gets tmux from pixi on some Macs): kitchen, and the sous it
 /// starts with its own PATH, need tmux and claude, which a shell whose
@@ -241,23 +252,29 @@ mod tests {
 
     /// After a restart either may have stopped: a rerun starts only that,
     /// the kitchen in the agent's folder. A sous already open is running
-    /// however kitchen says so.
+    /// however kitchen says so. On a first run, with no sous saved to
+    /// resume, a new one opens.
     #[test]
-    fn a_rerun_starts_only_what_stopped() {
+    fn a_first_run_or_a_rerun_starts_only_what_stopped() {
         let opening = "Your agent is running in the background.";
         let opened = "Your agent is already running.";
         let (starting, started) = ("latch is running.", "latch is already running.");
-        for (kitchen, latch, said) in [
-            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting]),
-            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started]),
-            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started]),
-            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting]),
-            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started]),
+        let resume = &["open --detach --resume"][..];
+        let fresh = &["open --detach --resume", "open --detach"][..];
+        for (kitchen, latch, said, opens) in [
+            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], resume),
+            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], resume),
+            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started], resume),
+            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], resume),
+            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], resume),
+            (KITCHEN_NEW, LATCH_RUNNING, [opening, started], fresh),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
-            let open = format!("{}: open --detach --resume", folder.display());
-            assert_eq!(calls(dir.path(), "kitchen"), [open]);
+            let opens: Vec<_> = (opens.iter())
+                .map(|open| format!("{}: {open}", folder.display()))
+                .collect();
+            assert_eq!(calls(dir.path(), "kitchen"), opens);
             let latch = calls(dir.path(), "latch");
             assert!(
                 latch.len() == 1 && latch[0].ends_with(": serve -d --again"),
@@ -288,21 +305,6 @@ mod tests {
                 "{latch:?}"
             );
         }
-    }
-
-    /// A kitchen with no sous saved in the folder, as on a first run, won't
-    /// resume one: it opens a new one.
-    #[test]
-    fn a_first_run_opens_a_new_sous() {
-        let (dir, folder, tools) = setup(KITCHEN_NEW, LATCH_RUNNING);
-        let said = run(&folder, &tools).unwrap();
-        assert_eq!(said[0], "Your agent is running in the background.");
-        let at = folder.display();
-        let opens = [
-            format!("{at}: open --detach --resume"),
-            format!("{at}: open --detach"),
-        ];
-        assert_eq!(calls(dir.path(), "kitchen"), opens);
     }
 
     #[test]

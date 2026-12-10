@@ -10,7 +10,6 @@ use std::fs;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -273,7 +272,7 @@ fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result
 /// Runs latch and reads its JSON answer, or its error line as a failure
 /// with latch's code in `latch_code`.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let output = Command::new(latch)
+    let output = crate::background::for_owner(latch)
         .args(args)
         .output()
         .map_err(|err| failed(latch, err))?;

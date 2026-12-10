@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, BufReader, IsTerminal};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde_json::Value;
 
@@ -31,7 +31,7 @@ pub fn sign_in(latch: &Path) -> Result<String, Failure> {
 /// latch's sign-in by text: the machine's name once the owner has texted
 /// the code.
 fn by_text(latch: &Path) -> Result<String, Failure> {
-    let mut login = Command::new(latch)
+    let mut login = crate::background::for_owner(latch)
         .args(["login", "--events"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -72,7 +72,7 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
 /// The machine's name, when `latch status --local` says latch holds the
 /// owner's login (Plow calls it a device's).
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
-    let out = Command::new(latch)
+    let out = crate::background::for_owner(latch)
         .args(["status", "--local"])
         .output()
         .map_err(|e| cannot_run(latch, &e))?;

@@ -13,7 +13,7 @@ use sha2::Digest;
 /// As latch it is signed in to Plow, has one free number and makes agents
 /// whose greeting is sent; as latch or kitchen it starts.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
@@ -145,7 +145,10 @@ impl Mac {
     }
 
     fn answering(&self, input: &str) -> Output {
-        let mut setup = self.command();
+        self.answer(&mut self.command(), input)
+    }
+
+    fn answer(&self, setup: &mut Command, input: &str) -> Output {
         setup.stdin(std::process::Stdio::piped());
         setup.stdout(std::process::Stdio::piped());
         setup.stderr(std::process::Stdio::piped());
@@ -216,10 +219,7 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     let again = said(&mac.setup());
     for line in [
         "latch: latch 9.0, repaired",
-        &format!(
-            "start it again with '{}' serve and the flags it had",
-            bin.join("latch").display()
-        ),
+        "latch: its host stopped for the update",
         "kitchen: updated from kitchen 1.0 to kitchen 1.1",
         "Claude Code: signed in",
     ] {
@@ -339,7 +339,10 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
 #[test]
 fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     let mac = Mac::new(true);
-    let first = said(&mac.answering("Robin\n\n"));
+    // Run from an agent's session: latch still acts for the owner.
+    let mut in_session = mac.command();
+    in_session.env("LATCH_STATE_DIR", mac.home.path().join("session"));
+    let first = said(&mac.answer(&mut in_session, "Robin\n\n"));
     let kitchen = mac.home.path().join(".local/bin/kitchen");
     for program in ["latch", "kitchen"] {
         let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
@@ -365,6 +368,12 @@ Robin runs in the background. To watch it work:
     ] {
         assert!(calls.contains(call), "{call}: {calls}");
     }
+    let latch = calls.lines().filter(|call| call.starts_with("latch "));
+    assert!(
+        latch.clone().all(|call| !call.contains("session")),
+        "{calls}"
+    );
+    assert!(latch.count() > 4, "{calls}");
 
     // The same name: the agent is kept, nothing new is made.
     let again = said(&mac.answering("Robin\ny\n"));
