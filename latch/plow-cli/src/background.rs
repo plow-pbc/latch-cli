@@ -38,9 +38,16 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let open = |args: &[&str]| run_json(kitchen(&tools.kitchen), args, folder);
-    let opened = match open(&["open", "--detach", "--resume"]) {
-        Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
+    // Claude's first-run screens hold a new sous from taking tickets until
+    // the person answers them in the attach that follows; a kitchen that can
+    // return before then does, one that can't waits.
+    let detach: &[&str] = match returns_early(&tools.kitchen, folder) {
+        true => &["open", "--detach", "--no-wait"],
+        false => &["open", "--detach"],
+    };
+    let open = |more: &[&str]| run_json(kitchen(&tools.kitchen), &[detach, more].concat(), folder);
+    let opened = match open(&["--resume"]) {
+        Err(f) if said(&f, "No saved kitchen in this folder") => open(&[]),
         opened => opened,
     };
     let running = match opened {
@@ -63,6 +70,16 @@ pub(crate) fn kitchen(kitchen: &Path) -> Command {
     let path = with_installed(&std::env::var("PATH").unwrap_or_default());
     command.env_remove("KITCHEN_INSTANCE").env("PATH", path);
     command
+}
+
+/// Whether this kitchen's `open --detach` takes `--no-wait`.
+fn returns_early(path: &Path, folder: &Path) -> bool {
+    let help = kitchen(path)
+        .args(["open", "--help"])
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .output();
+    help.is_ok_and(|help| String::from_utf8_lossy(&help.stdout).contains("--no-wait"))
 }
 
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
@@ -356,7 +373,7 @@ mod tests {
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
-            let opens: Vec<_> = (opens.iter())
+            let opens: Vec<_> = (["open --help"].iter().chain(opens))
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
             assert_eq!(calls(dir.path(), "kitchen"), opens);
@@ -365,6 +382,35 @@ mod tests {
                 latch.len() == 1 && latch[0].ends_with(": serve -d --again"),
                 "{latch:?}"
             );
+        }
+    }
+
+    /// A kitchen that can start without waiting for the sous to take tickets
+    /// is asked to, so Claude's first-run screens can't time setup out.
+    #[test]
+    fn a_kitchen_that_can_returns_before_the_sous_takes_tickets() {
+        let help = r#""open --help") echo '      --no-wait  With --detach, return once the sous starts';;
+"#;
+        for (kitchen, opens) in [
+            (KITCHEN_STOPPED, &["open --detach --no-wait --resume"][..]),
+            (
+                KITCHEN_NEW,
+                &[
+                    "open --detach --no-wait --resume",
+                    "open --detach --no-wait",
+                ],
+            ),
+        ] {
+            let kitchen = format!(
+                "{help}{}",
+                kitchen.replace("--detach --resume", "--detach --no-wait --resume")
+            );
+            let (dir, folder, tools) = setup(&kitchen, LATCH_RUNNING);
+            run(&folder, &tools).unwrap();
+            let opens: Vec<_> = (["open --help"].iter().chain(opens))
+                .map(|open| format!("{}: {open}", folder.display()))
+                .collect();
+            assert_eq!(calls(dir.path(), "kitchen"), opens);
         }
     }
 
