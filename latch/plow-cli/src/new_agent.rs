@@ -120,9 +120,9 @@ pub fn make(
                 }
             }
         };
-        if let Some(holder) = holder(latch, &pending, resumed)? {
+        if let Some(failed) = failed_on(latch, &pending.line)? {
             let _ = fs::remove_file(&pending_file);
-            writeln!(out, "That number is your agent {holder}'s; pick another.").ok();
+            writeln!(out, "That number is your agent {failed}'s; pick another.").ok();
             continue;
         }
         if !resumed {
@@ -278,22 +278,20 @@ fn agents(latch: &Path) -> Result<Vec<Value>, Failure> {
     Ok(listed["agents"].as_array().cloned().unwrap_or_default())
 }
 
-/// The name of the account's agent on `pending`'s line, unless that agent
-/// may be the one this create made on an earlier run: an own agent of its
-/// name, which Plow answers the create's key with.
-fn holder(latch: &Path, pending: &Pending, resumed: bool) -> Result<Option<String>, Failure> {
+/// The name of the account's failed agent on `line` (a uid), which a
+/// create there would replace. Plow refuses a create on any other agent's
+/// line, unless it is the one the create's key made.
+fn failed_on(latch: &Path, line: &str) -> Result<Option<String>, Failure> {
     let listed = latch_json(latch, &["agents", "lines"])?;
     let mut lines = listed["lines"].as_array().into_iter().flatten();
     // A line gone from the list is latch's to refuse.
-    let Some(line) = lines.find(|line| line["uid"] == pending.line.as_str()) else {
+    let Some(line) = lines.find(|listed| listed["uid"] == line) else {
         return Ok(None);
     };
     let number = text(line, "/number");
-    let ours =
-        |agent: &Value| resumed && agent["kind"] == "own" && agent["name"] == pending.name.as_str();
     Ok(agents(latch)?
         .iter()
-        .find(|agent| text(agent, "/line/number") == number && !ours(agent))
+        .find(|agent| agent["status"] == "failed" && text(agent, "/line/number") == number)
         .map(|agent| text(agent, "/name")))
 }
 
@@ -487,8 +485,12 @@ esac
             said.contains("+15550000003") && said.contains("+15550000004"),
             "{said}"
         );
+        // Oak's line, though Plow calls it available: a create there would
+        // replace Oak.
         assert!(
-            !said.contains("+15550000002") && !said.contains("secret"),
+            !said.contains("+15550000001")
+                && !said.contains("+15550000002")
+                && !said.contains("secret"),
             "{said}"
         );
         assert_eq!(made.folder, dir.path().join("agents/robin-hood"));
@@ -524,40 +526,32 @@ esac
     }
 
     #[test]
-    fn a_number_an_agent_of_the_accounts_is_on_is_never_offered_or_created_on() {
+    fn a_saved_create_on_a_failed_agents_number_is_dropped_unsent() {
         let dir = tempfile::tempdir().unwrap();
-        // Plow calls Oak's line available: a create there would replace Oak.
-        let (made, said) = run(dir.path(), "Robin\n\n");
-        made.unwrap();
-        assert!(!said.contains("+15550000001"), "{said}");
-        // A create an earlier setup chose on a line an agent is on now is
-        // dropped unsent, and a number picked again.
         let home = dir.path().join("agents/ann/.plow");
         fs::create_dir_all(&home).unwrap();
         let saved = r#"{"key": "k1", "line": "ln_1", "name": "Ann"}"#;
         fs::write(home.join("setup.json"), saved).unwrap();
+        // Plow would replace Oak: a number is picked again, with a new key.
         let (made, said) = run(dir.path(), "Ann\ny\n\n");
         made.unwrap();
         assert!(said.contains("your agent Oak's; pick another"), "{said}");
-        let creates = creates(dir.path());
-        assert_eq!(creates.len(), 2);
-        assert!(
-            creates.iter().all(|create| !create.contains("ln_1")),
-            "{creates:?}"
-        );
-        assert_ne!(key(&creates[1]), "k1");
-        // Unless the agent there may be that create's own, which its key
-        // answers with.
+        let attempts = creates(dir.path());
+        assert_eq!(attempts.len(), 1);
+        assert!(!attempts[0].contains("--line ln_1"), "{attempts:?}");
+        assert_ne!(key(&attempts[0]), "k1");
+        // An agent there that isn't failed is Plow's to refuse, or to answer
+        // the key with if the create made it.
         fs::write(home.join("setup.json"), saved).unwrap();
         fs::remove_file(home.join("agent.env")).unwrap();
         fs::write(
             dir.path().join("account"),
-            r#"{"agents": [{"name": "Ann", "kind": "own", "line": {"number": "+15550000001"}}]}"#,
+            r#"{"agents": [{"name": "Renamed", "status": "running", "line": {"number": "+15550000001"}}]}"#,
         )
         .unwrap();
         run(dir.path(), "Ann\ny\n").0.unwrap();
-        let creates = self::creates(dir.path());
-        assert!(creates[2].contains("--line ln_1") && key(&creates[2]) == "k1");
+        let attempts = creates(dir.path());
+        assert!(attempts[1].contains("--line ln_1") && key(&attempts[1]) == "k1");
     }
 
     #[test]
