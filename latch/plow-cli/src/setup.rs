@@ -151,9 +151,13 @@ fn run() -> Result<(), Failure> {
     done(&format!("{name} is running"));
     let back = come_back(&agent, &home, &tools.kitchen);
     // Until the person leaves it.
-    let attached = (background::kitchen(&tools.kitchen).arg("attach"))
-        .current_dir(&agent.folder)
-        .status();
+    let mut attach = background::kitchen(&tools.kitchen);
+    attach.arg("attach").current_dir(&agent.folder);
+    // A program reading setup's stderr gets only its error line.
+    if !std::io::stderr().is_terminal() {
+        attach.stderr(progress::to_log());
+    }
+    let attached = attach.status();
     if !attached.is_ok_and(|status| status.success()) {
         let message = format!("{name} is running, but setup couldn't open it here");
         return Err(Failure::new(FAILED, message).next(&back));

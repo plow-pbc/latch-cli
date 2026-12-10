@@ -34,7 +34,7 @@ case "$1 $2" in
   "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
   "open --detach") [ -e "$FAKES/stuck" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
-  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] ;;
+  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] || { echo 'open terminal failed: not a terminal' >&2; exit 1; } ;;
 esac
 "#;
 
@@ -224,9 +224,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         log.contains("==> Pouring tmux bottle") && log.contains("Warning: brew noise"),
         "{log}"
     );
+    // Only the person reads the log, one left readable before too.
     let log = mac.home.path().join("Library/Logs/Plow/setup.log");
-    let mode = std::fs::metadata(log).unwrap().permissions().mode();
-    assert_eq!(mode & 0o777, 0o600, "only the person reads the log");
+    std::fs::set_permissions(&log, PermissionsExt::from_mode(0o644)).unwrap();
     let calls = mac.calls();
     assert!(calls.contains("brew install tmux"), "{calls}");
     assert!(
@@ -261,6 +261,8 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     }
     assert!(!again.contains("Install them now?"), "{again}");
     assert!(mac.log().contains("latch: its host stopped for the update"));
+    let mode = std::fs::metadata(&log).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
     let calls = mac.calls();
     assert!(
         calls.contains("latch update") && calls.contains("kitchen update"),
@@ -488,4 +490,5 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     assert_eq!(line["error"]["next"], back, "{line}");
+    assert!(mac.log().contains("not a terminal"), "{}", mac.log());
 }
