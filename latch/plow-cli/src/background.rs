@@ -38,14 +38,14 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let opened = match run_json(
-        for_owner(&tools.kitchen),
-        &["open", "--detach", "--resume"],
-        folder,
-    ) {
-        Err(f) if said(&f, "No saved kitchen in this folder") => {
-            run_json(for_owner(&tools.kitchen), &["open", "--detach"], folder)
-        }
+    // Run from inside a kitchen, kitchen would pick that kitchen.
+    let open = |args: &[&str]| {
+        let mut kitchen = for_owner(&tools.kitchen);
+        kitchen.env_remove("KITCHEN_INSTANCE");
+        run_json(kitchen, args, folder)
+    };
+    let opened = match open(&["open", "--detach", "--resume"]) {
+        Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
         opened => opened,
     };
     let running = match opened {
@@ -165,15 +165,16 @@ pub(crate) fn for_owner(program: &Path) -> Command {
     command
 }
 
-/// latch starting its host, with only what a host needs of this
-/// environment: the host's launchd job keeps the environment it starts in,
-/// so an agent's credential, or any secret the shell holds, would outlive
-/// setup there.
-fn host(latch: &Path) -> Command {
+/// latch, as a command that may start its host (`serve -d`, or `update`
+/// starting again the host it stopped), with only what a host needs of
+/// this environment: the host's launchd job keeps the environment it starts
+/// in, so an agent's credential, or any secret the shell holds, would
+/// outlive setup there.
+pub(crate) fn host(latch: &Path) -> Command {
     let mut command = Command::new(latch);
     command.env_clear();
     for name in [
-        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
+        "HOME", "PATH", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
     ] {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
@@ -208,8 +209,6 @@ fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Fa
             "PATH",
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
-        // Run from inside a kitchen, kitchen would pick that kitchen.
-        .env_remove("KITCHEN_INSTANCE")
         .stdin(Stdio::null())
         .output()
         .map_err(|e| {

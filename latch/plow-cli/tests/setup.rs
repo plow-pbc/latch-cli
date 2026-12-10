@@ -11,10 +11,10 @@ use sha2::Digest;
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
-/// whose greeting is sent; as latch or kitchen it starts, latch's host
-/// noting its environment in `$HOME/host.env`.
+/// whose greeting is sent; as latch or kitchen it starts. A call whose
+/// environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
@@ -30,8 +30,7 @@ case "$1 $2" in
 ' > "$2"
     echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
   "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
-  "serve -d") /usr/bin/env > "$HOME/host.env"; echo '{}' ;;
-  "open --detach") echo '{}' ;;
+  "serve -d"|"open --detach") echo '{}' ;;
 esac
 "#;
 
@@ -234,13 +233,14 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     // The stopped host starts again straight after latch's update.
     let restart = calls.find("latch serve -d --again").unwrap();
     assert!(restart < calls.find("kitchen update").unwrap(), "{calls}");
-    // A host's launchd job keeps the environment it starts in: none of the
-    // shell's secrets.
-    let host = std::fs::read_to_string(mac.home.path().join("host.env")).unwrap();
+    // A host's launchd job keeps the environment it starts in, whether latch's
+    // update or setup starts it: none of the shell's secrets.
+    let latch = |call: &&str| call.starts_with("latch update") || call.starts_with("latch serve");
     assert!(
-        !host.contains("hunter2") && host.contains("HOME="),
-        "{host}"
+        (calls.lines().filter(latch)).all(|call| !call.ends_with("holding a secret")),
+        "{calls}"
     );
+    assert!(calls.contains("kitchen update holding a secret"), "{calls}");
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
     }

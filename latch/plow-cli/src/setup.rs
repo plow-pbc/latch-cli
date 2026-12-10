@@ -225,10 +225,11 @@ fn tool(
             say(&format!("{name}: already installed {before}"));
             return Ok(path);
         }
-        let update = crate::background::for_owner(&path)
-            .arg("update")
-            .stdin(Stdio::null())
-            .output();
+        let mut update = match name {
+            "latch" => crate::background::host(&path),
+            _ => crate::background::for_owner(&path),
+        };
+        let update = update.arg("update").stdin(Stdio::null()).output();
         // An update can move what the old path led to.
         let path = find(name).unwrap_or(path);
         // Each updater answers one JSON object: `updated`, and latch's
