@@ -2434,6 +2434,8 @@ struct LiveState {
     /// Plow's answer to a line move, for a refusal that turns on what this
     /// fake doesn't keep: the owner's chats on the line, the agent's phase.
     move_refused: Option<(u16, Value)>,
+    /// What the last `POST /v1/agents` asked for.
+    last_create: Option<Value>,
 }
 
 impl LivePlow {
@@ -2463,6 +2465,7 @@ impl LivePlow {
                 host_login: false,
                 more_agents: Vec::new(),
                 move_refused: None,
+                last_create: None,
             })),
         };
         let serving = plow.clone();
@@ -2713,7 +2716,17 @@ impl LivePlow {
             }
             ("POST", "/v1/agents") if kind == "device" => {
                 let sent: Value = serde_json::from_slice(&request.body).unwrap();
+                state.last_create = Some(sent.clone());
+                // Plow's refusals of the owner, a line or a key, by the name
+                // asked for: the lines listed don't change.
+                let refused = |code| (409, json!({"detail": {"code": code, "message": "No."}}));
+                let greeted = sent["greeting"].is_string();
                 match sent["line_uid"].as_str().unwrap() {
+                    _ if sent["name"] == "Nohandle" && greeted => refused("TEXT_HANDLE_REQUIRED"),
+                    _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
+                    _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
+                    _ if sent["name"] == "Used" => refused("IDEMPOTENCY_KEY_USED"),
+                    _ if sent["name"] == "Mismatch" => (422, json!({"detail": {"code": "IDEMPOTENCY_KEY_MISMATCH"}})),
                     "ln_taken" => (409, json!({"detail": {"code": "AGENT_EXISTS",
                         "agent_uid": AGENT_UID, "message": "Delete the existing agent before creating another."}})),
                     "ln_lost" => (500, json!({})),
@@ -2736,7 +2749,8 @@ impl LivePlow {
                         } else {
                             Value::Null
                         };
-                        (201, json!({"agent": agent, "token": token}))
+                        let greeting = sent["greeting"].is_string().then_some("sent");
+                        (201, json!({"agent": agent, "token": token, "greeting": greeting}))
                     }
                 }
             }
@@ -4573,6 +4587,9 @@ fn cited_on(host: &Path, asked: &str) -> PathBuf {
     program
 }
 
+/// The way on for a keyed create whose answer or credential was lost.
+const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours (with a new --credential-file if that one now exists)";
+
 #[test]
 fn agents_are_shown_created_and_removed_by_their_owner() {
     use std::os::unix::fs::PermissionsExt;
@@ -4673,14 +4690,24 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         args.extend_from_slice(&["--name", " Scout ", "--line", "+15550000002"]);
         run(&args)
     };
-    // The default address, then another for the agent, its trailing slash
-    // trimmed: only in the file, the create still going to the login's Plow.
-    for (file, extra, api) in [
-        ("plow-credentials", &[][..], plow.url.as_str()),
+    // The default address, with a greeting and a key Plow is given, then
+    // another address for the agent, its trailing slash trimmed: only in the
+    // file, the create still going to the login's Plow.
+    let greeted = ["--greeting", "Hi, I'm Scout.", "--idempotency-key", "k1"];
+    for (file, extra, api, greeting, asked) in [
+        (
+            "plow-credentials",
+            &greeted[..],
+            plow.url.as_str(),
+            json!("sent"),
+            [json!("Hi, I'm Scout."), json!("k1")],
+        ),
         (
             "docker-credentials",
             &["--agent-api-url", "http://host.docker.internal:18934/"],
             "http://host.docker.internal:18934",
+            Value::Null,
+            [Value::Null, Value::Null],
         ),
     ] {
         let file = dir.path().join(file);
@@ -4693,6 +4720,12 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         assert_eq!(made["agent"]["kind"], "own");
         assert_eq!(made["credential_file"], path);
         assert_eq!(made["api_url"], api);
+        assert_eq!(made["greeting"], greeting);
+        let sent = plow.state.lock().unwrap().last_create.clone().unwrap();
+        assert_eq!(
+            [&sent["greeting"], &sent["idempotency_key"]],
+            asked.each_ref()
+        );
         assert!(made.get("token_file").is_none(), "{made}");
         assert_eq!(
             fs::read_to_string(&file).unwrap(),
@@ -4741,6 +4774,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
                 &free[..],
             ]
             .concat(),
+            2,
+            "credential_file_unwritable",
+        ),
+        (
+            with(&["--own", "--credential-file", "no-such.env/"]),
             2,
             "credential_file_unwritable",
         ),
@@ -4817,6 +4855,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             2,
             "usage",
         ),
+        (
+            with(&["--cloud", "exe:hermes", "--greeting", "Hi"]),
+            2,
+            "usage",
+        ),
     ] {
         let (exit_code, error, _) = run(&args);
         assert_eq!(
@@ -4877,69 +4920,140 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     assert!(!odd_file.exists());
 
     // Created, but its credential never came: the agent is named, and its
-    // removal is the way on; nothing is deleted for its owner.
+    // removal is the way on, or for a keyed create the same create again;
+    // nothing is deleted for its owner, and no file is left.
     let lost = dir.path().join("lost-credentials");
-    let (code, error, _) = run(&[
+    let file = lost.to_str().unwrap();
+    let tokenless = [
         "agents",
         "new",
         "--own",
         "--credential-file",
-        lost.to_str().unwrap(),
+        file,
         "--name",
         "Tokenless",
-        "--line",
-        "ln_free",
-    ]);
-    assert_eq!(
-        (code, &error["error"]["code"]),
-        (Some(1), &json!("credential_not_saved")),
-        "{error}"
-    );
-    assert_eq!(error["error"]["agent_uid"], MADE);
-    assert_eq!(
-        error["error"]["next"],
-        format!("latch agents remove {MADE}")
-    );
-    assert!(!lost.exists());
+    ];
+    for (extra, next) in [
+        (
+            &["--line", "ln_free"][..],
+            format!("latch agents remove {MADE}"),
+        ),
+        (
+            &["--line", "ln_free", "--idempotency-key", "k2"][..],
+            AGAIN.to_string(),
+        ),
+    ] {
+        let (code, error, _) = run(&[&tokenless[..], extra].concat());
+        assert_eq!(
+            (code, &error["error"]["code"]),
+            (Some(1), &json!("credential_not_saved")),
+            "{error}"
+        );
+        assert_eq!(error["error"]["agent_uid"], MADE);
+        assert_eq!(error["error"]["next"], next);
+        assert!(!lost.exists());
+        assert!(!dir.path().join(".lost-credentials.latch-new").exists());
+    }
 
-    // A held line, then a lost answer: the reserved file goes, and the lost
-    // create is reported, never resent.
-    let taken = dir.path().join("taken.env");
-    let (code, error, _) = run(&[
-        "agents",
-        "new",
-        "--own",
-        "--credential-file",
-        taken.to_str().unwrap(),
-        "--name",
-        "Two",
-        "--line",
-        "ln_taken",
-    ]);
+    // A reservation another create left (running or interrupted) is
+    // refused before Plow is asked, and left as it is.
+    let leftover = dir.path().join(".busy.env.latch-new");
+    fs::write(&leftover, "theirs").unwrap();
+    let before = posts();
+    let (code, error, _) = new_own(dir.path().join("busy.env").to_str().unwrap(), &[]);
     assert_eq!(
         (code, &error["error"]["code"]),
-        (Some(2), &json!("line_taken")),
+        (Some(2), &json!("credential_file_exists")),
         "{error}"
     );
-    assert!(!taken.exists());
-    // A lost answer is sent once, never resent; an unknown kind or line is
-    // refused before anything is sent.
-    for (kind, line, exit, code, sent) in [
-        ("exe:hermes", "ln_lost", 5, "outcome_unknown", 1),
-        ("self_hosted", "ln_free", 2, "unknown_cloud_kind", 0),
-        ("exe:hermes", "+1999", 2, "no_such_line", 0),
-        ("exe:hermes", "ln_mail", 2, "no_such_line", 0),
+    assert_eq!(posts(), before);
+    assert_eq!(fs::read_to_string(&leftover).unwrap(), "theirs");
+
+    // A held line, a line that can't send, an owner with no phone to greet,
+    // a key whose first create is still greeting, then a lost answer: the
+    // reserved file goes, and the lost create is reported, never resent.
+    let taken = dir.path().join("taken.env");
+    for (name, line, exit, refused) in [
+        ("Two", "ln_taken", 2, "line_taken"),
+        ("Restricted", "ln_free", 2, "line_restricted"),
+        ("Nohandle", "ln_free", 2, "no_text_handle"),
+        ("Inflight", "ln_free", 1, "create_in_flight"),
+        ("Used", "ln_free", 2, "conflict"),
+        ("Mismatch", "ln_free", 2, "conflict"),
+    ] {
+        let file = taken.to_str().unwrap();
+        let args = ["agents", "new", "--own", "--credential-file", file];
+        let named = ["--name", name, "--line", line, "--greeting", "Hi"];
+        let (code, error, _) = run(&[&args[..], &named].concat());
+        assert_eq!(
+            (code, &error["error"]["code"]),
+            (Some(exit), &json!(refused)),
+            "{error}"
+        );
+        assert!(!taken.exists());
+    }
+    // A lost answer is sent once, never resent, and for a keyed create the
+    // way on is the same create again; an unknown kind or line is refused
+    // before anything is sent.
+    for (kind, line, key, exit, code, sent, next) in [
+        (
+            "exe:hermes",
+            "ln_lost",
+            None,
+            5,
+            "outcome_unknown",
+            1,
+            json!("latch agents"),
+        ),
+        (
+            "exe:hermes",
+            "ln_lost",
+            Some("k3"),
+            5,
+            "outcome_unknown",
+            1,
+            json!(AGAIN),
+        ),
+        (
+            "self_hosted",
+            "ln_free",
+            None,
+            2,
+            "unknown_cloud_kind",
+            0,
+            json!("latch agents catalog"),
+        ),
+        (
+            "exe:hermes",
+            "+1999",
+            None,
+            2,
+            "no_such_line",
+            0,
+            json!("latch agents lines"),
+        ),
+        (
+            "exe:hermes",
+            "ln_mail",
+            None,
+            2,
+            "no_such_line",
+            0,
+            json!("latch agents lines"),
+        ),
     ] {
         let before = posts();
-        let new_cloud = [
+        let mut new_cloud = vec![
             "agents", "new", "--cloud", kind, "--name", "H", "--line", line,
         ];
+        new_cloud.extend(key.map(|key| ["--idempotency-key", key]).iter().flatten());
         let (exit_code, error, _) = run(&new_cloud);
         assert_eq!(
             (exit_code, &error["error"]["code"]),
             (Some(exit), &json!(code)),
             "{error}"
         );
+        assert_eq!(error["error"]["next"], next);
         assert_eq!(posts(), before + sent, "{code}");
     }
     let (code, cloud, _) = run(&[

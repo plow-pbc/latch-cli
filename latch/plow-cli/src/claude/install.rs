@@ -208,7 +208,7 @@ fn absent(ran: &Output) -> bool {
 /// installed plugin needs to match an updated plow. A file that already
 /// matches is left alone; one that doesn't is replaced whole, so a session
 /// starting meanwhile never reads half of it.
-pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);

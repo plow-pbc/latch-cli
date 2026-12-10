@@ -111,3 +111,6 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
+# On a Mac, the next command, as one shell word: the bin folder may hold
+# spaces or quotes.
+[ "$(uname -s)" != Darwin ] || printf "next: run '%s' setup\n" "$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")"

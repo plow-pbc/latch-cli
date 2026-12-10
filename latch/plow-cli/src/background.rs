@@ -1,0 +1,334 @@
+//! `plow setup`'s last steps: the agent's folder runs as kitchen's sous in
+//! the background, and latch's host runs. Neither starts at login: after a
+//! restart, setup run again starts whichever stopped.
+//!
+//! The sous gets plow's plugin and MCP server through the folder's
+//! `.kitchen.json`, with `PLOW_HOME` the folder's own `.plow`; cooks never get
+//! plow. Nothing is registered with Claude Code.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+
+use crate::failure::{FAILED, Failure};
+
+/// The programs setup works with.
+pub struct Tools {
+    pub plow: PathBuf,
+    pub kitchen: PathBuf,
+    pub latch: PathBuf,
+}
+
+/// Starts the agent in `folder` and latch's host; returns what to tell the
+/// person, a line each.
+pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
+    write_kitchen_json(folder, &folder.join(".plow"), &tools.plow)?;
+    // A kitchen whose sous runs answers `already_running`, or fails saying
+    // it is already open.
+    let running = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+        Ok(opened) => opened["already_running"] == true,
+        Err(f) => (f.details.get("said").and_then(Value::as_str))
+            .is_some_and(|s| s.contains("kitchen already open"))
+            .then_some(true)
+            .ok_or(f)?,
+    };
+    let mut said = vec![match running {
+        true => "Your agent is already running.".to_string(),
+        false => "Your agent is running in the background.".to_string(),
+    }];
+    said.push(latch_host(&tools.latch)?);
+    Ok(said)
+}
+
+/// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
+/// cooks' lack of it in case plow is installed for every folder.
+///
+/// Each role's plow and latch are pinned to a folder here, over whatever
+/// credential the person's shell or tmux carries: the sous's to the agent's
+/// `.plow`, whose plugin also gives its latch the agent's own state folder;
+/// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
+/// `latch` never acts as the owner.
+fn write_kitchen_json(folder: &Path, home: &Path, plow: &Path) -> Result<(), Failure> {
+    let pinned = |home: &Path| {
+        json!({"PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "",
+               "PLOW_API_BASE": "", "PLOW_API_URL": ""})
+    };
+    let env = pinned(home);
+    let cooks = home.join("cooks");
+    let mut cooks_env = pinned(&cooks);
+    cooks_env["LATCH_STATE_DIR"] = json!(cooks.join("latch"));
+    let file = json!({
+        "sous": {"claude": {
+            "pluginDirs": [crate::claude::write_plugin(home)?.join("plow")],
+            "mcpServers": {"plow": {"command": plow, "args": ["mcp", "claude"], "env": env}},
+            "settings": {"env": env},
+        }},
+        "cooks": {"claude": {"settings": {
+            "enabledPlugins": {"plow@plow": false},
+            "deniedMcpServers": [{"serverName": "plow"}],
+            "env": cooks_env,
+        }}},
+    });
+    let path = folder.join(".kitchen.json");
+    let text = serde_json::to_string_pretty(&file).expect("JSON") + "\n";
+    fs::write(&path, text).map_err(|e| cant(&path, e))
+}
+
+/// Starts latch's host with its saved flags, or plainly if none ever ran
+/// here. A host that runs is left alone; other failures propagate.
+fn latch_host(latch: &Path) -> Result<String, Failure> {
+    let here = Path::new(".");
+    match run_json(latch, &["serve", "-d", "--again"], here) {
+        Ok(_) => {}
+        Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
+            Some("already_serving") => return Ok("latch is already running.".into()),
+            Some("nothing_to_start_again") => drop(run_json(latch, &["serve", "-d"], here)?),
+            _ => return Err(f),
+        },
+    }
+    Ok("latch is running.".into())
+}
+
+/// This PATH with where installers put programs ahead of it (plow's own
+/// installer gets tmux from pixi on some Macs): kitchen, and the sous it
+/// starts with its own PATH, need tmux and claude, which a shell whose
+/// profile was never edited may not find.
+fn with_installed(path: &str) -> String {
+    let home = std::env::home_dir().unwrap_or_default();
+    let [local, pixi] = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir).display().to_string());
+    let first = [&local, &pixi, "/opt/homebrew/bin", "/usr/local/bin"];
+    let rest = path
+        .split(':')
+        .filter(|dir| !dir.is_empty() && !first.contains(dir));
+    let dirs: Vec<_> = first.into_iter().chain(rest).collect();
+    dirs.join(":")
+}
+
+/// Runs `program args` in `dir` and reads the JSON it prints. A failure
+/// carries the program's `error` and what it said.
+fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure> {
+    let command = format!("{} {}", program.display(), args.join(" "));
+    let ran = Command::new(program)
+        .args(args)
+        .current_dir(dir)
+        .env(
+            "PATH",
+            with_installed(&std::env::var("PATH").unwrap_or_default()),
+        )
+        // Run from inside a kitchen or an agent's session, kitchen would pick
+        // that kitchen and latch that session's state folder, not the owner's,
+        // and the owner's host would keep the agent's credential: a host's
+        // launchd job holds the environment it was started in.
+        .env_remove("KITCHEN_INSTANCE")
+        .env_remove("LATCH_STATE_DIR")
+        .env_remove("PLOW_AGENT_TOKEN")
+        .env_remove("PLOW_TOKEN_FILE")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            Failure::new(FAILED, format!("Can't run `{command}`.")).detail("cause", e.to_string())
+        })?;
+    if ran.status.success() {
+        let printed = serde_json::from_slice(&ran.stdout);
+        return printed.map_err(|_| Failure::new(FAILED, format!("`{command}` printed no JSON.")));
+    }
+    let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
+    let error: Value = serde_json::from_str(said.lines().last().unwrap_or("")).unwrap_or_default();
+    Err(Failure::new(FAILED, format!("`{command}` failed."))
+        .detail("error", error["error"].clone())
+        .detail("said", said))
+}
+
+fn cant(path: &Path, e: impl ToString) -> Failure {
+    Failure::new(FAILED, format!("Can't write {}.", path.display())).detail("cause", e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    /// A stand-in program that logs its folder and command line to `calls`,
+    /// then runs the first of `cases` (shell `case` arms) its words match.
+    fn fake(dir: &Path, name: &str, cases: &str) -> PathBuf {
+        let path = dir.join(name);
+        let log = dir.join("calls");
+        let script = format!(
+            "#!/bin/sh\necho \"$(pwd) {name} $*\" >> '{}'\ncase \"$*\" in\n{cases}\nesac\n",
+            log.display()
+        );
+        fs::write(&path, script).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    /// Each call to `name`: its folder and arguments.
+    fn calls(dir: &Path, name: &str) -> Vec<String> {
+        let calls = fs::read_to_string(dir.join("calls")).unwrap_or_default();
+        let name = format!(" {name} ");
+        calls
+            .lines()
+            .filter_map(|c| {
+                c.split_once(&name)
+                    .map(|(cwd, args)| format!("{cwd}: {args}"))
+            })
+            .collect()
+    }
+
+    /// A fresh agent folder, a kitchen that answers `kitchen` and a latch
+    /// that answers `latch`.
+    fn setup(kitchen: &str, latch: &str) -> (tempfile::TempDir, PathBuf, Tools) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("agents/robin");
+        fs::create_dir_all(&folder).unwrap();
+        // As the programs see it from inside, /private/var for /var.
+        let folder = folder.canonicalize().unwrap();
+        let tools = Tools {
+            plow: PathBuf::from("/opt/bin/plow"),
+            kitchen: fake(dir.path(), "kitchen", kitchen),
+            latch: fake(dir.path(), "latch", latch),
+        };
+        (dir, folder, tools)
+    }
+
+    const KITCHEN_STOPPED: &str = r#"*) echo '{"agent":"sous"}';;"#;
+    const KITCHEN_RUNNING: &str = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
+    const KITCHEN_OPEN: &str =
+        r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
+    const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
+    const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
+
+    #[test]
+    fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
+        let (_dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
+        run(&folder, &tools).unwrap();
+
+        let home = folder.join(".plow");
+        let plugin = home.join("claude/plugin/plow");
+        assert!(plugin.join(".claude-plugin/plugin.json").is_file());
+        let file = fs::read_to_string(folder.join(".kitchen.json")).unwrap();
+        let file: Value = serde_json::from_str(&file).unwrap();
+        let unset = json!({"PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""});
+        let mut env = unset.clone();
+        env["PLOW_HOME"] = json!(home);
+        let mut cooks = unset;
+        cooks["PLOW_HOME"] = json!(home.join("cooks"));
+        cooks["LATCH_STATE_DIR"] = json!(home.join("cooks/latch"));
+        let plow = json!({"command": "/opt/bin/plow", "args": ["mcp", "claude"], "env": env});
+        assert_eq!(
+            file,
+            json!({
+                "sous": {"claude": {
+                    "pluginDirs": [plugin],
+                    "mcpServers": {"plow": plow},
+                    "settings": {"env": env},
+                }},
+                "cooks": {"claude": {"settings": {
+                    "enabledPlugins": {"plow@plow": false},
+                    "deniedMcpServers": [{"serverName": "plow"}],
+                    "env": cooks,
+                }}},
+            })
+        );
+    }
+
+    /// After a restart either may have stopped: a rerun starts only that,
+    /// the kitchen in the agent's folder. A sous already open is running
+    /// however kitchen says so.
+    #[test]
+    fn a_rerun_starts_only_what_stopped() {
+        let opening = "Your agent is running in the background.";
+        let opened = "Your agent is already running.";
+        let (starting, started) = ("latch is running.", "latch is already running.");
+        for (kitchen, latch, said) in [
+            (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting]),
+            (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started]),
+            (KITCHEN_STOPPED, LATCH_RUNNING, [opening, started]),
+            (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting]),
+            (KITCHEN_OPEN, LATCH_RUNNING, [opened, started]),
+        ] {
+            let (dir, folder, tools) = setup(kitchen, latch);
+            assert_eq!(run(&folder, &tools).unwrap(), said);
+            let open = format!("{}: open --detach --resume", folder.display());
+            assert_eq!(calls(dir.path(), "kitchen"), [open]);
+            let latch = calls(dir.path(), "latch");
+            assert!(
+                latch.len() == 1 && latch[0].ends_with(": serve -d --again"),
+                "{latch:?}"
+            );
+        }
+    }
+
+    /// A host that never ran here starts plainly; any other failure is
+    /// reported, never papered over with a start that drops saved flags.
+    #[test]
+    fn only_a_host_that_never_ran_starts_plainly() {
+        for (code, plain) in [("nothing_to_start_again", true), ("bad_serve_args", false)] {
+            let latch = format!(
+                r#""serve -d --again") echo '{{"error":{{"code":"{code}"}}}}' >&2; exit 2;;
+"serve -d") echo '{{}}';;"#
+            );
+            let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
+            let said = run(&folder, &tools).map_err(|f| f.details["error"]["code"].clone());
+            match plain {
+                true => assert_eq!(said.unwrap()[1], "latch is running."),
+                false => assert_eq!(said.unwrap_err(), code),
+            }
+            let latch = calls(dir.path(), "latch");
+            assert_eq!(
+                latch.last().unwrap().ends_with(": serve -d"),
+                plain,
+                "{latch:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_program_that_cannot_run_is_an_error_not_a_crash() {
+        for missing in ["kitchen", "latch"] {
+            let (dir, folder, mut tools) = setup(KITCHEN_STOPPED, LATCH_STOPPED);
+            let gone = dir.path().join("gone");
+            match missing {
+                "kitchen" => tools.kitchen = gone,
+                _ => tools.latch = gone,
+            }
+            let failed = run(&folder, &tools).unwrap_err();
+            assert!(
+                failed.message.starts_with("Can't run"),
+                "{}",
+                failed.message
+            );
+        }
+    }
+
+    #[test]
+    fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
+        let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
+        let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
+        let failed = run(&folder, &tools).unwrap_err();
+        assert!(
+            failed.message.contains("open --detach --resume"),
+            "{}",
+            failed.message
+        );
+        assert!(
+            failed.details["said"]
+                .as_str()
+                .unwrap()
+                .contains("tmux not found")
+        );
+        let home = std::env::home_dir().unwrap();
+        let first = format!(
+            "{}:{}:/opt/homebrew/bin:/usr/local/bin:",
+            home.join(".local/bin").display(),
+            home.join(".pixi/bin").display()
+        );
+        let said = failed.details["said"].as_str().unwrap();
+        assert!(said.starts_with(&first), "{said}");
+        let path = with_installed("/usr/bin:/opt/homebrew/bin:");
+        assert_eq!(path, format!("{first}/usr/bin"));
+    }
+}

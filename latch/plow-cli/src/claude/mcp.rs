@@ -367,6 +367,9 @@ impl<S: Source> Server<S> {
 }
 
 fn tools() -> Value {
+    // Claude Code defers an MCP server's tools behind tool search, and an
+    // agent that loads only send_message never sees typing: these two load
+    // upfront (anthropic/alwaysLoad, Claude Code's MCP docs).
     let chat = json!({"type": "string", "description": "The chat's uid (`cht_…`)."});
     json!([
         {
@@ -391,6 +394,7 @@ fn tools() -> Value {
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "create_chat",
@@ -417,6 +421,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "react",
@@ -1182,23 +1187,28 @@ mod tests {
             .await
             .unwrap();
         let listed = session.request("tools/list", json!({})).await;
-        let names: Vec<&str> = listed["result"]["tools"]
+        // Claude Code defers MCP tools behind tool search, so an agent that
+        // loads only send_message never sees typing: both load upfront.
+        let tools: Vec<(&str, bool)> = listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
+            .map(|tool| {
+                let upfront = tool["_meta"]["anthropic/alwaysLoad"] == true;
+                (tool["name"].as_str().unwrap(), upfront)
+            })
             .collect();
         assert_eq!(
-            names,
+            tools,
             [
-                "list_chats",
-                "read_chat",
-                "send_message",
-                "create_chat",
-                "get_attachment",
-                "typing",
-                "react",
-                "inbox"
+                ("list_chats", false),
+                ("read_chat", false),
+                ("send_message", true),
+                ("create_chat", false),
+                ("get_attachment", false),
+                ("typing", true),
+                ("react", false),
+                ("inbox", false),
             ]
         );
     }

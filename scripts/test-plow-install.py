@@ -74,6 +74,7 @@ class PlowInstall(unittest.TestCase):
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
+                self.assertEqual(f"next: run '{installed.resolve()}' setup" in result.stdout, SYSTEM == "Darwin")
             else:
                 self.assertFalse(installed.exists(), "plow was installed from a release that failed its checks")
             return result

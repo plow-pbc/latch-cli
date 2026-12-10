@@ -205,7 +205,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "agents.new",
         runs_on: |_| RunsOn::Local,
-        output: "`agent` (as `agents show` gives it; a cloud agent's `status` starts as provisioning), `credential_file` (the absolute path of an own agent's environment file; never its contents; null for a cloud agent) and `api_url` (the Plow address written to that file: --agent-api-url, or the one you're logged in to; null for a cloud agent).",
+        output: "`agent` (as `agents show` gives it; a cloud agent's `status` starts as provisioning), `credential_file` (the absolute path of an own agent's environment file; never its contents; null for a cloud agent), `api_url` (the Plow address written to that file: --agent-api-url, or the one you're logged in to; null for a cloud agent) and `greeting` (`sent`, `unconfirmed` when Plow couldn't confirm it, or `failed` when it wasn't sent; a repeated create reports the first one's; null without --greeting).",
         effect: Once(
             "creates an agent in the account on the phone line given; for an agent you run yourself, writes its API address, credential and uid to a new private environment file",
         ),
