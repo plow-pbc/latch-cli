@@ -2,6 +2,7 @@
 //! `{"error": {"code", "message", "next", "exit", ...details}}`, and the exit
 //! it names. An agent branches on `code`; `plow help --json` lists every code.
 //! The codes are latch's (`latch/src/failure.rs`), with latch's exits.
+//! `plow setup` at a terminal gives a person the message and `next` as text.
 
 use std::process::ExitCode;
 

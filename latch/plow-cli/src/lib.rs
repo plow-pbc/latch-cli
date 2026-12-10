@@ -1,6 +1,7 @@
 //! `plow`: Plow's command line for agents, and the Plow chat client it is
 //! built on. Every command answers in JSON on stdout and fails with one JSON
-//! error line on stderr; help text is the one exception.
+//! error line on stderr. Help text, and `plow setup`'s failure at a terminal,
+//! are the exceptions.
 //!
 //! The client: [`auth`] finds the agent's credential, [`api::Client`] reads,
 //! sends and starts chats with it, and [`listen::listen`] receives them.

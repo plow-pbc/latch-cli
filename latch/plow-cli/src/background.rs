@@ -53,17 +53,20 @@ pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Fai
     let running = match opened {
         Ok(opened) => opened["already_running"] == true,
         Err(f) if said(&f, "kitchen already open") => true,
-        Err(mut f) => {
-            let words = f.details.get("said").and_then(Value::as_str).unwrap_or("");
-            let last = words.lines().last();
-            let why = last.map(|line| line.trim_start_matches("ERR_KITCHEN ").trim());
-            let message = match why {
-                Some(why) => format!("Your agent didn't start. kitchen said: {why}"),
-                None => format!("Your agent didn't start: {}", f.message),
-            };
+        // A kitchen that ran and failed left what it said, and a sous to
+        // look at; one that never ran, neither.
+        Err(mut f) if f.details.contains_key("said") => {
+            let words = f.details["said"].as_str().unwrap_or("");
+            let why = words
+                .lines()
+                .last()
+                .unwrap_or("")
+                .trim_start_matches("ERR_KITCHEN ");
+            let message = format!("Your agent didn't start. kitchen said: {why}");
             let ran = std::mem::replace(&mut f.message, message);
             return Err(f.detail("failed", ran).next(watch));
         }
+        Err(f) => return Err(f),
     };
     let mut said = vec![match running {
         true => "Your agent is already running.".to_string(),
@@ -239,9 +242,17 @@ fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Fa
     }
     let said = String::from_utf8_lossy(&ran.stderr).trim().to_string();
     let error: Value = serde_json::from_str(said.lines().last().unwrap_or("")).unwrap_or_default();
-    Err(Failure::new(FAILED, format!("`{command}` failed."))
-        .detail("error", error["error"].clone())
-        .detail("said", said))
+    // A program that says why in its JSON error, as latch does, says it here.
+    let message = match error["error"]["message"].as_str() {
+        Some(why) => format!("`{command}` failed: {why}"),
+        None => format!("`{command}` failed."),
+    };
+    let failure = Failure::new(FAILED, message).detail("error", error["error"].clone());
+    let failure = failure.detail("said", said);
+    Err(match error["error"]["next"].as_str() {
+        Some(next) => failure.next(next),
+        None => failure,
+    })
 }
 
 fn cant(path: &Path, e: impl ToString) -> Failure {
@@ -383,14 +394,20 @@ mod tests {
     fn only_a_host_that_never_ran_starts_plainly() {
         for (code, plain) in [("nothing_to_start_again", true), ("bad_serve_args", false)] {
             let latch = format!(
-                r#""serve -d --again") echo '{{"error":{{"code":"{code}"}}}}' >&2; exit 2;;
+                r#""serve -d --again") echo '{{"error":{{"code":"{code}","message":"no","next":"latch serve -d --x"}}}}' >&2; exit 2;;
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools, WATCH).map_err(|f| f.details["error"]["code"].clone());
+            let said = run(&folder, &tools, WATCH).map_err(|f| f.error());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
-                false => assert_eq!(said.unwrap_err(), code),
+                // With latch's own words and its next step.
+                false => {
+                    let error = said.unwrap_err();
+                    assert_eq!(error["error"]["code"], code);
+                    assert!(error["message"].as_str().unwrap().ends_with("failed: no"));
+                    assert_eq!(error["next"], "latch serve -d --x");
+                }
             }
             let latch = calls(dir.path(), "latch");
             assert_eq!(
@@ -428,7 +445,13 @@ mod tests {
                 _ => tools.latch = gone,
             }
             let failed = run(&folder, &tools, WATCH).unwrap_err();
-            assert!(failed.message.contains("Can't run"), "{}", failed.message);
+            // Nothing ran, so there is nothing to attach to.
+            assert!(failed.error().get("next").is_none());
+            assert!(
+                failed.message.starts_with("Can't run"),
+                "{}",
+                failed.message
+            );
         }
     }
 
