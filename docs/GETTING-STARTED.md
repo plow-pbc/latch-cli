@@ -387,6 +387,9 @@ is a second folder. Below, the agent is `robin`.
    latch agents new --own --name Robin --line LINE --credential-file ~/Plow/agents/robin/.plow/agent.env
    ```
 
+   If you already created the agent with its credential at that path, go on
+   to step 3.
+
 3. Set up the folder. Its Claude Code sessions get `PLOW_HOME`, the agent's
    plow folder, from `.claude/settings.local.json`, and plow is installed
    for this folder only. Write the settings first: the install adds to
@@ -394,11 +397,14 @@ is a second folder. Below, the agent is `robin`.
    install.
 
    ```sh
-   cd ~/Plow/agents/robin
-   mkdir -p .claude
-   printf '{"env": {"PLOW_HOME": "%s"}}\n' "$PWD/.plow" > .claude/settings.local.json
-   env -u PLOW_HOME plow install claude --scope local
+   cd ~/Plow/agents/robin && mkdir .claude &&
+     printf '{"env": {"PLOW_HOME": "%s"}}\n' "$PWD/.plow" > .claude/settings.local.json &&
+     env -u PLOW_HOME plow install claude --scope local
    ```
+
+   `mkdir .claude` stops there if the folder already has Claude Code
+   settings. Add the `env` entry to its `settings.local.json` yourself, then
+   run the install line.
 
    The agent receives texts only in a Claude Code session started in this
    folder. Your other Claude Code sessions on the Mac don't load plow and
@@ -409,7 +415,9 @@ is a second folder. Below, the agent is `robin`.
    run the install line above in this folder.
 
 4. Start Claude Code in the folder, and leave it running. The first time, it
-   asks whether you trust the folder: choose Yes.
+   asks whether you trust the folder: choose Yes. Start it from a terminal
+   that hasn't loaded another agent's credential (the `set -a` lines above),
+   or its texts come to this session.
 
    ```sh
    claude

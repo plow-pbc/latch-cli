@@ -4674,16 +4674,15 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         run(&args)
     };
     // The default address, then another for the agent, its trailing slash
-    // trimmed: only in the file, the create still going to the login's Plow.
-    // A missing folder is made, private.
+    // trimmed: only in the file, the create still going to the login's Plow,
+    // and a missing folder made private.
     for (file, extra, api) in [
         ("plow-credentials", &[][..], plow.url.as_str()),
         (
-            "docker-credentials",
+            "new-folder/docker-credentials",
             &["--agent-api-url", "http://host.docker.internal:18934/"],
             "http://host.docker.internal:18934",
         ),
-        ("new-folder/agent.env", &[][..], plow.url.as_str()),
     ] {
         let file = dir.path().join(file);
         let path = file.to_str().unwrap();
