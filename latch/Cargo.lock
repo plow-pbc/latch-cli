@@ -2843,6 +2843,7 @@ dependencies = [
  "minisign",
  "minisign-verify",
  "qrcode",
+ "rand",
  "reqwest",
  "rustls",
  "serde",

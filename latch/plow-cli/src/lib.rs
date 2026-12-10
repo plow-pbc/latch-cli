@@ -18,6 +18,7 @@ pub mod listen;
 #[allow(dead_code)]
 #[path = "../../src/logo.rs"]
 mod logo;
+pub mod new_agent;
 mod output;
 pub mod owner_login;
 #[allow(dead_code)]
