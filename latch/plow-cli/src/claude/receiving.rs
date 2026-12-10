@@ -173,10 +173,21 @@ pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<PathB
     let dir = home.join("claude").join("receive");
     let file = dir.join(format!("{}.json", key(folder, base, agent)));
     std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
-    if std::fs::symlink_metadata(&file).is_err() {
-        write(&file, &Record::default())?;
+    // Published whole, and never over a record a receiver already keeps.
+    let bytes = serde_json::to_vec(&Record::default()).expect("a record is JSON");
+    let staged = tempfile::NamedTempFile::new_in(&dir).and_then(|mut staged| {
+        staged.write_all(&bytes)?;
+        staged.as_file().sync_all()?;
+        Ok(staged)
+    });
+    match staged
+        .map_err(|e| broken(&file, e))?
+        .persist_noclobber(&file)
+    {
+        Ok(_) => Ok(file),
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(file),
+        Err(e) => Err(broken(&file, e.error)),
     }
-    Ok(file)
 }
 
 /// Who receives on this machine, for `plow status`: each lock a live
