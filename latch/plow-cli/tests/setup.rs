@@ -178,10 +178,8 @@ impl Mac {
     }
 }
 
-/// What a setup that finished said; on stderr, only latch's sign-in.
 fn said(out: &Output) -> String {
-    let signed_in = b"Signed in to Plow as mac.\n";
-    assert!(out.status.success() && out.stderr == signed_in, "{out:?}");
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     String::from_utf8(out.stdout.clone()).unwrap()
 }
 
@@ -326,8 +324,7 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     said(&mac.setup());
     // With nothing newer and no answer to print, the fake updaters fail.
     let out = mac.setup();
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let line: serde_json::Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
     assert!(message.contains("`kitchen update` did not work"), "{line}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));

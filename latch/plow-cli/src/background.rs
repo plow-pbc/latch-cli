@@ -76,9 +76,35 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
             "env": cooks_env,
         }}},
     });
+    // Settings the person added to the file are kept; setup's own replace
+    // what they had there.
     let path = folder.join(".kitchen.json");
-    let text = serde_json::to_string_pretty(&file).expect("JSON") + "\n";
-    fs::write(&path, text).map_err(|e| cant(&path, e))
+    let mut kept = match fs::read(&path) {
+        Ok(text) => serde_json::from_slice(&text).map_err(|e| {
+            Failure::new(
+                FAILED,
+                format!("{} is not JSON; fix or move it.", path.display()),
+            )
+            .detail("cause", e.to_string())
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(e) => return Err(cant(&path, e)),
+    };
+    merge(&mut kept, file);
+    let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
+    crate::claude::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+}
+
+/// `from` laid over `into`, object by object.
+fn merge(into: &mut Value, from: Value) {
+    match (into, from) {
+        (Value::Object(into), Value::Object(from)) => {
+            for (key, value) in from {
+                merge(into.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (into, from) => *into = from,
+    }
 }
 
 /// Starts latch's host with its saved flags, or plainly if none ever ran
@@ -221,6 +247,9 @@ mod tests {
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
         let (_dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
+        // What the person set is kept; what setup sets is setup's.
+        let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus", "pluginDirs": ["old"]}}});
+        fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
         run(&folder, &tools).unwrap();
 
         let home = folder.join(".plow");
@@ -237,7 +266,9 @@ mod tests {
         assert_eq!(
             file,
             json!({
+                "permissions": "ask",
                 "sous": {"claude": {
+                    "model": "opus",
                     "pluginDirs": [plugin],
                     "settings": {"env": env},
                 }},

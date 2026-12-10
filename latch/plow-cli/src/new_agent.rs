@@ -142,6 +142,7 @@ pub fn make(
                     .and_then(|dir| dir.sync_all())
                     .map_err(|err| failed(&home, err))?;
                 let _ = fs::remove_file(&pending_file);
+                crate::claude::mark_new(&home)?;
                 return Ok(Agent {
                     folder,
                     name: text(&made, "/agent/name"),

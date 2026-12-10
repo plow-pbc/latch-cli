@@ -16,7 +16,7 @@ use crate::failure::{FAILED, Failure};
 /// login Plow has since revoked still counts, until a request with it fails.
 pub fn sign_in(latch: &Path) -> Result<String, Failure> {
     if let Some(name) = owner(latch)? {
-        eprintln!("Signed in to Plow as {name}.");
+        signed_in(&name);
         return Ok(name);
     }
     // The code to text is shown only to a person at a terminal, never to
@@ -65,8 +65,13 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
         let message = "latch signed in, but not with your own Plow login".to_string();
         Failure::new(FAILED, message).next("latch status --local")
     })?;
-    eprintln!("Signed in to Plow as {name}.");
+    signed_in(name);
     Ok(name.to_string())
+}
+
+/// Said with setup's other steps, on stdout: stderr is for its error.
+fn signed_in(name: &str) {
+    crate::output::print_text(&format!("Signed in to Plow as {name}.\n"));
 }
 
 /// The machine's name, when `latch status --local` says latch holds the

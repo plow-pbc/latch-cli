@@ -121,6 +121,11 @@ impl Receiving {
         Ok(fresh)
     }
 
+    /// Whether setup marked the agent new (`mark_new`).
+    pub fn is_new(&self) -> bool {
+        self.home.join("new").exists()
+    }
+
     /// Why this server doesn't receive, once it knows.
     pub fn refused(&self) -> Option<Failure> {
         self.refused.lock().unwrap().clone()
@@ -162,6 +167,16 @@ fn in_use() -> Failure {
         "Another Claude Code session in this folder receives this agent's chats, so this one doesn't.".into(),
     )
     .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
+}
+
+/// Marks the agent whose plow folder is `home` new, as setup makes it: its
+/// first session delivers each chat from its first message, so a reply to
+/// its greeting sent before that session started is not taken as history.
+pub fn mark_new(home: &Path) -> Result<(), Failure> {
+    let dir = home.join("claude").join("receive");
+    let file = dir.join("new");
+    (std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, b"")))
+        .map_err(|e| broken(&file, e))
 }
 
 /// Who receives on this machine, for `plow status`: each lock a live
