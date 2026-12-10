@@ -28,4 +28,5 @@ browser: the host opens pages, reads them and acts on them for you.
   message with `--intent CHAT/MESSAGE`. Take `CHAT` and `MESSAGE` from the
   `chat` and `message` attributes of its `<plow-message>` tag; for
   `<plow-message chat="cht_a1" message="msg_b2" …>`, pass
-  `--intent cht_a1/msg_b2`.
+  `--intent cht_a1/msg_b2`. A tag with `reaction` is a tapback on the
+  message it names, not a request: cite the request it answers instead.

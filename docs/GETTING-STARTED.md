@@ -390,8 +390,8 @@ is a second folder. Below, the agent is `robin`.
    ```
 
    If you already created the agent with the `agents new` above, copy its
-   credential into the folder instead, then go on to step 3. `cp -n` never
-   replaces a file that is already there:
+   credential into an unused agent folder instead. `cp -n` never replaces a
+   file: go on to step 3 only once yours is that folder's `.plow/agent.env`.
 
    ```sh
    mkdir -p -m 700 ~/Plow/agents/robin/.plow

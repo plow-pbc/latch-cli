@@ -2842,6 +2842,7 @@ dependencies = [
  "libc",
  "minisign",
  "minisign-verify",
+ "qrcode",
  "reqwest",
  "rustls",
  "serde",

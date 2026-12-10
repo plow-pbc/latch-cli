@@ -1,0 +1,309 @@
+//! `plow setup` in a throwaway home, with stand-ins for each installer and
+//! program it runs, each of which notes its arguments in `$HOME/calls`.
+
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::process::{Command, Output};
+
+use sha2::Digest;
+
+/// Every program setup finds or installs: it notes the call, says
+/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
+/// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
+const FAKE: &str = r#"#!/bin/sh
+echo "${0##*/} $*" >> "$HOME/calls"
+case "$1" in
+  --version) cat "$0.version" ;;
+  update) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
+  auth) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
+  -p) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
+esac
+"#;
+
+/// curl: latch's and kitchen's release files from `$FAKES/<host>/<path>`,
+/// and with `-o FILE` Claude's installer, which installs it at 1.0. With
+/// `$FAKES/cut`, that download breaks off after a first line that would run.
+const CURL: &str = r#"#!/bin/sh
+echo "curl $*" >> "$HOME/calls"
+case "$2" in https://claude.ai/*) ;; *) exec cat "$FAKES/${2#https://}" ;; esac
+if [ -e "$FAKES/cut" ]; then echo ': > ~/ran' > "$4"; exit 18; fi
+echo "mkdir -p ~/.local/bin; cp '$FAKES/fake' ~/.local/bin/claude; echo 'claude 1.0' > ~/.local/bin/claude.version" > "$4"
+"#;
+
+const BREW: &str = r#"#!/bin/sh
+echo "brew $*" >> "$HOME/calls"
+cp "$FAKES/fake" "$FAKES/$2"
+"#;
+
+/// A release's install.sh: it installs `program` at 1.0.
+fn install_sh(program: &str) -> String {
+    format!(
+        "echo \"{program} install.sh $*\" >> \"$HOME/calls\"
+mkdir -p ~/.local/bin; cp \"$FAKES/fake\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
+"
+    )
+}
+
+const TAG: &str = "v0.1.0-1";
+
+struct Mac {
+    home: tempfile::TempDir,
+    fakes: tempfile::TempDir,
+    key: minisign::KeyPair,
+}
+
+impl Mac {
+    /// A Mac with nothing of setup's yet: only the system's own tools, and
+    /// Homebrew if `brew`.
+    fn new(brew: bool) -> Mac {
+        let mac = Mac {
+            home: tempfile::tempdir().unwrap(),
+            fakes: tempfile::tempdir().unwrap(),
+            key: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
+        };
+        for program in ["latch", "kitchen"] {
+            mac.release(
+                program,
+                &install_sh(program),
+                &install_sh(program),
+                &mac.key,
+            );
+        }
+        mac.write("fake", FAKE);
+        mac.write("curl", CURL);
+        if brew {
+            mac.write("brew", BREW);
+        }
+        for tool in ["bash", "cat", "cp", "mkdir", "mv", "sh"] {
+            let system = ["/bin", "/usr/bin"].map(|dir| Path::new(dir).join(tool));
+            let found = system.iter().find(|path| path.exists()).unwrap();
+            symlink(found, mac.fakes.path().join(tool)).unwrap();
+        }
+        mac
+    }
+
+    /// `program`'s newest release, where setup looks for it, serving
+    /// `script` as its install.sh, with a SHA256SUMS that lists `listed`'s
+    /// hash, signed by `signer`.
+    fn release(&self, program: &str, script: &str, listed: &str, signer: &minisign::KeyPair) {
+        let sign = |bytes: &[u8]| {
+            let comment = format!("{program} {TAG}");
+            let signature = minisign::sign(None, &signer.sk, bytes, Some(&comment), None);
+            signature.unwrap().to_string()
+        };
+        let (base, latest_path, folder) = match program {
+            "latch" => ("releases.plow.co/latch-cli", "latest.json", "releases"),
+            _ => (
+                "github.com/plow-pbc/kitchen/releases",
+                "latest/download/latest.json",
+                "download",
+            ),
+        };
+        let base = self.fakes.path().join(base);
+        let release = base.join(format!("{folder}/{TAG}"));
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::create_dir_all(base.join(latest_path).parent().unwrap()).unwrap();
+        let latest = format!(r#"{{"tag":"{TAG}","build":1}}"#);
+        let hash = sha2::Sha256::digest(listed.as_bytes());
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        let sums = format!("{hash}  install.sh\n");
+        for (file, bytes) in [
+            (base.join(latest_path), latest.as_bytes()),
+            (release.join("SHA256SUMS"), sums.as_bytes()),
+        ] {
+            std::fs::write(&file, bytes).unwrap();
+            let mut signature = file.into_os_string();
+            signature.push(".minisig");
+            std::fs::write(signature, sign(bytes)).unwrap();
+        }
+        std::fs::write(release.join("install.sh"), script).unwrap();
+    }
+
+    fn write(&self, name: &str, script: &str) {
+        let path = self.fakes.path().join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
+    }
+
+    fn setup(&self) -> Output {
+        self.command().output().unwrap()
+    }
+
+    fn command(&self) -> Command {
+        let _ = std::fs::remove_file(self.home.path().join("calls"));
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plow"));
+        command
+            .arg("setup")
+            .env("HOME", self.home.path())
+            .env("PATH", self.fakes.path())
+            .env("FAKES", self.fakes.path())
+            .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
+            .env_remove("ANTHROPIC_API_KEY")
+            .env_remove("ANTHROPIC_AUTH_TOKEN");
+        command
+    }
+
+    fn calls(&self) -> String {
+        std::fs::read_to_string(self.home.path().join("calls")).unwrap_or_default()
+    }
+}
+
+fn said(out: &Output) -> String {
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    String::from_utf8(out.stdout.clone()).unwrap()
+}
+
+#[test]
+fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater() {
+    let mac = Mac::new(true);
+    let first = said(&mac.setup());
+    assert!(first.starts_with("   ▄▄▄██▄▄ "), "the logo first: {first}");
+    for line in [
+        "latch: installed latch 1.0",
+        "kitchen: installed kitchen 1.0",
+    ] {
+        assert!(first.contains(line), "{first}");
+    }
+    let calls = mac.calls();
+    assert!(calls.contains("brew install tmux"), "{calls}");
+    assert!(
+        calls.contains("curl -fsSL https://claude.ai/install.sh"),
+        "{calls}"
+    );
+    assert!(calls.contains("claude auth login"), "{calls}");
+    assert!(
+        calls.contains(&format!("latch install.sh {TAG} --non-interactive")),
+        "{calls}"
+    );
+
+    // A latch newer than any release, which only an installer could take back.
+    let bin = mac.home.path().join(".local/bin");
+    std::fs::write(bin.join("latch.version"), "latch 9.0").unwrap();
+    // A same-build repair, which stopped the host running in a terminal.
+    let answer =
+        r#"{"updated":true,"repaired":["gog"],"host":{"running":false,"next":"latch serve"}}"#;
+    std::fs::write(bin.join("latch.answer"), answer).unwrap();
+    std::fs::write(bin.join("kitchen.newer"), "kitchen 1.1").unwrap();
+    let again = said(&mac.setup());
+    for line in [
+        "latch: latch 9.0, repaired",
+        &format!(
+            "start it again with '{}' serve and the flags it had",
+            bin.join("latch").display()
+        ),
+        "kitchen: updated from kitchen 1.0 to kitchen 1.1",
+        "Claude Code: signed in",
+    ] {
+        assert!(again.contains(line), "{again}");
+    }
+    let calls = mac.calls();
+    assert!(
+        calls.contains("latch update") && calls.contains("kitchen update"),
+        "{calls}"
+    );
+    for installs in ["curl", "brew", "auth login"] {
+        assert!(!calls.contains(installs), "{calls}");
+    }
+}
+
+#[test]
+fn latch_and_kitchen_install_only_as_their_signed_release_lists_them() {
+    let foreign = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let other_key = Mac::new(true);
+    other_key.release(
+        "latch",
+        &install_sh("latch"),
+        &install_sh("latch"),
+        &foreign,
+    );
+    let tampered = Mac::new(true);
+    tampered.release("latch", &install_sh("latch"), "another", &tampered.key);
+    let kitchen = Mac::new(true);
+    kitchen.release("kitchen", &install_sh("kitchen"), "another", &kitchen.key);
+    for (mac, program, why) in [
+        (
+            other_key,
+            "latch",
+            "latest.json is not signed with the release key",
+        ),
+        (
+            tampered,
+            "latch",
+            "its install.sh is not the one v0.1.0-1's SHA256SUMS lists",
+        ),
+        (
+            kitchen,
+            "kitchen",
+            "its install.sh is not the one v0.1.0-1's SHA256SUMS lists",
+        ),
+    ] {
+        let out = mac.setup();
+        let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(line["error"]["code"], "bad_signature", "{line}");
+        let message = line["error"]["message"].as_str().unwrap();
+        assert!(message.contains(why) && message.contains(program), "{line}");
+        assert!(!mac.home.path().join(".local/bin").join(program).exists());
+    }
+}
+
+#[test]
+fn an_installer_that_did_not_all_arrive_never_runs() {
+    let mac = Mac::new(true);
+    mac.write("cut", "");
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["message"], "claude did not install");
+    assert!(!mac.home.path().join("ran").exists());
+}
+
+#[test]
+fn setup_without_tmux_or_homebrew_stops_with_the_fix() {
+    let mac = Mac::new(false);
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["code"], "needs_setup");
+    assert!(
+        line["error"]["next"]
+            .as_str()
+            .unwrap()
+            .contains("https://brew.sh")
+    );
+    assert_eq!(mac.calls(), "");
+}
+
+#[test]
+fn a_key_that_overrides_claudes_login_is_named_not_logged_in_again() {
+    let mac = Mac::new(true);
+    said(&mac.setup());
+    let out = mac
+        .command()
+        .env("ANTHROPIC_API_KEY", "stale")
+        .output()
+        .unwrap();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    assert_eq!(line["error"]["code"], "needs_setup");
+    let next = line["error"]["next"].as_str().unwrap();
+    let plow = env!("CARGO_BIN_EXE_plow");
+    assert_eq!(
+        next,
+        format!("unset ANTHROPIC_API_KEY, then run '{plow}' setup")
+    );
+    assert!(!mac.calls().contains("auth login"), "{}", mac.calls());
+}
+
+#[test]
+fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
+    let mac = Mac::new(true);
+    said(&mac.setup());
+    // With nothing newer and no answer to print, the fake updaters fail.
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(message.contains("`kitchen update` did not work"), "{line}");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
+    assert!(
+        mac.calls().contains("claude auth status"),
+        "{}",
+        mac.calls()
+    );
+}

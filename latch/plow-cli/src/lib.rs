@@ -7,13 +7,23 @@
 
 pub mod api;
 pub mod auth;
+pub mod background;
 mod chat;
 mod claude;
 mod cli;
 pub mod failure;
 mod help;
 pub mod listen;
+// latch's Plow logo, which `plow setup` opens with.
+#[allow(dead_code)]
+#[path = "../../src/logo.rs"]
+mod logo;
 mod output;
+pub mod owner_login;
+#[allow(dead_code)]
+#[path = "../../src/paint.rs"]
+mod paint;
+mod setup;
 mod signature;
 
 use std::process::ExitCode;
@@ -37,6 +47,7 @@ pub fn run() -> ExitCode {
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
         Command::Claude(args) => Err(claude::start(args.dir, args.args)),
+        Command::Setup => setup::run(),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)

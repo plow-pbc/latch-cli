@@ -161,6 +161,11 @@ impl Stub {
             "chat_id": message["chat_uid"],
             "data": {"type": "message_received", "message": message, "participants": []},
         });
+        self.frame(&event);
+    }
+
+    /// Sends `event` to every open socket.
+    pub fn frame(&self, event: &Value) {
         let _ = self.push.send(Push::Frame(event.to_string()));
     }
 

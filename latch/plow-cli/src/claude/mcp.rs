@@ -26,7 +26,7 @@ const LONGEST_ASK: u64 = 25;
 const INSTALL: &str =
     "Run plow install claude, then restart this session (/exit, then claude --resume).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing on a chat once you are about to reply there, and again if you are still working after about a minute; skip it when you only react or stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -325,6 +325,9 @@ impl<S: Source> Server<S> {
 }
 
 fn tools() -> Value {
+    // Claude Code defers an MCP server's tools behind tool search, and an
+    // agent that loads only send_message never sees typing: these two load
+    // upfront (anthropic/alwaysLoad, Claude Code's MCP docs).
     let chat = json!({"type": "string", "description": "The chat's uid (`cht_…`)."});
     json!([
         {
@@ -349,6 +352,7 @@ fn tools() -> Value {
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "create_chat",
@@ -375,6 +379,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "react",
@@ -571,6 +576,9 @@ mod tests {
         let (reacted, failed) = agent.tool("react", react, "toolu_5").await;
         assert!(!failed, "{reacted}");
         assert_eq!(reacted["reactions"][0]["custom_emoji"], "👍");
+        let read = json!({"chat": CHAT, "limit": 5});
+        let (page, _) = agent.tool("read_chat", read, "toolu_8").await;
+        assert_eq!(page["messages"][1]["reactions"], reacted["reactions"]);
         let (unsaid, failed) = (agent.tool(
             "react",
             json!({"chat": CHAT, "message": "msg_2"}),
@@ -610,6 +618,53 @@ mod tests {
         assert!(failed);
         assert_eq!(refused["error"]["code"], "folder_in_use");
         assert_eq!(sends(), before);
+    }
+
+    #[tokio::test]
+    async fn a_reaction_added_is_a_turn_quoting_its_message_and_one_removed_is_none() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false);
+        connected(&stub).await;
+        let send = json!({"chat": CHAT, "text": "Shall I book it?"});
+        let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
+        let message = &sent["message"]["uid"];
+        let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        let cedar =
+            json!({"type": "agent", "relationship": "peer", "line": {"display_name": "Cedar"}});
+        let frames = [
+            ("evt_1", "reaction_removed", "love", &pat),
+            ("evt_2", "reaction_added", "like", &pat),
+            ("evt_3", "reaction_added", "love", &pat),
+            ("evt_4", "reaction_added", "laugh", &cedar),
+        ];
+        for (id, event, kind, actor) in frames {
+            let reaction = json!({"uid": "rct_9", "type": kind, "actor": actor});
+            let data = json!({"chat_uid": CHAT, "message_uid": message, "reaction": reaction});
+            stub.frame(&json!({"event_id": id, "event_type": event, "data": data}));
+        }
+        // A replaced reaction keeps its uid, and is a turn of its own.
+        let uid = message.as_str().unwrap();
+        // An agent is named by its line.
+        let turns = [
+            ("evt_2", "owner\" name=\"Pat", "👍"),
+            ("evt_3", "owner\" name=\"Pat", "❤️"),
+            ("evt_4", "agent\" name=\"Cedar", "😂"),
+        ];
+        for (event, from, emoji) in turns {
+            let turn = agent.offered().await;
+            assert_eq!(turn["id"], format!("{CHAT}/{uid}/{event}"));
+            assert!(
+                turn["text"].as_str().unwrap().starts_with(&format!(
+                    "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"{from}\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"
+                )),
+                "{turn}"
+            );
+            agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
+        }
+        let none = json!({"op": "next", "wait": 3});
+        assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
     }
 
     #[tokio::test]
@@ -1069,23 +1124,28 @@ mod tests {
             .await
             .unwrap();
         let listed = session.request("tools/list", json!({})).await;
-        let names: Vec<&str> = listed["result"]["tools"]
+        // Claude Code defers MCP tools behind tool search, so an agent that
+        // loads only send_message never sees typing: both load upfront.
+        let tools: Vec<(&str, bool)> = listed["result"]["tools"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
+            .map(|tool| {
+                let upfront = tool["_meta"]["anthropic/alwaysLoad"] == true;
+                (tool["name"].as_str().unwrap(), upfront)
+            })
             .collect();
         assert_eq!(
-            names,
+            tools,
             [
-                "list_chats",
-                "read_chat",
-                "send_message",
-                "create_chat",
-                "get_attachment",
-                "typing",
-                "react",
-                "inbox"
+                ("list_chats", false),
+                ("read_chat", false),
+                ("send_message", true),
+                ("create_chat", false),
+                ("get_attachment", false),
+                ("typing", true),
+                ("react", false),
+                ("inbox", false),
             ]
         );
     }

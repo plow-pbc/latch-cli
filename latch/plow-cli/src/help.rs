@@ -57,7 +57,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.read",
-        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`), and `next_before`: the `--before` for the next older page, null at the start.",
+        output: "`chat_uid`, `messages` newest first (each `uid`, `chat_uid`, `direction`, `body`, `sender`, `created_at`, `status`, `attachments`, `reactions`), and `next_before`: the `--before` for the next older page, null at the start.",
         side_effects: None,
         retry: "Changes nothing: resend it any time.",
         examples: &[
@@ -164,6 +164,18 @@ const ENTRIES: &[Entry] = &[
                 args: &["claude", "--", "--continue"],
             },
         ],
+    },
+    Entry {
+        id: "setup",
+        output: "On a Mac. Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
+        side_effects: Some(
+            "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin); latch's and kitchen's run only once their release's signed SHA256SUMS lists them. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
+        ),
+        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release or, for latch, reinstalls the same one to repair it. When an update stops a latch host running in a terminal, it says to start it again with the flags it had.",
+        examples: &[Example {
+            what: "Set up this Mac",
+            args: &["setup"],
+        }],
     },
     Entry {
         id: "status",
