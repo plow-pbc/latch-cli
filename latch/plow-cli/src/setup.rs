@@ -1,8 +1,10 @@
 //! `plow setup`: at a terminal, from nothing to a Plow agent running on this
-//! Mac. It shows the Plow logo, installs what the agent runs on, and signs
-//! in to Claude Code. Each step looks first and does only what is missing,
-//! so setup can run again at any time. A step that cannot finish stops
-//! setup with the one command that fixes it.
+//! Mac. It shows the Plow logo, installs what the agent runs on, signs in to
+//! Claude Code and, through latch, to Plow, has the person name their agent
+//! and pick its number, and starts it in the background. Each step looks
+//! first and does only what is missing, so setup can run again at any time:
+//! with the same name it keeps that agent, with a new one it adds another. A
+//! step that cannot finish stops setup with the one command that fixes it.
 
 use std::io::IsTerminal;
 use std::os::unix::fs::PermissionsExt;
@@ -13,8 +15,10 @@ use serde_json::Value;
 
 use sha2::{Digest, Sha256};
 
+use crate::background::{self, Tools};
 use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
-use crate::{logo, output, paint, signature};
+use crate::new_agent::{self, Agent};
+use crate::{logo, output, owner_login, paint, signature};
 
 pub fn run() -> Result<(), Failure> {
     paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
@@ -24,17 +28,52 @@ pub fn run() -> Result<(), Failure> {
     tool("tmux", brew, false, &mut unfinished)?;
     let claude = tool("claude", install_claude, false, &mut unfinished)?;
     // Its own setup and login are left to plow's.
-    LATCH.ensure(&mut unfinished, |latch, tag| {
+    let latch = LATCH.ensure(&mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
     })?;
-    KITCHEN.ensure(&mut unfinished, |_, _| {})?;
+    let kitchen = KITCHEN.ensure(&mut unfinished, |_, _| {})?;
     claude_signed_in(&claude)?;
+    owner_login::sign_in(&latch)?;
+    let home = std::env::home_dir().expect("a home folder");
+    let root = home.join("Plow/agents");
+    let agent = new_agent::make(
+        &latch,
+        &root,
+        &mut std::io::stdin().lock(),
+        &mut std::io::stdout(),
+    )?;
+    let tools = Tools { kitchen, latch };
+    for line in background::run(&agent.folder, &tools)? {
+        say(&line);
+    }
     if !unfinished.is_empty() {
         let message = format!("setup did the rest, but {}", unfinished.join("; "));
         return Err(Failure::new(FAILED, message).next(&again()));
     }
-    say(&format!("Done. Run {} again any time.", again()));
+    say(&ending(&agent, &home, &tools.kitchen));
     Ok(())
+}
+
+/// The last words: whether the agent just texted, and how to watch it.
+fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
+    let name = &agent.name;
+    let first = match agent.greeting.as_deref() {
+        Some("sent") => format!("Done. {name} is running and just texted you. Check your phone."),
+        _ => format!("Done. Text {name} at {} to say hi.", agent.number),
+    };
+    // A slug needs no quoting; a home might.
+    let folder = match agent.folder.strip_prefix(home) {
+        Ok(inside) => format!("~/{}", inside.display()),
+        Err(_) => quoted(&agent.folder),
+    };
+    // By name when the person's shell finds this kitchen by it.
+    let kitchen = match find_in(on_path(), "kitchen").as_deref() == Some(kitchen) {
+        true => "kitchen".to_string(),
+        false => quoted(kitchen),
+    };
+    format!(
+        "{first}\n{name} runs in the background. To watch it work:\n   cd {folder} && {kitchen} attach"
+    )
 }
 
 /// Whether an installer ran and succeeded. stderr is plow's own error line,
@@ -253,11 +292,18 @@ fn again() -> String {
 /// `name` in a folder on PATH, else in ~/.local/bin, where the installers
 /// put it whether or not PATH has it yet; absolute, so it runs from any folder.
 fn find(name: &str) -> Option<PathBuf> {
-    let path = std::env::var_os("PATH").unwrap_or_default();
     let local = std::env::home_dir().map(|home| home.join(".local/bin"));
-    let mut files = std::env::split_paths(&path)
-        .chain(local)
-        .map(|dir| dir.join(name));
+    find_in(on_path().chain(local), name)
+}
+
+fn on_path() -> impl Iterator<Item = PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path).collect::<Vec<_>>().into_iter()
+}
+
+/// `name` in the first of `dirs` that has it, absolute.
+fn find_in(dirs: impl Iterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
+    let mut files = dirs.map(|dir| dir.join(name));
     files
         .find(|file| file.is_file())
         .and_then(|file| std::path::absolute(file).ok())

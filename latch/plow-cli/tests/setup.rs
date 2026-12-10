@@ -10,13 +10,26 @@ use sha2::Digest;
 /// Every program setup finds or installs: it notes the call, says
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
+/// As latch it is signed in to Plow, has one free number and makes agents
+/// whose greeting is sent; as latch or kitchen it starts.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*" >> "$HOME/calls"
-case "$1" in
-  --version) cat "$0.version" ;;
-  update) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
-  auth) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
-  -p) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
+case "$1 $2" in
+  --version*) cat "$0.version" ;;
+  update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
+  auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
+  -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
+  "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
+  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","available":true}]}' ;;
+  "agents new")
+    for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
+    while [ "$1" != --credential-file ]; do shift; done
+    printf 'PLOW_AGENT_TOKEN=secret
+# plow-agent-uid: u1
+' > "$2"
+    echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
+  "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
+  "serve -d"|"open --detach") echo '{}' ;;
 esac
 "#;
 
@@ -125,8 +138,22 @@ impl Mac {
         std::fs::set_permissions(&path, PermissionsExt::from_mode(0o755)).unwrap();
     }
 
+    /// Setup answering its questions with Enter: the default name, the
+    /// preselected number, and yes to a folder already there.
     fn setup(&self) -> Output {
-        self.command().output().unwrap()
+        self.answering("\n\n\n")
+    }
+
+    fn answering(&self, input: &str) -> Output {
+        let mut setup = self.command();
+        setup.stdin(std::process::Stdio::piped());
+        setup.stdout(std::process::Stdio::piped());
+        setup.stderr(std::process::Stdio::piped());
+        let mut child = setup.spawn().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+        drop(stdin);
+        child.wait_with_output().unwrap()
     }
 
     fn command(&self) -> Command {
@@ -148,8 +175,10 @@ impl Mac {
     }
 }
 
+/// What a setup that finished said; on stderr, only latch's sign-in.
 fn said(out: &Output) -> String {
-    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let signed_in = b"Signed in to Plow as mac.\n";
+    assert!(out.status.success() && out.stderr == signed_in, "{out:?}");
     String::from_utf8(out.stdout.clone()).unwrap()
 }
 
@@ -297,13 +326,57 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     said(&mac.setup());
     // With nothing newer and no answer to print, the fake updaters fail.
     let out = mac.setup();
-    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let line: serde_json::Value = serde_json::from_str(stderr.lines().last().unwrap()).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
     assert!(message.contains("`kitchen update` did not work"), "{line}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
-    assert!(
-        mac.calls().contains("claude auth status"),
-        "{}",
-        mac.calls()
+    let calls = mac.calls();
+    assert!(calls.contains("claude auth status"), "{calls}");
+    assert!(calls.contains("kitchen open --detach --resume"), "{calls}");
+}
+
+#[test]
+fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
+    let mac = Mac::new(true);
+    let first = said(&mac.answering("Robin\n\n"));
+    let kitchen = mac.home.path().join(".local/bin/kitchen");
+    for program in ["latch", "kitchen"] {
+        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
+        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
+    }
+    let ending = format!(
+        "Done. Robin is running and just texted you. Check your phone.
+Robin runs in the background. To watch it work:
+   cd ~/Plow/agents/robin && '{}' attach
+",
+        kitchen.display()
     );
+    assert!(first.ends_with(&ending), "{first}");
+    let folder = mac.home.path().join("Plow/agents/robin");
+    assert!(folder.join(".plow/agent.env").is_file());
+    assert!(folder.join(".kitchen.json").is_file());
+    let calls = mac.calls();
+    for call in [
+        "latch status --local",
+        "latch agents new --own --credential-file",
+        "kitchen open --detach --resume",
+        "latch serve -d --again",
+    ] {
+        assert!(calls.contains(call), "{call}: {calls}");
+    }
+
+    // The same name: the agent is kept, nothing new is made.
+    let again = said(&mac.answering("Robin\ny\n"));
+    assert!(
+        again.contains("Done. Text Robin at +15550000001 to say hi."),
+        "{again}"
+    );
+    assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
+
+    // A new name: a second agent, in its own folder.
+    said(&mac.answering("Wren\n\n"));
+    assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
+    let second = mac.home.path().join("Plow/agents/wren");
+    assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
 }

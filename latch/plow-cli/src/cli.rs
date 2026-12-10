@@ -45,7 +45,7 @@ pub enum Command {
     /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one, react to a message
     #[command(subcommand)]
     Chat(ChatCommand),
-    /// On a Mac, at a terminal: install what a Plow agent runs on, and sign in to Claude Code; safe to run again
+    /// On a Mac, at a terminal: install what a Plow agent runs on, sign in, make your agent and start it in the background; safe to run again
     Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,

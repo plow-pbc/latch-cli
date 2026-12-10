@@ -25,13 +25,20 @@ pub struct Tools {
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"))?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
-    // it is already open.
-    let running = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+    // it is already open. One with no saved sous to resume starts afresh.
+    let said = |f: &Failure, what: &str| {
+        (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
+    };
+    let opened = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+        Err(f) if said(&f, "No saved kitchen in this folder") => {
+            run_json(&tools.kitchen, &["open", "--detach"], folder)
+        }
+        opened => opened,
+    };
+    let running = match opened {
         Ok(opened) => opened["already_running"] == true,
-        Err(f) => (f.details.get("said").and_then(Value::as_str))
-            .is_some_and(|s| s.contains("kitchen already open"))
-            .then_some(true)
-            .ok_or(f)?,
+        Err(f) if said(&f, "kitchen already open") => true,
+        Err(f) => return Err(f),
     };
     let mut said = vec![match running {
         true => "Your agent is already running.".to_string(),
@@ -195,6 +202,8 @@ mod tests {
     const KITCHEN_RUNNING: &str = r#"*) echo '{"agent":"sous","already_running":true}';;"#;
     const KITCHEN_OPEN: &str =
         r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
+    const KITCHEN_NEW: &str = r#""open --detach --resume") echo 'ERR_KITCHEN No saved kitchen in this folder to resume. Run kitchen open here to start a new one.' >&2; exit 1;;
+*) echo '{"agent":"sous"}';;"#;
     const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
 
@@ -279,6 +288,21 @@ mod tests {
                 "{latch:?}"
             );
         }
+    }
+
+    /// A kitchen with no sous saved in the folder, as on a first run, won't
+    /// resume one: it opens a new one.
+    #[test]
+    fn a_first_run_opens_a_new_sous() {
+        let (dir, folder, tools) = setup(KITCHEN_NEW, LATCH_RUNNING);
+        let said = run(&folder, &tools).unwrap();
+        assert_eq!(said[0], "Your agent is running in the background.");
+        let at = folder.display();
+        let opens = [
+            format!("{at}: open --detach --resume"),
+            format!("{at}: open --detach"),
+        ];
+        assert_eq!(calls(dir.path(), "kitchen"), opens);
     }
 
     #[test]
