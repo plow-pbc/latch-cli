@@ -13,7 +13,7 @@ use sha2::Digest;
 /// As latch it is signed in to Plow, has one free number and makes agents
 /// whose greeting is sent; as latch or kitchen it starts.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
@@ -228,6 +228,9 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
         calls.contains("latch update") && calls.contains("kitchen update"),
         "{calls}"
     );
+    // The stopped host starts again straight after latch's update.
+    let restart = calls.find("latch serve -d --again").unwrap();
+    assert!(restart < calls.find("kitchen update").unwrap(), "{calls}");
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
     }
@@ -340,6 +343,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     let mut in_session = mac.command();
     in_session.env("LATCH_STATE_DIR", mac.home.path().join("session"));
     in_session.env("PLOW_API_BASE", "https://session.example");
+    in_session.env("PLOW_API_URL", "https://session.example");
     let first = said(&mac.answer(&mut in_session, "Robin\n\n"));
     let kitchen = mac.home.path().join(".local/bin/kitchen");
     for program in ["latch", "kitchen"] {

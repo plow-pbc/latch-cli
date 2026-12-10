@@ -66,13 +66,9 @@ fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
         Ok(inside) => format!("~/{}", inside.display()),
         Err(_) => quoted(&agent.folder),
     };
-    // By name when the person's shell finds this kitchen by it, from the
-    // agent's folder too: a relative PATH folder could find another there.
-    let absolute = on_path().all(|dir| dir.is_absolute());
-    let kitchen = match absolute && find_in(on_path(), "kitchen").as_deref() == Some(kitchen) {
-        true => "kitchen".to_string(),
-        false => quoted(kitchen),
-    };
+    // By its path: after the `cd`, a name could find a program in the
+    // agent's folder.
+    let kitchen = quoted(kitchen);
     format!(
         "{first}\n{name} runs in the background. To watch it work:\n   cd {folder} && {kitchen} attach"
     )
@@ -146,7 +142,7 @@ impl Releases {
     ) -> Result<PathBuf, Failure> {
         let install = || {
             let (dir, tag) = self.installer()?;
-            let mut installer = Command::new("/bin/sh");
+            let mut installer = crate::background::for_owner(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
             Ok(installs(&mut installer))
@@ -258,9 +254,11 @@ fn tool(
             },
             (true, _) => format!("{name}: {before}, unchanged"),
         });
-        // Setup's last step starts it again with the flags it had.
+        // Started again at once, with the flags it had, whatever later
+        // steps do.
         if answer["host"]["next"].is_string() {
             say(&format!("{name}: its host stopped for the update"));
+            say(&crate::background::latch_host(&path)?);
         }
         return Ok(path);
     }
@@ -291,18 +289,11 @@ fn again() -> String {
 /// `name` in a folder on PATH, else in ~/.local/bin, where the installers
 /// put it whether or not PATH has it yet; absolute, so it runs from any folder.
 fn find(name: &str) -> Option<PathBuf> {
-    let local = std::env::home_dir().map(|home| home.join(".local/bin"));
-    find_in(on_path().chain(local), name)
-}
-
-fn on_path() -> impl Iterator<Item = PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).collect::<Vec<_>>().into_iter()
-}
-
-/// `name` in the first of `dirs` that has it, absolute.
-fn find_in(dirs: impl Iterator<Item = PathBuf>, name: &str) -> Option<PathBuf> {
-    let mut files = dirs.map(|dir| dir.join(name));
+    let local = std::env::home_dir().map(|home| home.join(".local/bin"));
+    let mut files = std::env::split_paths(&path)
+        .chain(local)
+        .map(|dir| dir.join(name));
     files
         .find(|file| file.is_file())
         .and_then(|file| std::path::absolute(file).ok())

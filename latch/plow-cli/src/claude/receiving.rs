@@ -175,7 +175,13 @@ fn in_use() -> Failure {
 pub fn mark_new(home: &Path) -> Result<(), Failure> {
     let dir = home.join("claude").join("receive");
     let file = dir.join("new");
-    (std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, b"")))
+    // Empty, and never through a link that could point elsewhere.
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut open = File::options();
+    open.create(true).truncate(false).write(true);
+    open.custom_flags(libc::O_NOFOLLOW);
+    (std::fs::create_dir_all(&dir).and_then(|()| open.open(&file)))
+        .map(drop)
         .map_err(|e| broken(&file, e))
 }
 

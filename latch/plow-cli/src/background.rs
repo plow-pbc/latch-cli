@@ -116,7 +116,7 @@ fn merge(into: &mut Value, from: Value) {
 
 /// Starts latch's host with its saved flags, or plainly if none ever ran
 /// here. A host that runs is left alone; other failures propagate.
-fn latch_host(latch: &Path) -> Result<String, Failure> {
+pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
     match run_json(latch, &["serve", "-d", "--again"], here) {
         Ok(_) => {}
@@ -139,6 +139,7 @@ pub(crate) fn for_owner(program: &Path) -> Command {
         "PLOW_AGENT_TOKEN",
         "PLOW_TOKEN_FILE",
         "PLOW_API_BASE",
+        "PLOW_API_URL",
     ];
     for name in session {
         command.env_remove(name);
