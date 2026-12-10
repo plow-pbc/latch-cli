@@ -870,12 +870,12 @@ final class AppModel {
     var agentRemoveError: LatchError?
 
     /// Remove…: asks first, with what latch says removing it does, unless
-    /// another sheet opened meanwhile; a refusal is kept for Agents to say,
+    /// another sheet (Google's sign-in too) opened meanwhile; a refusal is kept for Agents to say,
     /// as a removal's is.
     func askToRemove(_ agent: AgentsList.Agent) async {
         guard let said = await Self.result({ try await self.client.agentRemoval(agent.uid) }) else { return }
         switch said {
-        case let .success(detail): if sheet == nil { ask(.removeAgent(agent, detail: detail)) }
+        case let .success(detail): if sheet == nil, googleSignIn == nil { ask(.removeAgent(agent, detail: detail)) }
         case let .failure(error): agentRemoveError = error
         }
     }
