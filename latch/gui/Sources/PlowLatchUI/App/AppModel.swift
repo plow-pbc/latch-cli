@@ -674,11 +674,17 @@ final class AppModel {
     private(set) var finishInstall: FinishInstall?
     /// Finished once each launch on its own; again only on Try Again.
     private var finishTried = false
+    /// The tag it installs, which Try Again installs again.
+    private var finishTag: String?
 
     /// `latch update TAG` with this build's own tag: its installer puts in
     /// what is missing and keeps this app, the same build, and its window.
+    /// One update at a time: it and Install Update share one runner.
     func finishInstalling(_ tag: String) async {
-        guard finishInstall != .running else { return }
+        guard !installingUpdate else { return }
+        installingUpdate = true
+        defer { installingUpdate = false }
+        finishTag = tag
         finishInstall = .running
         if case let .failure(error)? = await Self.result({ try await self.client.update(tag: tag) }) {
             finishInstall = .failed(error)
@@ -686,6 +692,10 @@ final class AppModel {
             finishInstall = nil
         }
         await refreshStatus()
+    }
+
+    func finishInstallingAgain() async {
+        if let finishTag { await finishInstalling(finishTag) }
     }
 
     /// How an update this app started and didn't see end failed, offered

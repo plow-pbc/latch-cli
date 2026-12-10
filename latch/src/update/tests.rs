@@ -600,7 +600,8 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
 
 /// An app copied into place, which no installer ran for, lacks the link to
 /// it, gog and the Messages reader, until each is where this latch looks.
-/// A link to another copy of the app counts as none.
+/// Beside another install, whose link leads to its own latch, it lacks
+/// nothing: it must not install itself over that one.
 #[test]
 fn an_app_copied_into_place_says_what_its_install_lacks() {
     let world = World::new();
@@ -624,11 +625,12 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     let gog = state.join("plugins/gog").join(&crate::google::PIN.version);
     std::fs::create_dir_all(&gog).unwrap();
     std::fs::write(gog.join("gog"), "").unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
-    assert_eq!(unfinished.missing, ["latch", "messages"]);
+    assert_eq!(unfinished_in(state, home.path(), &exe, "v0.1.0-1328"), None);
 
     std::fs::remove_file(bin.join("latch")).unwrap();
     std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
+    assert_eq!(unfinished.missing, ["messages"]);
     let reader = crate::messages::host::reader(state);
     std::fs::create_dir_all(reader.parent().unwrap()).unwrap();
     std::fs::write(&reader, "").unwrap();

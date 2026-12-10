@@ -15,9 +15,7 @@ struct FinishInstallSheet: View {
                 HStack {
                     Spacer()
                     Button("Quit Latch") { NSApp.terminate(nil) }
-                    Button("Try Again") {
-                        if let tag = app.status?.unfinishedInstall?.tag { Task { await app.finishInstalling(tag) } }
-                    }
+                    Button("Try Again") { Task { await app.finishInstallingAgain() } }
                     .keyboardShortcut(.defaultAction)
                 }
             } else {

@@ -609,14 +609,16 @@ fn missing_helpers(state: &Path) -> Vec<&'static str> {
 
 /// What the installer puts in beside a release's app that this Mac lacks:
 /// all of it for an app copied into place from the disk image, which no
-/// installer ran for. `latch update TAG`, this build's own tag, installs
+/// installer ran for. Only while no `~/.local/bin/latch` leads to another
+/// latch: an app copy opened beside an install, perhaps an older build,
+/// must not install itself over it. `latch update TAG`, this build's own tag, installs
 /// this build again, which puts them in; install-binary.sh keeps an app
 /// identical to the one it installs where it is, its window open.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Unfinished {
     pub tag: String,
-    /// `latch` (no `~/.local/bin/latch` leads to this app), `gog` and
-    /// `messages` (the reader this latch runs).
+    /// `latch` (no `~/.local/bin/latch`), `gog` and `messages` (the
+    /// reader this latch runs).
     pub missing: Vec<&'static str>,
 }
 
@@ -638,9 +640,10 @@ fn unfinished_in(state: &Path, home: &Path, exe: &Path, tag: &str) -> Option<Unf
         return None;
     }
     let mut missing = Vec::new();
-    let linked = home.join(".local/bin/latch").canonicalize().ok();
-    if linked.is_none() || linked != exe.canonicalize().ok() {
-        missing.push("latch");
+    match home.join(".local/bin/latch").canonicalize() {
+        Err(_) => missing.push("latch"),
+        Ok(linked) if exe.canonicalize().ok().as_ref() != Some(&linked) => return None,
+        Ok(_) => {}
     }
     if crate::google::host::gog_program(state, &crate::google::PIN.version).is_err() {
         missing.push("gog");

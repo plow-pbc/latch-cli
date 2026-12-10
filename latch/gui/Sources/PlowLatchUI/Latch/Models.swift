@@ -74,8 +74,6 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     struct UnfinishedInstall: Decodable, Equatable {
         /// This build's own release tag.
         var tag: String
-        /// `latch` (its link), `gog`, `messages` (the reader).
-        var missing: [String]
     }
 
     /// nil before login: logged in is this, never whether a name is known.

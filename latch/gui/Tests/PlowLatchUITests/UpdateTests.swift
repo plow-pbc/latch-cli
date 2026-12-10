@@ -103,18 +103,13 @@ struct UpdateTests {
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
         await app.refreshStatus()
         await app.refreshStatus()
-        try await until { app.finishInstall == .failed(.failed(refused)) }
+        await waitUntil(within: .seconds(2)) { app.finishInstall == .failed(.failed(refused)) }
         #expect(client.calls == ["update v0.1.0-1342"])
 
         client.installs = .success(UpdateResult(updated: true))
-        await app.finishInstalling("v0.1.0-1342")
+        await app.finishInstallingAgain()
         #expect(app.finishInstall == nil && app.status?.unfinishedInstall == nil)
         #expect(client.calls == ["update v0.1.0-1342", "update v0.1.0-1342"])
-    }
-
-    private func until(_ done: @MainActor () -> Bool) async throws {
-        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(done())
     }
 }
 
