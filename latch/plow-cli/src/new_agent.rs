@@ -292,26 +292,26 @@ fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result
     }
 }
 
-/// Runs latch and reads its JSON answer, or its error line as a failure
-/// with latch's code in `latch_code`.
+/// Runs latch and reads its JSON answer. A failure says what latch said,
+/// never the command line, which holds the agent's name and its create's
+/// key.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
     let ran =
         crate::background::run_json(crate::background::for_owner(latch), args, Path::new("."));
-    ran.map_err(|f| {
-        let code = f
+    ran.map_err(|mut failure| {
+        let said = failure
             .details
             .get("error")
-            .map_or(Value::Null, |e| e["code"].clone());
-        f.detail("latch_code", code)
+            .and_then(|e| e["message"].as_str());
+        failure.message = said.unwrap_or("latch failed").to_string();
+        failure
     })
 }
 
+/// latch's error code in a failure of `latch_json`.
 fn latch_code(failure: &Failure) -> &str {
-    failure
-        .details
-        .get("latch_code")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
+    let error = failure.details.get("error");
+    error.and_then(|e| e["code"].as_str()).unwrap_or_default()
 }
 
 fn text(value: &Value, pointer: &str) -> String {
@@ -425,6 +425,15 @@ esac
             .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
+    }
+
+    #[test]
+    fn a_refused_name_says_what_latch_said_and_never_the_create() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fail"), "bad_name 2").unwrap();
+        let failed = run(dir.path(), "Robin\n\n").0.unwrap_err();
+        assert_eq!(failed.message, "latch failed");
+        assert_eq!(failed.error()["error"]["code"], "bad_name");
     }
 
     #[test]
