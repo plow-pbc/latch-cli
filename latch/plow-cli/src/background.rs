@@ -30,8 +30,9 @@ pub struct Tools {
 }
 
 /// Starts the agent in `folder` and latch's host; returns what to tell the
-/// person, a line each.
-pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
+/// person, a line each. An agent that doesn't start names `watch`, the
+/// command that shows where it stopped.
+pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"))?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
@@ -52,7 +53,17 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let running = match opened {
         Ok(opened) => opened["already_running"] == true,
         Err(f) if said(&f, "kitchen already open") => true,
-        Err(f) => return Err(f),
+        Err(mut f) => {
+            let words = f.details.get("said").and_then(Value::as_str).unwrap_or("");
+            let last = words.lines().rev().find(|line| !line.trim().is_empty());
+            let why = last.map(|line| line.trim_start_matches("ERR_KITCHEN ").trim());
+            let message = match why {
+                Some(why) => format!("Your agent didn't start. kitchen said: {why}"),
+                None => format!("Your agent didn't start: {}", f.message),
+            };
+            let ran = std::mem::replace(&mut f.message, message);
+            return Err(f.detail("failed", ran).next(watch));
+        }
     };
     let mut said = vec![match running {
         true => "Your agent is already running.".to_string(),
@@ -293,6 +304,21 @@ mod tests {
 *) echo '{"agent":"sous"}';;"#;
     const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
+    const WATCH: &str = "cd ~/Plow/agents/robin && kitchen attach";
+
+    /// A sous that never checks in, as one waiting at a screen of Claude
+    /// Code's, fails with kitchen's words and the command that shows it.
+    #[test]
+    fn an_agent_that_does_not_start_says_why_and_how_to_see_it() {
+        let kitchen = r#"*) echo 'ERR_KITCHEN sous can'"'"'t take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup.' >&2; exit 1;;"#;
+        let (_dir, folder, tools) = setup(kitchen, LATCH_RUNNING);
+        let failed = run(&folder, &tools, WATCH).unwrap_err();
+        assert_eq!(
+            failed.message,
+            "Your agent didn't start. kitchen said: sous can't take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup."
+        );
+        assert_eq!(failed.error()["next"], WATCH);
+    }
 
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
@@ -301,7 +327,7 @@ mod tests {
         let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus"}},
             "cooks": {"claude": {"settings": {"deniedMcpServers": [{"serverName": "mail"}]}}}});
         fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
-        run(&folder, &tools).unwrap();
+        run(&folder, &tools, WATCH).unwrap();
 
         let home = folder.join(".plow");
         let plugin = home.join("claude/plugin/plow");
@@ -352,7 +378,7 @@ mod tests {
             (KITCHEN_NEW, LATCH_RUNNING, [opening, started], fresh),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
-            assert_eq!(run(&folder, &tools).unwrap(), said);
+            assert_eq!(run(&folder, &tools, WATCH).unwrap(), said);
             let opens: Vec<_> = (opens.iter())
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
@@ -375,7 +401,7 @@ mod tests {
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools).map_err(|f| f.details["error"]["code"].clone());
+            let said = run(&folder, &tools, WATCH).map_err(|f| f.details["error"]["code"].clone());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
                 false => assert_eq!(said.unwrap_err(), code),
@@ -397,7 +423,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::write(&secret, r#"{"key": "do not copy"}"#).unwrap();
         std::os::unix::fs::symlink(&secret, folder.join(".kitchen.json")).unwrap();
-        assert!(run(&folder, &tools).is_err());
+        assert!(run(&folder, &tools, WATCH).is_err());
         assert!(
             fs::symlink_metadata(folder.join(".kitchen.json"))
                 .unwrap()
@@ -415,12 +441,8 @@ mod tests {
                 "kitchen" => tools.kitchen = gone,
                 _ => tools.latch = gone,
             }
-            let failed = run(&folder, &tools).unwrap_err();
-            assert!(
-                failed.message.starts_with("Can't run"),
-                "{}",
-                failed.message
-            );
+            let failed = run(&folder, &tools, WATCH).unwrap_err();
+            assert!(failed.message.contains("Can't run"), "{}", failed.message);
         }
     }
 
@@ -428,12 +450,13 @@ mod tests {
     fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
         let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
         let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
-        let failed = run(&folder, &tools).unwrap_err();
-        assert!(
-            failed.message.contains("open --detach --resume"),
-            "{}",
-            failed.message
+        let failed = run(&folder, &tools, WATCH).unwrap_err();
+        assert_eq!(
+            failed.message,
+            "Your agent didn't start. kitchen said: tmux not found"
         );
+        let ran = failed.details["failed"].as_str().unwrap();
+        assert!(ran.contains("open --detach --resume"), "{ran}");
         assert!(
             failed.details["said"]
                 .as_str()

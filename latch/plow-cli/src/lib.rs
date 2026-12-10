@@ -27,6 +27,7 @@ mod paint;
 mod setup;
 mod signature;
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
@@ -42,6 +43,8 @@ pub fn run() -> ExitCode {
         Err(err) => return usage_error(err),
     };
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
+    // Setup is for a person: its failure reads as text where one sees it.
+    let person = matches!(cli.command, Command::Setup) && std::io::stderr().is_terminal();
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
         Command::Chat(command) => tokio::runtime::Runtime::new()
@@ -65,6 +68,10 @@ pub fn run() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(failure) if person => {
+            eprintln!("{}", failure.text());
+            ExitCode::from(failure.code.exit)
+        }
         Err(failure) => failure.report(),
     }
 }

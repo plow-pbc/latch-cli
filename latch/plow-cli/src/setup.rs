@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 
 use crate::background::{self, Tools};
 use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
-use crate::new_agent::{self, Agent};
+use crate::new_agent;
 use crate::{logo, output, owner_login, paint, signature};
 
 pub fn run() -> Result<(), Failure> {
@@ -43,35 +43,91 @@ pub fn run() -> Result<(), Failure> {
         &mut std::io::stdout(),
     )?;
     let tools = Tools { kitchen, latch };
-    for line in background::run(&agent.folder, &tools)? {
+    // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
+    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
+    let config = config_dir
+        .map_or(home.clone(), PathBuf::from)
+        .join(".claude.json");
+    let real = agent.folder.canonicalize().map_err(|e| {
+        Failure::new(FAILED, format!("Can't find {}.", agent.folder.display()))
+            .detail("cause", e.to_string())
+    })?;
+    claude_first_run_done(&config, &real)?;
+    let watch = watch(&agent.folder, home.as_path(), &tools.kitchen);
+    for line in background::run(&agent.folder, &tools, &watch)? {
         say(&line);
     }
     if !unfinished.is_empty() {
         let message = format!("setup did the rest, but {}", unfinished.join("; "));
         return Err(Failure::new(FAILED, message).next(&again()));
     }
-    say(&ending(&agent, &home, &tools.kitchen));
-    Ok(())
-}
-
-/// The last words: whether the agent just texted, and how to watch it.
-fn ending(agent: &Agent, home: &Path, kitchen: &Path) -> String {
     let name = &agent.name;
     let first = match agent.greeting.as_deref() {
         Some("sent") => format!("Done. {name} is running and just texted you. Check your phone."),
         _ => format!("Done. Text {name} at {} to say hi.", agent.number),
     };
+    say(&format!(
+        "{first}\n{name} runs in the background. To watch it work:\n   {watch}"
+    ));
+    Ok(())
+}
+
+/// The command that shows the agent in `folder` at work: kitchen's attach.
+fn watch(folder: &Path, home: &Path, kitchen: &Path) -> String {
     // A slug needs no quoting; a home might.
-    let folder = match agent.folder.strip_prefix(home) {
+    let folder = match folder.strip_prefix(home) {
         Ok(inside) => format!("~/{}", inside.display()),
-        Err(_) => quoted(&agent.folder),
+        Err(_) => quoted(folder),
     };
     // By its path: after the `cd`, a name could find a program in the
     // agent's folder.
-    let kitchen = quoted(kitchen);
-    format!(
-        "{first}\n{name} runs in the background. To watch it work:\n   cd {folder} && {kitchen} attach"
-    )
+    format!("cd {folder} && {} attach", quoted(kitchen))
+}
+
+/// Claude Code's first-run questions, answered ahead for the agent's
+/// session in `folder`, which no one is there to answer: in `config`, its
+/// `.claude.json`, onboarding is done, the text style is Claude Code's
+/// default where none was chosen, and the folder (its real path) is
+/// trusted. Every other key is kept, and the file is replaced whole, private
+/// to this user: it can hold credentials.
+fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
+    let not_json = || {
+        Failure::new(
+            FAILED,
+            format!(
+                "{} is not Claude Code's JSON; fix or move it.",
+                config.display()
+            ),
+        )
+    };
+    let mut settings = match std::fs::read(config) {
+        Ok(text) => {
+            serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
+        Err(e) => return Err(cant(config, e)),
+    };
+    let projects = &settings["projects"];
+    if !settings.is_object() || !(projects.is_null() || projects.is_object()) {
+        return Err(not_json());
+    }
+    let before = settings.clone();
+    settings["hasCompletedOnboarding"] = true.into();
+    if settings["theme"].is_null() {
+        settings["theme"] = "dark".into();
+    }
+    settings["projects"][folder.to_string_lossy().as_ref()]["hasTrustDialogAccepted"] = true.into();
+    if settings == before {
+        return Ok(());
+    }
+    let text = serde_json::to_string_pretty(&settings).expect("JSON") + "\n";
+    std::fs::create_dir_all(config.parent().expect("a file in a folder"))
+        .and_then(|()| crate::replace_file(config, text.as_bytes()))
+        .map_err(|e| cant(config, e))
+}
+
+fn cant(path: &Path, e: std::io::Error) -> Failure {
+    Failure::new(FAILED, format!("Can't write {}.", path.display())).detail("cause", e.to_string())
 }
 
 /// Whether an installer ran and succeeded. stderr is plow's own error line,
@@ -373,4 +429,64 @@ pub(crate) fn quoted(path: &Path) -> String {
 
 fn say(text: &str) {
     output::print_text(&format!("{}\n", text.trim_end()));
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn claudes_first_run_is_answered_and_the_rest_of_its_config_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".claude.json");
+        let before = json!({
+            "oauthAccount": {"emailAddress": "a@b.c"},
+            "theme": "light",
+            "projects": {"/a": {"hasTrustDialogAccepted": false, "allowedTools": ["x"]}},
+        });
+        std::fs::write(&config, before.to_string()).unwrap();
+        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        claude_first_run_done(&config, Path::new("/b c")).unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(
+            after,
+            json!({
+                "oauthAccount": {"emailAddress": "a@b.c"},
+                "theme": "light",
+                "hasCompletedOnboarding": true,
+                "projects": {
+                    "/a": {"hasTrustDialogAccepted": true, "allowedTools": ["x"]},
+                    "/b c": {"hasTrustDialogAccepted": true},
+                },
+            })
+        );
+        let mode = std::fs::metadata(&config).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+
+        // With no config yet, and no text style chosen, Claude Code's default.
+        let config = dir.path().join("new/.claude.json");
+        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(after["theme"], "dark");
+    }
+
+    #[test]
+    fn a_claude_config_that_is_not_its_json_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".claude.json");
+        for text in ["{oops", "[]", r#"{"projects": []}"#] {
+            std::fs::write(&config, text).unwrap();
+            let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
+            assert!(
+                failed.message.contains("fix or move it"),
+                "{}",
+                failed.message
+            );
+            assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+        }
+    }
 }

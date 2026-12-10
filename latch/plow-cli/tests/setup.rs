@@ -172,6 +172,7 @@ impl Mac {
             .env("A_SHELL_SECRET", "hunter2")
             .env("LATCH_APPLICATIONS", "/Apps")
             .env("LATCH_NO_UPDATE_CHECK", "1")
+            .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN");
         command
@@ -376,6 +377,18 @@ Robin runs in the background. To watch it work:
     let folder = mac.home.path().join("Plow/agents/robin");
     assert!(folder.join(".plow/agent.env").is_file());
     assert!(folder.join(".kitchen.json").is_file());
+    // The agent's Claude Code meets none of its first-run questions.
+    let claude = |config: &Path| -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(config.join(".claude.json")).unwrap()).unwrap()
+    };
+    let config = claude(mac.home.path());
+    let real = folder.canonicalize().unwrap();
+    assert_eq!(config["hasCompletedOnboarding"], true);
+    assert_eq!(config["theme"], "dark");
+    assert_eq!(
+        config["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"],
+        true
+    );
     let calls = mac.calls();
     for call in [
         "latch status --local",
@@ -400,9 +413,15 @@ Robin runs in the background. To watch it work:
     );
     assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
 
-    // A new name: a second agent, in its own folder.
-    said(&mac.answering("Wren\n\n"));
+    // A new name: a second agent, in its own folder, in the Claude Code
+    // config $CLAUDE_CONFIG_DIR names.
+    let config_dir = mac.home.path().join("claude config");
+    let mut wren = mac.command();
+    said(&mac.answer(wren.env("CLAUDE_CONFIG_DIR", &config_dir), "Wren\n\n"));
     assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
     let second = mac.home.path().join("Plow/agents/wren");
     assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
+    let real = second.canonicalize().unwrap();
+    let trusted = &claude(&config_dir)["projects"][real.to_str().unwrap()];
+    assert_eq!(trusted["hasTrustDialogAccepted"], true);
 }

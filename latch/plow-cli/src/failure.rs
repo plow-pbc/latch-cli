@@ -113,6 +113,14 @@ impl Failure {
         serde_json::json!({ "error": self.error() }).to_string()
     }
 
+    /// For a person: the message, then the command that fixes it.
+    pub fn text(&self) -> String {
+        match &self.next {
+            Some(next) => format!("{}\n\nNext: {next}", self.message),
+            None => self.message.clone(),
+        }
+    }
+
     /// Puts the error line on stderr and gives the exit it names.
     pub fn report(self) -> ExitCode {
         eprintln!("{}", self.to_json());
@@ -137,6 +145,11 @@ mod tests {
             .detail("code", "forged")
             .detail("uid", "msg_1");
         let error = failure.error();
+        assert_eq!(failure.text(), "held");
+        assert_eq!(
+            failure.next("plow setup").text(),
+            "held\n\nNext: plow setup"
+        );
         assert_eq!(error["code"], "repeat");
         assert_eq!(error["uid"], "msg_1");
     }
