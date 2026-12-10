@@ -30,22 +30,15 @@ pub struct Tools {
 }
 
 /// Starts the agent in `folder` and latch's host; returns what to tell the
-/// person, a line each. An agent that doesn't start names `watch`, the
-/// command that shows where it stopped.
-pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Failure> {
+/// person, a line each.
+pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     write_kitchen_json(folder, &folder.join(".plow"))?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    // Run from inside a kitchen, kitchen would pick that kitchen.
-    let open = |args: &[&str]| {
-        let mut kitchen = for_owner(&tools.kitchen);
-        let path = with_installed(&std::env::var("PATH").unwrap_or_default());
-        kitchen.env_remove("KITCHEN_INSTANCE").env("PATH", path);
-        run_json(kitchen, args, folder)
-    };
+    let open = |args: &[&str]| run_json(kitchen(&tools.kitchen), args, folder);
     let opened = match open(&["open", "--detach", "--resume"]) {
         Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
         opened => opened,
@@ -53,19 +46,6 @@ pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Fai
     let running = match opened {
         Ok(opened) => opened["already_running"] == true,
         Err(f) if said(&f, "kitchen already open") => true,
-        // A kitchen that ran and failed left what it said, and a sous to
-        // look at; one that never ran, neither.
-        Err(mut f) if f.details.contains_key("said") => {
-            let ran = f.message.clone();
-            if let Some(why) = f.details["said"]
-                .as_str()
-                .and_then(|said| said.lines().last())
-            {
-                let why = why.trim_start_matches("ERR_KITCHEN ");
-                f.message = format!("Your agent didn't start. kitchen said: {why}");
-            }
-            return Err(f.detail("failed", ran).next(watch));
-        }
         Err(f) => return Err(f),
     };
     let mut said = vec![match running {
@@ -74,6 +54,15 @@ pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Fai
     }];
     said.push(latch_host(&tools.latch)?);
     Ok(said)
+}
+
+/// kitchen acting for the owner, finding the programs it runs where
+/// installers put them. Run from inside a kitchen, it would pick that one.
+pub(crate) fn kitchen(kitchen: &Path) -> Command {
+    let mut command = for_owner(kitchen);
+    let path = with_installed(&std::env::var("PATH").unwrap_or_default());
+    command.env_remove("KITCHEN_INSTANCE").env("PATH", path);
+    command
 }
 
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
@@ -321,7 +310,6 @@ mod tests {
 *) echo '{"agent":"sous"}';;"#;
     const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
-    const WATCH: &str = "cd ~/Plow/agents/robin && kitchen attach";
 
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
@@ -330,7 +318,7 @@ mod tests {
         let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus"}},
             "cooks": {"claude": {"settings": {"deniedMcpServers": [{"serverName": "mail"}]}}}});
         fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
-        run(&folder, &tools, WATCH).unwrap();
+        run(&folder, &tools).unwrap();
 
         let home = folder.join(".plow");
         let plugin = home.join("claude/plugin/plow");
@@ -363,7 +351,7 @@ mod tests {
         let mut chosen = file;
         chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
         fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
-        run(&folder, &tools, WATCH).unwrap();
+        run(&folder, &tools).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
         assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
@@ -389,7 +377,7 @@ mod tests {
             (KITCHEN_NEW, LATCH_RUNNING, [opening, started], fresh),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
-            assert_eq!(run(&folder, &tools, WATCH).unwrap(), said);
+            assert_eq!(run(&folder, &tools).unwrap(), said);
             let opens: Vec<_> = (opens.iter())
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
@@ -412,7 +400,7 @@ mod tests {
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools, WATCH).map_err(|f| f.error());
+            let said = run(&folder, &tools).map_err(|f| f.error());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
                 // With latch's own words and its next step.
@@ -440,7 +428,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::write(&secret, r#"{"key": "do not copy"}"#).unwrap();
         std::os::unix::fs::symlink(&secret, folder.join(".kitchen.json")).unwrap();
-        assert!(run(&folder, &tools, WATCH).is_err());
+        assert!(run(&folder, &tools).is_err());
         assert!(
             fs::symlink_metadata(folder.join(".kitchen.json"))
                 .unwrap()
@@ -458,9 +446,7 @@ mod tests {
                 "kitchen" => tools.kitchen = gone,
                 _ => tools.latch = gone,
             }
-            let failed = run(&folder, &tools, WATCH).unwrap_err();
-            // Nothing ran, so there is nothing to attach to.
-            assert!(failed.error().get("next").is_none());
+            let failed = run(&folder, &tools).unwrap_err();
             assert!(
                 failed.message.starts_with("Can't run"),
                 "{}",
@@ -471,17 +457,20 @@ mod tests {
 
     #[test]
     fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
-        // As a sous that never checks in, waiting at a screen of Claude Code's.
-        let why = "sous can't take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup.";
-        let broken = format!(r#"*) echo "$PATH" >&2; echo "ERR_KITCHEN {why}" >&2; exit 1;;"#);
-        let (_dir, folder, tools) = setup(&broken, LATCH_RUNNING);
-        let failed = run(&folder, &tools, WATCH).unwrap_err();
-        let said = format!("Your agent didn't start. kitchen said: {why}");
-        assert_eq!(failed.message, said);
-        assert_eq!(failed.error()["next"], WATCH);
-        let ran = failed.details["failed"].as_str().unwrap();
-        assert!(ran.contains("open --detach --resume"), "{ran}");
-        assert!(failed.details["said"].as_str().unwrap().ends_with(why));
+        let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
+        let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
+        let failed = run(&folder, &tools).unwrap_err();
+        assert!(
+            failed.message.contains("open --detach --resume"),
+            "{}",
+            failed.message
+        );
+        assert!(
+            failed.details["said"]
+                .as_str()
+                .unwrap()
+                .contains("tmux not found")
+        );
         let home = std::env::home_dir().unwrap();
         let first = format!(
             "{}:{}:/opt/homebrew/bin:/usr/local/bin:",

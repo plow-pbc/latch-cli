@@ -22,9 +22,6 @@ pub struct Agent {
     pub folder: PathBuf,
     pub name: String,
     pub number: String,
-    /// What became of this run's greeting (`sent`, `unconfirmed`, `failed`);
-    /// none when the folder already held the agent.
-    pub greeting: Option<String>,
 }
 
 /// A create sent but not known to have finished, kept until the credential
@@ -37,16 +34,24 @@ struct Pending {
     name: String,
 }
 
+/// What `make` calls before anything texts the person.
+pub type Ready<'a> = dyn FnMut(&Agent, bool, &mut dyn BufRead) -> Result<(), Failure> + 'a;
+
 /// Asks for a name and a free number, and has `latch` create the agent in a
 /// folder under `root`, talking to the person over `input` and `out`.
+/// `ready` has the agent, whether it is new, and the input: after each
+/// number the person picks and before latch makes the agent with it, so
+/// nothing texts them until it returns; otherwise before the agent is
+/// returned.
 pub fn make(
     latch: &Path,
     root: &Path,
     input: &mut impl BufRead,
     out: &mut impl Write,
+    ready: &mut Ready,
 ) -> Result<Agent, Failure> {
     let (name, folder) = loop {
-        let name = ask(input, out, "Name your agent [Agent]: ")?;
+        let name = ask(input, out, "  Name your agent [Agent]: ")?;
         let name = if name.is_empty() {
             "Agent".into()
         } else {
@@ -58,7 +63,7 @@ pub fn make(
         } else if !folder.exists() {
             break (name, folder);
         } else {
-            let question = format!("{} already exists. Use it? [Y/n] ", folder.display());
+            let question = format!("  {} already exists. Use it? [Y/n] ", folder.display());
             if !ask(input, out, &question)?.to_lowercase().starts_with('n') {
                 break (name, folder);
             }
@@ -90,7 +95,9 @@ pub fn make(
         if pending_file.exists() {
             finish_create(&folder, &env)?;
         }
-        return existing(latch, folder, &env);
+        let agent = existing(latch, folder, &env)?;
+        ready(&agent, false, input)?;
+        return Ok(agent);
     }
     loop {
         let saved = pending(&folder);
@@ -98,19 +105,25 @@ pub fn make(
         let pending = match saved {
             Some(pending) => pending,
             None => {
-                let line = choose_line(latch, input, out)?;
+                let (line, number) = choose_line(latch, input, out)?;
+                let picked = Agent {
+                    folder: folder.clone(),
+                    name: name.clone(),
+                    number,
+                };
+                ready(&picked, true, input)?;
                 let key = format!("{:032x}", rand::random::<u128>());
-                let pending = Pending {
+                Pending {
                     key,
                     line,
                     name: name.clone(),
-                };
-                let json = serde_json::to_vec(&pending).expect("serializes");
-                crate::replace_file(&pending_file, &json)
-                    .map_err(|err| failed(&pending_file, err))?;
-                pending
+                }
             }
         };
+        if !resumed {
+            let json = serde_json::to_vec(&pending).expect("serializes");
+            crate::replace_file(&pending_file, &json).map_err(|err| failed(&pending_file, err))?;
+        }
         // On disk before Plow is asked, a resumed run's too: the key is how a
         // lost create is found again, even after a power loss.
         fs::File::open(&pending_file)
@@ -118,36 +131,53 @@ pub fn make(
             .map_err(|err| failed(&pending_file, err))?;
         crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
         let greeting = format!(
-            "Hey, I'm {}, your agent. Text me here anytime.",
+            "Hey! I'm {}, your new agent. You can text me here anytime.",
             pending.name
         );
+        let setting_up = format!("Setting up {}…", pending.name);
         // `--name=`, so a name starting with `-` is still the name.
-        let made = latch_json(
-            latch,
-            &[
-                "agents",
-                "new",
-                "--own",
-                "--credential-file",
-                env.to_str().expect("a UTF-8 home"),
-                &format!("--name={}", pending.name),
-                "--line",
-                &pending.line,
-                "--greeting",
-                &greeting,
-                "--idempotency-key",
-                &pending.key,
-            ],
-        );
+        let made = crate::progress::spin(&setting_up, || {
+            latch_json(
+                latch,
+                &[
+                    "agents",
+                    "new",
+                    "--own",
+                    "--credential-file",
+                    env.to_str().expect("a UTF-8 home"),
+                    &format!("--name={}", pending.name),
+                    "--line",
+                    &pending.line,
+                    "--greeting",
+                    &greeting,
+                    "--idempotency-key",
+                    &pending.key,
+                ],
+            )
+        });
         let failure = match made {
             Ok(made) => {
                 finish_create(&folder, &env)?;
-                return Ok(Agent {
+                let agent = Agent {
                     folder,
                     name: text(&made, "/agent/name"),
                     number: text(&made, "/agent/line/number"),
-                    greeting: made["greeting"].as_str().map(Into::into),
-                });
+                };
+                let (name, number) = (&agent.name, &agent.number);
+                crate::progress::done(&format!("{name} is {number}"));
+                match made["greeting"].as_str() {
+                    Some("sent") => crate::progress::done(&format!("{name} texted you")),
+                    Some("failed") => crate::progress::warn(&format!("{name}'s hello didn't send")),
+                    _ => crate::progress::warn(&format!(
+                        "Couldn't confirm that {name}'s hello was sent"
+                    )),
+                }
+                // A create an earlier setup chose, made now: the handoff is
+                // the one for an agent already set up.
+                if resumed {
+                    ready(&agent, false, input)?;
+                }
+                return Ok(agent);
             }
             Err(failure) => failure,
         };
@@ -232,17 +262,17 @@ fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure>
         folder,
         name: text(&shown, "/agent/name"),
         number: text(&shown, "/agent/line/number"),
-        greeting: None,
     })
 }
 
 /// Lists the free numbers with one picked at random, so not everyone lands
-/// on the first, and returns the uid of the line the person takes.
+/// on the first, and returns the uid and number of the line the person
+/// takes.
 fn choose_line(
     latch: &Path,
     input: &mut impl BufRead,
     out: &mut impl Write,
-) -> Result<String, Failure> {
+) -> Result<(String, String), Failure> {
     let listed = latch_json(latch, &["agents", "lines"])?;
     let lines = listed["lines"].as_array().into_iter().flatten();
     let free: Vec<&Value> = lines.filter(|line| line["available"] == true).collect();
@@ -254,16 +284,16 @@ fn choose_line(
     let picked = rand::random_range(0..free.len());
     for (i, line) in free.iter().enumerate() {
         let mark = if i == picked { '*' } else { ' ' };
-        writeln!(out, "{mark} {}) {}", i + 1, text(line, "/number")).ok();
+        writeln!(out, "  {mark} {}) {}", i + 1, text(line, "/number")).ok();
     }
     loop {
-        let answer = ask(input, out, &format!("Enter option [{}]: ", picked + 1))?;
+        let answer = ask(input, out, &format!("  Enter option [{}]: ", picked + 1))?;
         let chosen = match answer.as_str() {
             "" => Some(picked),
             number => number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)),
         };
         if let Some(line) = chosen.and_then(|i| free.get(i)) {
-            return Ok(text(line, "/uid"));
+            return Ok((text(line, "/uid"), text(line, "/number")));
         }
     }
 }
@@ -283,7 +313,11 @@ fn pending(folder: &Path) -> Option<Pending> {
 }
 
 /// One line of the person's answer, trimmed; their input ending stops setup.
-fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result<String, Failure> {
+pub(crate) fn ask(
+    input: &mut (impl BufRead + ?Sized),
+    out: &mut impl Write,
+    question: &str,
+) -> Result<String, Failure> {
     write!(out, "{question}").and_then(|()| out.flush()).ok();
     let mut answer = String::new();
     match input.read_line(&mut answer) {
@@ -292,26 +326,32 @@ fn ask(input: &mut impl BufRead, out: &mut impl Write, question: &str) -> Result
     }
 }
 
-/// Runs latch and reads its JSON answer. A failure says what latch said,
-/// never the command line, which holds the agent's name and its create's
-/// key.
+/// Runs latch and reads its JSON answer, or its error line as a failure
+/// with latch's code in `latch_code`.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let ran =
-        crate::background::run_json(crate::background::for_owner(latch), args, Path::new("."));
-    ran.map_err(|mut failure| {
-        let said = failure
-            .details
-            .get("error")
-            .and_then(|e| e["message"].as_str());
-        failure.message = said.unwrap_or("latch failed").to_string();
-        failure
+    let output = crate::background::for_owner(latch)
+        .args(args)
+        .output()
+        .map_err(|err| failed(latch, err))?;
+    if output.status.success() {
+        return serde_json::from_slice(&output.stdout)
+            .map_err(|_| fail("latch's answer was not JSON"));
+    }
+    let said: Value = serde_json::from_slice(&output.stderr).unwrap_or_default();
+    let message = said["error"]["message"].as_str().unwrap_or("latch failed");
+    let failure = fail(message).detail("latch_code", said["error"]["code"].clone());
+    Err(match said["error"]["next"].as_str() {
+        Some(next) => failure.next(next),
+        None => failure,
     })
 }
 
-/// latch's error code in a failure of `latch_json`.
 fn latch_code(failure: &Failure) -> &str {
-    let error = failure.details.get("error");
-    error.and_then(|e| e["code"].as_str()).unwrap_or_default()
+    failure
+        .details
+        .get("latch_code")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
 }
 
 fn text(value: &Value, pointer: &str) -> String {
@@ -375,6 +415,7 @@ esac
             &dir.join("agents"),
             &mut answers.as_bytes(),
             &mut out,
+            &mut |_, _, _| Ok(()),
         );
         (made, String::from_utf8(out).unwrap())
     }
@@ -408,32 +449,22 @@ esac
         );
         assert_eq!(made.folder, dir.path().join("agents/robin-hood"));
         assert_eq!(made.name, "Made", "the name as latch made it");
-        assert_eq!(
-            (made.greeting.as_deref(), made.number.as_str()),
-            (Some("sent"), "+15550000003")
-        );
+        assert_eq!(made.number, "+15550000003");
         let create = &creates(dir.path())[0];
         assert!(create.contains("--name=Robin Hood --line ln_"), "{create}");
         assert!(
-            create.contains("--greeting Hey, I'm Robin Hood, your agent."),
+            create.contains(
+                "--greeting Hey! I'm Robin Hood, your new agent. You can text me here anytime."
+            ),
             "{create}"
         );
         assert!(!made.folder.join(".plow/setup.json").exists());
         // The preselected number, taken by Enter, isn't always the same.
         let latch = fake_latch(dir.path());
-        let picks: std::collections::HashSet<String> = (0..32)
+        let picks: std::collections::HashSet<(String, String)> = (0..32)
             .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
-    }
-
-    #[test]
-    fn a_refused_name_says_what_latch_said_and_never_the_create() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("fail"), "bad_name 2").unwrap();
-        let failed = run(dir.path(), "Robin\n\n").0.unwrap_err();
-        assert_eq!(failed.message, "latch failed");
-        assert_eq!(failed.error()["error"]["code"], "bad_name");
     }
 
     #[test]
@@ -474,8 +505,21 @@ esac
             "{}",
             gone.message
         );
-        // Then no number is asked again: the same create, the same key.
-        run(dir.path(), "robin\ny\n").0.unwrap();
+        // Then no number is asked again: the same create, the same key, and
+        // the handoff tells of the agent it made.
+        let mut handed = Vec::new();
+        make(
+            &fake_latch(dir.path()),
+            &dir.path().join("agents"),
+            &mut &b"robin\ny\n"[..],
+            &mut Vec::new(),
+            &mut |_, made, _| {
+                handed.push(made);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(handed, [false]);
         // Its first session will deliver from each chat's first message.
         let receive = dir.path().join("agents/robin/.plow/claude/receive");
         let records = fs::read_dir(receive).unwrap().flatten();
@@ -501,7 +545,7 @@ esac
 
         let (made, _) = run(dir.path(), "Robin\ny\n");
         let made = made.unwrap();
-        assert_eq!((made.name.as_str(), made.greeting), ("Robin", None));
+        assert_eq!(made.name, "Robin");
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
 
         // A link where the pending create goes is replaced; one where the

@@ -40,16 +40,20 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
         .spawn()
         .map_err(|e| cannot_run(latch, &e))?;
     let events = BufReader::new(login.stdout.take().expect("stdout is piped"));
-    let mut ended = Value::Null;
+    let (mut ended, mut waiting) = (Value::Null, None);
     for line in events.lines().map_while(Result::ok) {
         let event: Value = serde_json::from_str(&line).unwrap_or_default();
         match event["type"].as_str() {
-            Some("code") => show(&event),
+            Some("code") => {
+                show(&event);
+                waiting = Some(crate::progress::Spinner::start("Waiting for your text…"));
+            }
             Some("verified" | "expired" | "error") => ended = event,
             _ => {}
         }
     }
     let _ = login.wait();
+    drop(waiting);
     if ended["type"] != "verified" {
         // latch's own way out (another name, say) where it gives one.
         let error = &ended["error"];
@@ -71,7 +75,7 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
 
 /// Said with setup's other steps, on stdout: stderr is for its error.
 fn signed_in(name: &str) {
-    crate::output::print_text(&format!("Signed in to Plow as {name}.\n"));
+    crate::progress::done(&format!("Signed in to Plow as {name}"));
 }
 
 /// The machine's name, when `latch status --local` says latch holds the
@@ -79,12 +83,6 @@ fn signed_in(name: &str) {
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
     let for_owner = crate::background::for_owner(latch);
     let status = crate::background::run_json(for_owner, &["status", "--local"], Path::new("."))?;
-    if status.is_null() {
-        return Err(Failure::new(
-            FAILED,
-            "`latch status --local` answered null.".into(),
-        ));
-    }
     let name = status["this_machine"]["name"].as_str().unwrap_or_default();
     Ok((status["login"]["kind"] == "device").then(|| name.to_string()))
 }
@@ -93,15 +91,15 @@ fn owner(latch: &Path) -> Result<Option<String>, Failure> {
 /// Messages on this Mac, and the code and number written out.
 fn show(event: &Value) {
     let field = |key: &str| event[key].as_str().unwrap_or_default();
+    let (code, to) = (field("code"), field("send_to_display"));
+    eprintln!("  Sign in by texting from your phone. Scan this, or\n  text {code} to {to}.\n");
     let qr = qrcode::QrCode::new(field("smsto")).expect("a short text fits in a QR code");
     let drawn = qr.render::<qrcode::render::unicode::Dense1x2>().build();
     for line in drawn.lines() {
-        eprintln!("\x1b[30;107m{line}\x1b[0m");
+        eprintln!("    \x1b[30;107m{line}\x1b[0m");
     }
     let link = field("sms_link");
-    eprintln!("Open in Messages: \x1b]8;;{link}\x1b\\{link}\x1b]8;;\x1b\\");
-    let (code, to) = (field("code"), field("send_to_display"));
-    eprintln!("To sign in to Plow, text {code} to {to}. Waiting for your text…");
+    eprintln!("\n  Open in Messages: \x1b]8;;{link}\x1b\\{link}\x1b]8;;\x1b\\\n");
 }
 
 fn cannot_run(latch: &Path, e: &std::io::Error) -> Failure {

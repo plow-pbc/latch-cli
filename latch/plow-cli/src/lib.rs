@@ -1,7 +1,6 @@
 //! `plow`: Plow's command line for agents, and the Plow chat client it is
 //! built on. Every command answers in JSON on stdout and fails with one JSON
-//! error line on stderr. Help text, and `plow setup`'s failure at a terminal,
-//! are the exceptions.
+//! error line on stderr; help text is the one exception.
 //!
 //! The client: [`auth`] finds the agent's credential, [`api::Client`] reads,
 //! sends and starts chats with it, and [`listen::listen`] receives them.
@@ -25,10 +24,10 @@ pub mod owner_login;
 #[allow(dead_code)]
 #[path = "../../src/paint.rs"]
 mod paint;
+mod progress;
 mod setup;
 mod signature;
 
-use std::io::IsTerminal;
 use std::process::ExitCode;
 
 use clap::error::ErrorKind;
@@ -44,14 +43,12 @@ pub fn run() -> ExitCode {
         Err(err) => return usage_error(err),
     };
     let cli = Cli::from_arg_matches(&matches).expect("the command line was validated");
-    // Setup is for a person: its failure reads as text where one sees it.
-    let person = matches!(cli.command, Command::Setup) && std::io::stderr().is_terminal();
     let result = match cli.command {
         Command::Help(args) => help::run(&args, cli.pretty),
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
-        Command::Setup => setup::run(),
+        Command::Setup => return setup::main(),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
@@ -69,10 +66,6 @@ pub fn run() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(failure) if person => {
-            eprintln!("{}", failure.text());
-            ExitCode::from(failure.code.exit)
-        }
         Err(failure) => failure.report(),
     }
 }

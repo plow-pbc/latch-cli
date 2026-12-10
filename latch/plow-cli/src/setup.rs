@@ -1,15 +1,17 @@
 //! `plow setup`: at a terminal, from nothing to a Plow agent running on this
 //! Mac. It shows the Plow logo, installs what the agent runs on, signs in to
 //! Claude Code and, through latch, to Plow, has the person name their agent
-//! and pick its number, and starts it in the background. Each step looks
-//! first and does only what is missing, so setup can run again at any time:
-//! with the same name it keeps that agent, with a new one it adds another. A
-//! step that cannot finish stops setup with the one command that fixes it.
+//! and pick its number, and once they press Enter makes it, starts it in
+//! the background and opens it in their terminal. Each step looks first and
+//! does only what is missing, so setup can run again at any time: with the
+//! same name it keeps that agent, with a new one it adds another. A step that
+//! cannot finish stops setup with one line, the log that holds the rest, and
+//! the command that fixes it.
 
-use std::io::IsTerminal;
+use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::Value;
 
@@ -17,32 +19,131 @@ use sha2::{Digest, Sha256};
 
 use crate::background::{self, Tools};
 use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
-use crate::new_agent;
-use crate::{logo, output, owner_login, paint, signature};
+use crate::new_agent::{self, Agent};
+use crate::progress::{self, dim, done, say};
+use crate::{logo, owner_login, paint, signature};
 
-pub fn run() -> Result<(), Failure> {
-    paint::set_color(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
+/// What the agent runs on, in the order setup installs it: the program,
+/// its name for people, and why the agent needs it.
+const TOOLS: [(&str, &str, &str); 4] = [
+    ("tmux", "tmux", "keeps your agent running in the background"),
+    ("claude", "Claude Code", "the AI your agent thinks with"),
+    (
+        "latch",
+        "latch",
+        "connects your agent to Plow and your texts",
+    ),
+    ("kitchen", "kitchen", "starts your agent and keeps it going"),
+];
+
+/// Setup, failing at a terminal with a line a person reads; the whole
+/// error goes to the log, and to stderr for a program.
+pub fn main() -> ExitCode {
+    let Err(failure) = run() else {
+        return ExitCode::SUCCESS;
+    };
+    progress::log(&failure.to_json());
+    if !std::io::stderr().is_terminal() {
+        return failure.report();
+    }
+    progress::failed(&failure, &again());
+    ExitCode::from(failure.code.exit)
+}
+
+fn run() -> Result<(), Failure> {
+    let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
+    paint::set_color(color);
+    let home = std::env::home_dir().expect("a home folder");
+    progress::open_log(&home)?;
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
+    let title = paint::bold("Plow setup", paint::SHINE);
+    say(&format!(
+        "  {title}  {}\n",
+        dim("· a texting agent on this Mac")
+    ));
+    let found = progress::spin("Checking your system…", || {
+        TOOLS.map(|(name, ..)| find(name))
+    });
+    let brew = find("brew").is_some();
+    done(match brew {
+        true => "Homebrew found",
+        false => "Checked your system",
+    });
+    if found[0].is_none() && !brew {
+        let message = "kitchen runs the agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH";
+        let fix = format!(
+            "install Homebrew from https://brew.sh (or add it to PATH), then run {}",
+            again()
+        );
+        return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
+    }
+    let versions = progress::spin("Checking configuration…", || {
+        found.clone().map(|path| path.map(|path| version(&path)))
+    });
+    done(&match found.iter().flatten().count() {
+        0 => "Nothing set up yet".into(),
+        n => format!("{n} of {} tools already here", TOOLS.len()),
+    });
+    let mut missing = Vec::new();
+    for ((name, label, why), version) in TOOLS.iter().zip(&versions) {
+        match version {
+            Some(version) => done(&format!(
+                "{} · already installed",
+                shown(name, label, version)
+            )),
+            None => missing.push(format!(
+                "    • {} {}",
+                paint::bold(&format!("{label:<12}"), paint::SHINE),
+                dim(why)
+            )),
+        }
+    }
+    if !missing.is_empty() {
+        say(&format!(
+            "\n  To run your agent, Plow needs to install:\n\n{}\n",
+            missing.join("\n")
+        ));
+        let mut stdin = std::io::stdin().lock();
+        let answer = new_agent::ask(
+            &mut stdin,
+            &mut std::io::stdout(),
+            "  Install them now? [Y/n] ",
+        )?;
+        if answer.to_lowercase().starts_with('n') {
+            return Err(Failure::new(FAILED, "Nothing was installed.".into()).next(&again()));
+        }
+        say("");
+    }
     let mut unfinished = Vec::new();
-    let brew = || Ok(installs(Command::new("brew").args(["install", "tmux"])));
-    tool("tmux", brew)?;
-    let claude = tool("claude", install_claude)?;
+    let [tmux, claude, latch, kitchen] = found;
+    if tmux.is_none() {
+        install("tmux", "tmux", || {
+            Ok(run_logged(Command::new("brew").args(["install", "tmux"])))
+        })?;
+    }
+    let claude = match claude {
+        Some(claude) => claude,
+        None => install("claude", "Claude Code", install_claude)?,
+    };
     // Its own setup and login are left to plow's.
-    let latch = LATCH.ensure(&mut unfinished, |latch, tag| {
+    let latch = LATCH.ensure(latch, &mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
     })?;
-    let kitchen = KITCHEN.ensure(&mut unfinished, |_, _| {})?;
+    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| {})?;
+    progress::heading("Claude");
     claude_signed_in(&claude)?;
+    progress::heading("Plow");
     owner_login::sign_in(&latch)?;
-    let home = std::env::home_dir().expect("a home folder");
-    let root = home.join("Plow/agents");
+    progress::heading("Your agent");
     let agent = new_agent::make(
         &latch,
-        &root,
+        &home.join("Plow/agents"),
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
+        &mut |agent, made, input| handoff(agent, made, &home, &kitchen, input),
     )?;
     let tools = Tools { kitchen, latch };
+    let name = &agent.name;
     // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
     let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
     let config = config_dir
@@ -53,92 +154,137 @@ pub fn run() -> Result<(), Failure> {
             .detail("cause", e.to_string())
     })?;
     claude_first_run_done(&config, &real)?;
-    let watch = watch(&agent.folder, home.as_path(), &tools.kitchen);
-    for line in background::run(&agent.folder, &tools, &watch)? {
-        say(&line);
-    }
+    let started = progress::spin(&format!("Starting {name} in the background…"), || {
+        background::run(&agent.folder, &tools)
+    })?;
+    progress::log(&started.join("\n"));
     if !unfinished.is_empty() {
-        let message = format!("setup did the rest, but {}", unfinished.join("; "));
+        let message = format!(
+            "setup did the rest, but {} didn't work",
+            unfinished.join(" and ")
+        );
         return Err(Failure::new(FAILED, message).next(&again()));
     }
-    let name = &agent.name;
-    let first = match agent.greeting.as_deref() {
-        Some("sent") => format!("Done. {name} is running and just texted you. Check your phone."),
-        _ => format!("Done. Text {name} at {} to say hi.", agent.number),
-    };
+    let back = come_back(&agent, &home, &tools.kitchen);
+    say(&format!("  Opening {name}…"));
+    // Until the person leaves it.
+    let mut attach = background::kitchen(&tools.kitchen);
+    attach.arg("attach").current_dir(&agent.folder);
+    // A program reading setup's stderr gets only its error line.
+    if !std::io::stderr().is_terminal() {
+        attach.stderr(progress::to_log());
+    }
+    let attached = attach.status();
+    if !attached.is_ok_and(|status| status.success()) {
+        let message = format!("{name} is running, but setup couldn't open it here");
+        return Err(Failure::new(FAILED, message).next(&back));
+    }
+    say("");
+    done(&format!("{name} is still running in the background."));
+    let number = &agent.number;
     say(&format!(
-        "{first}\n{name} runs in the background. To watch it work:\n   {watch}"
+        "  Once you've answered Claude's setup questions, text it at {number}."
     ));
+    say(&format!("  To open it again:  {back}"));
     Ok(())
 }
 
-/// The command that shows the agent in `folder` at work: kitchen's attach.
-fn watch(folder: &Path, home: &Path, kitchen: &Path) -> String {
-    // A slug needs no quoting; a home might.
-    let folder = match folder.strip_prefix(home) {
-        Ok(inside) => format!("~/{}", inside.display()),
-        Err(_) => quoted(folder),
+/// What happens once the person presses Enter, and how to leave and come
+/// back; then Enter. `made` says whether the agent is new.
+fn handoff(
+    agent: &Agent,
+    made: bool,
+    home: &Path,
+    kitchen: &Path,
+    input: &mut dyn BufRead,
+) -> Result<(), Failure> {
+    let (name, number) = (&agent.name, &agent.number);
+    let (folder, back) = (tilde(&agent.folder, home), come_back(agent, home, kitchen));
+    let first = match made {
+        true => format!("• {name} gets {number} and texts you hello."),
+        false => format!("• {name} is already set up, on {number}."),
     };
-    // By its path: after the `cd`, a name could find a program in the
-    // agent's folder.
-    format!("cd {folder} && {} attach", quoted(kitchen))
+    let lines = [
+        "Almost there. When you press Enter:".to_string(),
+        String::new(),
+        first,
+        format!("• {name} starts in the background, and we open it here,"),
+        format!("  in its folder ({folder})."),
+        "• Claude asks a few setup questions (like a text style).".into(),
+        format!("  Answer them, and {name} is ready."),
+        String::new(),
+        "To leave: close this tab or window whenever you like.".into(),
+        format!("  {name} keeps running in the background."),
+        format!("To open it again: {back}"),
+        String::new(),
+        "(Or press Ctrl-b then d to step out and keep this window.)".into(),
+    ];
+    let width = lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    say(&format!(
+        "\n  {}",
+        dim(&format!("╭{}╮", "─".repeat(width + 2)))
+    ));
+    for (i, line) in lines.iter().enumerate() {
+        let padded = format!("{line:<width$}");
+        let padded = match line.starts_with('(') {
+            _ if i == 0 => paint::bold(&padded, paint::VOLT),
+            true => dim(&padded),
+            false => padded,
+        };
+        say(&format!("  {} {padded} {}", dim("│"), dim("│")));
+    }
+    say(&format!(
+        "  {}\n",
+        dim(&format!("╰{}╯", "─".repeat(width + 2)))
+    ));
+    print!("  Press Enter to open {name} ");
+    std::io::stdout().flush().ok();
+    // Only Enter itself: not a word, nor spaces with no Enter after them.
+    let mut answer = String::new();
+    let _ = input.read_line(&mut answer);
+    if !matches!(answer.as_str(), "\n" | "\r\n") {
+        let message = format!("setup stopped before opening {name}: it goes on only with Enter");
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
+    say("");
+    Ok(())
 }
 
-/// Claude Code's first-run questions, answered ahead for the agent's
-/// session in `folder`, which no one is there to answer: in `config`, its
-/// `.claude.json`, onboarding is done, the text style is Claude Code's
-/// default where none was chosen, and the folder (its real path) is
-/// trusted. Every other key is kept, and the file is replaced whole, private
-/// to this user: it can hold credentials.
-fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
-    // A linked config is changed where it is, not replaced by a copy; one
-    // linked to nothing is not made anew in the link's place.
-    let linked = config.symlink_metadata().is_ok();
-    let config = &config.canonicalize().unwrap_or(config.to_path_buf());
-    let not_json = || {
-        Failure::new(
-            FAILED,
-            format!(
-                "{} is not Claude Code's JSON; fix or move it.",
-                config.display()
-            ),
-        )
-    };
-    let mut settings = match std::fs::read(config) {
-        Ok(text) => {
-            serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !linked => serde_json::json!({}),
-        Err(e) => {
-            let failure = Failure::new(FAILED, format!("Can't read {}.", config.display()));
-            return Err(failure.detail("cause", e.to_string()));
-        }
-    };
-    let key = folder.to_string_lossy();
-    let object_or_none = |value: &Value| value.is_null() || value.is_object();
-    let (projects, project) = (&settings["projects"], &settings["projects"][key.as_ref()]);
-    if !settings.is_object() || !object_or_none(projects) || !object_or_none(project) {
-        return Err(not_json());
-    }
-    let before = settings.clone();
-    settings["hasCompletedOnboarding"] = true.into();
-    if settings["theme"].is_null() {
-        settings["theme"] = "dark".into();
-    }
-    settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
-    if settings == before {
-        return Ok(());
-    }
-    crate::write_file(
-        config,
-        &(serde_json::to_string_pretty(&settings).expect("JSON") + "\n"),
-    )
+/// How to open the agent again: kitchen by its path, which PATH may lack,
+/// and which after the `cd` a name could find in the agent's folder.
+fn come_back(agent: &Agent, home: &Path, kitchen: &Path) -> String {
+    let folder = tilde(&agent.folder, home);
+    format!("cd {folder} && {} attach", tilde(kitchen, home))
 }
 
-/// Whether an installer ran and succeeded. stderr is plow's own error line,
-/// so the installer's goes to the transcript on stdout.
-fn installs(command: &mut Command) -> bool {
-    let status = command.stderr(std::io::stdout()).status();
+/// `path` as a shell word, from `~` when what follows needs no quoting.
+fn tilde(path: &Path, home: &Path) -> String {
+    let inside = path.strip_prefix(home).ok().and_then(Path::to_str);
+    let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "._/-".contains(c));
+    match inside.filter(|inside| plain(inside)) {
+        Some(inside) => format!("~/{inside}"),
+        None => quoted(path),
+    }
+}
+
+/// A tool and its version: the first word `--version` says after its name.
+fn shown(name: &str, label: &str, version: &str) -> String {
+    let version = version.strip_prefix(name).unwrap_or(version);
+    match version.split_whitespace().next() {
+        None => label.into(),
+        Some(version) => format!("{label} {}", dim(version)),
+    }
+}
+
+/// Whether a program ran and succeeded; all it prints goes to the log,
+/// and it gets no input, so a question can't stop setup unseen.
+fn run_logged(command: &mut Command) -> bool {
+    let command = command.stdin(Stdio::null()).stdout(progress::to_log());
+    let status = command.stderr(progress::to_log()).status();
     status.is_ok_and(|status| status.success())
 }
 
@@ -148,8 +294,14 @@ fn install_claude() -> Result<bool, Failure> {
     let dir = private_folder()?;
     let script = dir.path().join("install.sh");
     let url = "https://claude.ai/install.sh";
-    let downloaded = installs(Command::new("curl").args(["-fsSL", url, "-o"]).arg(&script));
-    Ok(downloaded && installs(Command::new("bash").arg(&script)))
+    // Not logged: curl's errors can name a proxy with its password.
+    let downloaded = Command::new("curl")
+        .args(["-fsSL", url, "-o"])
+        .arg(&script)
+        .stdin(Stdio::null())
+        .output();
+    let downloaded = downloaded.is_ok_and(|out| out.status.success());
+    Ok(downloaded && run_logged(Command::new("bash").arg(&script)))
 }
 
 /// A new folder only this user can open, so no one else can change an
@@ -203,20 +355,21 @@ impl Releases {
     /// installer, given its arguments by `arguments` with the release's tag.
     fn ensure(
         &self,
+        found: Option<PathBuf>,
         unfinished: &mut Vec<String>,
         arguments: impl FnOnce(&mut Command, &str),
     ) -> Result<PathBuf, Failure> {
-        if let Some(path) = find(self.program) {
+        if let Some(path) = found {
             return self.update(path, unfinished);
         }
-        let install = || {
+        let installer = || {
             let (dir, tag) = self.installer()?;
             let mut installer = (self.acting)(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
-            Ok(installs(&mut installer))
+            Ok(run_logged(&mut installer))
         };
-        tool(self.program, install)
+        install(self.program, self.program, installer)
     }
 
     /// The program at `path`, updated by its own `NAME update`, which
@@ -226,10 +379,12 @@ impl Releases {
     fn update(&self, path: PathBuf, unfinished: &mut Vec<String>) -> Result<PathBuf, Failure> {
         let name = self.program;
         let before = version(&path);
-        let update = (self.acting)(&path)
-            .arg("update")
-            .stdin(Stdio::null())
-            .output();
+        let update = progress::spin(&format!("Checking {name} for updates…"), || {
+            (self.acting)(&path)
+                .arg("update")
+                .stdin(Stdio::null())
+                .output()
+        });
         // An update can move what the old path led to.
         let path = find(name).unwrap_or(path);
         // Each updater answers one JSON object: `updated`, and latch's
@@ -237,30 +392,34 @@ impl Releases {
         // or, failing, its error.
         let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
         let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
-        let (answer, error) = (json(&out.stdout), json(&out.stderr));
-        say(&match (out.status.success(), &answer["updated"]) {
+        let answer = json(&out.stdout);
+        progress::log(&format!(
+            "{name} update: {}",
+            String::from_utf8_lossy(&out.stdout)
+        ));
+        progress::log(&String::from_utf8_lossy(&out.stderr));
+        match (out.status.success(), &answer["updated"]) {
             (false, _) => {
-                let printed = String::from_utf8_lossy(&out.stderr);
-                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
-                unfinished.push(format!("`{name} update` did not work: {why}"));
-                format!(
-                    "{name}: {}; `{name} update` did not work: {why}",
-                    version(&path)
-                )
+                unfinished.push(format!("`{name} update`"));
+                progress::warn(&format!(
+                    "{name} couldn't update; setup goes on with this one"
+                ));
             }
             // latch reinstalls its own build when helpers it runs are missing.
             (true, Value::Bool(true)) => match version(&path) {
-                after if after == before => format!("{name}: {before}, repaired"),
-                after => format!("{name}: updated from {before} to {after}"),
+                after if after == before => {
+                    done(&format!("{} · repaired", shown(name, name, &before)))
+                }
+                after => done(&format!("{name} updated from {before} to {after}")),
             },
-            (true, _) => format!("{name}: {before}, unchanged"),
-        });
+            (true, _) => {}
+        }
         // latch's `host.running` is false when its update stopped the host:
         // started again at once, with the flags it had, whatever later
         // steps do.
         if answer["host"]["running"] == false {
-            say(&format!("{name}: its host stopped for the update"));
-            say(&crate::background::latch_host(&path)?);
+            progress::log(&format!("{name}: its host stopped for the update"));
+            progress::log(&crate::background::latch_host(&path)?);
         }
         Ok(path)
     }
@@ -324,26 +483,18 @@ impl Releases {
     }
 }
 
-/// `name` where it is, else installed by `install`.
-fn tool(name: &str, install: impl FnOnce() -> Result<bool, Failure>) -> Result<PathBuf, Failure> {
-    if let Some(path) = find(name) {
-        say(&format!("{name}: already installed {}", version(&path)));
-        return Ok(path);
-    }
-    if name == "tmux" && find("brew").is_none() {
-        let message = "kitchen runs the agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH";
-        let fix = format!(
-            "install Homebrew from https://brew.sh (or add it to PATH), then run {}",
-            again()
-        );
-        return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
-    }
-    say(&format!("Installing {name}…"));
-    let installed = install().map_err(|failure| failure.next(&again()))?;
+/// `name` installed by `install`, behind a spinner.
+fn install(
+    name: &str,
+    label: &str,
+    install: impl FnOnce() -> Result<bool, Failure>,
+) -> Result<PathBuf, Failure> {
+    let installed = progress::spin(&format!("Installing {label}…"), install);
+    let installed = installed.map_err(|failure| failure.next(&again()))?;
     let path = find(name).filter(|_| installed);
-    let failed = || Failure::new(FAILED, format!("{name} did not install")).next(&again());
+    let failed = || Failure::new(FAILED, format!("{label} didn't install.")).next(&again());
     let path = path.ok_or_else(failed)?;
-    say(&format!("{name}: installed {}", version(&path)));
+    done(&shown(name, label, &version(&path)));
     Ok(path)
 }
 
@@ -397,7 +548,7 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     };
     let login = format!("{} auth login", quoted(claude));
     if !status() {
-        say("Claude Code: signing in, in your browser…");
+        say("  Your browser is opening. Sign in to Claude there, then come back.");
         let _ = Command::new(claude)
             .args(["auth", "login"])
             .stderr(std::io::stdout())
@@ -407,15 +558,18 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
             return Err(Failure::new(NEEDS_SETUP, message.into()).next(&login));
         }
     }
+    done("Signed in to Claude");
     let empty = private_folder()?;
-    let answered = Command::new(claude)
-        .args(["-p", "Reply with OK."])
-        .current_dir(empty.path())
-        // A plow plugin installed for every folder must not receive the agent's chats here.
-        .env("PLOW_RECEIVE", "off")
-        .stdin(Stdio::null())
-        .output();
-    if !answered.is_ok_and(|out| out.status.success()) {
+    let answered = progress::spin("Making sure Claude can answer…", || {
+        run_logged(
+            Command::new(claude)
+                .args(["-p", "Reply with OK."])
+                .current_dir(empty.path())
+                // A plow plugin installed for every folder must not receive the agent's chats here.
+                .env("PLOW_RECEIVE", "off"),
+        )
+    });
+    if !answered {
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());
@@ -423,17 +577,61 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
         let message = "Claude Code is signed in but could not answer a request";
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
     }
-    say("Claude Code: signed in");
+    done("Claude is ready");
     Ok(())
+}
+
+/// Claude Code's first-run questions, answered ahead for the agent's
+/// session in `folder`: in `config`, its `.claude.json`, onboarding is done,
+/// the text style is Claude Code's default where none was chosen, and the
+/// folder (its real path) is trusted. Every other key is kept, and the file
+/// is replaced whole, private to this user: it can hold credentials.
+fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
+    // A linked config is changed where it is, not replaced by a copy; one
+    // linked to nothing is not made anew in the link's place.
+    let linked = config.symlink_metadata().is_ok();
+    let config = &config.canonicalize().unwrap_or(config.to_path_buf());
+    let not_json = || {
+        let message = format!(
+            "{} is not Claude Code's JSON; fix or move it.",
+            config.display()
+        );
+        Failure::new(FAILED, message)
+    };
+    let mut settings = match std::fs::read(config) {
+        Ok(text) => {
+            serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !linked => serde_json::json!({}),
+        Err(e) => {
+            let failure = Failure::new(FAILED, format!("Can't read {}.", config.display()));
+            return Err(failure.detail("cause", e.to_string()));
+        }
+    };
+    let key = folder.to_string_lossy();
+    let object_or_none = |value: &Value| value.is_null() || value.is_object();
+    let (projects, project) = (&settings["projects"], &settings["projects"][key.as_ref()]);
+    if !settings.is_object() || !object_or_none(projects) || !object_or_none(project) {
+        return Err(not_json());
+    }
+    let before = settings.clone();
+    settings["hasCompletedOnboarding"] = true.into();
+    if settings["theme"].is_null() {
+        settings["theme"] = "dark".into();
+    }
+    settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
+    if settings == before {
+        return Ok(());
+    }
+    crate::write_file(
+        config,
+        &(serde_json::to_string_pretty(&settings).expect("JSON") + "\n"),
+    )
 }
 
 /// `path` as one POSIX shell word.
 pub(crate) fn quoted(path: &Path) -> String {
     format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
-}
-
-fn say(text: &str) {
-    output::print_text(&format!("{}\n", text.trim_end()));
 }
 
 #[cfg(test)]

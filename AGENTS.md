@@ -14,7 +14,7 @@ The goal is strong engineering judgment with low ceremony.
 ## Scope
 
 - `latch/` is the latch CLI, one Rust crate (and the root of its Cargo workspace): a peer that lets an agent reach the files, programs, Google accounts and browser on a machine its owner trusts, over Plow's directory.
-- `latch/plow-cli/` is the `plow` command, a member of latch's workspace: Plow's CLI for agents. It shares latch's output contract (JSON results, one JSON error line, `help --json`), and is built with it. `plow setup` is for a person: its failure is text when stderr is a terminal, JSON otherwise.
+- `latch/plow-cli/` is the `plow` command, a member of latch's workspace: Plow's CLI for agents. It shares latch's output contract (JSON results, one JSON error line, `help --json`), and is built with it.
 - `latch/tests/` holds the integration tests, their fixtures, and `browser-site/`, the local site the browser tests drive.
 - `latch/*.md` documents each area: `BROWSER.md`, `VAULT.md`, `GOOGLE.md`, `GOOGLE-AGENT-GUIDE.md`, `DOCKER.md`, `MACOS.md`, `DEPENDENCIES.md`. `latch/SKILL.md` is the agents' guide `latch skill` prints.
 - Plow's side of latch (the peer directory API in `api/plow/latch.py`, its model and migration) lives in Plow's own repository, which is not public, not here. latch reaches it over HTTP.

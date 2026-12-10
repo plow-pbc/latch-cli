@@ -111,8 +111,50 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
-# Claude Code starts plow's server by the name plow, on the session's PATH.
-case ":$PATH:" in *":$bin:"*) ;; *) echo "Add $bin to PATH: Claude Code starts plow by that name" >&2 ;; esac
-# On a Mac, the next command, as one shell word: the bin folder may hold
-# spaces or quotes.
-[ "$(uname -s)" != Darwin ] || printf "next: run '%s' setup\n" "$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")"
+# plow as one shell word, to paste: the bin folder may hold spaces or quotes.
+word="'$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")'"
+# Claude Code starts plow's server by the name plow, on the session's PATH,
+# so its folder goes on it in the shell's profiles, as latch's installer
+# does, even when this terminal's PATH has it: that may be an export of this
+# terminal's only. A profile that already puts it there (latch's own line,
+# or this one) is left alone. A folder with a colon can't be a PATH entry.
+colon=
+case "$bin" in *:*) colon=1; printf '%s\n' "PATH can't name $bin, which holds a colon: run plow as $word" ;; esac
+case "$colon" in
+  1) ;;
+  *)
+    dir=$bin prefix=
+    case "$bin" in "$HOME"/*) dir=${bin#"$HOME"/} prefix='$HOME/' ;; esac
+    export="export PATH=\"$prefix$(printf '%s' "$dir" | sed 's/[\\"$`]/\\&/g'):\$PATH\""
+    line="$export  # added by plow's installer"
+    case "$(basename "${SHELL:-}")" in
+      # A Mac's terminals are login shells; Linux's read ~/.zshrc.
+      zsh) set -- "${ZDOTDIR:-$HOME}/.zprofile"
+        [ "$(uname -s)" = Darwin ] || set -- "$@" "${ZDOTDIR:-$HOME}/.zshrc" ;;
+      # A login shell reads the first of the last three; one that isn't a
+      # login, ~/.bashrc.
+      bash)
+        login="$HOME/.profile"
+        [ ! -f "$HOME/.bash_login" ] || login="$HOME/.bash_login"
+        [ ! -f "$HOME/.bash_profile" ] || login="$HOME/.bash_profile"
+        set -- "$HOME/.bashrc" "$login" ;;
+      *) set -- ;;
+    esac
+    hint="open a new terminal, or run: $export"
+    [ $# != 0 ] || hint="add $bin to your shell's PATH to run plow by name: $export"
+    for profile do
+      [ -f "$profile" ] && grep -qxF -e "$export" -e "$line" -e "$export  # added by latch's installer" "$profile" && continue
+      {
+        # A profile that doesn't end in a newline gets one first.
+        if [ -s "$profile" ] && [ -n "$(tail -c 1 "$profile")" ]; then echo; fi
+        printf '%s\n' "$line"
+      } >> "$profile" && echo "added $bin to your PATH in $profile" || {
+        echo "could not write $profile" >&2
+        hint="add $bin to your shell's PATH to run plow by name: $export"
+      }
+    done
+    case ":$PATH:" in *":$bin:"*) ;; *) printf 'to run plow in this terminal, %s\n' "$hint" ;; esac
+    ;;
+esac
+# On a Mac, the next command.
+[ "$(uname -s)" != Darwin ] || printf 'next: run %s setup\n' "$word"

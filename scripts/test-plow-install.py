@@ -27,10 +27,14 @@ TAG = "plow-v0.1.0-7"
 
 class PlowInstall(unittest.TestCase):
     def run_install(self, machine, target, key=RELEASE, comment=f"plow {TAG}", corrupt=False,
-                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None, staging=None):
+                    signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None, staging=None,
+                    shell="/bin/sh", profiles=(), on_path=False):
         """LATEST, when given, is the (tag, key, comment) plow/latest.json is
         served with, its signature in the release's folder. STAGING, when
-        given, is a file another run is writing in the bin folder."""
+        given, is a file another run is writing in the bin folder. The run is
+        SHELL's user's, whose home holds PROFILES (name, text) first, with the
+        bin folder ON_PATH or not; the result's `profiles` is each profile in
+        the home after it."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             served = root / "served"
@@ -63,18 +67,25 @@ class PlowInstall(unittest.TestCase):
                                signed_by_plow)
             caller = root / "caller"
             caller.mkdir()
+            for name, text in profiles:
+                (root / name).write_text(text)
+            bin_dir = args[args.index("--bin-dir") + 1] if "--bin-dir" in args[:-1] else None
+            install_dir = caller.resolve() / bin_dir if bin_dir else root.resolve() / ".local/bin"
             if staging:
-                (caller / "tools bin" / staging).mkdir(parents=True)
+                (install_dir / staging).mkdir(parents=True)
             result = subprocess.run(
                 ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
-                env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "HOME": str(root),
-                     "FIXTURE": str(served)},
+                env={**{k: v for k, v in os.environ.items() if k != "ZDOTDIR"}, "SHELL": shell,
+                     "PATH": ":".join([str(fakes), *[str(install_dir)] * on_path, os.environ["PATH"]]),
+                     "HOME": str(root.resolve()), "FIXTURE": str(served)},
             )
-            installed = caller / "tools bin/plow"
+            result.profiles = {path.name: path.read_text() for path in root.glob(".*")
+                               if path.is_file()}
+            installed = result.installed = install_dir / "plow"
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
-                self.assertEqual(f"next: run '{installed.resolve()}' setup" in result.stdout, SYSTEM == "Darwin")
+                self.assertEqual(f"next: run '{installed}' setup" in result.stdout, SYSTEM == "Darwin")
             else:
                 self.assertFalse(installed.exists(), "plow was installed from a release that failed its checks")
             return result
@@ -137,6 +148,43 @@ class PlowInstall(unittest.TestCase):
     if SYSTEM == "Darwin":
         def test_a_plow_plow_did_not_sign_never_runs(self):
             self.assertRefused(self.install(signed_by_plow=False), "is not one Plow signed")
+
+    def test_the_bin_folder_goes_on_path_in_the_shells_profiles_once(self):
+        export = 'export PATH="$HOME/caller/tools bin:$PATH"'
+        plows, latchs = f"{export}  # added by plow's installer\n", f"{export}  # added by latch's installer"
+        # A Mac's terminals are login shells; Linux's read ~/.zshrc.
+        zsh = [".zprofile", *[".zshrc"] * (SYSTEM == "Linux")]
+        for shell, before, on_path, after, said in [
+            ("/bin/zsh", (), False, dict.fromkeys(zsh, plows), f"open a new terminal, or run: {export}"),
+            # A rerun, and a line commented out, which puts nothing on PATH.
+            ("/bin/zsh", [(".zprofile", plows), (".zshrc", plows)], False,
+             {".zprofile": plows, ".zshrc": plows}, export),
+            ("/bin/zsh", [(".zprofile", f"# {export}")], False,
+             {**dict.fromkeys(zsh, plows), ".zprofile": f"# {export}\n{plows}"}, export),
+            # This terminal's PATH may be an export of its own: no hint, but the profile.
+            ("/bin/zsh", (), True, dict.fromkeys(zsh, plows), None),
+            ("/bin/bash", [(".bash_profile", latchs)], False,
+             {".bash_profile": latchs, ".bashrc": plows}, export),
+            ("/bin/fish", (), False, {}, f"to your shell's PATH to run plow by name: {export}"),
+        ]:
+            with self.subTest(shell=shell, before=before, on_path=on_path):
+                result = self.install(shell=shell, profiles=before, on_path=on_path)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.profiles, after)
+                if said:
+                    self.assertIn(said, result.stdout)
+                else:
+                    self.assertNotIn("this terminal", result.stdout)
+
+    def test_a_bin_folders_name_is_printed_as_the_profile_has_it_or_not_at_all(self):
+        # The hint keeps the profile's backslashes, which dash's echo would not.
+        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "back\\slash"))
+        self.assertIn('run: export PATH="$HOME/caller/back\\\\slash:$PATH"\n', result.stdout)
+        # PATH can't hold a folder with a colon: nothing names it there.
+        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "a b:c"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"which holds a colon: run plow as '{result.installed}'\n", result.stdout)
+        self.assertEqual(result.profiles, {})
 
     def test_install_sh_carries_the_key_latch_update_checks(self):
         update = (ROOT / "latch/src/update.rs").read_text()
