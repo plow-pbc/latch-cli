@@ -525,7 +525,7 @@ fn another_name_is_told_the_numbers_contact_card() {
     mac.write("persona", "\"Cypress\"");
     let said = said(&mac.answering("\n\nRobin\n\n"));
     assert!(
-        said.contains("Texts from +15550000001 carry its contact card, named Cypress."),
+        said.contains("The contact card for +15550000001 is named Cypress."),
         "{said}"
     );
     assert!(said.contains("• Robin gets +15550000001"), "{said}");

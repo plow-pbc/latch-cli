@@ -125,11 +125,7 @@ pub fn make(
                 })?;
                 if let Some(persona) = line.persona.as_ref().filter(|p| **p != name) {
                     let number = &line.number;
-                    writeln!(
-                        out,
-                        "  Texts from {number} carry its contact card, named {persona}."
-                    )
-                    .ok();
+                    writeln!(out, "  The contact card for {number} is named {persona}.").ok();
                 }
                 let picked = Agent {
                     folder: folder.clone(),
@@ -512,18 +508,6 @@ esac
     }
 
     #[test]
-    fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
-        let (made, said) = run(dir.path(), "1\nRobin\n2\n");
-        made.unwrap();
-        assert!(said.contains("pick another"), "{said}");
-        let creates = creates(dir.path());
-        assert!(creates[0].contains("--line ln_1") && creates[1].contains("--line ln_3"));
-        assert_ne!(key(&creates[0]), key(&creates[1]));
-    }
-
-    #[test]
     fn a_lost_create_is_sent_again_with_its_key_on_the_next_run() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
@@ -606,6 +590,8 @@ esac
         let creates = creates(dir.path());
         assert!(creates[1].contains("--line ln_1"), "{creates:?}");
         assert!(creates[2].contains("--line ln_3"), "{creates:?}");
+        assert_eq!(creates[0], creates[1]);
+        assert_ne!(key(&creates[1]), key(&creates[2]));
     }
 
     #[test]
