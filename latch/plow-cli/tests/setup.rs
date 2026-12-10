@@ -11,7 +11,8 @@ use sha2::Digest;
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
-/// whose greeting is sent; as latch or kitchen it starts.
+/// whose greeting is sent; as latch or kitchen it starts, latch's host
+/// noting its environment in `$HOME/host.env`.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}" >> "$HOME/calls"
 case "$1 $2" in
@@ -29,7 +30,8 @@ case "$1 $2" in
 ' > "$2"
     echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
   "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
-  "serve -d"|"open --detach") echo '{}' ;;
+  "serve -d") /usr/bin/env > "$HOME/host.env"; echo '{}' ;;
+  "open --detach") echo '{}' ;;
 esac
 "#;
 
@@ -168,6 +170,7 @@ impl Mac {
             .env("PATH", self.fakes.path())
             .env("FAKES", self.fakes.path())
             .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
+            .env("A_SHELL_SECRET", "hunter2")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN");
         command
@@ -231,6 +234,13 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     // The stopped host starts again straight after latch's update.
     let restart = calls.find("latch serve -d --again").unwrap();
     assert!(restart < calls.find("kitchen update").unwrap(), "{calls}");
+    // A host's launchd job keeps the environment it starts in: none of the
+    // shell's secrets.
+    let host = std::fs::read_to_string(mac.home.path().join("host.env")).unwrap();
+    assert!(
+        !host.contains("hunter2") && host.contains("HOME="),
+        "{host}"
+    );
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
     }

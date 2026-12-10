@@ -168,8 +168,9 @@ fn in_use() -> Failure {
 /// unless one is kept: setup does, for an agent it just made, so the first
 /// session there delivers each chat from its first message, and a reply to
 /// the agent's greeting sent before that session is not taken as history.
-/// Returns the record's path.
-pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<PathBuf, Failure> {
+/// The record kept, and its entry in each folder above it, are on disk when
+/// this returns.
+pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
     let dir = home.join("claude").join("receive");
     let file = dir.join(format!("{}.json", key(folder, base, agent)));
     std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
@@ -184,10 +185,14 @@ pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<PathB
         .map_err(|e| broken(&file, e))?
         .persist_noclobber(&file)
     {
-        Ok(_) => Ok(file),
-        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => Ok(file),
-        Err(e) => Err(broken(&file, e.error)),
+        Ok(_) => {}
+        Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(broken(&file, e.error)),
     }
+    File::open(&file)
+        .and_then(|kept| kept.sync_all())
+        .and_then(|()| crate::sync_dirs(&dir))
+        .map_err(|e| broken(&file, e))
 }
 
 /// Who receives on this machine, for `plow status`: each lock a live

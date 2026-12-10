@@ -116,7 +116,7 @@ pub fn make(
         fs::File::open(&pending_file)
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
-        sync_dirs(&home)?;
+        crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
@@ -219,11 +219,7 @@ fn finish_create(folder: &Path, env: &Path) -> Result<(), Failure> {
     let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
     let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
     let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
-    let record = crate::claude::seed(&home, &real, &base, &uid(env)?)?;
-    fs::File::open(&record)
-        .and_then(|file| file.sync_all())
-        .map_err(|err| failed(&record, err))?;
-    sync_dirs(record.parent().expect("a record in a folder"))?;
+    crate::claude::seed(&home, &real, &base, &uid(env)?)?;
     let _ = fs::remove_file(home.join("setup.json"));
     Ok(())
 }
@@ -314,18 +310,6 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
         Some(next) => failure.next(next),
         None => failure,
     })
-}
-
-/// Syncs `dir` and every folder above it, so the entries made in them
-/// survive a power loss.
-fn sync_dirs(dir: &Path) -> Result<(), Failure> {
-    let dir = std::path::absolute(dir).map_err(|err| failed(dir, err))?;
-    for dir in dir.ancestors() {
-        fs::File::open(dir)
-            .and_then(|dir| dir.sync_all())
-            .map_err(|err| failed(dir, err))?;
-    }
-    Ok(())
 }
 
 fn latch_code(failure: &Failure) -> &str {
@@ -447,12 +431,6 @@ esac
             .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
-    }
-
-    #[test]
-    fn a_relative_folder_is_synced_up_to_the_root() {
-        // The test runs in the crate's folder, where `src` is.
-        sync_dirs(Path::new("src")).unwrap();
     }
 
     #[test]

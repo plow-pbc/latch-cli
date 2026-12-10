@@ -38,9 +38,13 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let opened = match run_json(&tools.kitchen, &["open", "--detach", "--resume"], folder) {
+    let opened = match run_json(
+        for_owner(&tools.kitchen),
+        &["open", "--detach", "--resume"],
+        folder,
+    ) {
         Err(f) if said(&f, "No saved kitchen in this folder") => {
-            run_json(&tools.kitchen, &["open", "--detach"], folder)
+            run_json(for_owner(&tools.kitchen), &["open", "--detach"], folder)
         }
         opened => opened,
     };
@@ -113,7 +117,7 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     };
     merge(&mut kept, file);
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
-    crate::claude::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
 
 /// `from` laid over `into`, object by object; a list gains what it lacks.
@@ -139,11 +143,11 @@ fn merge(into: &mut Value, from: Value) {
 /// here. A host that runs is left alone; other failures propagate.
 pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     let here = Path::new(".");
-    match run_json(latch, &["serve", "-d", "--again"], here) {
+    match run_json(host(latch), &["serve", "-d", "--again"], here) {
         Ok(_) => {}
         Err(f) => match f.details.get("error").and_then(|e| e["code"].as_str()) {
             Some("already_serving") => return Ok("latch is already running.".into()),
-            Some("nothing_to_start_again") => drop(run_json(latch, &["serve", "-d"], here)?),
+            Some("nothing_to_start_again") => drop(run_json(host(latch), &["serve", "-d"], here)?),
             _ => return Err(f),
         },
     }
@@ -157,6 +161,23 @@ pub(crate) fn for_owner(program: &Path) -> Command {
     let mut command = Command::new(program);
     for name in PLOW_SESSION_ENV.into_iter().chain(["LATCH_STATE_DIR"]) {
         command.env_remove(name);
+    }
+    command
+}
+
+/// latch starting its host, with only what a host needs of this
+/// environment: the host's launchd job keeps the environment it starts in,
+/// so an agent's credential, or any secret the shell holds, would outlive
+/// setup there.
+fn host(latch: &Path) -> Command {
+    let mut command = Command::new(latch);
+    command.env_clear();
+    for name in [
+        "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG", "LC_ALL",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
     }
     command
 }
@@ -178,18 +199,16 @@ fn with_installed(path: &str) -> String {
 
 /// Runs `program args` in `dir` and reads the JSON it prints. A failure
 /// carries the program's `error` and what it said.
-fn run_json(program: &Path, args: &[&str], dir: &Path) -> Result<Value, Failure> {
-    let command = format!("{} {}", program.display(), args.join(" "));
-    let ran = for_owner(program)
+fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Result<Value, Failure> {
+    let command = format!("{} {}", program.get_program().display(), args.join(" "));
+    let ran = program
         .args(args)
         .current_dir(dir)
         .env(
             "PATH",
             with_installed(&std::env::var("PATH").unwrap_or_default()),
         )
-        // Run from inside a kitchen, kitchen would pick that kitchen; and the
-        // owner's host would keep an agent's credential: a host's launchd job
-        // holds the environment it was started in.
+        // Run from inside a kitchen, kitchen would pick that kitchen.
         .env_remove("KITCHEN_INSTANCE")
         .stdin(Stdio::null())
         .output()
