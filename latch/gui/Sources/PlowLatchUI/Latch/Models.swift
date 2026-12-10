@@ -373,12 +373,21 @@ nonisolated struct ImportPreview: Decodable, Equatable {
         var hasPassword: Bool?
         var hasTotp: Bool?
         var warnings: [String]?
+        /// The 1Password vault it came from (1PUX only).
+        var vault: Vault?
 
         var id: Int { pick }
     }
     struct Skipped: Decodable, Equatable {
         var title: String
         var reason: String
+        var vault: Vault?
+    }
+    /// A 1Password vault in a 1PUX, and how many of its rows can be picked.
+    struct Vault: Decodable, Equatable, Hashable {
+        var id: String
+        var name: String
+        var items: Int?
     }
     var source: String
     /// What `--pick --expect` checks the rows still mean; nil from a host
@@ -386,6 +395,7 @@ nonisolated struct ImportPreview: Decodable, Equatable {
     var expect: String?
     var items: [Row]
     var skipped: [Skipped]?
+    var vaults: [Vault]?
 }
 
 /// What `latch vault import FILE --pick ROWS` did.

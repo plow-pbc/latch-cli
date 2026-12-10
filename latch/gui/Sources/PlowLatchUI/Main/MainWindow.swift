@@ -462,7 +462,7 @@ final class ScreenController: NSViewController, NSUserInterfaceValidations {
     // MARK: The screen's commands, from the menu bar
 
     @objc func newDocument(_ sender: Any?) { shown?.actions.newItem?() }
-    @objc func importItems(_ sender: Any?) { shown?.actions.importItems?() }
+    @objc func importItems(_ sender: Any?) { shown?.actions.importItems?((sender as? NSMenuItem)?.representedObject as? ImportSource) }
 
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         let actions = shown?.actions
@@ -500,17 +500,20 @@ struct PageButton {
     var symbol: String
     var help: String
     var action: Selector
+    /// A pull-down of these, titled, in place of a symbol alone.
+    var sources: [ImportSource] = []
 
     static let newItem = PageButton(title: "New Item", symbol: "plus", help: "Add a login, card, identity or note",
                                     action: MenuBridge.newItem)
-    static let importItems = PageButton(title: "Import…", symbol: "square.and.arrow.down",
-                                        help: "Import another password manager's export", action: MenuBridge.importItems)
+    static let importItems = PageButton(title: "Import", symbol: "square.and.arrow.down",
+                                        help: "Import passwords from 1Password, Apple Passwords, Chrome or another password manager",
+                                        action: MenuBridge.importItems, sources: ImportSource.allCases)
     /// Vault's, the most any screen has.
     static let vault = [newItem, importItems]
 }
 
 /// The bar over a host's screen: its screen tabs, the screen's own
-/// buttons (Vault's New Item and Import…), and the search of the screen
+/// buttons (Vault's New Item and its Import menu), and the search of the screen
 /// showing, on Activity (its requests) and Vault (its items).
 final class ContentBar: NSView {
     var pick: (HostScreen) -> Void = { _ in }
@@ -588,8 +591,27 @@ final class ContentBar: NSView {
     /// A screen's button: a symbol, as a toolbar button's, since the tabs
     /// and the search field leave no room for words beside them.
     private static func button(_ page: PageButton, target: AnyObject?) -> NSButton {
+        if !page.sources.isEmpty { return pullDown(page, target: target) }
         let button = NSButton(image: NSImage(systemSymbolName: page.symbol, accessibilityDescription: page.title)!,
                               target: target, action: page.action)
+        button.setAccessibilityLabel(page.title)
+        button.toolTip = page.help
+        return button
+    }
+
+    /// Import's button: titled, since a symbol alone went unfound, and a
+    /// pull-down of where the passwords come from.
+    private static func pullDown(_ page: PageButton, target: AnyObject?) -> NSButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: true)
+        let title = NSMenuItem(title: page.title, action: nil, keyEquivalent: "")
+        title.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
+        button.menu?.addItem(title)
+        for source in page.sources {
+            let item = NSMenuItem(title: source.title, action: page.action, keyEquivalent: "")
+            item.target = target
+            item.representedObject = source
+            button.menu?.addItem(item)
+        }
         button.setAccessibilityLabel(page.title)
         button.toolTip = page.help
         return button

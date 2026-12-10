@@ -125,6 +125,55 @@ struct VaultTests {
         #expect(result.saved == 1 && result.updated == 1)
     }
 
+    // Import's guide asks which vaults only of an export that has several:
+    // the rows of a vault left out are neither shown nor picked, and the
+    // Done screen says why each row that stayed behind did.
+    @Test func theGuideAsksWhichVaultsOnlyOfAnExportOfSeveral() async throws {
+        let (app, studio) = try app(VaultClient())
+        let chrome = ImportGuide(on: studio, from: .chrome)
+        #expect(chrome.stages == [.export, .review, .done])
+        chrome.chose(URL(filePath: "/tmp/chrome.csv"), app: app)
+        await waitUntil { chrome.importer?.checkable == true }
+        #expect(chrome.stage == .review && chrome.stages == [.export, .review, .done])
+
+        let onePassword = ImportGuide(on: studio, from: .onePassword)
+        #expect(onePassword.stages == Array(ImportGuide.Stage.allCases))
+        let preview = (try Fixtures.decode(Fixtures.onePasswordPreview) as ImportPreviewFixture).preview
+        onePassword.stage(file: URL(filePath: "/tmp/export.1pux"), preview: preview)
+        #expect(onePassword.stage == .vaults && onePassword.vaults == ["vp1", "vw1", "vf1"])
+        onePassword.vaults.remove("vf1")
+        onePassword.keepVaults()
+        #expect(onePassword.stage == .review)
+        let importer = try #require(onePassword.importer)
+        // Every row of Personal and Work but the one already in the vault.
+        #expect(importer.picked == [1, 2, 3, 5, 6, 7, 8, 9, 10])
+        importer.picked.remove(9)
+        let result = ImportResult(saved: 7, updated: 1, duplicates: 0,
+                                  failed: [ImportPreview.Skipped(title: "Amazon", reason: "the vault is full")])
+        let behind = Dictionary(uniqueKeysWithValues: onePassword.leftBehind(result).map { ($0.reason, $0.titles) })
+        #expect(behind["a secure note, not a login"] == ["Wi-Fi at home", "Garage code", "Kids' Netflix PIN"])
+        #expect(behind["already in the vault"] == ["Shop", "Costco"])
+        #expect(behind["in a vault you left out"] == ["PG&E"])
+        #expect(behind["not picked"] == ["Linear"])
+        #expect(behind["the vault is full"] == ["Amazon"])
+        #expect(onePassword.leftBehind(result).first?.reason == "a secure note, not a login")
+    }
+
+    // Move Export to Trash moves the export the guide imported, and says
+    // so once it's there.
+    @Test func theGuideMovesItsExportToTheTrash() async throws {
+        let (app, studio) = try app(VaultClient())
+        var trashed: [URL] = []
+        app.trash = { trashed.append($0); return true }
+        let guide = ImportGuide(on: studio, from: .apple)
+        let export = URL(filePath: "/tmp/Passwords.csv")
+        guide.stage(file: export, preview: (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview,
+                    result: try Fixtures.decode(Fixtures.importResult))
+        #expect(!guide.trashed)
+        await guide.trashExport(app: app)
+        #expect(trashed == [export] && guide.trashed)
+    }
+
     @Test func aLoginTurnedNoteSendsNoSites() throws {
         let (_, studio) = try app(VaultClient())
         let editor = VaultEditor(on: studio)

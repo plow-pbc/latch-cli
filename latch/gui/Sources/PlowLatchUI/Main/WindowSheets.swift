@@ -3,14 +3,13 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// What the main window shows over itself, one at a time: New Agent, a
-/// vault item's New Item or Edit, an export chosen and imported, or a
-/// question before an action. The model keeps it; the window presents it.
+/// vault item's New Item or Edit, Import's guide, or a question before an
+/// action. The model keeps it; the window presents it.
 enum MainSheet: Equatable {
     case newAgent(NewAgent)
     case vaultItem(VaultEditor)
-    /// Import…'s open panel, for an export to import into this host's vault.
-    case choosingExport(HostEntry)
-    case vaultImport(VaultImport)
+    /// Import, walked through from where the passwords are now.
+    case importGuide(ImportGuide)
     case confirm(Confirmation)
 
     /// The same sheet: the same flow, whatever it holds by now.
@@ -18,8 +17,7 @@ enum MainSheet: Equatable {
         switch (a, b) {
         case let (.newAgent(a), .newAgent(b)): a === b
         case let (.vaultItem(a), .vaultItem(b)): a === b
-        case let (.choosingExport(a), .choosingExport(b)): a.name == b.name
-        case let (.vaultImport(a), .vaultImport(b)): a === b
+        case let (.importGuide(a), .importGuide(b)): a === b
         case let (.confirm(a), .confirm(b)): a == b
         default: false
         }
@@ -94,8 +92,8 @@ struct AppKitSheets: SheetPresenting {
 
 /// The main window's sheets: the model's `sheet`, or Connections' Google
 /// sign-in while it waits. A sheet is SwiftUI in AppKit's sheet; a
-/// question is an alert; Import… is the open panel. Each goes when the
-/// model's goes, or when it's answered.
+/// question is an alert; Import's Choose File… is the open panel over
+/// Import's sheet. Each goes when the model's goes, or when it's answered.
 @MainActor final class WindowSheets {
     private enum Shown: Equatable {
         case sheet(MainSheet)
@@ -105,6 +103,8 @@ struct AppKitSheets: SheetPresenting {
     let app: AppModel
     let presenter: any SheetPresenting
     private var shown: (what: Shown, controller: NSViewController?, window: NSWindow?)?
+    /// Import's open panel, over its sheet, while the guide asks for a file.
+    private var choosing: (panel: NSOpenPanel, over: NSWindow)?
 
     init(app: AppModel, presenter: any SheetPresenting) {
         self.app = app
@@ -114,6 +114,8 @@ struct AppKitSheets: SheetPresenting {
     /// Over `controller`'s window, what the model asks for now.
     func update(over controller: NSViewController) {
         let wanted: Shown? = app.googleSignIn != nil ? .googleSignIn : app.sheet.map(Shown.sheet)
+        // Then the panel over the sheet, if the sheet asks for one now.
+        defer { chooseExport() }
         guard wanted != shown?.what, let window = controller.view.window else { return }
         end(over: window)
         guard let wanted else { return }
@@ -121,14 +123,35 @@ struct AppKitSheets: SheetPresenting {
         case .googleSignIn: present(GoogleSignInSheet(), wanted, over: controller)
         case let .sheet(.newAgent(flow)): present(NewAgentSheet(flow: flow), wanted, over: controller)
         case let .sheet(.vaultItem(editor)): present(VaultItemSheet(editor: editor), wanted, over: controller)
-        case let .sheet(.vaultImport(importer)): present(ImportSheet(importer: importer), wanted, over: controller)
-        case let .sheet(.choosingExport(host)): chooseExport(on: host, wanted, over: window)
+        case let .sheet(.importGuide(guide)): present(ImportGuideSheet(guide: guide), wanted, over: controller)
         case let .sheet(.confirm(confirmation)): ask(confirmation, wanted, over: window)
+        }
+    }
+
+    /// Import's Choose File…: the open panel over the guide's sheet; the
+    /// file chosen goes to the guide.
+    private func chooseExport() {
+        guard choosing == nil, case let .sheet(.importGuide(guide))? = shown?.what, guide.choosing,
+              let sheet = shown?.controller?.view.window else { return }
+        let panel = NSOpenPanel()
+        panel.message = "Choose the \(guide.source?.exportKind ?? "export") to import into \(guide.host.name)'s vault."
+        panel.prompt = "Choose"
+        panel.allowedContentTypes = [.commaSeparatedText, .json, .data]
+        choosing = (panel, sheet)
+        presenter.choose(panel, over: sheet) { [weak self] file in
+            guard let self, self.choosing?.panel === panel else { return }
+            self.choosing = nil
+            guide.choosing = false
+            if let file { guide.chose(file, app: self.app) }
         }
     }
 
     /// Whatever shows goes, unanswered.
     func end(over window: NSWindow) {
+        if let choosing {
+            self.choosing = nil
+            presenter.end(choosing.panel, over: choosing.over)
+        }
         guard let shown else { return }
         self.shown = nil
         if let controller = shown.controller { presenter.dismiss(controller) }
@@ -155,19 +178,7 @@ struct AppKitSheets: SheetPresenting {
         }
     }
 
-    private func chooseExport(on host: HostEntry, _ what: Shown, over window: NSWindow) {
-        let panel = NSOpenPanel()
-        panel.message = "Choose another password manager's export to import into \(host.name)'s vault."
-        panel.prompt = "Choose"
-        panel.allowedContentTypes = [.commaSeparatedText, .json, .data]
-        shown = (what, nil, panel)
-        presenter.choose(panel, over: window) { [weak self] file in
-            guard let self, self.answered(what) else { return }
-            if let file { self.app.beginImport(file, on: host) }
-        }
-    }
-
-    /// An alert or panel answered: it went by itself, and so does the
+    /// An alert answered: it went by itself, and so does the
     /// model's sheet. False if something else had taken its place.
     private func answered(_ what: Shown) -> Bool {
         guard shown?.what == what else { return false }

@@ -22,6 +22,13 @@ final class AppModel {
     /// only ever on a person's click. A test build records them instead, so
     /// a run never opens anything.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Moves a file to the Trash, from where the person can still take it
+    /// back; true once it's there. A test keeps its files where they are.
+    var trash: (URL) async -> Bool = { file in
+        await withCheckedContinuation { done in
+            NSWorkspace.shared.recycle([file]) { moved, _ in done.resume(returning: !moved.isEmpty) }
+        }
+    }
     /// Puts text on the clipboard (a number, a handle, a message to send);
     /// only on a click. A test build records it.
     var copy: (String) -> Void = { text in
@@ -426,11 +433,10 @@ final class AppModel {
         }
     }
 
-    /// Import…'s export, chosen: what it holds, in the import sheet.
-    func beginImport(_ file: URL, on host: HostEntry) {
-        let importer = VaultImport(file: file, on: host)
-        sheet = .vaultImport(importer)
-        Task { await importer.load(app: self) }
+    /// Import, into this host's vault: the guide, at the source's steps,
+    /// or asking where the passwords are now when nil.
+    func beginImport(on host: HostEntry, from source: ImportSource?) {
+        sheet = .importGuide(ImportGuide(on: host, from: source))
     }
 
     /// `latch vault import FILE --preview` on a host.

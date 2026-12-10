@@ -276,14 +276,14 @@ struct MainWindowTests {
         window.setFrame(CGRect(x: -4000, y: -4000, width: 100, height: 600), display: true)
         let frame = try #require(window.contentView?.superview)
         let field = try #require(searchFields(in: frame).first)
-        await waitUntil { buttons(in: frame).contains { $0.accessibilityLabel() == "Import…" } }
+        await waitUntil { buttons(in: frame).contains { $0.accessibilityLabel() == "Import" } }
         window.layoutIfNeeded()
         #expect(field.frame.width >= 120, "\(field.frame.width)")
-        let importButton = try #require(buttons(in: frame).first { $0.accessibilityLabel() == "Import…" })
+        let importButton = try #require(buttons(in: frame).first { $0.accessibilityLabel() == "Import" })
         #expect(importButton.convert(importButton.bounds, to: nil).maxX <= field.convert(field.bounds, to: nil).minX)
     }
 
-    // Vault's New Item and Import… sit in the bar, enabled once its vault
+    // Vault's New Item and Import menu sit in the bar, enabled once its vault
     // is read; no other screen has buttons there.
     @Test func theBarHoldsTheScreensOwnButtons() async throws {
         let gate = Gate()
@@ -294,7 +294,7 @@ struct MainWindowTests {
         let controller = open(app)
         defer { controller.close() }
         let frame = try #require(controller.window?.contentView?.superview)
-        func bar() -> [NSButton] { buttons(in: frame).filter { ["New Item", "Import…"].contains($0.accessibilityLabel() ?? "") && !$0.isHiddenOrHasHiddenAncestor } }
+        func bar() -> [NSButton] { buttons(in: frame).filter { ["New Item", "Import"].contains($0.accessibilityLabel() ?? "") && !$0.isHiddenOrHasHiddenAncestor } }
         try await Task.sleep(for: .milliseconds(50))
         #expect(bar().isEmpty)
         app.place = .host(.vault)
