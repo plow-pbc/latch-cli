@@ -382,6 +382,8 @@ is a second folder. Below, the agent is `robin`.
    curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | sh
    ```
 
+   Follow any PATH instructions the installer prints before running `plow`.
+
 2. Create the agent with its credential in its folder. Latch makes the
    folders. Do this instead of the `agents new` above.
 
