@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::cli::{AgentsAction, AgentsArgs};
+use crate::cli::{AgentsAction, AgentsArgs, NewAgentArgs};
 use crate::dial::{self, ANSWER_WITHIN};
 use crate::failure::{Failure, code};
 use crate::hosts;
@@ -114,31 +114,7 @@ async fn managed(
         Some(AgentsAction::Catalog) => catalog(plow).await?,
         Some(AgentsAction::StartByText) => start_by_text(api_url).await?,
         Some(AgentsAction::Lines) => lines(plow).await?,
-        Some(AgentsAction::New {
-            cloud,
-            image,
-            credential_file,
-            agent_api_url,
-            name,
-            line,
-            ..
-        }) => {
-            let target = match (cloud, image) {
-                (Some(kind), _) => Target::Cloud(kind),
-                (None, Some(image)) => Target::Image(image),
-                (None, None) => Target::Own,
-            };
-            new(
-                plow,
-                api_url,
-                target,
-                credential_file,
-                agent_api_url,
-                &name,
-                &line,
-            )
-            .await?
-        }
+        Some(AgentsAction::New(args)) => new(plow, api_url, args).await?,
         Some(AgentsAction::Card { agent, output }) => card(plow, api_url, &agent, &output).await?,
         Some(AgentsAction::Move { agent, line }) => move_to(plow, &agent, &line).await?,
         Some(AgentsAction::Remove { agent, line, yes }) => {
@@ -434,16 +410,25 @@ enum Target {
 /// image Plow checks) or by its owner, whose credential goes to
 /// `credential_file`, a new private environment file reserved before Plow
 /// is asked, so a credential is never left with nowhere to go. The file's
-/// `PLOW_API_BASE` is `agent_api_url`, else the login's own. Returns at once.
-async fn new(
-    plow: &Plow,
-    api_url: &str,
-    target: Target,
-    credential_file: Option<PathBuf>,
-    agent_api_url: Option<String>,
-    name: &str,
-    line: &str,
-) -> Result<Value, Failure> {
+/// `PLOW_API_BASE` is `agent_api_url`, else the login's own. Returns at once,
+/// with what became of `greeting`.
+async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Failure> {
+    let NewAgentArgs {
+        cloud,
+        image,
+        credential_file,
+        agent_api_url,
+        name,
+        line,
+        greeting,
+        idempotency_key,
+        ..
+    } = args;
+    let target = match (cloud, image) {
+        (Some(kind), _) => Target::Cloud(kind),
+        (None, Some(image)) => Target::Image(image),
+        (None, None) => Target::Own,
+    };
     let name = name.trim();
     if name.is_empty() || name.chars().any(char::is_control) {
         let message = "an agent's name must have text and no control characters";
@@ -487,12 +472,21 @@ async fn new(
         Target::Image(image) => format!("exe:{image}"),
         Target::Own => OWN.to_string(),
     };
-    let line_uid = line_named(plow, line).await?.uid;
+    let line_uid = line_named(plow, &line).await?.uid;
     let reserved = match &credential_file {
         Some(path) => Some(CredentialFile::reserve(path)?),
         None => None,
     };
-    let created = match plow.create_agent(&line_uid, name, &provider).await {
+    let created = match plow
+        .create_agent(
+            &line_uid,
+            name,
+            &provider,
+            greeting.as_deref(),
+            idempotency_key.as_deref(),
+        )
+        .await
+    {
         Ok(created) => created,
         Err(failure) => {
             if let Some(reserved) = reserved {
@@ -500,14 +494,27 @@ async fn new(
             }
             return Err(not_created(
                 failure,
-                line,
+                &line,
                 matches!(target, Target::Image(_)),
+                idempotency_key.is_some(),
             ));
         }
     };
     let uid = created.agent.uid.clone();
     let credential_file = match reserved {
-        Some(reserved) => Some(reserved.keep(&agent_api_url, created.token.as_deref(), &uid)?),
+        Some(reserved) => Some(
+            reserved
+                .keep(&agent_api_url, created.token.as_deref(), &uid)
+                .map_err(|mut failure| {
+                    // Plow answers a keyed create again with a fresh
+                    // credential while the lost one is unused.
+                    failure.next = Some(match idempotency_key {
+                        Some(_) => AGAIN.into(),
+                        None => format!("latch agents remove {uid}").into(),
+                    });
+                    failure
+                })?,
+        ),
         None => None,
     };
     let own = credential_file.is_some();
@@ -515,6 +522,7 @@ async fn new(
         "agent": agent_shown(created.agent, None),
         "credential_file": credential_file,
         "api_url": own.then_some(agent_api_url),
+        "greeting": created.greeting,
     }))
 }
 
@@ -535,34 +543,65 @@ async fn line_named(plow: &Plow, named: &str) -> Result<PlowLine, Failure> {
     }
 }
 
+/// The way on for a keyed create whose answer or credential was lost.
+const AGAIN: &str = "run the same command again, with its --idempotency-key, within 24 hours (with a new --credential-file if that one now exists)";
+
 /// Why Plow made no agent, or that it may have made one.
-fn not_created(failure: Failure, line: &str, image: bool) -> Failure {
-    match (
+fn not_created(failure: Failure, line: &str, image: bool, keyed: bool) -> Failure {
+    let lines = || Some("latch agents lines".to_string());
+    let (refused, message, next) = match (
         failure.code.as_str(),
         failure.plow.as_ref().and_then(|plow| plow.code.as_deref()),
     ) {
         // On a create, Plow's only answer of this kind is its 400 for a
         // provider it can't use.
-        ("plow_rejected", _) if image => {
-            let message = "Plow couldn't use that image. Give --image a public image in the form REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in DIGEST";
-            let mut failure = Failure::new(code::bad_image, message.into());
-            failure.next = Some("latch help agents new --examples".into());
-            failure
-        }
-        ("conflict", Some("AGENT_EXISTS")) => {
-            let message = format!("line {line} already has an agent; pick a free one");
-            let mut failure = Failure::new(code::line_taken, message);
-            failure.next = Some("latch agents lines".into());
-            failure
-        }
-        (code, _) if lost(code) => {
-            let message = "Plow may or may not have created the agent: its answer was lost; look before trying again";
-            let mut failure = Failure::new(code::outcome_unknown, message.into());
-            failure.next = Some("latch agents".into());
-            failure
-        }
-        _ => failure,
-    }
+        ("plow_rejected", _) if image => (
+            code::bad_image,
+            "Plow couldn't use that image. Give --image a public image in the form REGISTRY/PATH@sha256:DIGEST, with 64 lowercase hex characters in DIGEST".to_string(),
+            Some("latch help agents new --examples".to_string()),
+        ),
+        ("conflict", Some("AGENT_EXISTS")) => (
+            code::line_taken,
+            format!("line {line} already has an agent; pick a free one"),
+            lines(),
+        ),
+        ("conflict", Some("LINE_RESTRICTED")) => (
+            code::line_restricted,
+            format!("line {line} can't send right now; pick another"),
+            lines(),
+        ),
+        ("conflict", Some("TEXT_HANDLE_REQUIRED")) => (
+            code::no_text_handle,
+            "your account has no phone number or Apple ID for the greeting to go to; link one, or leave out --greeting".to_string(),
+            None,
+        ),
+        // The key's first create is still greeting: the same command, key
+        // and all, answers once it has.
+        ("conflict", Some("IDEMPOTENCY_KEY_USED")) => (
+            code::conflict,
+            "this --idempotency-key already made an agent, and it can't be made again".to_string(),
+            Some("latch agents".to_string()),
+        ),
+        ("invalid_request", Some("IDEMPOTENCY_KEY_MISMATCH")) => (
+            code::conflict,
+            "this --idempotency-key was used with a different create; repeat that one exactly, or use a new key".to_string(),
+            None,
+        ),
+        ("conflict", Some("IDEMPOTENCY_KEY_IN_FLIGHT")) => (
+            code::create_in_flight,
+            "Plow is still finishing the create this key made; run the same command again in a moment".to_string(),
+            None,
+        ),
+        (code, _) if lost(code) => (
+            code::outcome_unknown,
+            "Plow may or may not have created the agent: its answer was lost; look before trying again".to_string(),
+            Some(if keyed { AGAIN } else { "latch agents" }.to_string()),
+        ),
+        _ => return failure,
+    };
+    let mut failure = Failure::new(refused, message);
+    failure.next = next.map(Into::into);
+    failure
 }
 
 /// A failure after the request may have reached Plow: it may have done it.
@@ -699,10 +738,12 @@ async fn remove(plow: &Plow, agent: ListedAgent, yes: bool) -> Result<Value, Fai
     }
 }
 
-/// An own agent's credential file: created empty, private and new before
-/// the agent is, then written once as an environment file.
+/// An own agent's credential file, reserved before the agent is made: a new
+/// private file beside it, written once Plow answers and linked into place,
+/// so the file appears whole or not at all, and never over another.
 struct CredentialFile {
     path: PathBuf,
+    reserved: PathBuf,
     file: std::fs::File,
 }
 
@@ -710,40 +751,66 @@ impl CredentialFile {
     fn reserve(path: &Path) -> Result<CredentialFile, Failure> {
         use std::os::unix::fs::OpenOptionsExt;
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let reserved = path.with_file_name(format!(".{name}.latch-new"));
+        let exists = |taken: &Path| {
+            let message = format!(
+                "{} already exists. Choose a different path for --credential-file",
+                taken.display()
+            );
+            Err(Failure::new(code::credential_file_exists, message))
+        };
+        if path.symlink_metadata().is_ok() {
+            return exists(&path);
+        }
+        if path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+            let message = format!(
+                "{} names a folder: give --credential-file a file",
+                path.display()
+            );
+            return Err(Failure::new(code::credential_file_unwritable, message));
+        }
         let opened = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
             // A link there is "already exists", never followed.
             .custom_flags(libc::O_NOFOLLOW)
-            .open(&path);
-        match opened {
-            Ok(file) => Ok(CredentialFile { path, file }),
+            .open(&reserved);
+        let file = match opened {
+            Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let message = format!(
-                    "{} already exists; choose a new file for --credential-file",
-                    path.display()
-                );
-                Err(Failure::new(code::credential_file_exists, message))
+                return exists(&reserved);
             }
             Err(err) => {
                 let message = format!(
                     "couldn't create credential file {} ({err}): its folder must exist and be writable",
                     path.display()
                 );
-                Err(Failure::new(code::credential_file_unwritable, message))
+                return Err(Failure::new(code::credential_file_unwritable, message));
             }
+        };
+        // Looked for again now the reservation is this create's: a create
+        // that held it before may have just published.
+        if path.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(&reserved);
+            return exists(&path);
         }
+        Ok(CredentialFile {
+            path,
+            reserved,
+            file,
+        })
     }
 
-    /// Plow made no agent: the empty file goes.
+    /// Plow made no agent: the reservation goes.
     fn abandon(self) {
-        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_file(&self.reserved);
     }
 
-    /// Writes the agent's Plow address, `token` and uid, and returns the
-    /// file's path. Plow made `agent_uid`, so a credential that cannot be
-    /// kept is said plainly, and the agent left for its owner to remove.
+    /// Writes the agent's Plow address, `token` and uid, links the file into
+    /// place, and returns its path. Plow made `agent_uid`, so a credential
+    /// that cannot be kept is said plainly.
     fn keep(
         mut self,
         api_base: &str,
@@ -760,20 +827,20 @@ impl CredentialFile {
                     .as_bytes(),
                 )
                 .and_then(|()| self.file.sync_all())
+                .and_then(|()| std::fs::hard_link(&self.reserved, &self.path))
                 .map_err(|err| err.to_string()),
             None => Err("Plow sent no credential".to_string()),
         };
+        let _ = std::fs::remove_file(&self.reserved);
         match written {
             Ok(()) => Ok(self.path),
             Err(why) => {
-                let file_removed = std::fs::remove_file(&self.path).is_ok();
                 let message = format!(
                     "agent {agent_uid} was created, but its credential couldn't be saved to {}: {why}. Without it the agent can't log in",
                     self.path.display()
                 );
                 let mut failure = Failure::new(code::credential_not_saved, message);
-                failure.details = json!({"agent_uid": agent_uid, "path": self.path,
-                    "file_removed": file_removed, "next": format!("latch agents remove {agent_uid}")});
+                failure.details = json!({"agent_uid": agent_uid, "path": self.path});
                 Err(failure)
             }
         }

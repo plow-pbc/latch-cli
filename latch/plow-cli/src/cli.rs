@@ -24,7 +24,7 @@ pub fn version() -> &'static str {
 #[command(
     name = "plow",
     version = version(),
-    about = "Plow for agents. Every command answers in JSON; `plow help --json` describes them all.",
+    about = "Plow for agents. Run `plow help --json` for command details.",
     disable_help_subcommand = true,
     subcommand_required = true
 )]
@@ -45,6 +45,8 @@ pub enum Command {
     /// Plow chat as this machine's agent: list its chats, read one, send to one, save a file from one, react to a message
     #[command(subcommand)]
     Chat(ChatCommand),
+    /// On a Mac, at a terminal: install what a Plow agent runs on, and sign in to Claude Code; safe to run again
+    Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,
     /// Add plow to an agent tool

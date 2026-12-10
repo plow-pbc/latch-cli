@@ -14,7 +14,7 @@ import { giveLatch } from './latch.ts'
 // asking.
 
 // The inbox exchange's version; the server's must be the same.
-const PROTOCOL = 1
+const PROTOCOL = 2
 // This plugin's own server, by its key in plugin.json.
 const SERVER = 'plow'
 const INBOX = 'inbox'

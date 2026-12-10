@@ -65,7 +65,7 @@ const PLUGIN: [(&str, &str); 7] = [
 ];
 
 const RESTART: &str = "Restart running Claude Code sessions (/exit, then claude --resume).";
-const INSTALLED: &str = "Run claude in this folder, with plow on its PATH and the PLOW_HOME this agent uses, if any: plow's server takes both from the session. If Claude Code is already open here, use /exit, then run claude --resume.";
+const INSTALLED: &str = "In this folder, start or resume Claude Code with plow on its PATH and the agent's PLOW_HOME, if configured: plow's server and the plugin take both from the session. Run claude to start, or use /exit then claude --resume if it's already open.";
 
 pub fn install(scope: Scope) -> Result<Value, Failure> {
     install_with(Path::new("claude"), &super::home(), scope)
@@ -178,7 +178,7 @@ fn absent(ran: &Output) -> bool {
 /// installed plugin needs to match an updated plow. A file that already
 /// matches is left alone; one that doesn't is replaced whole, so a session
 /// starting meanwhile never reads half of it.
-pub(super) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);

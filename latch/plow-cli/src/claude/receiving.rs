@@ -66,13 +66,10 @@ impl Receiving {
 
     /// Take the lock on the agent `agent`, reached at `base`, in `folder`,
     /// once: refused for this server's whole life when another live server
-    /// holds it.
-    pub fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
-        let taken = match self.try_take(folder, base, agent) {
-            Ok(true) => Ok(()),
-            Ok(false) => Err(in_use()),
-            Err(failure) => Err(failure),
-        };
+    /// holds it. Whether no record was kept before: this agent never
+    /// received in this folder.
+    pub fn take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
+        let taken = self.try_take(folder, base, agent);
         if let Err(failure) = &taken {
             *self.refused.lock().unwrap() = Some(failure.clone());
         }
@@ -85,7 +82,6 @@ impl Receiving {
         let _ = self.decided.subscribe().wait_for(|decided| *decided).await;
     }
 
-    /// Whether it took the lock; false when another server holds it.
     fn try_take(&self, folder: &Path, base: &str, agent: &str) -> Result<bool, Failure> {
         let key = key(folder, base, agent);
         let path = self.home.join(format!("{key}.lock"));
@@ -100,7 +96,7 @@ impl Receiving {
             .map_err(|e| broken(&path, e))?;
         match lock.try_lock() {
             Ok(()) => {}
-            Err(TryLockError::WouldBlock) => return Ok(false),
+            Err(TryLockError::WouldBlock) => return Err(in_use()),
             Err(TryLockError::Error(e)) => return Err(broken(&path, e)),
         }
         // Who holds it, for `plow status`.
@@ -115,13 +111,14 @@ impl Receiving {
             .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
             .map_err(|e| broken(&path, e))?;
         let file = self.home.join(format!("{key}.json"));
-        let cursors = read(&file)?.cursors;
+        let record = read(&file)?;
+        let fresh = record.is_none();
         *self.held.lock().unwrap() = Some(Held {
             _lock: lock,
             file,
-            cursors,
+            cursors: record.unwrap_or_default().cursors,
         });
-        Ok(true)
+        Ok(fresh)
     }
 
     /// Why this server doesn't receive, once it knows.
@@ -135,13 +132,23 @@ impl Receiving {
         held.as_ref().expect("the lock taken").cursors.clone()
     }
 
+    /// Keep `cursors` as the first record, whole, even with no chats.
+    pub fn begin(&self, cursors: Cursors) -> Result<(), Failure> {
+        let mut held = self.held.lock().unwrap();
+        let held = held.as_mut().expect("the lock taken");
+        let record = Record { cursors };
+        write(&held.file, &record)?;
+        held.cursors = record.cursors;
+        Ok(())
+    }
+
     /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
     /// where it was.
-    pub fn advance(&self, chat: &str, id: Option<&str>) -> Result<(), Failure> {
+    pub fn advance(&self, chat: &str, id: &str) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
-        cursors.insert(chat.into(), id.map(str::to_owned));
+        cursors.insert(chat.into(), Some(id.to_owned()));
         let record = Record { cursors };
         write(&held.file, &record)?;
         held.cursors = record.cursors;
@@ -210,10 +217,12 @@ fn key(folder: &Path, base: &str, agent: &str) -> String {
         .collect()
 }
 
-fn read(file: &Path) -> Result<Record, Failure> {
+fn read(file: &Path) -> Result<Option<Record>, Failure> {
     match std::fs::read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| broken(file, e)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Record::default()),
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| broken(file, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(broken(file, e)),
     }
 }
@@ -244,7 +253,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
         here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", Some("m1")).unwrap();
+        here.advance("c1", "m1").unwrap();
         let there = Receiving::new(home.path());
         there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
         assert_eq!(there.cursors(), Cursors::new());
