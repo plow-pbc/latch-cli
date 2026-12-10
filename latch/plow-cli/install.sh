@@ -111,12 +111,14 @@ cp "$plow" "$new"
 chmod 755 "$new"
 mv -f "$new" "$bin/plow"
 "$bin/plow" --version
+# plow as one shell word, to paste: the bin folder may hold spaces or quotes.
+word="'$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")'"
 # Claude Code starts plow's server by the name plow, on the session's PATH,
 # so a bin folder off PATH goes on it in the shell's profiles, as latch's
 # installer does. A profile that already puts it there (latch's own line, or
 # this one) is left alone. A folder with a colon can't be a PATH entry.
 colon=
-case "$bin" in *:*) colon=1; printf '%s\n' "PATH can't name $bin, which holds a colon: run plow as $bin/plow" ;; esac
+case "$bin" in *:*) colon=1; printf '%s\n' "PATH can't name $bin, which holds a colon: run plow as $word" ;; esac
 case "$colon:$PATH:" in
   1:* | *":$bin:"*) ;;
   *)
@@ -153,6 +155,5 @@ case "$colon:$PATH:" in
     printf 'to run plow in this terminal, %s\n' "$hint"
     ;;
 esac
-# On a Mac, the next command, as one shell word: the bin folder may hold
-# spaces or quotes.
-[ "$(uname -s)" != Darwin ] || printf "next: run '%s' setup\n" "$(printf '%s' "$bin/plow" | sed "s/'/'\\\\''/g")"
+# On a Mac, the next command.
+[ "$(uname -s)" != Darwin ] || printf 'next: run %s setup\n' "$word"

@@ -69,22 +69,23 @@ class PlowInstall(unittest.TestCase):
             caller.mkdir()
             for name, text in profiles:
                 (root / name).write_text(text)
+            bin_dir = args[args.index("--bin-dir") + 1] if "--bin-dir" in args[:-1] else None
+            install_dir = caller.resolve() / bin_dir if bin_dir else root.resolve() / ".local/bin"
             if staging:
-                (caller / "tools bin" / staging).mkdir(parents=True)
+                (install_dir / staging).mkdir(parents=True)
             result = subprocess.run(
                 ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
                 env={**{k: v for k, v in os.environ.items() if k != "ZDOTDIR"}, "SHELL": shell,
-                     "PATH": ":".join([str(fakes), *[str(caller.resolve() / "tools bin")] * on_path, os.environ["PATH"]]),
+                     "PATH": ":".join([str(fakes), *[str(install_dir)] * on_path, os.environ["PATH"]]),
                      "HOME": str(root.resolve()), "FIXTURE": str(served)},
             )
             result.profiles = {path.name: path.read_text() for path in root.glob(".*")
                                if path.is_file()}
-            named = args[args.index("--bin-dir") + 1] if "--bin-dir" in args[:-1] else None
-            installed = caller / named / "plow" if named else root / ".local/bin/plow"
+            installed = result.installed = install_dir / "plow"
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
-                self.assertEqual(f"next: run '{installed.resolve()}' setup" in result.stdout, SYSTEM == "Darwin")
+                self.assertEqual(f"next: run '{installed}' setup" in result.stdout, SYSTEM == "Darwin")
             else:
                 self.assertFalse(installed.exists(), "plow was installed from a release that failed its checks")
             return result
@@ -179,9 +180,9 @@ class PlowInstall(unittest.TestCase):
         result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "back\\slash"))
         self.assertIn('run: export PATH="$HOME/caller/back\\\\slash:$PATH"\n', result.stdout)
         # PATH can't hold a folder with a colon: nothing names it there.
-        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "a:b"))
+        result = self.install(shell="/bin/zsh", args=(TAG, "--bin-dir", "a b:c"))
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("which holds a colon: run plow as", result.stdout)
+        self.assertIn(f"which holds a colon: run plow as '{result.installed}'\n", result.stdout)
         self.assertEqual(result.profiles, {})
 
     def test_install_sh_carries_the_key_latch_update_checks(self):
