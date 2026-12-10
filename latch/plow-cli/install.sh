@@ -123,32 +123,32 @@ case ":$PATH:" in
       *) word=$(printf '%s' "$bin" | sed 's/[\\"$`]/\\&/g') ;;
     esac
     export="export PATH=\"$word:\$PATH\""
+    line="$export  # added by plow's installer"
     case "$(basename "${SHELL:-}")" in
-      zsh) profiles="${ZDOTDIR:-$HOME}/.zprofile" ;;
+      zsh) set -- "${ZDOTDIR:-$HOME}/.zprofile" ;;
       # A login shell reads the first of the last three; one that isn't a
       # login, ~/.bashrc.
       bash)
         login="$HOME/.profile"
         [ ! -f "$HOME/.bash_login" ] || login="$HOME/.bash_login"
         [ ! -f "$HOME/.bash_profile" ] || login="$HOME/.bash_profile"
-        profiles="$HOME/.bashrc
-$login" ;;
-      *) profiles="" ;;
+        set -- "$HOME/.bashrc" "$login" ;;
+      *) set -- ;;
     esac
-    old_ifs=$IFS
-    IFS='
-'
-    for profile in $profiles; do
-      [ -f "$profile" ] && grep -qF "$export" "$profile" && continue
+    for profile do
+      [ -f "$profile" ] && grep -qxF -e "$export" -e "$line" -e "$export  # added by latch's installer" "$profile" && continue
       {
         # A profile that doesn't end in a newline gets one first.
         if [ -s "$profile" ] && [ -n "$(tail -c 1 "$profile")" ]; then echo; fi
-        printf '%s  # added by plow'"'"'s installer\n' "$export"
+        printf '%s\n' "$line"
       } >> "$profile" && echo "added $bin to your PATH in $profile" ||
         echo "could not write $profile" >&2
     done
-    IFS=$old_ifs
-    echo "to run plow in this terminal, open a new one or run: $export"
+    if [ $# = 0 ]; then
+      echo "add $bin to your shell's PATH to run plow by name: $export"
+    else
+      echo "to run plow in this terminal, open a new one or run: $export"
+    fi
     ;;
 esac
 # On a Mac, the next command, as one shell word: the bin folder may hold
