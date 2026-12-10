@@ -1,5 +1,5 @@
 //! Setup's agent step: the person picks a free number and names their agent,
-//! the number's persona name offered, the name on its contact card;
+//! the number's persona name offered;
 //! latch creates it with their owner login (plow never holds that login), the
 //! agent's line greets them, and its credential lands in
 //! `ROOT/<slug>/.plow/agent.env`. Safe to rerun: an unfinished create is
@@ -35,8 +35,7 @@ struct Pending {
     name: String,
 }
 
-/// A free number, and its persona's name, on its contact card; none for
-/// an unnamed line.
+/// A free number, and its persona's name; none for an unnamed line.
 #[derive(Clone, Debug)]
 struct Line {
     uid: String,
@@ -62,25 +61,36 @@ pub fn make(
     out: &mut impl Write,
     ready: &mut Ready,
 ) -> Result<Agent, Failure> {
-    let mut choice = choose_line(latch, input, out)?;
-    let persona = choice.as_ref().and_then(|line| line.persona.clone());
-    let offered = persona.unwrap_or_else(|| "Agent".into());
-    let (name, folder) = loop {
-        let name = ask(input, out, &format!("  Name your agent [{offered}]: "))?;
-        let name = if name.is_empty() {
-            offered.clone()
-        } else {
-            name
-        };
-        let folder = root.join(slug(&name));
-        if folder == root {
-            writeln!(out, "A name needs a letter or a digit.").ok();
-        } else if !folder.exists() {
-            break (name, folder);
-        } else {
-            let question = format!("  {} already exists. Use it? [Y/n] ", folder.display());
-            if !ask(input, out, &question)?.to_lowercase().starts_with('n') {
-                break (name, folder);
+    // A create an earlier setup sent goes on before anything is asked, so
+    // a new default name can't start a second agent beside it.
+    let mut choice = None;
+    let (name, folder) = match unfinished(root) {
+        Some((name, folder)) => {
+            writeln!(out, "  Finishing {name}, which an earlier setup started.").ok();
+            (name, folder)
+        }
+        None => {
+            choice = choose_line(latch, input, out)?;
+            let persona = choice.as_ref().and_then(|line| line.persona.clone());
+            let offered = persona.unwrap_or_else(|| "Agent".into());
+            loop {
+                let name = ask(input, out, &format!("  Name your agent [{offered}]: "))?;
+                let name = if name.is_empty() {
+                    offered.clone()
+                } else {
+                    name
+                };
+                let folder = root.join(slug(&name));
+                if folder == root {
+                    writeln!(out, "A name needs a letter or a digit.").ok();
+                } else if !folder.exists() {
+                    break (name, folder);
+                } else {
+                    let question = format!("  {} already exists. Use it? [Y/n] ", folder.display());
+                    if !ask(input, out, &question)?.to_lowercase().starts_with('n') {
+                        break (name, folder);
+                    }
+                }
             }
         }
     };
@@ -125,7 +135,11 @@ pub fn make(
                 })?;
                 if let Some(persona) = line.persona.as_ref().filter(|p| **p != name) {
                     let number = &line.number;
-                    writeln!(out, "  The contact card for {number} is named {persona}.").ok();
+                    writeln!(
+                        out,
+                        "  Look for {persona} in the contact name for {number}."
+                    )
+                    .ok();
                 }
                 let picked = Agent {
                     folder: folder.clone(),
@@ -232,11 +246,8 @@ pub fn make(
                 return Err(failure);
             }
             "outcome_unknown" => {
-                let name = &pending.name;
-                let message = format!(
-                    "Plow may have made your agent {name}, but its answer was lost: run plow setup again within 24 hours and name it {name} again, whatever number you pick"
-                );
-                return Err(Failure::new(OUTCOME_UNKNOWN, message).next("plow setup"));
+                let message = "Plow may have made your agent, but its answer was lost: run plow setup again within 24 hours";
+                return Err(Failure::new(OUTCOME_UNKNOWN, message.into()).next("plow setup"));
             }
             // With no agent.env there, what latch found is its own temporary
             // file, left by a latch stopped mid-create.
@@ -339,6 +350,14 @@ fn slug(name: &str) -> String {
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| !w.is_empty());
     words.collect::<Vec<_>>().join("-")
+}
+
+/// The name and folder of a create pending in a folder under `root`.
+fn unfinished(root: &Path) -> Option<(String, PathBuf)> {
+    let folders = fs::read_dir(root).ok()?.flatten().map(|entry| entry.path());
+    folders
+        .into_iter()
+        .find_map(|folder| Some((pending(&folder)?.name, folder)))
 }
 
 fn pending(folder: &Path) -> Option<Pending> {
@@ -494,17 +513,14 @@ esac
             "{create}"
         );
         assert!(!made.folder.join(".plow/setup.json").exists());
-        // The preselected number, taken by Enter, isn't always the same.
-        let latch = fake_latch(dir.path());
-        let picks: std::collections::HashSet<String> = (0..32)
-            .map(|_| {
-                choose_line(&latch, &mut &b"\n"[..], &mut Vec::new())
-                    .unwrap()
-                    .unwrap()
-                    .uid
-            })
-            .collect();
-        assert_eq!(picks.len(), 2, "{picks:?}");
+        // Enter takes the preselected number.
+        let starred = said.lines().find(|line| line.starts_with("  * ")).unwrap();
+        let line = if starred.contains("+15550000001") {
+            "ln_1"
+        } else {
+            "ln_3"
+        };
+        assert!(create.contains(&format!("--line {line} ")), "{create}");
     }
 
     #[test]
@@ -512,26 +528,24 @@ esac
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
         let (made, _) = run(dir.path(), "\nRobin\n");
-        let lost = made.unwrap_err();
-        assert_eq!(lost.code.name, "outcome_unknown");
-        assert!(
-            lost.message.contains("name it Robin again"),
-            "{}",
-            lost.message
-        );
+        assert_eq!(made.unwrap_err().code.name, "outcome_unknown");
         // While another setup holds the folder, this one stops.
         let lock = fs::File::open(dir.path().join("agents/robin/.plow/setup.lock")).unwrap();
         lock.lock().unwrap();
-        let (busy, _) = run(dir.path(), "\nrobin\ny\n");
+        let (busy, _) = run(dir.path(), "");
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
         // An interrupted latch's temporary file is the person's to move aside.
         fs::write(dir.path().join("fail"), "credential_file_exists 2").unwrap();
-        let (stuck, _) = run(dir.path(), "\nrobin\ny\n");
+        let (stuck, _) = run(dir.path(), "");
         assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
         // A line gone from the list keeps the key: the agent may exist.
         fs::write(dir.path().join("fail"), "no_such_line 2").unwrap();
-        let (gone, _) = run(dir.path(), "\nrobin\ny\n");
+        let (gone, said) = run(dir.path(), "");
+        assert!(
+            said.contains("Finishing Robin, which an earlier setup started."),
+            "{said}"
+        );
         let gone = gone.unwrap_err();
         assert_eq!(gone.code.name, "outcome_unknown");
         assert!(
@@ -539,15 +553,13 @@ esac
             "{}",
             gone.message
         );
-        // Then, its number no longer free, the name alone finds the same
-        // create, with the same key, and the handoff tells of the agent it
-        // made.
-        fs::write(dir.path().join("full"), "").unwrap();
+        // Then, with nothing asked, the same create, the same key, and the
+        // handoff tells of the agent it made.
         let mut handed = Vec::new();
         make(
             &fake_latch(dir.path()),
             &dir.path().join("agents"),
-            &mut &b"robin\ny\n"[..],
+            &mut &b""[..],
             &mut Vec::new(),
             &mut |_, made, _| {
                 handed.push(made);
@@ -584,7 +596,7 @@ esac
         fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
         run(dir.path(), "1\nRobin\n").0.unwrap_err();
         fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
-        let (made, said) = run(dir.path(), "1\nrobin\ny\n2\n");
+        let (made, said) = run(dir.path(), "2\n");
         made.unwrap();
         assert!(said.contains("pick another"), "{said}");
         let creates = creates(dir.path());
@@ -592,20 +604,6 @@ esac
         assert!(creates[2].contains("--line ln_3"), "{creates:?}");
         assert_eq!(creates[0], creates[1]);
         assert_ne!(key(&creates[1]), key(&creates[2]));
-    }
-
-    #[test]
-    fn with_no_number_free_an_agent_already_made_still_opens() {
-        let dir = tempfile::tempdir().unwrap();
-        let env = dir.path().join("agents/robin/.plow/agent.env");
-        fs::create_dir_all(env.parent().unwrap()).unwrap();
-        fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();
-        fs::write(dir.path().join("full"), "").unwrap();
-        let (made, _) = run(dir.path(), "Robin\ny\n");
-        assert_eq!(made.unwrap().name, "Robin");
-        // A new one needs a number.
-        let (made, _) = run(dir.path(), "Sam\n");
-        assert!(made.unwrap_err().message.contains("no free number"));
     }
 
     #[test]
@@ -622,6 +620,12 @@ esac
         let (made, _) = run(dir.path(), "\nRobin\ny\n");
         let made = made.unwrap();
         assert_eq!(made.name, "Robin");
+        // With no number free, it still opens by name; a new one can't be made.
+        fs::write(dir.path().join("full"), "").unwrap();
+        assert_eq!(run(dir.path(), "Robin\ny\n").0.unwrap().name, "Robin");
+        let (none, _) = run(dir.path(), "Kim\n");
+        assert!(none.unwrap_err().message.contains("no free number"));
+        fs::remove_file(dir.path().join("full")).unwrap();
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
 
         // A link where the pending create goes is replaced; one where the

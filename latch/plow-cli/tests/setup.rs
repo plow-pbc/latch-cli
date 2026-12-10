@@ -31,7 +31,7 @@ case "$1 $2" in
   auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
-  "agents lines") echo "{\"lines\":[{\"uid\":\"ln_1\",\"number\":\"+15550000001\",\"name\":$(cat "$FAKES/persona" 2>/dev/null || echo null),\"available\":true}]}" ;;
+  "agents lines") echo "{\"lines\":[{\"uid\":\"ln_1\",\"number\":\"+15550000001\",\"name\":\"Robin\",\"available\":true}]}" ;;
   "agents new")
     for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
     while [ "$1" != --credential-file ]; do shift; done
@@ -432,7 +432,11 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // Claude has never run: its first-run screens hold the sous until the
     // person answers them, attached.
     mac.write("first-run", "");
-    let first = said(&mac.answer(&mut in_session, "\n\nRobin\n\n"));
+    let first = said(&mac.answer(&mut in_session, "\n\n\n\n"));
+    // The number first, with its persona's name, offered as the agent's.
+    let listed = first.find("* 1) +15550000001  Robin\n").expect(&first);
+    let asked = first.find("Name your agent [Robin]:").expect(&first);
+    assert!(listed < asked && !first.contains("Look for"), "{first}");
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first.find("Press Enter to open Robin").expect(&first);
     for (line, after) in [
@@ -497,39 +501,17 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // config $CLAUDE_CONFIG_DIR names.
     let config_dir = mac.home.path().join("claude config");
     let mut wren = mac.command();
-    said(&mac.answer(wren.env("CLAUDE_CONFIG_DIR", &config_dir), "\nWren\n\n"));
+    let wren = said(&mac.answer(wren.env("CLAUDE_CONFIG_DIR", &config_dir), "\nWren\n\n"));
+    assert!(
+        wren.contains("Look for Robin in the contact name for +15550000001."),
+        "{wren}"
+    );
     assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
     let second = mac.home.path().join("Plow/agents/wren");
     assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
     let real = second.canonicalize().unwrap();
     let trusted = &claude(&config_dir)["projects"][real.to_str().unwrap()];
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
-}
-
-#[test]
-fn the_numbers_persona_is_the_name_offered() {
-    let mac = Mac::new(true);
-    mac.write("persona", "\"Cypress\"");
-    let said = said(&mac.setup());
-    let listed = said.find("* 1) +15550000001  Cypress").expect(&said);
-    let asked = said.find("Name your agent [Cypress]:").expect(&said);
-    assert!(listed < asked, "{said}");
-    assert!(said.contains("• Cypress gets +15550000001"), "{said}");
-    assert!(!said.contains("contact card"), "{said}");
-    assert!(mac.calls().contains("--name=Cypress"), "{}", mac.calls());
-}
-
-#[test]
-fn another_name_is_told_the_numbers_contact_card() {
-    let mac = Mac::new(true);
-    mac.write("persona", "\"Cypress\"");
-    let said = said(&mac.answering("\n\nRobin\n\n"));
-    assert!(
-        said.contains("The contact card for +15550000001 is named Cypress."),
-        "{said}"
-    );
-    assert!(said.contains("• Robin gets +15550000001"), "{said}");
-    assert!(mac.calls().contains("--name=Robin"), "{}", mac.calls());
 }
 
 #[test]
