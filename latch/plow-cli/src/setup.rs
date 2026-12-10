@@ -91,6 +91,8 @@ fn watch(folder: &Path, home: &Path, kitchen: &Path) -> String {
 /// trusted. Every other key is kept, and the file is replaced whole, private
 /// to this user: it can hold credentials.
 fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
+    // A linked config is changed where it is, not replaced by a copy.
+    let config = &config.canonicalize().unwrap_or(config.to_path_buf());
     let not_json = || {
         Failure::new(
             FAILED,
@@ -105,7 +107,10 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
             serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(e) => return Err(cant(config, e)),
+        Err(e) => {
+            let failure = Failure::new(FAILED, format!("Can't read {}.", config.display()));
+            return Err(failure.detail("cause", e.to_string()));
+        }
     };
     let projects = &settings["projects"];
     if !settings.is_object() || !(projects.is_null() || projects.is_object()) {
@@ -120,14 +125,10 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
     if settings == before {
         return Ok(());
     }
-    let text = serde_json::to_string_pretty(&settings).expect("JSON") + "\n";
-    std::fs::create_dir_all(config.parent().expect("a file in a folder"))
-        .and_then(|()| crate::replace_file(config, text.as_bytes()))
-        .map_err(|e| cant(config, e))
-}
-
-fn cant(path: &Path, e: std::io::Error) -> Failure {
-    Failure::new(FAILED, format!("Can't write {}.", path.display())).detail("cause", e.to_string())
+    crate::write_file(
+        config,
+        &(serde_json::to_string_pretty(&settings).expect("JSON") + "\n"),
+    )
 }
 
 /// Whether an installer ran and succeeded. stderr is plow's own error line,
@@ -466,6 +467,14 @@ mod tests {
         );
         let mode = std::fs::metadata(&config).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+
+        // A linked config stays linked; what it leads to changes.
+        let link = dir.path().join("link.json");
+        std::os::unix::fs::symlink(&config, &link).unwrap();
+        claude_first_run_done(&link, Path::new("/d")).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        assert_eq!(after["projects"]["/d"]["hasTrustDialogAccepted"], true);
 
         // With no config yet, and no text style chosen, Claude Code's default.
         let config = dir.path().join("new/.claude.json");

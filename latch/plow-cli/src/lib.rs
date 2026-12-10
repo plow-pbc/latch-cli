@@ -112,6 +112,17 @@ fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     staged.persist(path).map(drop).map_err(|e| e.error)
 }
 
+/// `text` as the whole of `path`, in a folder made if missing, as
+/// `replace_file` writes it.
+fn write_file(path: &std::path::Path, text: &str) -> Result<(), Failure> {
+    let written = std::fs::create_dir_all(path.parent().expect("each file is in a folder"))
+        .and_then(|()| replace_file(path, text.as_bytes()));
+    written.map_err(|e| {
+        Failure::new(failure::FAILED, format!("Can't write {}.", path.display()))
+            .detail("cause", e.to_string())
+    })
+}
+
 /// Syncs `dir` and every folder above it, so the entries made in them
 /// survive a power loss.
 fn sync_dirs(dir: &std::path::Path) -> std::io::Result<()> {

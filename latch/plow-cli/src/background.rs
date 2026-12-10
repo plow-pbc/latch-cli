@@ -55,7 +55,7 @@ pub fn run(folder: &Path, tools: &Tools, watch: &str) -> Result<Vec<String>, Fai
         Err(f) if said(&f, "kitchen already open") => true,
         Err(mut f) => {
             let words = f.details.get("said").and_then(Value::as_str).unwrap_or("");
-            let last = words.lines().rev().find(|line| !line.trim().is_empty());
+            let last = words.lines().last();
             let why = last.map(|line| line.trim_start_matches("ERR_KITCHEN ").trim());
             let message = match why {
                 Some(why) => format!("Your agent didn't start. kitchen said: {why}"),
@@ -306,20 +306,6 @@ mod tests {
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
     const WATCH: &str = "cd ~/Plow/agents/robin && kitchen attach";
 
-    /// A sous that never checks in, as one waiting at a screen of Claude
-    /// Code's, fails with kitchen's words and the command that shows it.
-    #[test]
-    fn an_agent_that_does_not_start_says_why_and_how_to_see_it() {
-        let kitchen = r#"*) echo 'ERR_KITCHEN sous can'"'"'t take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup.' >&2; exit 1;;"#;
-        let (_dir, folder, tools) = setup(kitchen, LATCH_RUNNING);
-        let failed = run(&folder, &tools, WATCH).unwrap_err();
-        assert_eq!(
-            failed.message,
-            "Your agent didn't start. kitchen said: sous can't take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup."
-        );
-        assert_eq!(failed.error()["next"], WATCH);
-    }
-
     #[test]
     fn the_sous_gets_plow_from_the_folder_and_cooks_never_do() {
         let (_dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
@@ -448,21 +434,17 @@ mod tests {
 
     #[test]
     fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
-        let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
-        let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
+        // As a sous that never checks in, waiting at a screen of Claude Code's.
+        let why = "sous can't take tickets: No startup check-in within 30 seconds; the agent may be waiting at a popup.";
+        let broken = format!(r#"*) echo "$PATH" >&2; echo "ERR_KITCHEN {why}" >&2; exit 1;;"#);
+        let (_dir, folder, tools) = setup(&broken, LATCH_RUNNING);
         let failed = run(&folder, &tools, WATCH).unwrap_err();
-        assert_eq!(
-            failed.message,
-            "Your agent didn't start. kitchen said: tmux not found"
-        );
+        let said = format!("Your agent didn't start. kitchen said: {why}");
+        assert_eq!(failed.message, said);
+        assert_eq!(failed.error()["next"], WATCH);
         let ran = failed.details["failed"].as_str().unwrap();
         assert!(ran.contains("open --detach --resume"), "{ran}");
-        assert!(
-            failed.details["said"]
-                .as_str()
-                .unwrap()
-                .contains("tmux not found")
-        );
+        assert!(failed.details["said"].as_str().unwrap().ends_with(why));
         let home = std::env::home_dir().unwrap();
         let first = format!(
             "{}:{}:/opt/homebrew/bin:/usr/local/bin:",
