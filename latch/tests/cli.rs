@@ -10174,8 +10174,7 @@ fn a_last_second_sign_in_counts_and_a_stop_during_the_enable_is_unknown() {
 /// person's calendar not shared with the account (the fake gog's
 /// `unshared@example.com`) under `primary`, with the account's own busy
 /// time: that is not the person's, so their calendar comes back as an
-/// error and no busy time, named or with `--cal`. A shared calendar beside
-/// it, and `primary` asked for, keep their busy time.
+/// error and no busy time, named or with `--cal`.
 #[cfg(feature = "fake-gog")]
 #[test]
 fn freebusy_never_reports_the_accounts_own_calendar_for_another() {
@@ -10187,22 +10186,7 @@ fn freebusy_never_reports_the_accounts_own_calendar_for_another() {
     install_fake_gog(&host);
     google_enabled(&host);
     let _serve = serving(&host, &relay);
-    let free_busy = |calendars: &[&str]| -> Vec<Value> {
-        let mut args = vec!["google", "--", "calendar", "freebusy"];
-        args.extend(calendars);
-        args.extend([
-            "--from",
-            "2026-12-11T06:00:00-08:00",
-            "--to",
-            "2026-12-12T13:00:00-08:00",
-        ]);
-        let output = latch(&host, &args, &[]);
-        assert_eq!(output.status.code(), Some(0), "{output:?}");
-        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
-        println!("latch {args:?}: {answer}");
-        answer["items"].as_array().unwrap().clone()
-    };
-    let unshared = json!({
+    let unshared = json!([{
         "account": "owner@example.com",
         "calendar": "unshared@example.com",
         "busy": [],
@@ -10211,29 +10195,25 @@ fn freebusy_never_reports_the_accounts_own_calendar_for_another() {
             "message": "Google didn't answer for unshared@example.com; \
                         its free/busy isn't shared with this account",
         }],
-    });
-    let busy =
-        |at: &str| json!([{"start": format!("{at}T17:00:00Z"), "end": format!("{at}T18:00:00Z")}]);
-    assert_eq!(
-        free_busy(&["unshared@example.com"]),
-        std::slice::from_ref(&unshared)
-    );
-    assert_eq!(
-        free_busy(&["--cal", "unshared@example.com"]),
-        std::slice::from_ref(&unshared)
-    );
-    let mixed = free_busy(&["unshared@example.com,shared@example.com"]);
-    assert_eq!(mixed.len(), 2, "{mixed:?}");
-    assert!(mixed.contains(&unshared), "{mixed:?}");
-    let shared = mixed
-        .iter()
-        .find(|item| item["calendar"] == "shared@example.com")
-        .unwrap();
-    assert_eq!(shared["busy"], busy("2026-12-12"));
-    let own = free_busy(&["primary"]);
-    assert_eq!(own.len(), 1, "{own:?}");
-    assert_eq!(own[0]["calendar"], "primary");
-    assert_eq!(own[0]["busy"], busy("2026-12-11"));
+    }]);
+    for named in [
+        &["unshared@example.com"][..],
+        &["--cal", "unshared@example.com"],
+    ] {
+        let mut args = vec!["google", "--", "calendar", "freebusy"];
+        args.extend(named);
+        args.extend([
+            "--from",
+            "2026-12-11T06:00:00-08:00",
+            "--to",
+            "2026-12-11T13:00:00-08:00",
+        ]);
+        let output = latch(&host, &args, &[]);
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+        println!("latch {args:?}: {answer}");
+        assert_eq!(answer["items"], unshared, "{args:?}");
+    }
 }
 
 /// This test build as the host's pinned gog (feature `fake-gog`).
