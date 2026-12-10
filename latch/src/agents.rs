@@ -753,12 +753,15 @@ impl CredentialFile {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let reserved = path.with_file_name(format!(".{name}.latch-new"));
-        if path.symlink_metadata().is_ok() {
+        let exists = |taken: &Path| {
             let message = format!(
-                "{} already exists; choose a new file for --credential-file",
-                path.display()
+                "{} already exists. Choose a different path for --credential-file",
+                taken.display()
             );
-            return Err(Failure::new(code::credential_file_exists, message));
+            Err(Failure::new(code::credential_file_exists, message))
+        };
+        if path.symlink_metadata().is_ok() {
+            return exists(&path);
         }
         let opened = std::fs::OpenOptions::new()
             .write(true)
@@ -767,28 +770,30 @@ impl CredentialFile {
             // A link there is "already exists", never followed.
             .custom_flags(libc::O_NOFOLLOW)
             .open(&reserved);
-        match opened {
-            Ok(file) => Ok(CredentialFile {
-                path,
-                reserved,
-                file,
-            }),
+        let file = match opened {
+            Ok(file) => file,
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                let message = format!(
-                    "{} is another create's reservation for {}, still running or interrupted; remove it if none is running, or choose a new file for --credential-file",
-                    reserved.display(),
-                    path.display()
-                );
-                Err(Failure::new(code::credential_file_exists, message))
+                return exists(&reserved);
             }
             Err(err) => {
                 let message = format!(
                     "couldn't create credential file {} ({err}): its folder must exist and be writable",
                     path.display()
                 );
-                Err(Failure::new(code::credential_file_unwritable, message))
+                return Err(Failure::new(code::credential_file_unwritable, message));
             }
+        };
+        // Looked for again now the reservation is this create's: a create
+        // that held it before may have just published.
+        if path.symlink_metadata().is_ok() {
+            let _ = std::fs::remove_file(&reserved);
+            return exists(&path);
         }
+        Ok(CredentialFile {
+            path,
+            reserved,
+            file,
+        })
     }
 
     /// Plow made no agent: the reservation goes.
