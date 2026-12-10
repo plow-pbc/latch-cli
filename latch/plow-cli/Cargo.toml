@@ -27,7 +27,8 @@ serde_json = "1.0.154"
 minisign-verify = "0.3.0"
 # When a session started receiving (RFC 3339).
 jiff = "0.2.38"
-# `plow setup` stages latch's checked installer in a private folder.
+# `plow setup` stages latch's checked installer in a private folder, and
+# each file of the plugin is replaced whole.
 tempfile = "3.27.0"
 # `plow setup` draws the code to text as a QR code.
 qrcode = { version = "0.14.1", default-features = false }

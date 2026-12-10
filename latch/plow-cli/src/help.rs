@@ -148,24 +148,6 @@ const ENTRIES: &[Entry] = &[
         ],
     },
     Entry {
-        id: "claude",
-        output: "Nothing of its own: plow becomes `claude`, which then has the terminal. Claude Code asks for its login on a first run.",
-        side_effects: Some(
-            "Makes DIR (default ~/plow) if missing. Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's, then runs plow install claude for every folder unless Claude Code already has the plugin there. Marks DIR trusted in Claude Code's config ($CLAUDE_CONFIG_DIR/.claude.json, default ~/.claude.json), so it asks no trust question there.",
-        ),
-        retry: "Safe to run again: each step is skipped once done.",
-        examples: &[
-            Example {
-                what: "Start the agent in ~/plow",
-                args: &["claude"],
-            },
-            Example {
-                what: "Continue its last conversation",
-                args: &["claude", "--", "--continue"],
-            },
-        ],
-    },
-    Entry {
         id: "setup",
         output: "On a Mac. Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
         side_effects: Some(
@@ -191,7 +173,7 @@ const ENTRIES: &[Entry] = &[
         id: "install.claude",
         output: "`target`, `scope`, `plugin` (the folder plow's plugin was written to), `restart_required` and `next`.",
         side_effects: Some(
-            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. After plow is updated, run it again, with the same scope from the same folder, so the plugin matches the new plow. Several agents on one machine: install with PLOW_HOME unset, and give each agent's session its own PLOW_HOME (for example through your harness); an install run with PLOW_HOME set saves it for every session at its scope.",
+            "Writes plow's Claude Code plugin under $PLOW_HOME/claude/plugin (default ~/.plow), registers `plow mcp claude` as Claude Code's MCP server `plow` and installs the plugin, both at the scope given, through the `claude` command. Running Claude Code sessions take it up once restarted. After plow is updated, `plow mcp claude` brings the plugin under its PLOW_HOME up to date for the next session; where that isn't the install's PLOW_HOME, rerun plow install claude with the install's scope and PLOW_HOME. Updating a Mac from a plow whose plugin didn't set up latch as the agent: rerun plow install claude with the original scope and PLOW_HOME before starting or resuming a session, so no session runs the old plugin. Claude Code itself must start with the agent's PLOW_HOME, if it has one: the plugin sets up latch from the session's, not the server's. Several agents on one machine: install with PLOW_HOME unset, and give each agent's session its own PLOW_HOME (for example through your harness); an install run with PLOW_HOME set saves it for every session at its scope.",
         ),
         retry: "Safe to run again: it replaces what an earlier install registered.",
         examples: &[
@@ -219,9 +201,9 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`, answering as `plow chat list|read|send|create|download|react`; `inbox`, internal to plow's plugin. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. Until plow's plugin calls `inbox` at this plow's protocol, the server neither receives nor takes the lock, and every tool answers needs_setup. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
-            "Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
+            "Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's; the next Claude Code session reads it when its PLOW_HOME is the one plow install claude had. Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
         retry: "Claude Code starts it; run plow install claude to register it.",
         examples: &[],
