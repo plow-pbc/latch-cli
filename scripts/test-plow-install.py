@@ -4,6 +4,7 @@ with a key made for the tests: what installs, and what never does.
 A Mac checks the signature with the release's own plow (PLOW_RELEASE_PLOW,
 the one just built), Linux with openssl, so each runs the tests of its own
 targets."""
+import fcntl
 import hashlib
 import importlib.util
 import io
@@ -13,6 +14,7 @@ import re
 import subprocess
 import tarfile
 import tempfile
+import termios
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,18 +25,28 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SYSTEM, TARGETS, RELEASE, OTHER = release.SYSTEM, release.TARGETS, release.RELEASE, release.OTHER
 TAG = "plow-v0.1.0-7"
+# The release's plow: as `setup`, it says the line it read; anything else is
+# the real plow a Mac checks signatures with, or on Linux a stand-in.
+PLOW = """#!/bin/sh
+case "${1:-}" in
+  setup) read -r line; echo "setup read: $line" ;;
+  *) %s ;;
+esac
+"""
 
 
 class PlowInstall(unittest.TestCase):
     def run_install(self, machine, target, key=RELEASE, comment=f"plow {TAG}", corrupt=False,
                     signed_by_plow=True, args=(TAG, "--bin-dir", "tools bin"), latest=None, staging=None,
-                    shell="/bin/sh", profiles=(), on_path=False):
+                    shell="/bin/sh", profiles=(), on_path=False, typed=None, env=None):
         """LATEST, when given, is the (tag, key, comment) plow/latest.json is
         served with, its signature in the release's folder. STAGING, when
         given, is a file another run is writing in the bin folder. The run is
         SHELL's user's, whose home holds PROFILES (name, text) first, with the
         bin folder ON_PATH or not; the result's `profiles` is each profile in
-        the home after it."""
+        the home after it. With TYPED, the run has a terminal, where TYPED
+        is typed; without, none. ENV is added to its environment, which
+        has no CI unless ENV names one."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             served = root / "served"
@@ -47,13 +59,11 @@ class PlowInstall(unittest.TestCase):
             archive = served / f"{TAG}-{target}.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
                 plow = tarfile.TarInfo(f"{TAG}-{target}/plow")
-                if SYSTEM == "Darwin":
-                    plow.type, plow.linkname = tarfile.SYMTYPE, os.environ["PLOW_RELEASE_PLOW"]
-                    tar.addfile(plow)
-                else:
-                    body = b'#!/bin/sh\necho \'{"version":"plow fixture"}\'\n'
-                    plow.size, plow.mode = len(body), 0o755
-                    tar.addfile(plow, io.BytesIO(body))
+                other = (f"exec '{os.environ['PLOW_RELEASE_PLOW']}' \"$@\"" if SYSTEM == "Darwin"
+                         else """echo '{"version":"plow fixture"}'""")
+                body = (PLOW % other).encode()
+                plow.size, plow.mode = len(body), 0o755
+                tar.addfile(plow, io.BytesIO(body))
             digest = "0" * 64 if corrupt else hashlib.sha256(archive.read_bytes()).hexdigest()
             sums = f"{digest}  {archive.name}\n".encode()
             (served / "SHA256SUMS").write_bytes(sums)
@@ -73,19 +83,42 @@ class PlowInstall(unittest.TestCase):
             install_dir = caller.resolve() / bin_dir if bin_dir else root.resolve() / ".local/bin"
             if staging:
                 (install_dir / staging).mkdir(parents=True)
-            result = subprocess.run(
-                ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
-                env={**{k: v for k, v in os.environ.items() if k != "ZDOTDIR"}, "SHELL": shell,
-                     "PATH": ":".join([str(fakes), *[str(install_dir)] * on_path, os.environ["PATH"]]),
-                     "HOME": str(root.resolve()), "FIXTURE": str(served)},
-            )
+            # `curl | sh` gives the script no input of its own. A new session
+            # has no terminal until it opens one, made its controlling terminal.
+            # It does not echo: a Mac's last close of a terminal waits for
+            # output no one here reads.
+            terminal = os.openpty() if typed is not None else None
+            if terminal:
+                attrs = termios.tcgetattr(terminal[1])
+                attrs[3] &= ~termios.ECHO
+                termios.tcsetattr(terminal[1], termios.TCSANOW, attrs)
+                os.write(terminal[0], typed)
+            def session():
+                if terminal:
+                    fcntl.ioctl(terminal[1], termios.TIOCSCTTY, 0)
+            try:
+                result = subprocess.run(
+                    ["sh", str(installer), *args], cwd=caller, capture_output=True, text=True,
+                    stdin=subprocess.DEVNULL, start_new_session=True, preexec_fn=session,
+                    pass_fds=terminal[1:] if terminal else (),
+                    env={**{k: v for k, v in os.environ.items() if k not in ("ZDOTDIR", "CI")},
+                         "SHELL": shell,
+                         "PATH": ":".join([str(fakes), *[str(install_dir)] * on_path, os.environ["PATH"]]),
+                         "HOME": str(root.resolve()), "FIXTURE": str(served), **(env or {})},
+                )
+            finally:
+                for fd in terminal or ():
+                    os.close(fd)
             result.profiles = {path.name: path.read_text() for path in root.glob(".*")
                                if path.is_file()}
             installed = result.installed = install_dir / "plow"
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
-                self.assertEqual(f"next: run '{installed}' setup" in result.stdout, SYSTEM == "Darwin")
+                # On a Mac, setup ran or its command was printed.
+                started = "setup read: " in result.stdout
+                printed = f"\n  Next, set up your agent at a terminal:\n\n    '{installed}' setup\n"
+                self.assertEqual(started or printed in result.stdout, SYSTEM == "Darwin")
             else:
                 self.assertFalse(installed.exists(), "plow was installed from a release that failed its checks")
             return result
@@ -185,6 +218,23 @@ class PlowInstall(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"which holds a colon: run plow as '{result.installed}'\n", result.stdout)
         self.assertEqual(result.profiles, {})
+
+    def test_on_a_mac_setup_starts_at_the_terminal_by_the_path_installed(self):
+        # The bin folder is not on PATH, and the script's own input is not the terminal.
+        result = self.install(typed=b"Robin\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual("setup read: Robin\n" in result.stdout, SYSTEM == "Darwin")
+        self.assertNotIn("Next, set up your agent", result.stdout)
+
+    def test_with_no_terminal_in_ci_or_with_no_setup_setup_is_only_named(self):
+        for options in [dict(), dict(typed=b"Robin\n", env={"CI": "true"}),
+                        dict(typed=b"Robin\n", args=("--no-setup", TAG, "--bin-dir", "tools bin")),
+                        dict(typed=b"Robin\n", args=(TAG, "--bin-dir", "tools bin", "--no-setup"))]:
+            with self.subTest(**{k: v for k, v in options.items() if k != "typed"}):
+                result = self.install(**options)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn("setup read", result.stdout)
+                self.assertEqual(f"    '{result.installed}' setup\n" in result.stdout, SYSTEM == "Darwin")
 
     def test_install_sh_carries_the_key_latch_update_checks(self):
         update = (ROOT / "latch/src/update.rs").read_text()

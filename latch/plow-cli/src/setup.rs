@@ -133,7 +133,7 @@ fn run() -> Result<(), Failure> {
     progress::heading("Claude");
     claude_signed_in(&claude)?;
     progress::heading("Plow");
-    owner_login::sign_in(&latch)?;
+    owner_login::sign_in(&latch, &mut std::io::stdin().lock(), &mut std::io::stdout())?;
     progress::heading("Your agent");
     let agent = new_agent::make(
         &latch,
