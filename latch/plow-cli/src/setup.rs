@@ -1,7 +1,7 @@
 //! `plow setup`: at a terminal, from nothing to a Plow agent running on this
 //! Mac. It shows the Plow logo, installs what the agent runs on, signs in to
-//! Claude Code and, through latch, to Plow, has the person name their agent
-//! and pick its number, and once they press Enter makes it, starts it in
+//! Claude Code and, through latch, to Plow, has the person pick their
+//! agent's number and name it, and once they press Enter makes it, starts it in
 //! the background and opens it in their terminal. Each step looks first and
 //! does only what is missing, so setup can run again at any time: with the
 //! same name it keeps that agent, with a new one it adds another. A step that
