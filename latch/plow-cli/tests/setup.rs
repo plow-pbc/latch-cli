@@ -31,6 +31,7 @@ case "$1 $2" in
   auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
+  "agents ") echo '{"agents":[]}' ;;
   "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","available":true}]}' ;;
   "agents new")
     for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
