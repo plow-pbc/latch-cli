@@ -164,13 +164,14 @@ case "$colon" in
     ;;
 esac
 # On a Mac, setup next: by the path just installed, which PATH may not
-# have yet, reading the terminal, since `curl | sh` gives this script's
+# have yet (nor, without it, the agent setup starts, whose Claude Code runs
+# plow by name), reading the terminal, since `curl | sh` gives this script's
 # input to curl. With no terminal to read, the command to run.
 [ "$(uname -s)" = Darwin ] || exit 0
 # A subshell tries it: a failed redirection would end this one.
 if [ -n "$setup" ] && [ -z "${CI:-}" ] && (: < /dev/tty) 2>/dev/null; then
   echo
-  "$bin/plow" setup < /dev/tty
+  PATH="$bin:$PATH" "$bin/plow" setup < /dev/tty
 else
   printf '\n  Next, set up your agent at a terminal:\n\n    %s setup\n\n' "$word"
 fi

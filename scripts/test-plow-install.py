@@ -25,11 +25,12 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 SYSTEM, TARGETS, RELEASE, OTHER = release.SYSTEM, release.TARGETS, release.RELEASE, release.OTHER
 TAG = "plow-v0.1.0-7"
-# The release's plow: as `setup`, it says the line it read; anything else is
+# The release's plow: as `setup`, it says the line it read and which plow
+# PATH finds; anything else is
 # the real plow a Mac checks signatures with, or on Linux a stand-in.
 PLOW = """#!/bin/sh
 case "${1:-}" in
-  setup) read -r line; echo "setup read: $line" ;;
+  setup) read -r line; echo "setup read: $line"; echo "plow on PATH: $(command -v plow)" ;;
   *) %s ;;
 esac
 """
@@ -223,7 +224,8 @@ class PlowInstall(unittest.TestCase):
         # The bin folder is not on PATH, and the script's own input is not the terminal.
         result = self.install(typed=b"Robin\n")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual("setup read: Robin\n" in result.stdout, SYSTEM == "Darwin")
+        said = f"setup read: Robin\nplow on PATH: {result.installed}\n"
+        self.assertEqual(said in result.stdout, SYSTEM == "Darwin")
         self.assertNotIn("Next, set up your agent", result.stdout)
 
     def test_with_no_terminal_in_ci_or_with_no_setup_setup_is_only_named(self):
