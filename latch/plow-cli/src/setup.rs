@@ -133,7 +133,8 @@ fn run() -> Result<(), Failure> {
     progress::heading("Claude");
     claude_signed_in(&claude)?;
     progress::heading("Plow");
-    owner_login::sign_in(&latch, &mut std::io::stdin().lock(), &mut std::io::stdout())?;
+    // Its questions go where its code to text does: stderr, at a terminal.
+    owner_login::sign_in(&latch, &mut std::io::stdin().lock(), &mut std::io::stderr())?;
     progress::heading("Your agent");
     let agent = new_agent::make(
         &latch,

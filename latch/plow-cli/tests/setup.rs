@@ -451,19 +451,6 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
             "• Robin gets +15550000001 and sends you a quick hello.",
             false,
         ),
-        (
-            "You're almost set. Next, we'll launch Robin's kitchen:",
-            false,
-        ),
-        ("• Robin's kitchen opens right here in this window.", false),
-        (
-            "• If Claude asks a question or two, just answer to finish up.",
-            false,
-        ),
-        (
-            "Feel free to close this window anytime — Robin stays running.",
-            false,
-        ),
         (&format!("To drop back in: {back}"), false),
         ("  ✓ Robin texted you\n", true),
         ("  Opening Robin…\n", true),
