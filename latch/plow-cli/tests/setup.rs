@@ -378,7 +378,7 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     let out = mac.setup();
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
-    assert!(message.contains("`kitchen update` did not work"), "{line}");
+    assert!(message.contains("`kitchen update` didn't work"), "{line}");
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
     let calls = mac.calls();
     assert!(calls.contains("claude auth status"), "{calls}");
@@ -470,6 +470,10 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     assert!(!pending.exists(), "no create is pending either");
 
     // Then yes to its folder, the number, and Enter; kitchen can't start it.
+    for program in ["latch", "kitchen"] {
+        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
+        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
+    }
     mac.write("stuck", "");
     let out = mac.answering("Robin\n\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();

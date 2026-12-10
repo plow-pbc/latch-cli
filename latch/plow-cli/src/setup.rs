@@ -54,7 +54,7 @@ fn run() -> Result<(), Failure> {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
-    progress::open_log(&home);
+    progress::open_log(&home)?;
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::bold("Plow setup", paint::SHINE);
     say(&format!(
@@ -149,6 +149,13 @@ fn run() -> Result<(), Failure> {
     })?;
     progress::log(&started.join("\n"));
     done(&format!("{name} is running"));
+    if !unfinished.is_empty() {
+        let message = format!(
+            "setup did the rest, but {} didn't work",
+            unfinished.join(" and ")
+        );
+        return Err(Failure::new(FAILED, message).next(&again()));
+    }
     let back = come_back(&agent, &home, &tools.kitchen);
     // Until the person leaves it.
     let mut attach = background::kitchen(&tools.kitchen);
@@ -166,10 +173,6 @@ fn run() -> Result<(), Failure> {
     done(&format!("{name} is still running in the background."));
     say(&format!("  Text it at {}.", agent.number));
     say(&format!("  To open it again:  {back}"));
-    if !unfinished.is_empty() {
-        let message = format!("setup did the rest, but {}", unfinished.join("; "));
-        return Err(Failure::new(FAILED, message).next(&again()));
-    }
     Ok(())
 }
 
@@ -366,7 +369,7 @@ impl Releases {
         // or, failing, its error.
         let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
         let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
-        let (answer, error) = (json(&out.stdout), json(&out.stderr));
+        let answer = json(&out.stdout);
         progress::log(&format!(
             "{name} update: {}",
             String::from_utf8_lossy(&out.stdout)
@@ -374,9 +377,7 @@ impl Releases {
         progress::log(&String::from_utf8_lossy(&out.stderr));
         match (out.status.success(), &answer["updated"]) {
             (false, _) => {
-                let printed = String::from_utf8_lossy(&out.stderr);
-                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
-                unfinished.push(format!("`{name} update` did not work: {why}"));
+                unfinished.push(format!("`{name} update`"));
                 progress::warn(&format!(
                     "{name} couldn't update; setup goes on with this one"
                 ));

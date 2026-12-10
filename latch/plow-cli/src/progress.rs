@@ -13,15 +13,14 @@ use std::sync::{Arc, OnceLock};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use crate::failure::Failure;
+use crate::failure::{FAILED, Failure};
 use crate::paint::{self, AMBER, DIM, RED, SHINE, VOLT};
 
 /// The log, and its path as shown.
 static LOG: OnceLock<(File, String)> = OnceLock::new();
 
 /// Opens `~/Library/Logs/Plow/setup.log`, adding to what earlier runs left.
-/// Without it, what would go there is dropped.
-pub fn open_log(home: &Path) {
+pub fn open_log(home: &Path) -> Result<(), Failure> {
     let path = home.join("Library/Logs/Plow/setup.log");
     let opened = std::fs::create_dir_all(path.parent().expect("a folder")).and_then(|()| {
         let mut options = File::options();
@@ -31,11 +30,12 @@ pub fn open_log(home: &Path) {
     // failures can say private things.
     let private = std::fs::Permissions::from_mode(0o600);
     let opened = opened.and_then(|file| file.set_permissions(private).map(|()| file));
-    if let Ok(mut file) = opened {
-        let _ = writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now());
-        let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());
-        let _ = LOG.set((file, shown));
-    }
+    let mut file =
+        opened.map_err(|e| Failure::new(FAILED, format!("Can't write {}: {e}", path.display())))?;
+    let _ = writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now());
+    let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());
+    let _ = LOG.set((file, shown));
+    Ok(())
 }
 
 pub fn log(text: &str) {
