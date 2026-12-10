@@ -14,7 +14,7 @@ use sha2::Digest;
 /// whose greeting is sent; as latch or kitchen it starts. A call whose
 /// environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
@@ -52,7 +52,7 @@ cp "$FAKES/fake" "$FAKES/$2"
 /// A release's install.sh: it installs `program` at 1.0.
 fn install_sh(program: &str) -> String {
     format!(
-        "echo \"{program} install.sh $*${{A_SHELL_SECRET:+ holding a secret}}${{LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}}\" >> \"$HOME/calls\"
+        "echo \"{program} install.sh $*${{A_SHELL_SECRET:+ holding a secret}}${{LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}}${{LATCH_NO_UPDATE_CHECK:+ unchecked}}\" >> \"$HOME/calls\"
 mkdir -p ~/.local/bin; cp \"$(command -v fake)\" ~/.local/bin/{program}; echo '{program} 1.0' > ~/.local/bin/{program}.version
 "
     )
@@ -171,6 +171,7 @@ impl Mac {
             .env("PLOW_TEST_RELEASE_KEY", self.key.pk.to_base64())
             .env("A_SHELL_SECRET", "hunter2")
             .env("LATCH_APPLICATIONS", "/Apps")
+            .env("LATCH_NO_UPDATE_CHECK", "1")
             .env_remove("ANTHROPIC_API_KEY")
             .env_remove("ANTHROPIC_AUTH_TOKEN");
         command
@@ -206,7 +207,7 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     assert!(calls.contains("claude auth login"), "{calls}");
     assert!(
         calls.contains(&format!(
-            "latch install.sh {TAG} --non-interactive apps in /Apps"
+            "latch install.sh {TAG} --non-interactive apps in /Apps unchecked"
         )),
         "{calls}"
     );
@@ -241,7 +242,7 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     let latch = |call: &&str| call.starts_with("latch update") || call.starts_with("latch serve");
     assert!(
         (calls.lines().filter(latch))
-            .all(|call| !call.contains("secret") && call.ends_with("apps in /Apps")),
+            .all(|call| !call.contains("secret") && call.ends_with("apps in /Apps unchecked")),
         "{calls}"
     );
     assert!(calls.contains("kitchen update holding a secret"), "{calls}");

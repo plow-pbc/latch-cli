@@ -25,8 +25,8 @@ pub fn run() -> Result<(), Failure> {
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let mut unfinished = Vec::new();
     let brew = || Ok(installs(Command::new("brew").args(["install", "tmux"])));
-    tool("tmux", brew, false, &mut unfinished)?;
-    let claude = tool("claude", install_claude, false, &mut unfinished)?;
+    tool("tmux", brew)?;
+    let claude = tool("claude", install_claude)?;
     // Its own setup and login are left to plow's.
     let latch = LATCH.ensure(&mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
@@ -116,6 +116,9 @@ struct Releases {
     /// The minisign public key; a debug build takes another from
     /// `PLOW_TEST_RELEASE_KEY`.
     key: &'static str,
+    /// What runs its installer and its update for the owner: latch's can
+    /// start its host, so they get only a host's environment.
+    acting: fn(&Path) -> Command,
 }
 
 const LATCH: Releases = Releases {
@@ -123,6 +126,7 @@ const LATCH: Releases = Releases {
     latest: "https://releases.plow.co/latch-cli/latest.json",
     folder: "https://releases.plow.co/latch-cli/releases",
     key: "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu",
+    acting: crate::background::host,
 };
 
 const KITCHEN: Releases = Releases {
@@ -130,24 +134,74 @@ const KITCHEN: Releases = Releases {
     latest: "https://github.com/plow-pbc/kitchen/releases/latest/download/latest.json",
     folder: "https://github.com/plow-pbc/kitchen/releases/download",
     key: "RWSedcUWMQFtSqUudjZcwrlSNZhdpiJg41KYmGVXvc9oR1B8+ww7f4eF",
+    acting: crate::background::for_owner,
 };
 
 impl Releases {
-    /// The program where it is, else installed by its checked installer,
-    /// given its arguments by `arguments` with the release's tag.
+    /// The program where it is, updated, else installed by its checked
+    /// installer, given its arguments by `arguments` with the release's tag.
     fn ensure(
         &self,
         unfinished: &mut Vec<String>,
         arguments: impl FnOnce(&mut Command, &str),
     ) -> Result<PathBuf, Failure> {
+        if let Some(path) = find(self.program) {
+            return self.update(path, unfinished);
+        }
         let install = || {
             let (dir, tag) = self.installer()?;
-            let mut installer = acting(self.program, Path::new("/bin/sh"));
+            let mut installer = (self.acting)(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
             arguments(&mut installer, &tag);
             Ok(installs(&mut installer))
         };
-        tool(self.program, install, true, unfinished)
+        tool(self.program, install)
+    }
+
+    /// The program at `path`, updated by its own `NAME update`, which
+    /// installs only a newer release: setup never installs over one. An
+    /// update that fails is added to `unfinished`, and setup goes on with the
+    /// one installed.
+    fn update(&self, path: PathBuf, unfinished: &mut Vec<String>) -> Result<PathBuf, Failure> {
+        let name = self.program;
+        let before = version(&path);
+        let update = (self.acting)(&path)
+            .arg("update")
+            .stdin(Stdio::null())
+            .output();
+        // An update can move what the old path led to.
+        let path = find(name).unwrap_or(path);
+        // Each updater answers one JSON object: `updated`, and latch's
+        // `host.next` when the update stopped a host that ran in a terminal;
+        // or, failing, its error.
+        let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
+        let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
+        let (answer, error) = (json(&out.stdout), json(&out.stderr));
+        say(&match (out.status.success(), &answer["updated"]) {
+            (false, _) => {
+                let printed = String::from_utf8_lossy(&out.stderr);
+                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
+                unfinished.push(format!("`{name} update` did not work: {why}"));
+                format!(
+                    "{name}: {}; `{name} update` did not work: {why}",
+                    version(&path)
+                )
+            }
+            // latch reinstalls its own build when helpers it runs are missing.
+            (true, Value::Bool(true)) => match version(&path) {
+                after if after == before => format!("{name}: {before}, repaired"),
+                after => format!("{name}: updated from {before} to {after}"),
+            },
+            (true, _) => format!("{name}: {before}, unchanged"),
+        });
+        // latch's `host.running` is false when its update stopped the host:
+        // started again at once, with the flags it had, whatever later
+        // steps do.
+        if answer["host"]["running"] == false {
+            say(&format!("{name}: its host stopped for the update"));
+            say(&crate::background::latch_host(&path)?);
+        }
+        Ok(path)
     }
 
     /// The newest release's tag, and a folder only this user can open holding
@@ -209,67 +263,10 @@ impl Releases {
     }
 }
 
-/// `program` acting for the owner on `name`'s behalf: latch's installer and
-/// update can start its host, so they get only a host's environment.
-fn acting(name: &str, program: &Path) -> Command {
-    match name {
-        "latch" => crate::background::host(program),
-        _ => crate::background::for_owner(program),
-    }
-}
-
-/// `name` where it is, else installed by `install`. With `update`, one
-/// already there is updated by its own `NAME update`, which installs only a
-/// newer release: setup never installs over one. An update that fails is
-/// added to `unfinished`, and setup goes on with the one installed.
-fn tool(
-    name: &str,
-    install: impl FnOnce() -> Result<bool, Failure>,
-    update: bool,
-    unfinished: &mut Vec<String>,
-) -> Result<PathBuf, Failure> {
+/// `name` where it is, else installed by `install`.
+fn tool(name: &str, install: impl FnOnce() -> Result<bool, Failure>) -> Result<PathBuf, Failure> {
     if let Some(path) = find(name) {
-        let before = version(&path);
-        if !update {
-            say(&format!("{name}: already installed {before}"));
-            return Ok(path);
-        }
-        let update = acting(name, &path)
-            .arg("update")
-            .stdin(Stdio::null())
-            .output();
-        // An update can move what the old path led to.
-        let path = find(name).unwrap_or(path);
-        // Each updater answers one JSON object: `updated`, and latch's
-        // `host.next` when the update stopped a host that ran in a terminal;
-        // or, failing, its error.
-        let out = update.map_err(|e| Failure::new(FAILED, format!("{name} update: {e}")))?;
-        let json = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap_or_default();
-        let (answer, error) = (json(&out.stdout), json(&out.stderr));
-        say(&match (out.status.success(), &answer["updated"]) {
-            (false, _) => {
-                let printed = String::from_utf8_lossy(&out.stderr);
-                let why = error["error"]["message"].as_str().unwrap_or(printed.trim());
-                unfinished.push(format!("`{name} update` did not work: {why}"));
-                format!(
-                    "{name}: {}; `{name} update` did not work: {why}",
-                    version(&path)
-                )
-            }
-            // latch reinstalls its own build when helpers it runs are missing.
-            (true, Value::Bool(true)) => match version(&path) {
-                after if after == before => format!("{name}: {before}, repaired"),
-                after => format!("{name}: updated from {before} to {after}"),
-            },
-            (true, _) => format!("{name}: {before}, unchanged"),
-        });
-        // latch's `host.running` is false when its update stopped the host:
-        // started again at once, with the flags it had, whatever later
-        // steps do.
-        if answer["host"]["running"] == false {
-            say(&format!("{name}: its host stopped for the update"));
-            say(&crate::background::latch_host(&path)?);
-        }
+        say(&format!("{name}: already installed {}", version(&path)));
         return Ok(path);
     }
     if name == "tmux" && find("brew").is_none() {
