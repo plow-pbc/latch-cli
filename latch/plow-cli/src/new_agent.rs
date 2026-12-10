@@ -108,14 +108,17 @@ pub fn make(
                     .create_new(true)
                     .mode(0o600)
                     .open(&pending_file)
-                    .and_then(|mut file| file.write_all(&json).and_then(|()| file.sync_all()))
+                    .and_then(|mut file| file.write_all(&json))
                     .map_err(|err| failed(&pending_file, err))?;
-                // On disk before Plow is asked: the key is how a lost create
-                // is found again, even after a power loss.
-                sync_dirs(&folder)?;
                 pending
             }
         };
+        // On disk before Plow is asked, a resumed run's too: the key is how a
+        // lost create is found again, even after a power loss.
+        fs::File::open(&pending_file)
+            .and_then(|file| file.sync_all())
+            .map_err(|err| failed(&pending_file, err))?;
+        sync_dirs(&home)?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
@@ -144,9 +147,11 @@ pub fn make(
             code.as_str(),
             "line_taken" | "line_restricted" | "no_such_line"
         );
-        if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
+        if made.is_ok() {
             // The credential's name is on disk before the key that recovers it goes.
-            sync_dirs(&folder)?;
+            sync_dirs(&home)?;
+        }
+        if made.is_ok() || relist || matches!(code.as_str(), "no_text_handle" | "bad_name") {
             let _ = fs::remove_file(&pending_file);
         }
         match made {
@@ -221,11 +226,7 @@ fn choose_line(
         writeln!(out, "{mark} {}) {}", i + 1, text(line, "/number")).ok();
     }
     loop {
-        let answer = ask(
-            input,
-            out,
-            &format!("Your agent's number [{}]: ", picked + 1),
-        )?;
+        let answer = ask(input, out, &format!("Enter option [{}]: ", picked + 1))?;
         let chosen = match answer.as_str() {
             "" => Some(picked),
             number => number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)),
@@ -280,11 +281,10 @@ fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
     })
 }
 
-/// Syncs the agent folder's `.plow`, the folder and its parent, so the
-/// entries made in them survive a power loss.
-fn sync_dirs(folder: &Path) -> Result<(), Failure> {
-    let parent = folder.parent().unwrap_or(folder);
-    for dir in [&folder.join(".plow"), folder, parent] {
+/// Syncs `dir` and every folder above it, so the entries made in them
+/// survive a power loss.
+fn sync_dirs(dir: &Path) -> Result<(), Failure> {
+    for dir in dir.ancestors() {
         fs::File::open(dir)
             .and_then(|dir| dir.sync_all())
             .map_err(|err| failed(dir, err))?;
