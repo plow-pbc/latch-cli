@@ -12,9 +12,11 @@ use sha2::Digest;
 /// that it updated nothing; it fails while `$FAKES/update-fails` exists),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
-/// whose greeting is sent; as latch or kitchen it starts, kitchen failing
-/// to while `$FAKES/stuck` exists, and attaches, noting the folder, failing
-/// to while `$FAKES/no-tty` exists. A call
+/// whose greeting is sent; as latch or kitchen it starts and attaches, noting
+/// the folder, failing to while `$FAKES/no-tty` exists. As kitchen it can
+/// start without waiting for the sous, unless `$FAKES/old-kitchen` exists;
+/// while `$FAKES/first-run` exists (Claude on its first-run screens), a
+/// start that waits times out. A call
 /// whose environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
@@ -38,7 +40,8 @@ case "$1 $2" in
 ' > "$2"
     echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
   "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
-  "open --detach") [ -e "$FAKES/stuck" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
+  "open --help") [ -e "$FAKES/old-kitchen" ] || echo '      --no-wait  With --detach, return once the sous starts' ;;
+  "open --detach") [ "$3" != --no-wait ] && [ -e "$FAKES/first-run" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
   "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] || { echo 'open terminal failed: not a terminal' >&2; exit 1; } ;;
 esac
@@ -410,7 +413,12 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     assert!(!String::from_utf8_lossy(&out.stdout).contains("Done."));
     let calls = mac.calls();
     assert!(calls.contains("claude auth status"), "{calls}");
-    assert!(calls.contains("kitchen open --detach --resume"), "{calls}");
+    assert!(
+        calls.contains("kitchen open --detach --no-wait --resume"),
+        "{calls}"
+    );
+    // Still opened, so the person can answer Claude's first-run screens.
+    assert!(calls.contains("kitchen attach"), "{calls}");
 }
 
 #[test]
@@ -421,6 +429,9 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     in_session.env("LATCH_STATE_DIR", mac.home.path().join("session"));
     in_session.env("PLOW_API_BASE", "https://session.example");
     in_session.env("PLOW_API_URL", "https://session.example");
+    // Claude has never run: its first-run screens hold the sous until the
+    // person answers them, attached.
+    mac.write("first-run", "");
     let first = said(&mac.answer(&mut in_session, "\nRobin\n\n\n"));
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first.find("Press Enter to open Robin").expect(&first);
@@ -459,7 +470,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     for call in [
         "latch status --local",
         "latch agents new --own --credential-file",
-        "kitchen open --detach --resume",
+        "kitchen open --detach --no-wait --resume",
         "latch serve -d --again",
         "kitchen attach",
     ] {
@@ -526,8 +537,10 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
     assert!(!pending.exists(), "no create is pending either");
 
-    // Then yes to its folder, the number, and Enter; kitchen can't start it.
-    mac.write("stuck", "");
+    // Then yes to its folder, the number, and Enter; a kitchen that waits
+    // for Claude's first-run screens can't start it.
+    mac.write("first-run", "");
+    mac.write("old-kitchen", "");
     let out = mac.answering("Robin\n\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
@@ -541,7 +554,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     assert!(mac.log().contains("timed out"), "{}", mac.log());
 
     // An attach that fails says so, and how to open the agent.
-    std::fs::remove_file(mac.fakes.path().join("stuck")).unwrap();
+    std::fs::remove_file(mac.fakes.path().join("first-run")).unwrap();
     mac.write("no-tty", "");
     let out = mac.answering("Robin\n\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();

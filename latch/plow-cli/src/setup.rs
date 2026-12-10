@@ -158,13 +158,6 @@ fn run() -> Result<(), Failure> {
         background::run(&agent.folder, &tools)
     })?;
     progress::log(&started.join("\n"));
-    if !unfinished.is_empty() {
-        let message = format!(
-            "setup did the rest, but {} didn't work",
-            unfinished.join(" and ")
-        );
-        return Err(Failure::new(FAILED, message).next(&again()));
-    }
     let back = come_back(&agent, &home, &tools.kitchen);
     say(&format!("  Opening {name}…"));
     // Until the person leaves it.
@@ -178,6 +171,14 @@ fn run() -> Result<(), Failure> {
     if !attached.is_ok_and(|status| status.success()) {
         let message = format!("{name} is running, but setup couldn't open it here");
         return Err(Failure::new(FAILED, message).next(&back));
+    }
+    // Only now: a sous left on Claude's first-run screens needed the attach.
+    if !unfinished.is_empty() {
+        let message = format!(
+            "setup did the rest, but {} didn't work",
+            unfinished.join(" and ")
+        );
+        return Err(Failure::new(FAILED, message).next(&again()));
     }
     say("");
     done(&format!("{name} is still running in the background."));

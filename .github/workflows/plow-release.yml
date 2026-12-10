@@ -226,6 +226,9 @@ jobs:
       # The draft is made only now, with every file already uploaded, so
       # publishing it can never promote a release that is not all there. A
       # draft has no tag until a person publishes it.
+      # plow setup installs kitchen's latest release, not one pinned here:
+      # publish a kitchen whose `open` takes `--no-wait` first, run setup on a
+      # fresh Mac with it, and only then publish this draft.
       - name: Create the draft
         run: |
           gh release create "$TAG" --draft --latest=false --target "$GITHUB_SHA" --title "plow $TAG" \

@@ -38,9 +38,16 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
     let said = |f: &Failure, what: &str| {
         (f.details.get("said").and_then(Value::as_str)).is_some_and(|s| s.contains(what))
     };
-    let open = |args: &[&str]| run_json(kitchen(&tools.kitchen), args, folder);
-    let opened = match open(&["open", "--detach", "--resume"]) {
-        Err(f) if said(&f, "No saved kitchen in this folder") => open(&["open", "--detach"]),
+    // Claude's first-run screens hold a new sous from taking tickets until
+    // the person answers them in the attach that follows; a kitchen that can
+    // return before then does, one that can't waits.
+    let detach: &[&str] = match returns_early(&tools.kitchen, folder) {
+        true => &["open", "--detach", "--no-wait"],
+        false => &["open", "--detach"],
+    };
+    let open = |more: &[&str]| run_json(kitchen(&tools.kitchen), &[detach, more].concat(), folder);
+    let opened = match open(&["--resume"]) {
+        Err(f) if said(&f, "No saved kitchen in this folder") => open(&[]),
         opened => opened,
     };
     let running = match opened {
@@ -63,6 +70,16 @@ pub(crate) fn kitchen(kitchen: &Path) -> Command {
     let path = with_installed(&std::env::var("PATH").unwrap_or_default());
     command.env_remove("KITCHEN_INSTANCE").env("PATH", path);
     command
+}
+
+/// Whether this kitchen's `open --detach` takes `--no-wait`.
+fn returns_early(path: &Path, folder: &Path) -> bool {
+    let help = kitchen(path)
+        .args(["open", "--help"])
+        .current_dir(folder)
+        .stdin(Stdio::null())
+        .output();
+    help.is_ok_and(|help| String::from_utf8_lossy(&help.stdout).contains("--no-wait"))
 }
 
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
@@ -308,6 +325,11 @@ mod tests {
         r#"*) echo 'ERR_KITCHEN kitchen already open; use kitchen attach sous' >&2; exit 1;;"#;
     const KITCHEN_NEW: &str = r#""open --detach --resume") echo 'ERR_KITCHEN No saved kitchen in this folder to resume. Run kitchen open here to start a new one.' >&2; exit 1;;
 *) echo '{"agent":"sous"}';;"#;
+    /// A first run, with a kitchen that can start without waiting for the
+    /// sous to take tickets.
+    const KITCHEN_NEW_NO_WAIT: &str = r#""open --help") echo '      --no-wait  With --detach, return once the sous starts';;
+"open --detach --no-wait --resume") echo 'ERR_KITCHEN No saved kitchen in this folder to resume.' >&2; exit 1;;
+*) echo '{"agent":"sous"}';;"#;
     const LATCH_RUNNING: &str = r#"*) echo '{"error":{"code":"already_serving"}}' >&2; exit 1;;"#;
     const LATCH_STOPPED: &str = r#"*) echo '{}';;"#;
 
@@ -360,7 +382,8 @@ mod tests {
     /// After a restart either may have stopped: a rerun starts only that,
     /// the kitchen in the agent's folder. A sous already open is running
     /// however kitchen says so. On a first run, with no sous saved to
-    /// resume, a new one opens.
+    /// resume, a new one opens; a kitchen that can doesn't wait for it to
+    /// take tickets, so Claude's first-run screens can't time setup out.
     #[test]
     fn a_first_run_or_a_rerun_starts_only_what_stopped() {
         let opening = "Your agent is running in the background.";
@@ -368,6 +391,10 @@ mod tests {
         let (starting, started) = ("latch is running.", "latch is already running.");
         let resume = &["open --detach --resume"][..];
         let fresh = &["open --detach --resume", "open --detach"][..];
+        let no_wait = &[
+            "open --detach --no-wait --resume",
+            "open --detach --no-wait",
+        ][..];
         for (kitchen, latch, said, opens) in [
             (KITCHEN_STOPPED, LATCH_STOPPED, [opening, starting], resume),
             (KITCHEN_RUNNING, LATCH_RUNNING, [opened, started], resume),
@@ -375,10 +402,16 @@ mod tests {
             (KITCHEN_RUNNING, LATCH_STOPPED, [opened, starting], resume),
             (KITCHEN_OPEN, LATCH_RUNNING, [opened, started], resume),
             (KITCHEN_NEW, LATCH_RUNNING, [opening, started], fresh),
+            (
+                KITCHEN_NEW_NO_WAIT,
+                LATCH_RUNNING,
+                [opening, started],
+                no_wait,
+            ),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
             assert_eq!(run(&folder, &tools).unwrap(), said);
-            let opens: Vec<_> = (opens.iter())
+            let opens: Vec<_> = (["open --help"].iter().chain(opens))
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
             assert_eq!(calls(dir.path(), "kitchen"), opens);
