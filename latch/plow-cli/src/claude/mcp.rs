@@ -325,6 +325,9 @@ impl<S: Source> Server<S> {
 }
 
 fn tools() -> Value {
+    // Claude Code defers an MCP server's tools behind tool search, and an
+    // agent that loads only send_message never sees typing: these two load
+    // upfront (anthropic/alwaysLoad, Claude Code's MCP docs).
     let chat = json!({"type": "string", "description": "The chat's uid (`cht_…`)."});
     json!([
         {
@@ -349,6 +352,7 @@ fn tools() -> Value {
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "create_chat",
@@ -375,6 +379,7 @@ fn tools() -> Value {
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
             }},
+            "_meta": {"anthropic/alwaysLoad": true},
         },
         {
             "name": "react",
@@ -1138,6 +1143,23 @@ mod tests {
                 "inbox"
             ]
         );
+    }
+
+    /// Claude Code defers an MCP server's tools behind tool search, so an
+    /// agent that loads only send_message never sees typing: both load upfront.
+    #[tokio::test(start_paused = true)]
+    async fn typing_and_send_message_load_upfront() {
+        let (home, chats) = folders();
+        let mut session = Session::start(home.path(), chats.path());
+        let listed = session.request("tools/list", json!({})).await;
+        let upfront: Vec<&str> = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|tool| tool["_meta"]["anthropic/alwaysLoad"] == true)
+            .map(|tool| tool["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(upfront, ["send_message", "typing"]);
     }
 
     /// Claude Code puts these in the session's system prompt.
