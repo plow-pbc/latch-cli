@@ -551,6 +551,24 @@ esac
         let creates = creates(dir.path());
         assert!(creates[0].contains("--line ln_1") && creates[1].contains("--line ln_3"));
         assert_ne!(key(&creates[0]), key(&creates[1]));
+
+        // A saved create refused on the next run: the number picked before
+        // the name is not taken for granted; the numbers are listed again.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
+        run(dir.path(), "1\nRobin\n").0.unwrap_err();
+        fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
+        let (made, said) = run(dir.path(), "1\nRobin\ny\n2\n");
+        made.unwrap();
+        let creates = self::creates(dir.path());
+        let [.., refused, replaced] = &creates[..] else {
+            panic!("{creates:?}")
+        };
+        assert!(refused.contains("--line ln_1") && replaced.contains("--line ln_3"));
+        assert!(
+            said.contains("Note: Robin's number goes by Juniper;"),
+            "{said}"
+        );
     }
 
     #[test]
