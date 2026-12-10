@@ -8,16 +8,32 @@ use clap::{Args, Parser, Subcommand};
 
 use crate::claude::Scope;
 
-/// What `--version` prints (as `{"version": …}`): `0.1.0 (commit 1a2b3c4d5)`.
+/// What `--version` prints (as `{"version": …}`), e.g. `0.1.0 (commit
+/// 1a2b3c4d5, local build)`, or for a release build `0.1.0 (12): commit …,
+/// standalone tag plow-v0.1.0-12`. The plow release workflow sets
+/// `LATCH_BUILD_NUMBER` (its run number) and `LATCH_BUILD_CHANNEL`, as
+/// latch's release does for latch.
 pub fn version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
     VERSION.get_or_init(|| {
-        format!(
-            "{} (commit {})",
+        let about = format!(
+            "commit {}, {}",
+            env!("PLOW_COMMIT"),
+            option_env!("LATCH_BUILD_CHANNEL").unwrap_or("local build"),
+        );
+        version_line(
             env!("CARGO_PKG_VERSION"),
-            env!("PLOW_COMMIT")
+            option_env!("LATCH_BUILD_NUMBER"),
+            &about,
         )
     })
+}
+
+fn version_line(package: &str, number: Option<&str>, about: &str) -> String {
+    match number.filter(|number| !number.is_empty()) {
+        Some(number) => format!("{package} ({number}): {about}"),
+        None => format!("{package} ({about})"),
+    }
 }
 
 #[derive(Parser, Debug)]
@@ -219,4 +235,26 @@ pub struct CreateArgs {
     /// Sets the chat's trusted setting in Plow
     #[arg(long)]
     pub trusted: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_numbered_build_shows_its_number_after_the_version() {
+        assert_eq!(
+            version_line(
+                "0.1.0",
+                Some("12"),
+                "commit abc, standalone tag plow-v0.1.0-12"
+            ),
+            "0.1.0 (12): commit abc, standalone tag plow-v0.1.0-12"
+        );
+        assert_eq!(
+            version_line("0.1.0", None, "commit abc, local build"),
+            "0.1.0 (commit abc, local build)"
+        );
+        assert_eq!(version_line("0.1.0", Some(""), "x"), "0.1.0 (x)");
+    }
 }

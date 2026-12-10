@@ -1,16 +1,17 @@
 name: plow-release
 # A plow release is a manual run from main: it mints plow-v<version>-<run
 # number>, e.g. plow-v0.1.0-7, and builds plow for Linux (static musl,
-# x86_64 and aarch64) and macOS (arm64 and x86_64). The macOS builds are
-# signed with latch's Developer ID as co.plow.plow and notarized, the way the
-# release workflow signs latch's Messages reader: a bare program carries no
-# stapled ticket, and Gatekeeper finds its notarization online. SHA256SUMS,
-# over the archives and plow's install.sh, is signed with latch's release key
-# as `plow <tag>`, and all of it is uploaded to
-# releases.plow.co/latch-cli/releases/<tag>/, then made a draft release
-# that is never marked latest. Publishing the draft promotes it (the promote
-# workflow): plow/latest.json names it, and plow/install.sh with no tag
-# installs it.
+# x86_64 and aarch64) and macOS (arm64 and x86_64), each baked with the run
+# number as the build number `plow --version` shows (`0.1.0 (7): …`) and the
+# tag. The macOS builds are signed with latch's Developer ID as co.plow.plow
+# and notarized, the way the release workflow signs latch's Messages reader:
+# a bare program carries no stapled ticket, and Gatekeeper finds its
+# notarization online. SHA256SUMS, over the archives and plow's install.sh,
+# is signed with latch's release key as `plow <tag>`, and all of it is
+# uploaded to releases.plow.co/latch-cli/releases/<tag>/, then made a draft
+# release that is never marked latest. Publishing the draft promotes it
+# (the promote workflow): plow/latest.json names it, and plow/install.sh
+# with no tag installs it.
 run-name: plow release (build ${{ github.run_number }})
 on:
   workflow_dispatch:
@@ -60,6 +61,8 @@ jobs:
     timeout-minutes: 30
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
+      LATCH_BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
       - name: Build
@@ -92,6 +95,8 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ${{ needs.version.outputs.tag }}
+      LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
+      LATCH_BUILD_NUMBER: ${{ github.run_number }}
       BINARY: latch/target/${{ matrix.target }}/release/plow
     steps:
       - uses: actions/checkout@v4
