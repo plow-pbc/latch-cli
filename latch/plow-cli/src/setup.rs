@@ -148,7 +148,6 @@ fn run() -> Result<(), Failure> {
         background::run(&agent.folder, &tools)
     })?;
     progress::log(&started.join("\n"));
-    done(&format!("{name} is running"));
     if !unfinished.is_empty() {
         let message = format!(
             "setup did the rest, but {} didn't work",
@@ -157,6 +156,7 @@ fn run() -> Result<(), Failure> {
         return Err(Failure::new(FAILED, message).next(&again()));
     }
     let back = come_back(&agent, &home, &tools.kitchen);
+    say(&format!("  Opening {name}…"));
     // Until the person leaves it.
     let mut attach = background::kitchen(&tools.kitchen);
     attach.arg("attach").current_dir(&agent.folder);

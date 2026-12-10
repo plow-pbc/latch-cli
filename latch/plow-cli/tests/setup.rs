@@ -404,7 +404,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
         ("• Robin gets +15550000001 and texts you hello.", false),
         (&format!("To open it again: {back}"), false),
         ("  ✓ Robin texted you\n", true),
-        ("  ✓ Robin is running\n", true),
+        ("  Opening Robin…\n", true),
     ] {
         let at = first.find(line).expect(&first);
         assert_eq!(at > handoff, after, "{line}: {first}");
