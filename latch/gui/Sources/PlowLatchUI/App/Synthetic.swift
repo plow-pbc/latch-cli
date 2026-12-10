@@ -270,6 +270,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
         }
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
+    func rulesTry(message: String, action: String) async throws -> Ruling { wordsRuling(message: message, action: action) }
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest { try Fixtures.decode(#"{"suggestion":null}"#) }
     func vaultAdd(_ draft: VaultDraft, host: String?) async throws -> VaultList.Item { try await base.vaultAdd(draft, host: host) }
     func vaultEdit(_ item: String, revision: Int, _ draft: VaultDraft, host: String?) async throws -> VaultList.Item {
@@ -333,3 +334,10 @@ nonisolated struct SyntheticLatchClient: LatchClient {
     func removeAgent(_ uid: String) async throws {}
 }
 #endif
+
+/// A stand-in judge for the app's doubles: a message asks for an action
+/// that names one of its longer words.
+nonisolated func wordsRuling(message: String, action: String) -> Ruling {
+    let action = action.lowercased()
+    return Ruling(covered: message.lowercased().split { !$0.isLetter }.contains { $0.count >= 4 && action.contains($0) })
+}

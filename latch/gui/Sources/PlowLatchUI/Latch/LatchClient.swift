@@ -24,6 +24,11 @@ nonisolated protocol LatchClient: Sendable {
     /// latch refuses with `stale_revision` and nothing changes. An empty
     /// text is saved too: nothing is denied, and the question is answered.
     func rulesSet(_ text: String, host: String?, revision: String?) async throws
+    /// `latch rules try --draft - --message TEXT`, with a blank draft: how
+    /// the gate would rule on `action` (an action as the gatekeeper is
+    /// shown it) as an agent's request citing `message`. Judged here;
+    /// nothing is saved or audited.
+    func rulesTry(message: String, action: String) async throws -> Ruling
     /// `latch audit suggest RECORD [--host NAME]`: the checked edit of a
     /// host's rule that would rule one of its judgments the other way.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest
@@ -207,6 +212,12 @@ nonisolated struct LiveLatchClient: LatchClient {
 
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {
         _ = try await run(["rules", "set", "--revision", revision ?? "none", "--file", "-"] + on(host), input: Data(text.utf8))
+    }
+
+    func rulesTry(message: String, action: String) async throws -> Ruling {
+        let tried = try decode(RulesTry.self, try await run(["rules", "try", "--draft", "-", "--message", message, action], input: Data()))
+        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Latch returned an unreadable response.") }
+        return ruling
     }
 
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {

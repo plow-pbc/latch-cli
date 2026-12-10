@@ -3,7 +3,7 @@ import Foundation
 /// The onboarding screens, in order.
 enum Step: String, CaseIterable, Codable {
     /// `access` is Grant access: Contacts & Messages and Google.
-    case welcome, login, privacy, access, start, done
+    case welcome, login, privacy, gatekeeper, access, start, done
 
     /// The screens a person may skip.
     var skippable: Bool { self == .access }
@@ -39,7 +39,7 @@ struct Progress: Equatable {
         if finished { return .main }
         // Set up again walks Welcome and Log in too; a first run that is
         // logged in already is past them.
-        let steps: [Step] = rerun ? [.welcome, .login, .privacy, .access, .start] : [.privacy, .access, .start]
+        let steps: [Step] = rerun ? [.welcome, .login, .privacy, .gatekeeper, .access, .start] : [.privacy, .gatekeeper, .access, .start]
         return .onboarding(steps.first { passed[$0] == nil } ?? .done)
     }
 

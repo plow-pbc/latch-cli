@@ -54,6 +54,7 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
+    func rulesTry(message: String, action: String) async throws -> Ruling { wordsRuling(message: message, action: action) }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {
@@ -352,9 +353,9 @@ package enum SnapshotRunner {
         self.only = only
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let code: LoginCode = try Fixtures.decode(Fixtures.code)
-        let skipped = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .access: .skipped,
+        let skipped = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .gatekeeper: .continued, .access: .skipped,
                                         .start: .continued])
-        let full = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .access: .continued,
+        let full = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .gatekeeper: .continued, .access: .continued,
                                      .start: .continued])
 
         typealias Stage = (Onboarding) async -> Void
@@ -369,6 +370,13 @@ package enum SnapshotRunner {
             ("02-login-name-taken", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: "studio", lastSeen: nil); $0.loginName = "studio-2" }),
             ("02-login-verified", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio") }),
             ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
+            ("04-gatekeeper", .gatekeeper, Fixtures.stopped, Progress(), {
+                $0.stage(signedIn: true, verdicts: [true, true, true, false, false].map { Ruling(covered: $0) })
+            }),
+            // Signed out: no judge, so no marks.
+            ("04-gatekeeper-signed-out", .gatekeeper, Fixtures.stopped, Progress(), {
+                $0.stage(signedIn: false, verdicts: [nil, nil, nil, nil, nil])
+            }),
             ("05-grant-google-checking", .access, Fixtures.stopped, Progress(), { _ in }),
             ("05-grant-google-not-connected", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-waiting", .access, Fixtures.stopped, Progress(), {

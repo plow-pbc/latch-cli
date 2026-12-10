@@ -120,6 +120,20 @@ final class ContractTests {
         #expect(error.code == "not_logged_in")
     }
 
+    /// Judging setup's samples is words latch takes, each sample an action
+    /// it reads and a message that may start like a flag: it gets as far
+    /// as needing a login, not a usage error.
+    @Test func judgingTheSamplesIsALatchCommand() async throws {
+        for sample in SampleRequest.all {
+            let refusal = await AppModel.result { try await client.rulesTry(message: "- Order groceries", action: sample.action) }
+            guard case let .failure(error) = refusal else {
+                Issue.record("`rules try` answered without a login: \(refusal)")
+                return
+            }
+            #expect(error.code == "not_logged_in", "\(sample.text)")
+        }
+    }
+
     /// Asking for a rule suggestion is words latch takes: on a fresh state
     /// folder it gets as far as looking for the record, not a usage error.
     @Test func askingForARuleSuggestionIsALatchCommand() async throws {

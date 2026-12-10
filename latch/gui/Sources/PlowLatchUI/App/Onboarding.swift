@@ -49,9 +49,18 @@ final class Onboarding {
     var login: Login = .starting
     /// "Use another name": what the person typed.
     var loginName = ""
-    /// Whether this Mac is signed in to Plow: nil until read, or when it
-    /// couldn't be.
+    /// Whether this Mac is signed in to Plow, which judging the sample
+    /// requests needs: nil until read, or when it couldn't be.
     private(set) var signedIn: Bool?
+    // The gatekeeper screen.
+    /// The message the samples are judged as citing: a demo, never saved.
+    var sampleMessage = SampleRequest.message
+    /// Each sample request's ruling against the message; nil while never
+    /// judged or when it couldn't be. A check under way keeps the last
+    /// rulings.
+    private(set) var verdicts = [Ruling?](repeating: nil, count: SampleRequest.all.count)
+    private var judging: Task<Void, Never>?
+    var judgeDelay: Duration = .milliseconds(800)
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
@@ -148,6 +157,8 @@ final class Onboarding {
 
     /// Stops what a screen started: leaving it, or closing the window.
     func stopWork() {
+        judging?.cancel()
+        judging = nil
         loginTask?.cancel()
         loginTask = nil
         googleTask?.cancel()
@@ -168,7 +179,7 @@ final class Onboarding {
     var primaryTitle: String {
         switch step {
         case .welcome: "Get started"
-        case .login, .privacy: "Continue"
+        case .login, .privacy, .gatekeeper: "Continue"
         case .access: accessDone || accessFailed ? "Continue" : accessGranted ? "Turn on" : "Open System Settings"
         case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Latch" : "Continue"
         case .done: textAgent.map { "Text \($0.name)" } ?? "Explore the app"
@@ -188,7 +199,7 @@ final class Onboarding {
     func primary() {
         guard primaryEnabled else { return }
         switch step {
-        case .welcome, .login, .privacy: next()
+        case .welcome, .login, .privacy, .gatekeeper: next()
         case .access:
             if accessDone { next() } else if accessFailed { skip() } else if accessGranted { checkAccess() } else { requestAccess() }
         case .start: Task { await startLatch() }
@@ -312,11 +323,45 @@ final class Onboarding {
         }
     }
 
-    // MARK: Signed in
+    // MARK: The gatekeeper screen
+
+    /// Reads whether this Mac is signed in, then judges the samples.
+    func loadGatekeeper() async {
+        await checkSignedIn()
+        judge(after: .zero)
+    }
 
     /// Reads whether this Mac is signed in to Plow, as `setup --status` says.
     func checkSignedIn() async {
         signedIn = try? await client.setupStatus().step("login").map { $0.state == "done" }
+    }
+
+    /// The message changed: the samples are judged again once typing pauses.
+    func messageChanged() { judge(after: judgeDelay) }
+
+    /// Judges every sample with the real gate, as an agent's request citing
+    /// the message. Signed out, there's no judge, so no rulings.
+    private func judge(after delay: Duration) {
+        judging?.cancel()
+        let message = sampleMessage
+        guard signedIn == true else {
+            verdicts = verdicts.map { _ in nil }
+            return
+        }
+        judging = Task {
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await withTaskGroup(of: (Int, Ruling?).self) { group in
+                for (index, sample) in SampleRequest.all.enumerated() {
+                    group.addTask { [client] in
+                        (index, try? await client.rulesTry(message: message, action: sample.action))
+                    }
+                }
+                for await (index, ruling) in group where !Task.isCancelled {
+                    verdicts[index] = ruling
+                }
+            }
+        }
     }
 
     // MARK: Connect Google
@@ -386,6 +431,12 @@ final class Onboarding {
     }
 
     var canOpenGoogleSignInAgain: Bool { googleSignInLink != nil }
+
+    /// For snapshots: the sign-in as read, and the samples' marks.
+    func stage(signedIn: Bool?, verdicts: [Ruling?]) {
+        self.signedIn = signedIn
+        self.verdicts = verdicts
+    }
 
     /// For snapshots: latch has given a sign-in link.
     func stage(googleSignInLink: URL) {

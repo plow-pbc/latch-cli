@@ -193,6 +193,17 @@ nonisolated struct RulesShow: Decodable, Equatable {
     var older = false
 }
 
+/// `latch rules try`: one ruling for each action, in order.
+nonisolated struct RulesTry: Decodable {
+    var verdicts: [Ruling]
+}
+
+/// What the gate rules on a request: whether the message it cites asks
+/// for it.
+nonisolated struct Ruling: Decodable, Equatable, Sendable {
+    var covered: Bool
+}
+
 nonisolated extension RulesShow {
     private enum Keys: String, CodingKey { case deviceRule, denyExec }
 
