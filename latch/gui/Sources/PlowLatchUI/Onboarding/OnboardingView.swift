@@ -37,7 +37,6 @@ struct OnboardingView: View {
         case .welcome: WelcomeView(flow: flow, time: entranceTime)
         case .login: LoginView(flow: flow)
         case .privacy: PrivacyView(flow: flow)
-        case .rules: RulesView(flow: flow)
         case .access: GrantAccessView(flow: flow)
         case .start: StartView(flow: flow)
         case .done: DoneView(flow: flow)
@@ -114,7 +113,7 @@ struct OnboardingFooter: View {
 
     /// One dot for each screen from Log in to Start Latch.
     private var dots: some View {
-        let steps: [Step] = [.login, .privacy, .rules, .access, .start]
+        let steps: [Step] = [.login, .privacy, .access, .start]
         let current = steps.firstIndex(of: flow.step) ?? steps.count
         return HStack(spacing: 8) {
             ForEach(Array(steps.enumerated()), id: \.offset) { index, _ in

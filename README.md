@@ -31,8 +31,9 @@ latch --version
 ## First run
 
 The first install starts setup for you. On macOS 26 or later it opens the
-Plow Latch app instead, which takes you through the same steps. To run setup
-again at any time:
+Plow Latch app instead, which takes you through the same steps but the
+device rule, which you set in the app's Rules. To run setup again at any
+time:
 
 ```sh
 latch setup

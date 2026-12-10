@@ -54,7 +54,6 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    func rulesTry(draft: String, message: String?, action: String) async throws -> Ruling { wordsRuling(draft: draft, message: message, action: action) }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {
@@ -353,11 +352,10 @@ package enum SnapshotRunner {
         self.only = only
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let code: LoginCode = try Fixtures.decode(Fixtures.code)
-        let rules = RulesShow.Rule(text: "Never touch ~/Finance or my tax returns.", revision: "r1")
-        let skipped = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .rules: .skipped,
-                                        .access: .skipped, .start: .continued])
-        let full = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .rules: .continued,
-                                     .access: .continued, .start: .continued])
+        let skipped = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .access: .skipped,
+                                        .start: .continued])
+        let full = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .access: .continued,
+                                     .start: .continued])
 
         typealias Stage = (Onboarding) async -> Void
         let states: [(String, Step, String, Progress, Stage)] = [
@@ -371,31 +369,6 @@ package enum SnapshotRunner {
             ("02-login-name-taken", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: "studio", lastSeen: nil); $0.loginName = "studio-2" }),
             ("02-login-verified", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio") }),
             ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
-            // Never answered: the box is empty.
-            ("04-rules-first-run", .rules, Fixtures.stopped, Progress(), { await $0.loadRules() }),
-            // An answer, judged live: the samples it denies are refused.
-            ("04-rules-live", .rules, Fixtures.stopped, Progress(), {
-                $0.draftRules = "Never text anyone for me."
-                let ruled = { (denied: Bool, covered: Bool) in Ruling(denied: denied, covered: covered) }
-                $0.stage(signedIn: true, verdicts: [ruled(false, true), ruled(false, true), ruled(true, true), ruled(false, false), ruled(false, false)])
-            }),
-            // Signed out: no judge, so no marks.
-            ("04-rules-signed-out", .rules, Fixtures.stopped, Progress(), {
-                $0.draftRules = "Never text anyone for me."
-                $0.stage(signedIn: false, verdicts: [nil, nil, nil, nil, nil])
-            }),
-            // Answered on this Mac: read into the box.
-            ("04-rules-rerun-prefilled", .rules, Fixtures.stopped, Progress(), {
-                $0.savedRules = rules; $0.draftRules = rules.text
-            }),
-            // It couldn't be read: nothing can be saved over it.
-            ("04-rules-read-failed", .rules, Fixtures.stopped, Progress(), {
-                $0.stage(rulesUnreadable: LatchError.failed(LatchFailure(code: "state_busy", message: "the state folder is busy")))
-            }),
-            ("04-rules-save-failed", .rules, Fixtures.stopped, Progress(), {
-                $0.draftRules = rules.text
-                $0.rulesError = LatchError.failed(LatchFailure(code: "rules_too_long", message: "the device rule is at most 8 KB; shorten it, then save again"))
-            }),
             ("05-grant-google-checking", .access, Fixtures.stopped, Progress(), { _ in }),
             ("05-grant-google-not-connected", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-waiting", .access, Fixtures.stopped, Progress(), {

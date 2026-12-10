@@ -49,26 +49,9 @@ final class Onboarding {
     var login: Login = .starting
     /// "Use another name": what the person typed.
     var loginName = ""
-    // The gatekeeper question.
-    /// This Mac's device rule, as saved: nil when never answered.
-    var savedRules: RulesShow.Rule?
-    var draftRules = ""
-    var rulesError: LatchError?
-    var savingRules = false
-    /// This Mac's device rule couldn't be read: nothing may be saved over
-    /// it, unseen, until it is.
-    private(set) var rulesUnreadable = false
-    /// Whether this Mac is signed in to Plow, which judging the sample
-    /// requests needs: nil until read, or when it couldn't be.
+    /// Whether this Mac is signed in to Plow: nil until read, or when it
+    /// couldn't be.
     private(set) var signedIn: Bool?
-    /// The message the samples are judged as citing: a demo, never saved.
-    var sampleMessage = SampleRequest.message
-    /// Each sample request's ruling against the message and the draft; nil
-    /// while never judged or when it couldn't be. A check under way keeps
-    /// the last rulings.
-    private(set) var verdicts = [Ruling?](repeating: nil, count: SampleRequest.all.count)
-    private var judging: Task<Void, Never>?
-    var judgeDelay: Duration = .milliseconds(800)
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
@@ -127,9 +110,9 @@ final class Onboarding {
     /// Continue: records the screen as passed and shows the next one.
     func next() { leave(.continued) }
 
-    /// While Continue saves the rules or starts Latch, Back and Skip wait:
-    /// its answer moves on from the screen it was asked on.
-    var busy: Bool { savingRules || starting }
+    /// While Continue starts Latch, Back and Skip wait: its answer moves
+    /// on from the screen it was asked on.
+    var busy: Bool { starting }
 
     /// Skip for now, on the optional screens.
     func skip() {
@@ -165,8 +148,6 @@ final class Onboarding {
 
     /// Stops what a screen started: leaving it, or closing the window.
     func stopWork() {
-        judging?.cancel()
-        judging = nil
         loginTask?.cancel()
         loginTask = nil
         googleTask?.cancel()
@@ -188,7 +169,6 @@ final class Onboarding {
         switch step {
         case .welcome: "Get started"
         case .login, .privacy: "Continue"
-        case .rules: savingRules ? "Saving…" : "Continue"
         case .access: accessDone || accessFailed ? "Continue" : accessGranted ? "Turn on" : "Open System Settings"
         case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Latch" : "Continue"
         case .done: textAgent.map { "Text \($0.name)" } ?? "Explore the app"
@@ -198,7 +178,6 @@ final class Onboarding {
     var primaryEnabled: Bool {
         switch step {
         case .login: verified
-        case .rules: !savingRules
         // Continue never skips: until Google is on too, Skip for now does that.
         case .access: accessDone || accessFailed ? google == .connected : !waitingForAccess
         case .start: !starting
@@ -210,7 +189,6 @@ final class Onboarding {
         guard primaryEnabled else { return }
         switch step {
         case .welcome, .login, .privacy: next()
-        case .rules: Task { await saveRules() }
         case .access:
             if accessDone { next() } else if accessFailed { skip() } else if accessGranted { checkAccess() } else { requestAccess() }
         case .start: Task { await startLatch() }
@@ -276,13 +254,6 @@ final class Onboarding {
         [messages, contacts].contains { if case .failed = $0 { true } else { false } }
     }
 
-    /// Whether Continue saves: the question was never answered (a blank
-    /// answer is saved too), or the box holds another answer.
-    var rulesChanged: Bool {
-        guard let saved = savedRules else { return true }
-        return draftRules.trimmingCharacters(in: .whitespacesAndNewlines) != saved.text.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     // MARK: Log in to Plow
 
     /// Runs `latch login --events` until it ends or the screen goes. A Mac
@@ -341,82 +312,11 @@ final class Onboarding {
         }
     }
 
-    // MARK: The gatekeeper question
-
-    /// Reads this Mac's device rule into the box, unless the box holds an
-    /// edit: that keeps the revision it began from, so its save never
-    /// replaces a rule changed meanwhile.
-    func loadRules() async {
-        await checkSignedIn()
-        judge(after: .zero)
-        do {
-            let saved = try await client.rulesShow().deviceRule
-            if draftRules == (savedRules?.text ?? "") {
-                savedRules = saved
-                draftRules = saved?.text ?? ""
-            }
-            rulesError = nil
-            rulesUnreadable = false
-        } catch {
-            rulesError = .from(error)
-            rulesUnreadable = true
-        }
-    }
+    // MARK: Signed in
 
     /// Reads whether this Mac is signed in to Plow, as `setup --status` says.
     func checkSignedIn() async {
         signedIn = try? await client.setupStatus().step("login").map { $0.state == "done" }
-    }
-
-    /// The message or the rule changed: the samples are judged again once
-    /// typing pauses.
-    func draftChanged() { judge(after: judgeDelay) }
-
-    /// Judges every sample with the real gate: as an agent's request citing
-    /// the message, against the draft rule. Signed out, there's no judge,
-    /// so no rulings.
-    private func judge(after delay: Duration) {
-        judging?.cancel()
-        let draft = draftRules.trimmingCharacters(in: .whitespacesAndNewlines)
-        let message = sampleMessage
-        guard signedIn == true else {
-            verdicts = verdicts.map { _ in nil }
-            return
-        }
-        judging = Task {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await withTaskGroup(of: (Int, Ruling?).self) { group in
-                for (index, sample) in SampleRequest.all.enumerated() {
-                    group.addTask { [client] in
-                        (index, try? await client.rulesTry(draft: draft, message: message, action: sample.action))
-                    }
-                }
-                for await (index, ruling) in group where !Task.isCancelled {
-                    verdicts[index] = ruling
-                }
-            }
-        }
-    }
-
-    /// Continue: saves the answer, blank included, unless it's the one
-    /// already saved. One that couldn't be read isn't saved over: Continue
-    /// moves on, and it's answered later at the top of Activity.
-    func saveRules() async {
-        guard rulesChanged, !rulesUnreadable else { return next() }
-        let draft = draftRules.trimmingCharacters(in: .whitespacesAndNewlines)
-        savingRules = true
-        defer { savingRules = false }
-        do {
-            try await client.rulesSet(draft, host: nil, revision: savedRules?.revision)
-            // Saved: a read after that fails doesn't make it unsaved.
-            savedRules = try? await client.rulesShow().deviceRule
-            draftRules = savedRules?.text ?? ""
-            rulesError = nil
-            next()
-        } catch {
-            rulesError = .from(error)
-        }
     }
 
     // MARK: Connect Google
@@ -486,18 +386,6 @@ final class Onboarding {
     }
 
     var canOpenGoogleSignInAgain: Bool { googleSignInLink != nil }
-
-    /// For snapshots: this Mac's rules couldn't be read.
-    func stage(rulesUnreadable error: LatchError) {
-        rulesError = error
-        rulesUnreadable = true
-    }
-
-    /// For snapshots: the sign-in as read, and the samples' marks.
-    func stage(signedIn: Bool?, verdicts: [Ruling?]) {
-        self.signedIn = signedIn
-        self.verdicts = verdicts
-    }
 
     /// For snapshots: latch has given a sign-in link.
     func stage(googleSignInLink: URL) {
