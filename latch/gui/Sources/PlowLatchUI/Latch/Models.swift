@@ -69,6 +69,15 @@ nonisolated struct LocalStatus: Decodable, Equatable {
         var build: Int?
     }
 
+    /// What a release's app lacks of its install (one dragged from the
+    /// disk image lacks all of it): `latch update TAG` puts it in.
+    struct UnfinishedInstall: Decodable, Equatable {
+        /// This build's own release tag.
+        var tag: String
+        /// `latch` (its link), `gog`, `messages` (the reader).
+        var missing: [String]
+    }
+
     /// nil before login: logged in is this, never whether a name is known.
     var login: Login?
     var thisMachine: ThisMachine
@@ -76,6 +85,7 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     var version: String?
     var lastError: LatchFailure?
     var update: Update?
+    var unfinishedInstall: UnfinishedInstall?
     /// Each connector here and whether it's on.
     var plugins: [Plugin]?
 

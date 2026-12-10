@@ -15,9 +15,27 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
         counted.withLock { $0.append("update --check") }
         return try Fixtures.decode(check)
     }
-    func update() async throws -> UpdateResult {
-        counted.withLock { $0.append("update") }
+    func update(tag: String?) async throws -> UpdateResult {
+        counted.withLock { $0.append((["update"] + (tag.map { [$0] } ?? [])).joined(separator: " ")) }
         return try installs.get()
+    }
+}
+
+/// A latch whose install is unfinished until an `update` works.
+final class FinishingClient: LatchClient, @unchecked Sendable {
+    private let counted = Mutex<[String]>([])
+    var calls: [String] { counted.withLock { $0 } }
+    private let finished = Mutex(false)
+    var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
+
+    func localStatus() async throws -> LocalStatus {
+        try Fixtures.decode(finished.withLock { $0 } ? Fixtures.loggedOut : Fixtures.unfinished)
+    }
+    func update(tag: String?) async throws -> UpdateResult {
+        counted.withLock { $0.append("update \(tag ?? "")") }
+        let result = try installs.get()
+        finished.withLock { $0 = true }
+        return result
     }
 }
 
@@ -73,5 +91,53 @@ struct UpdateTests {
         // and it says to open Latch again.
         #expect(app.updateInstalled && !app.updateAvailable)
         #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
+    }
+
+    /// The first status that says the install is unfinished has the app
+    /// install its own build again, once; a failure says why and stays
+    /// until Try Again works.
+    @Test func anUnfinishedInstallIsFinishedWithTheAppsOwnBuild() async throws {
+        let client = FinishingClient()
+        let refused = LatchFailure(code: "releases_unreachable", message: "could not download https://releases.plow.co/latch-cli/latest.json")
+        client.installs = .failure(.failed(refused))
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        await app.refreshStatus()
+        await app.refreshStatus()
+        try await until { app.finishInstall == .failed(.failed(refused)) }
+        #expect(client.calls == ["update v0.1.0-1342"])
+
+        client.installs = .success(UpdateResult(updated: true))
+        await app.finishInstalling("v0.1.0-1342")
+        #expect(app.finishInstall == nil && app.status?.unfinishedInstall == nil)
+        #expect(client.calls == ["update v0.1.0-1342", "update v0.1.0-1342"])
+    }
+
+    private func until(_ done: @MainActor () -> Bool) async throws {
+        for _ in 0..<200 where !done() { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(done())
+    }
+}
+
+/// Off the main actor: mounting a disk image takes seconds.
+nonisolated struct InstallPlaceTests {
+    /// An app on a disk image, mounted read-only as Finder mounts one, is
+    /// asked to move; the same app in a writable folder isn't.
+    @Test func onlyAnAppOnAReadOnlyVolumeIsAskedToMove() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "move-\(UUID().uuidString)")
+        let app = folder.appending(path: "image/Plow Latch.app/Contents")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appending(path: "image.dmg").path, mounted = folder.appending(path: "mounted")
+        try hdiutil(["create", "-quiet", "-fs", "HFS+", "-srcfolder", folder.appending(path: "image").path, "-format", "UDZO", image])
+        try hdiutil(["attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", mounted.path, image])
+        defer { try? hdiutil(["detach", "-quiet", mounted.path]) }
+        #expect(InstallPlace.mustMove(mounted.appending(path: "Plow Latch.app")))
+        #expect(!InstallPlace.mustMove(folder.appending(path: "image/Plow Latch.app")))
+    }
+
+    private func hdiutil(_ arguments: [String]) throws {
+        let process = try Process.run(URL(filePath: "/usr/bin/hdiutil"), arguments: arguments)
+        process.waitUntilExit()
+        #expect(process.terminationStatus == 0, "hdiutil \(arguments.joined(separator: " "))")
     }
 }

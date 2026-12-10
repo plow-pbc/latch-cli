@@ -598,6 +598,52 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
     assert_eq!(complete.arguments(), None);
 }
 
+/// An app copied into place, which no installer ran for, lacks the link to
+/// it, gog and the Messages reader, until each is where this latch looks.
+/// A link to another copy of the app counts as none.
+#[test]
+fn an_app_copied_into_place_says_what_its_install_lacks() {
+    let world = World::new();
+    let state = &world.state.path;
+    let home = tempfile::tempdir().unwrap();
+    let app = home
+        .path()
+        .join("Applications/Plow Latch.app/Contents/MacOS");
+    std::fs::create_dir_all(&app).unwrap();
+    let exe = app.join("latch");
+    std::fs::write(&exe, "").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
+    assert_eq!(unfinished.tag, "v0.1.0-1328");
+    assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
+
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let other = home.path().join("other-latch");
+    std::fs::write(&other, "").unwrap();
+    std::os::unix::fs::symlink(&other, bin.join("latch")).unwrap();
+    let gog = state.join("plugins/gog").join(&crate::google::PIN.version);
+    std::fs::create_dir_all(&gog).unwrap();
+    std::fs::write(gog.join("gog"), "").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, "v0.1.0-1328").unwrap();
+    assert_eq!(unfinished.missing, ["latch", "messages"]);
+
+    std::fs::remove_file(bin.join("latch")).unwrap();
+    std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
+    let reader = crate::messages::host::reader(state);
+    std::fs::create_dir_all(reader.parent().unwrap()).unwrap();
+    std::fs::write(&reader, "").unwrap();
+    assert_eq!(unfinished_in(state, home.path(), &exe, "v0.1.0-1328"), None);
+
+    // Installed alone, latch has no helpers to lack.
+    let alone = World::new();
+    std::fs::create_dir_all(alone.state.path.join("plugins")).unwrap();
+    std::fs::write(alone.state.path.join("plugins/client-only"), "").unwrap();
+    assert_eq!(
+        unfinished_in(&alone.state.path, home.path(), &exe, "v0.1.0-1328"),
+        None
+    );
+}
+
 #[test]
 fn the_installed_engines_are_the_ones_kept_up_to_date() {
     let world = World::new();

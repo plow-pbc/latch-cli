@@ -283,6 +283,9 @@ pub struct LocalStatus {
     pub plugins: Value,
     /// Whether a newer build is available, as the host last looked.
     pub update: crate::update::Status,
+    /// What a release's app on this Mac lacks of its install; `null` when
+    /// nothing, and always for a local build.
+    pub unfinished_install: Option<crate::update::Unfinished>,
     /// Why the host last stopped, when it stopped by a failure.
     pub last_error: Option<Problem>,
     /// The Plow this machine logged in to; `null` before login.
@@ -381,6 +384,7 @@ pub fn local(state: &StateDir) -> Result<LocalStatus, Failure> {
         },
         plugins: plugins["plugins"].take(),
         update: crate::update::status(&dir),
+        unfinished_install: crate::update::unfinished(&dir),
         last_error,
         api_url: config.map(|config| config.api_url),
         saved_default_host: hosts::saved_default(state)?,

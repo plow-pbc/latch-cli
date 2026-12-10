@@ -607,6 +607,53 @@ fn missing_helpers(state: &Path) -> Vec<&'static str> {
     missing
 }
 
+/// What the installer puts in beside a release's app that this Mac lacks:
+/// all of it for an app copied into place from the disk image, which no
+/// installer ran for. `latch update TAG`, this build's own tag, installs
+/// this build again, which puts them in; install-binary.sh keeps an app
+/// identical to the one it installs where it is, its window open.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Unfinished {
+    pub tag: String,
+    /// `latch` (no `~/.local/bin/latch` leads to this app), `gog` and
+    /// `messages` (the reader this latch runs).
+    pub missing: Vec<&'static str>,
+}
+
+/// `status --local`'s `unfinished_install`: only for a release's app on a
+/// Mac, installed with its host's helpers.
+pub fn unfinished(state: &Path) -> Option<Unfinished> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let tag = crate::cli::BUILD_CHANNEL?.strip_prefix("standalone tag ")?;
+    let exe = std::env::current_exe().ok()?;
+    crate::app::bundle_of(&exe)?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    unfinished_in(state, &home, &exe, tag)
+}
+
+fn unfinished_in(state: &Path, home: &Path, exe: &Path, tag: &str) -> Option<Unfinished> {
+    if state.join("plugins/client-only").is_file() {
+        return None;
+    }
+    let mut missing = Vec::new();
+    let linked = home.join(".local/bin/latch").canonicalize().ok();
+    if linked.is_none() || linked != exe.canonicalize().ok() {
+        missing.push("latch");
+    }
+    if crate::google::host::gog_program(state, &crate::google::PIN.version).is_err() {
+        missing.push("gog");
+    }
+    if !crate::messages::host::reader_installed(state) {
+        missing.push("messages");
+    }
+    (!missing.is_empty()).then(|| Unfinished {
+        tag: tag.to_string(),
+        missing,
+    })
+}
+
 impl Signer {
     /// Refuses `app` unless this signer signed it, intact, as this app,
     /// and Gatekeeper accepts it.

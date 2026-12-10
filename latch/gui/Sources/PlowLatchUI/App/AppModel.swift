@@ -13,6 +13,10 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
+            if let unfinished = status?.unfinishedInstall, !finishTried, !still {
+                finishTried = true
+                Task { await finishInstalling(unfinished.tag) }
+            }
         }
     }
     private(set) var statusError: LatchError?
@@ -660,6 +664,30 @@ final class AppModel {
         await refreshStatus()
     }
 
+    /// Finishing an install `status --local` says is unfinished, as an
+    /// app dragged from the disk image's is: while it runs, or how it failed.
+    enum FinishInstall: Equatable {
+        case running
+        case failed(LatchError)
+    }
+
+    private(set) var finishInstall: FinishInstall?
+    /// Finished once each launch on its own; again only on Try Again.
+    private var finishTried = false
+
+    /// `latch update TAG` with this build's own tag: its installer puts in
+    /// what is missing and keeps this app, the same build, and its window.
+    func finishInstalling(_ tag: String) async {
+        guard finishInstall != .running else { return }
+        finishInstall = .running
+        if case let .failure(error)? = await Self.result({ try await self.client.update(tag: tag) }) {
+            finishInstall = .failed(error)
+        } else {
+            finishInstall = nil
+        }
+        await refreshStatus()
+    }
+
     /// How an update this app started and didn't see end failed, offered
     /// as a failed install is, so the pill and Settings say so.
     func noticeUnseenUpdate() async {
@@ -816,6 +844,11 @@ final class AppModel {
         self.installingUpdate = installingUpdate
         installUpdateError = error
         updateInstalled = installed
+    }
+
+    /// For snapshots: the app finishing its install, or how that failed.
+    func stage(finishInstall: FinishInstall) {
+        self.finishInstall = finishInstall
     }
 
     /// The account's agents (`latch agents`), and each one's standing on

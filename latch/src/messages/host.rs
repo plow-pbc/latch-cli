@@ -227,6 +227,11 @@ pub fn reader(state_dir: &Path) -> PathBuf {
         .join("latch-messages")
 }
 
+/// Whether the reader this latch runs is installed where it looks.
+pub fn reader_installed(state_dir: &Path) -> bool {
+    verify(&reader(state_dir), READER_SHA256).is_ok()
+}
+
 /// The folders the reader may read under `home`.
 pub fn folders(home: &Path) -> [PathBuf; 2] {
     [

@@ -92,14 +92,15 @@ struct AppKitSheets: SheetPresenting {
     func end(_ sheet: NSWindow, over window: NSWindow) { window.endSheet(sheet, returnCode: .abort) }
 }
 
-/// The main window's sheets: the model's `sheet`, or Connections' Google
-/// sign-in while it waits. A sheet is SwiftUI in AppKit's sheet; a
+/// The main window's sheets: the app finishing its install, the model's
+/// `sheet`, or Connections' Google sign-in while it waits. A sheet is SwiftUI in AppKit's sheet; a
 /// question is an alert; Import… is the open panel. Each goes when the
 /// model's goes, or when it's answered.
 @MainActor final class WindowSheets {
     private enum Shown: Equatable {
         case sheet(MainSheet)
         case googleSignIn
+        case finishInstall
     }
 
     let app: AppModel
@@ -113,12 +114,14 @@ struct AppKitSheets: SheetPresenting {
 
     /// Over `controller`'s window, what the model asks for now.
     func update(over controller: NSViewController) {
-        let wanted: Shown? = app.googleSignIn != nil ? .googleSignIn : app.sheet.map(Shown.sheet)
+        let wanted: Shown? = app.finishInstall != nil ? .finishInstall
+            : app.googleSignIn != nil ? .googleSignIn : app.sheet.map(Shown.sheet)
         guard wanted != shown?.what, let window = controller.view.window else { return }
         end(over: window)
         guard let wanted else { return }
         switch wanted {
         case .googleSignIn: present(GoogleSignInSheet(), wanted, over: controller)
+        case .finishInstall: present(FinishInstallSheet(), wanted, over: controller)
         case let .sheet(.newAgent(flow)): present(NewAgentSheet(flow: flow), wanted, over: controller)
         case let .sheet(.vaultItem(editor)): present(VaultItemSheet(editor: editor), wanted, over: controller)
         case let .sheet(.vaultImport(importer)): present(ImportSheet(importer: importer), wanted, over: controller)

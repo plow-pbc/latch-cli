@@ -27,6 +27,7 @@ struct OnboardingView: View {
         .frame(width: Brand.windowSize.width, height: Brand.windowSize.height)
         .foregroundStyle(Brand.text)
         .tint(Brand.volt)
+        .sheet(isPresented: .constant(app.finishInstall != nil)) { FinishInstallSheet().environment(app) }
         .task { await app.resumeOnboarding() }
         .onDisappear { app.onboarding?.stopWork() }
     }
