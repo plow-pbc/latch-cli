@@ -446,6 +446,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     let handoff = first.find("Press Enter to open Robin").expect(&first);
     for (line, after) in [
         ("• Robin gets +15550000001 and texts you hello.", false),
+        ("• If Claude asks anything first, answer it here.", false),
         (&format!("To open it again: {back}"), false),
         ("  ✓ Robin texted you\n", true),
         ("  Opening Robin…\n", true),
@@ -455,7 +456,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     }
     let ending = format!(
         "  ✓ Robin is still running in the background.
-  Once you've answered Claude's setup questions, text it at +15550000001.
+  If Claude asks anything first, answer it there; then text it at +15550000001.
   To open it again:  {back}
 "
     );
