@@ -102,7 +102,6 @@ pub fn make(
         ready(&agent, false, input)?;
         return Ok(agent);
     }
-    let mut asked = false;
     loop {
         let saved = pending(&folder);
         let resumed = saved.is_some();
@@ -117,7 +116,6 @@ pub fn make(
                     greeting: None,
                 };
                 ready(&picked, true, input)?;
-                asked = true;
                 let key = format!("{:032x}", rand::random::<u128>());
                 Pending {
                     key,
@@ -174,13 +172,15 @@ pub fn make(
                 crate::progress::done(&format!("{name} is {number}"));
                 match agent.greeting.as_deref() {
                     Some("sent") => crate::progress::done(&format!("{name} texted you")),
+                    Some("failed") => crate::progress::warn(&format!("{name}'s hello didn't send")),
                     _ => crate::progress::warn(&format!(
-                        "{name}'s hello didn't send; text {name} at {number} to say hi"
+                        "Couldn't confirm that {name}'s hello was sent"
                     )),
                 }
-                // A create an earlier setup chose: no number was picked now.
-                if !asked {
-                    ready(&agent, true, input)?;
+                // A create an earlier setup chose, made now: the handoff is
+                // the one for an agent already set up.
+                if resumed {
+                    ready(&agent, false, input)?;
                 }
                 return Ok(agent);
             }
@@ -514,8 +514,21 @@ esac
             "{}",
             gone.message
         );
-        // Then no number is asked again: the same create, the same key.
-        run(dir.path(), "robin\ny\n").0.unwrap();
+        // Then no number is asked again: the same create, the same key, and
+        // the handoff tells of the agent it made.
+        let mut handed = Vec::new();
+        make(
+            &fake_latch(dir.path()),
+            &dir.path().join("agents"),
+            &mut &b"robin\ny\n"[..],
+            &mut Vec::new(),
+            &mut |_, made, _| {
+                handed.push(made);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(handed, [false]);
         // Its first session will deliver from each chat's first message.
         let receive = dir.path().join("agents/robin/.plow/claude/receive");
         let records = fs::read_dir(receive).unwrap().flatten();

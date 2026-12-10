@@ -414,7 +414,10 @@ impl Releases {
         let key = test_key.filter(|_| cfg!(debug_assertions));
         let key = key.as_deref().unwrap_or(self.key);
         let get = |path: &str| {
-            let out = Command::new("curl").args(["-fsSL", path]).output();
+            let out = Command::new("curl")
+                .args(["-fsSL", path])
+                .stderr(progress::to_log())
+                .output();
             let out = out.ok().filter(|out| out.status.success());
             out.map(|out| out.stdout)
                 .ok_or_else(|| Failure::new(FAILED, format!("could not download {path}")))
@@ -549,7 +552,10 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
             .stdin(Stdio::null())
             .output()
     });
-    if !answered.is_ok_and(|out| out.status.success()) {
+    if !answered.as_ref().is_ok_and(|out| out.status.success()) {
+        if let Ok(out) = &answered {
+            progress::log(&String::from_utf8_lossy(&out.stderr));
+        }
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());

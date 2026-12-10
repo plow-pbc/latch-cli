@@ -24,15 +24,20 @@ pub fn open_log(home: &Path) -> Result<(), Failure> {
     let path = home.join("Library/Logs/Plow/setup.log");
     let opened = std::fs::create_dir_all(path.parent().expect("a folder")).and_then(|()| {
         let mut options = File::options();
+        // Never a link: setup would change and write to whatever it leads to.
+        options.custom_flags(libc::O_NOFOLLOW);
         options.create(true).append(true).mode(0o600).open(&path)
     });
     // Only the person's, one an earlier setup left too: installers and
     // failures can say private things.
     let private = std::fs::Permissions::from_mode(0o600);
     let opened = opened.and_then(|file| file.set_permissions(private).map(|()| file));
-    let mut file =
+    // A log that can't take this line can't take what installers print.
+    let opened = opened.and_then(|mut file| {
+        writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now()).map(|()| file)
+    });
+    let file =
         opened.map_err(|e| Failure::new(FAILED, format!("Can't write {}: {e}", path.display())))?;
-    let _ = writeln!(file, "\n=== plow setup, {}", jiff::Zoned::now());
     let shown = format!("~/{}", path.strip_prefix(home).expect("in home").display());
     let _ = LOG.set((file, shown));
     Ok(())

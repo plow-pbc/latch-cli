@@ -8,7 +8,8 @@ use std::process::{Command, Output};
 use sha2::Digest;
 
 /// Every program setup finds or installs: it notes the call, says
-/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`),
+/// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`, or
+/// that it updated nothing; it fails while `$FAKES/update-fails` exists),
 /// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
 /// As latch it is signed in to Plow, has one free number and makes agents
 /// whose greeting is sent; as latch or kitchen it starts, kitchen failing
@@ -19,7 +20,12 @@ const FAKE: &str = r#"#!/bin/sh
 echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
-  update*) if [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'; else cat "$0.answer"; fi ;;
+  update*)
+    if [ -e "$FAKES/update-fails" ]; then echo 'update failed' >&2; exit 1
+    elif [ -e "$0.newer" ]; then mv "$0.newer" "$0.version"; echo '{"updated":true}'
+    elif [ -e "$0.answer" ]; then cat "$0.answer"
+    else echo '{"updated":false}'
+    fi ;;
   auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
@@ -200,6 +206,25 @@ fn said(out: &Output) -> String {
 }
 
 #[test]
+fn a_log_that_leads_elsewhere_is_not_followed() {
+    let mac = Mac::new(true);
+    let logs = mac.home.path().join("Library/Logs/Plow");
+    std::fs::create_dir_all(&logs).unwrap();
+    let other = mac.home.path().join("other");
+    std::fs::write(&other, "theirs").unwrap();
+    std::fs::set_permissions(&other, PermissionsExt::from_mode(0o644)).unwrap();
+    symlink(&other, logs.join("setup.log")).unwrap();
+    let out = mac.setup();
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let message = line["error"]["message"].as_str().unwrap();
+    assert!(message.starts_with("Can't write"), "{line}");
+    assert_eq!(std::fs::read_to_string(&other).unwrap(), "theirs");
+    let mode = std::fs::metadata(&other).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o644);
+    assert!(mac.calls().is_empty(), "{}", mac.calls());
+}
+
+#[test]
 fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater() {
     let mac = Mac::new(true);
     let out = mac.setup();
@@ -374,7 +399,7 @@ fn a_key_that_overrides_claudes_login_is_named_not_logged_in_again() {
 fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     let mac = Mac::new(true);
     said(&mac.setup());
-    // With nothing newer and no answer to print, the fake updaters fail.
+    mac.write("update-fails", "");
     let out = mac.setup();
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let message = line["error"]["message"].as_str().unwrap();
@@ -394,10 +419,6 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     in_session.env("PLOW_API_BASE", "https://session.example");
     in_session.env("PLOW_API_URL", "https://session.example");
     let first = said(&mac.answer(&mut in_session, "\nRobin\n\n\n"));
-    for program in ["latch", "kitchen"] {
-        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
-        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
-    }
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first.find("Press Enter to open Robin").expect(&first);
     for (line, after) in [
@@ -470,10 +491,6 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     assert!(!pending.exists(), "no create is pending either");
 
     // Then yes to its folder, the number, and Enter; kitchen can't start it.
-    for program in ["latch", "kitchen"] {
-        let answer = mac.home.path().join(format!(".local/bin/{program}.answer"));
-        std::fs::write(answer, r#"{"updated":false}"#).unwrap();
-    }
     mac.write("stuck", "");
     let out = mac.answering("Robin\n\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
