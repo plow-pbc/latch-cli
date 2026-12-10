@@ -1,11 +1,11 @@
 name: release
 # A release is a manual run from main: it mints v<version>-<run number>, e.g.
 # v0.1.0-1327, titled `latch 0.1.0 (1327)`, builds the Linux archives (the
-# package workflow), builds, signs and notarizes the macOS ones, checks them
-# all (the package workflow again), signs SHA256SUMS with latch's release
-# key, uploads the release to releases.plow.co/latch-cli/releases/<tag>/ and
-# adds the same files to a draft release it made at the start, for a person
-# to publish. Publishing it runs the promote workflow, which makes it the
+# package workflow), builds, signs and notarizes the macOS ones and a disk
+# image of each one's app, checks them all (the package workflow again),
+# signs SHA256SUMS with latch's release key, uploads the release to
+# releases.plow.co/latch-cli/releases/<tag>/ and adds the same files to a
+# draft release it made at the start, for a person to publish. Publishing it runs the promote workflow, which makes it the
 # release install.sh installs and latest.json names. The full macOS test
 # suite runs beside the build (its debug, fake-gog test build shares nothing
 # with the release build), and nothing is uploaded unless it passes too. The run number is the build
@@ -180,13 +180,7 @@ jobs:
           # notarized too. Only the app can carry a stapled ticket; Gatekeeper
           # finds the reader's online.
           ditto -c -k --keepParent "unpacked/$NAME" "$RUNNER_TEMP/latch.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/latch.zip" --keychain-profile latch-notary \
-            --keychain "$KEYCHAIN_PATH" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
-          id=$(jq -r .id "$RUNNER_TEMP/notary.json")
-          if [[ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]]; then
-            xcrun notarytool log "$id" --keychain-profile latch-notary --keychain "$KEYCHAIN_PATH"
-            exit 1
-          fi
+          sh scripts/macos-notarize.sh "$RUNNER_TEMP/latch.zip" "$KEYCHAIN_PATH"
           xcrun stapler staple "$app"
       - name: Verify and repackage
         shell: bash
@@ -225,10 +219,39 @@ jobs:
           notarized --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
           "unpacked/$NAME/latch" --version
           tar -czf "dist/$NAME.tar.gz" -C unpacked "$NAME"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      # The disk image people drag the app to Applications from: the app as
+      # signed, stapled and checked above, beside a link to /Applications,
+      # laid out as latch/macos/dmg-settings.py says. dmgbuild writes the
+      # Finder window's .DS_Store itself, with no Finder to drive. The image
+      # is signed, notarized and stapled too, so a quarantined copy opens
+      # offline; the app inside keeps its own ticket once dragged out.
+      - name: Disk image
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/pip" install --require-hashes --no-deps -r latch/macos/dmg-requirements.txt
+          dmg="dist/$NAME.dmg"
+          "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
+            -D app="unpacked/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
+            "$LATCH_APP_NAME" "$dmg"
+          "$RUNNER_TEMP/dmgbuild/bin/python" scripts/check-dmg.py "$dmg" "$LATCH_APP_NAME"
+          codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$dmg"
+          sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"
+          xcrun stapler staple "$dmg"
+          xcrun stapler validate "$dmg"
+          codesign -dvvv "$dmg" 2>&1 | grep -Fx "TeamIdentifier=$LATCH_TEAM_ID"
+          assessment=$(spctl --assess -vvv --type open --context context:primary-signature "$dmg" 2>&1) || true
+          echo "$assessment"
+          grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
       - uses: actions/upload-artifact@v4
         with:
           name: latch-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.dmg
           if-no-files-found: error
       - name: Remove signing keychain
         if: always()
