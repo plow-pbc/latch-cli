@@ -167,11 +167,11 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "setup",
-        output: "Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
+        output: "On a Mac. Text for a person at a terminal, not JSON: the Plow logo, then a line for each step.",
         side_effects: Some(
-            "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin); latch's runs only once its release's signed SHA256SUMS lists it. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
+            "Installs what is missing: tmux with Homebrew, and Claude Code, latch and kitchen with their own installers (into ~/.local/bin); latch's and kitchen's run only once their release's signed SHA256SUMS lists them. Updates latch and kitchen through `latch update` and `kitchen update`, which never install an older release. Runs Claude Code's own sign-in if it is signed out.",
         ),
-        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release or, for latch, reinstalls the same one to repair it. When an update stops a latch host running in a terminal, it prints the command that starts it again.",
+        retry: "Safe to run again: it installs only what is missing, and updates only to a newer release or, for latch, reinstalls the same one to repair it. When an update stops a latch host running in a terminal, it says to start it again with the flags it had.",
         examples: &[Example {
             what: "Set up this Mac",
             args: &["setup"],

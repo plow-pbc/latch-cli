@@ -48,7 +48,7 @@ pub enum Command {
     Chat(ChatCommand),
     /// Start Claude Code as this machine's Plow agent, in a folder it trusts, with plow's plugin installed
     Claude(ClaudeArgs),
-    /// At a terminal: install what a Plow agent runs on, and sign in to Claude Code; safe to run again
+    /// On a Mac, at a terminal: install what a Plow agent runs on, and sign in to Claude Code; safe to run again
     Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,

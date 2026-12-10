@@ -31,7 +31,7 @@ pub fn run() -> Result<(), Failure> {
     )?;
     // Its own setup and login are left to plow's.
     let latch = || {
-        let (dir, tag) = latch_installer()?;
+        let (dir, tag) = LATCH.installer()?;
         let script = dir.path().join("install.sh");
         Ok(installs(
             Command::new("/bin/sh")
@@ -40,10 +40,15 @@ pub fn run() -> Result<(), Failure> {
         ))
     };
     tool("latch", latch, true)?;
-    let kitchen = "https://github.com/plow-pbc/kitchen/releases/latest/download/install.sh";
-    tool("kitchen", || fetched(kitchen, "/bin/sh"), true)?;
+    let kitchen = || {
+        let (dir, _) = KITCHEN.installer()?;
+        Ok(installs(
+            Command::new("/bin/sh").arg(dir.path().join("install.sh")),
+        ))
+    };
+    tool("kitchen", kitchen, true)?;
     claude_signed_in(&claude)?;
-    say("Done. Run plow setup again any time.");
+    say(&format!("Done. Run {} again any time.", again()));
     Ok(())
 }
 
@@ -78,65 +83,96 @@ fn private_folder() -> Result<tempfile::TempDir, Failure> {
     })
 }
 
-/// latch's releases, and the minisign key (id DA695E5C4D2D36B9) they are
-/// signed with; a debug build takes another from `PLOW_TEST_RELEASE_KEY`.
-const LATCH_RELEASES: &str = "https://releases.plow.co/latch-cli";
-const RELEASE_KEY: &str = "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu";
+/// Where a program's signed releases are, below `base`: `latest`, naming
+/// the newest, and each release's `SHA256SUMS` and `install.sh` in
+/// `folder/<tag>/`, both signatures' trusted comments `<program> <tag>`.
+struct Releases {
+    program: &'static str,
+    base: &'static str,
+    latest: &'static str,
+    folder: &'static str,
+    /// The minisign public key; a debug build takes another from
+    /// `PLOW_TEST_RELEASE_KEY`.
+    key: &'static str,
+}
 
-/// The newest latch release's tag, and a folder only this user can open
-/// holding its install.sh, once that checks
-/// out: `latest.json` names the release and `SHA256SUMS` lists the
-/// installer's hash, each signed with the release key as `latch <tag>`. The
-/// installer then checks everything it downloads in turn.
-fn latch_installer() -> Result<(tempfile::TempDir, String), Failure> {
-    let test_key = std::env::var("PLOW_TEST_RELEASE_KEY").ok();
-    let key = test_key.filter(|_| cfg!(debug_assertions));
-    let key = key.as_deref().unwrap_or(RELEASE_KEY);
-    let get = |path: &str| {
-        let out = Command::new("curl")
-            .args(["-fsSL", &format!("{LATCH_RELEASES}/{path}")])
-            .output();
-        let out = out.ok().filter(|out| out.status.success());
-        out.map(|out| out.stdout)
-            .ok_or_else(|| Failure::new(FAILED, format!("could not download latch's {path}")))
-    };
-    let refused = |why: String| {
-        Failure::new(
-            BAD_SIGNATURE,
-            format!("skipped installing latch because its installer failed verification ({why})"),
-        )
-    };
-    let signed = |path: &str, bytes: &[u8], tag: &str| {
-        let signature = get(&format!("{path}.minisig"))?;
-        signature::check(key, "latch", tag, bytes, &signature)
-            .map_err(|why| refused(format!("{path} {why}")))
-    };
-    let latest = get("latest.json")?;
-    let tag = serde_json::from_slice::<Value>(&latest).unwrap_or_default()["tag"]
-        .as_str()
-        .map(String::from);
-    let tag = tag.ok_or_else(|| refused("latest.json names no release".into()))?;
-    signed("latest.json", &latest, &tag)?;
-    let sums_path = format!("releases/{tag}/SHA256SUMS");
-    let sums = get(&sums_path)?;
-    signed(&sums_path, &sums, &tag)?;
-    let script = get(&format!("releases/{tag}/install.sh"))?;
-    let hash: String = Sha256::digest(&script)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    if !String::from_utf8_lossy(&sums)
-        .lines()
-        .any(|line| line == format!("{hash}  install.sh"))
-    {
-        return Err(refused(format!(
-            "its install.sh is not the one {tag}'s SHA256SUMS lists"
-        )));
+const LATCH: Releases = Releases {
+    program: "latch",
+    base: "https://releases.plow.co/latch-cli",
+    latest: "latest.json",
+    folder: "releases",
+    key: "RWS5Ni1NXF5p2g7U9HvReN/6scLD8gpzhEZVW//t8Dkn4SyhqAdExFTu",
+};
+
+const KITCHEN: Releases = Releases {
+    program: "kitchen",
+    base: "https://github.com/plow-pbc/kitchen/releases",
+    latest: "latest/download/latest.json",
+    folder: "download",
+    key: "RWSedcUWMQFtSqUudjZcwrlSNZhdpiJg41KYmGVXvc9oR1B8+ww7f4eF",
+};
+
+impl Releases {
+    /// The newest release's tag, and a folder only this user can open holding
+    /// its install.sh, once that checks out: `latest` names the release and its
+    /// `SHA256SUMS` lists the installer's hash, each signed with the key. The
+    /// installer then checks what it downloads in turn.
+    fn installer(&self) -> Result<(tempfile::TempDir, String), Failure> {
+        let program = self.program;
+        let test_key = std::env::var("PLOW_TEST_RELEASE_KEY").ok();
+        let key = test_key.filter(|_| cfg!(debug_assertions));
+        let key = key.as_deref().unwrap_or(self.key);
+        let get = |path: &str| {
+            let out = Command::new("curl")
+                .args(["-fsSL", &format!("{}/{path}", self.base)])
+                .output();
+            let out = out.ok().filter(|out| out.status.success());
+            out.map(|out| out.stdout).ok_or_else(|| {
+                Failure::new(FAILED, format!("could not download {program}'s {path}"))
+            })
+        };
+        let refused = |why: String| {
+            Failure::new(
+                BAD_SIGNATURE,
+                format!(
+                    "skipped installing {program} because its installer failed verification ({why})"
+                ),
+            )
+        };
+        let signed = |path: &str, bytes: &[u8], tag: &str| {
+            let signature = get(&format!("{path}.minisig"))?;
+            signature::check(key, program, tag, bytes, &signature)
+                .map_err(|why| refused(format!("{path} {why}")))
+        };
+        let latest = get(self.latest)?;
+        let tag = serde_json::from_slice::<Value>(&latest).unwrap_or_default()["tag"]
+            .as_str()
+            .map(String::from);
+        let tag = tag.ok_or_else(|| refused(format!("{} names no release", self.latest)))?;
+        signed(self.latest, &latest, &tag)?;
+        let sums_path = format!("{}/{tag}/SHA256SUMS", self.folder);
+        let sums = get(&sums_path)?;
+        signed(&sums_path, &sums, &tag)?;
+        let script = get(&format!("{}/{tag}/install.sh", self.folder))?;
+        let hash: String = Sha256::digest(&script)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        if !String::from_utf8_lossy(&sums)
+            .lines()
+            .any(|line| line == format!("{hash}  install.sh"))
+        {
+            return Err(refused(format!(
+                "its install.sh is not the one {tag}'s SHA256SUMS lists"
+            )));
+        }
+        let dir = private_folder()?;
+        let saved = std::fs::write(dir.path().join("install.sh"), script);
+        saved.map_err(|e| {
+            Failure::new(FAILED, format!("could not save {program}'s installer: {e}"))
+        })?;
+        Ok((dir, tag))
     }
-    let dir = private_folder()?;
-    let saved = std::fs::write(dir.path().join("install.sh"), script);
-    saved.map_err(|e| Failure::new(FAILED, format!("could not save latch's installer: {e}")))?;
-    Ok((dir, tag))
 }
 
 /// `name` where it is, else installed by `install`. With
@@ -181,39 +217,50 @@ fn tool(
             },
             (true, _) => format!("{name}: {before}, unchanged"),
         });
-        if let Some(next) = answer["host"]["next"].as_str() {
-            let program = next.strip_prefix(name).unwrap_or(next);
-            let next = format!("{}{program}", quoted(&path));
+        // latch's own hint drops the flags the host had, such as --deny-exec.
+        if answer["host"]["next"].is_string() {
+            let serve = format!("{} serve", quoted(&path));
             say(&format!(
-                "{name}: its host stopped for the update; start it again with {next}"
+                "{name}: its host stopped for the update; start it again with {serve} and the flags it had"
             ));
         }
         return Ok(path);
     }
     if name == "tmux" && find("brew").is_none() {
         let message = "kitchen runs the agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH";
-        let fix =
-            "install Homebrew from https://brew.sh (or add it to PATH), then run plow setup again";
-        return Err(Failure::new(NEEDS_SETUP, message.into()).next(fix));
+        let fix = format!(
+            "install Homebrew from https://brew.sh (or add it to PATH), then run {}",
+            again()
+        );
+        return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
     }
     say(&format!("Installing {name}…"));
     let installed = install()?;
     let path = find(name).filter(|_| installed);
-    let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
-    let failed =
-        || Failure::new(FAILED, format!("{name} did not install")).next(&format!("{plow} setup"));
+    let failed = || Failure::new(FAILED, format!("{name} did not install")).next(&again());
     let path = path.ok_or_else(failed)?;
     say(&format!("{name}: installed {}", version(&path)));
     Ok(path)
 }
 
+/// This setup again, by the path of this plow, which PATH may lack.
+fn again() -> String {
+    std::env::current_exe().map_or("plow setup".into(), |plow| {
+        format!("{} setup", quoted(&plow))
+    })
+}
+
 /// `name` in a folder on PATH, else in ~/.local/bin, where the installers
-/// put it whether or not PATH has it yet.
+/// put it whether or not PATH has it yet; absolute, so it runs from any folder.
 fn find(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let local = std::env::home_dir().map(|home| home.join(".local/bin"));
-    let mut dirs = std::env::split_paths(&path).chain(local);
-    dirs.find_map(|dir| Some(dir.join(name)).filter(|file| file.is_file()))
+    let mut files = std::env::split_paths(&path)
+        .chain(local)
+        .map(|dir| dir.join(name));
+    files
+        .find(|file| file.is_file())
+        .and_then(|file| std::path::absolute(file).ok())
 }
 
 /// What `PROGRAM --version` says, as `kitchen 0.1.0 (28)` or the version in
@@ -260,15 +307,15 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     let answered = Command::new(claude)
         .args(["-p", "Reply with OK."])
         .current_dir(empty.path())
+        // A plow plugin installed for every folder must not receive the agent's chats here.
+        .env("PLOW_RECEIVE", "off")
         .stdin(Stdio::null())
         .output();
     if !answered.is_ok_and(|out| out.status.success()) {
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());
-        let fix = key.map_or(login, |key| {
-            format!("unset {key}, then run plow setup again")
-        });
+        let fix = key.map_or(login, |key| format!("unset {key}, then run {}", again()));
         let message = "Claude Code is signed in but could not answer a request";
         return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
     }
