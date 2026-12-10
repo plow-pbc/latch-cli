@@ -168,11 +168,20 @@ pub(crate) fn for_owner(program: &Path) -> Command {
 fn with_installed(path: &str) -> String {
     let home = std::env::home_dir().unwrap_or_default();
     let [local, pixi] = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir).display().to_string());
-    let first = [&local, &pixi, "/opt/homebrew/bin", "/usr/local/bin"];
+    // This plow's own folder first: the sous's plugin runs `plow` by name.
+    let exe = std::env::current_exe().ok();
+    let own = exe
+        .as_deref()
+        .and_then(Path::parent)
+        .map(|dir| dir.display().to_string());
+    let own = own.unwrap_or_default();
+    let first = [&own, &local, &pixi, "/opt/homebrew/bin", "/usr/local/bin"];
+    let mut first: Vec<&str> = first.into_iter().filter(|dir| !dir.is_empty()).collect();
+    first.dedup();
     let rest = path
         .split(':')
         .filter(|dir| !dir.is_empty() && !first.contains(dir));
-    let dirs: Vec<_> = first.into_iter().chain(rest).collect();
+    let dirs: Vec<_> = first.iter().copied().chain(rest).collect();
     dirs.join(":")
 }
 
@@ -415,8 +424,10 @@ mod tests {
                 .contains("tmux not found")
         );
         let home = std::env::home_dir().unwrap();
+        let own = std::env::current_exe().unwrap();
         let first = format!(
-            "{}:{}:/opt/homebrew/bin:/usr/local/bin:",
+            "{}:{}:{}:/opt/homebrew/bin:/usr/local/bin:",
+            own.parent().unwrap().display(),
             home.join(".local/bin").display(),
             home.join(".pixi/bin").display()
         );

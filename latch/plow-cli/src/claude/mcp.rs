@@ -1008,8 +1008,9 @@ mod tests {
         );
     }
 
-    /// Setup marks an agent it just made new: the owner's reply to its
-    /// greeting, sent before its first session, is delivered, not history.
+    /// Setup seeds an empty record for an agent it just made: the owner's
+    /// reply to its greeting, sent before its first session, is delivered,
+    /// not history.
     #[tokio::test(start_paused = true)]
     async fn a_new_agents_first_session_gets_what_came_before_it() {
         let (home, chats) = folders();
@@ -1021,13 +1022,12 @@ mod tests {
             "Hey, I'm Robin, your agent.",
         );
         say(chats.path(), "c1", "m2", "inbound", "hi Robin");
-        super::super::mark_new(home.path()).unwrap();
+        let base = format!("dir:{}", chats.path().display());
+        super::super::seed(home.path(), Path::new(FOLDER), &base, "agt_test").unwrap();
         let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         assert!(first.take().await.unwrap().contains(">hi Robin<"));
         assert_eq!(first.take().await, None);
-        // Only that first session: the mark is gone.
-        assert!(!home.path().join("claude/receive/new").exists());
     }
 
     #[tokio::test(start_paused = true)]

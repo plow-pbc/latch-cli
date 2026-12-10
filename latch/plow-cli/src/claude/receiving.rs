@@ -121,17 +121,6 @@ impl Receiving {
         Ok(fresh)
     }
 
-    /// Whether setup marked the agent new (`mark_new`).
-    pub fn is_new(&self) -> bool {
-        self.home.join("new").exists()
-    }
-
-    /// The mark goes once this folder's first record is kept: a session in
-    /// another folder later starts at the history boundary.
-    pub fn not_new(&self) {
-        let _ = std::fs::remove_file(self.home.join("new"));
-    }
-
     /// Why this server doesn't receive, once it knows.
     pub fn refused(&self) -> Option<Failure> {
         self.refused.lock().unwrap().clone()
@@ -175,21 +164,18 @@ fn in_use() -> Failure {
     .next("Use that session, or end it and restart this one (/exit, then claude --resume).")
 }
 
-/// Marks the agent whose plow folder is `home` new, as setup makes it: its
-/// first session delivers each chat from its first message, so a reply to
-/// its greeting sent before that session started is not taken as history.
-/// Returns the folder the mark is in.
-pub fn mark_new(home: &Path) -> Result<PathBuf, Failure> {
+/// Keeps an empty record for the agent `agent` at `base` in `folder`,
+/// unless one is kept: setup does, for an agent it just made, so the first
+/// session there delivers each chat from its first message, and a reply to
+/// the agent's greeting sent before that session is not taken as history.
+pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
     let dir = home.join("claude").join("receive");
-    let file = dir.join("new");
-    // Empty, and never through a link that could point elsewhere.
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut open = File::options();
-    open.create(true).truncate(false).write(true);
-    open.custom_flags(libc::O_NOFOLLOW);
-    (std::fs::create_dir_all(&dir).and_then(|()| open.open(&file)))
-        .map(|_| dir)
-        .map_err(|e| broken(&file, e))
+    let file = dir.join(format!("{}.json", key(folder, base, agent)));
+    std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
+    if std::fs::symlink_metadata(&file).is_ok() {
+        return Ok(());
+    }
+    write(&file, &Record::default())
 }
 
 /// Who receives on this machine, for `plow status`: each lock a live

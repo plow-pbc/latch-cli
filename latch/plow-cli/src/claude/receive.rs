@@ -30,12 +30,7 @@ pub async fn run(
     // Once kept, a record knows every chat there was: a chat it lacks came
     // later, while no one received or before a waiting turn was taken, and
     // is delivered from its first message.
-    // An agent setup just made has no history yet, only what was said to
-    // it since: none of that is skipped.
-    if fresh && receiving.is_new() {
-        until_ok(|| async { receiving.begin(Default::default()) }).await;
-        receiving.not_new();
-    } else if fresh {
+    if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
     tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));

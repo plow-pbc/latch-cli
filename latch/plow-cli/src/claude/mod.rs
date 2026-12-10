@@ -28,7 +28,7 @@ mod stub;
 pub(crate) use install::write_plugin;
 pub use install::{Scope, install, uninstall, write_files};
 pub use mcp::serve;
-pub(crate) use receiving::mark_new;
+pub(crate) use receiving::seed;
 
 /// Who receives each agent's chats on this machine: each live lock.
 pub fn receiving() -> Result<Vec<serde_json::Value>, crate::failure::Failure> {

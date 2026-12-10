@@ -86,6 +86,11 @@ pub fn make(
         return Err(fail(message));
     }
     if env.exists() {
+        // A create that finished as an earlier setup stopped.
+        if pending_file.exists() {
+            seed_receiving(&folder, &env)?;
+            let _ = fs::remove_file(&pending_file);
+        }
         return existing(latch, folder, &env);
     }
     loop {
@@ -112,10 +117,7 @@ pub fn make(
         fs::File::open(&pending_file)
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
-        // Marked new before latch can make it, so an agent setup made is
-        // marked even if setup stops right after; synced with the rest.
-        let marked = crate::claude::mark_new(&home)?;
-        sync_dirs(&marked)?;
+        sync_dirs(&home)?;
         let greeting = format!(
             "Hey, I'm {}, your agent. Text me here anytime.",
             pending.name
@@ -144,6 +146,7 @@ pub fn make(
                 fs::File::open(&home)
                     .and_then(|dir| dir.sync_all())
                     .map_err(|err| failed(&home, err))?;
+                seed_receiving(&folder, &env)?;
                 let _ = fs::remove_file(&pending_file);
                 return Ok(Agent {
                     folder,
@@ -199,15 +202,31 @@ pub fn make(
     }
 }
 
-/// The folder's agent, already made: shown by latch from the uid its file
-/// keeps.
-fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
+/// The agent `env` keeps the credential of, by the uid latch notes in it.
+fn uid(env: &Path) -> Result<String, Failure> {
     let file = fs::read_to_string(env).map_err(|err| failed(env, err))?;
     let uid = file
         .lines()
         .find_map(|line| line.strip_prefix("# plow-agent-uid: "));
     let uid = uid.ok_or_else(|| fail(format!("{} names no agent", env.display())))?;
-    let shown = latch_json(latch, &["agents", "show", uid.trim()])?;
+    Ok(uid.trim().to_string())
+}
+
+/// The new agent's first session in `folder` delivers what was said to it
+/// since it was made, as kitchen's sous will see it: the folder's real path,
+/// and the base of the credential its `.plow` holds.
+fn seed_receiving(folder: &Path, env: &Path) -> Result<(), Failure> {
+    let home = folder.join(".plow");
+    let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
+    let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
+    let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
+    crate::claude::seed(&home, &real, &base, &uid(env)?)
+}
+
+/// The folder's agent, already made: shown by latch from the uid its file
+/// keeps.
+fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
+    let shown = latch_json(latch, &["agents", "show", &uid(env)?])?;
     Ok(Agent {
         folder,
         name: text(&shown, "/agent/name"),
@@ -464,6 +483,13 @@ esac
         fs::remove_file(dir.path().join("fail")).unwrap();
         // Then no number is asked again: the same create, the same key.
         run(dir.path(), "robin\ny\n").0.unwrap();
+        // Its first session will deliver from each chat's first message.
+        let receive = dir.path().join("agents/robin/.plow/claude/receive");
+        let records = fs::read_dir(receive).unwrap().flatten();
+        let records: Vec<_> = records
+            .map(|entry| fs::read_to_string(entry.path()).unwrap())
+            .collect();
+        assert_eq!(records, [r#"{"cursors":{}}"#]);
         let creates = creates(dir.path());
         assert_eq!(creates.len(), 4);
         assert!(creates.iter().all(|create| *create == creates[0]));
