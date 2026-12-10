@@ -6,6 +6,11 @@
 //!
 //! The token the test's fake Plow mints for the account is `shop=ORIGIN`,
 //! the test shop the email links to.
+//!
+//! It also answers `calendar freebusy` as Google does: each calendar asked
+//! for under its own id, except `UNSHARED`, a person's address whose
+//! free/busy is not shared with the account, which Google can answer under
+//! `primary` with the account's own busy time.
 
 use std::process::ExitCode;
 
@@ -17,6 +22,9 @@ compile_error!("the fake-gog feature is for tests only: it never builds in relea
 /// A string only a build with the stand-in holds (each answer carries
 /// it), which the release workflow checks its binaries never do.
 pub const MARKER: &str = "latch-fake-gog-test-only";
+
+/// The calendar Google answers under `primary` (see the module comment).
+const UNSHARED: &str = "unshared@example.com";
 
 /// Runs as gog when this binary was started under that name.
 pub fn run_if_gog() -> Option<ExitCode> {
@@ -40,6 +48,9 @@ pub fn run_if_gog() -> Option<ExitCode> {
 
 /// gog's JSON for the command in `args`, after its global flags.
 fn answer(args: &[String], shop: &str) -> Option<Value> {
+    if let Some(at) = args.iter().position(|arg| arg == "freebusy") {
+        return Some(free_busy(&args[at + 1..]));
+    }
     let at = args.iter().position(|arg| arg == "gmail")?;
     let words: Vec<&str> = args[at + 1..]
         .iter()
@@ -72,4 +83,36 @@ fn answer(args: &[String], shop: &str) -> Option<Value> {
         })),
         _ => None,
     }
+}
+
+/// Google's free/busy answer for the calendars in `args`, after the verb:
+/// the positional list and each `--cal`, comma lists both, as gog reads
+/// them; `primary` when none is named.
+fn free_busy(args: &[String]) -> Value {
+    let mut asked = Vec::new();
+    let mut words = args.iter();
+    while let Some(word) = words.next() {
+        let list = match word.as_str() {
+            "--cal" => words.next(),
+            "--from" | "--to" => {
+                words.next();
+                None
+            }
+            flag if flag.starts_with('-') => None,
+            _ => Some(word),
+        };
+        asked.extend(list.into_iter().flat_map(|list| list.split(',')));
+    }
+    if asked.is_empty() {
+        asked.push("primary");
+    }
+    let busy = |at: &str| json!({"busy": [{"start": format!("{at}T17:00:00Z"), "end": format!("{at}T18:00:00Z")}]});
+    let calendars: serde_json::Map<String, Value> = asked
+        .into_iter()
+        .map(|id| match id {
+            UNSHARED | "primary" => ("primary".to_owned(), busy("2026-12-11")),
+            id => (id.to_owned(), busy("2026-12-12")),
+        })
+        .collect();
+    json!({"calendars": calendars})
 }

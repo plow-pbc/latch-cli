@@ -69,6 +69,11 @@ calendars/events/freebusy/conflicts merge the requested accounts, or all
 connected accounts, running at most four at once; an account the owner
 connected without that kind of read (Plow's token answer gives each
 account's `capabilities`) is skipped with reason `no_access` instead of run.
+Free/busy reports only the calendars asked for: Google can answer a person's
+calendar that is not shared with the account under `primary`, with the
+account's own busy time, so unless `primary` was asked for (by name, by
+naming no calendar, or `--all`) that answer is dropped and each calendar
+asked for without an answer of its own comes back with a `notShared` error.
 Other operations need one account. Calendar event lists read `--max 100` and use the host's time zone
 (`--timezone`) unless the agent chose; merged ones come back compact
 (`summary`, `startDayOfWeek`, `startLocal`, `endLocal`, `allDay`,

@@ -97,6 +97,9 @@ time, read the window across those shown calendars: `calendar freebusy --cal
 <email>` when you need the titles too. `calendar conflicts` answers something
 else: it pairs commitments that overlap each other on DIFFERENT calendars,
 so an empty result proves nothing about whether the owner is free.
+Someone else's calendar answers only if they share its free/busy with the
+account: an item with `errors` (`notShared`, `notFound`) and no `busy` is
+unknown, not free.
 
 **Everything else runs on ONE account**, reads included: `{"account",
 "result", "files", "audit_id", "host"}`, where `result` is gog's JSON. With more than

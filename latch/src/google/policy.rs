@@ -164,6 +164,27 @@ impl Plan {
         self.command == "calendar.events" && !self.projected()
     }
 
+    /// The calendars a `calendar freebusy` asked for, as gog reads them (the
+    /// positional list and each `--cal`, comma lists both), when `primary`
+    /// is not among them. `None` for any other command, and when `primary`
+    /// was asked for: by name, by naming none, or with `--all`.
+    pub fn free_busy_without_primary(&self) -> Option<Vec<String>> {
+        if self.command != "calendar.freebusy" || self.flag("all") == Some("true") {
+            return None;
+        }
+        let cal = self.flags.iter().filter(|(name, _)| name == "cal");
+        let asked: Vec<String> = cal
+            .map(|(_, value)| value)
+            .chain(&self.positionals)
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        let primary = asked.is_empty() || asked.iter().any(|id| id.eq_ignore_ascii_case("primary"));
+        (!primary).then_some(asked)
+    }
+
     /// For a timed `calendar create`, which is checked for conflicts first:
     /// the calendar it books on. `None` for every other command, and for an
     /// all-day create.
