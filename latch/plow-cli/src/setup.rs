@@ -114,8 +114,10 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
             return Err(failure.detail("cause", e.to_string()));
         }
     };
-    let projects = &settings["projects"];
-    if !settings.is_object() || !(projects.is_null() || projects.is_object()) {
+    let key = folder.to_string_lossy();
+    let object_or_none = |value: &Value| value.is_null() || value.is_object();
+    let (projects, project) = (&settings["projects"], &settings["projects"][key.as_ref()]);
+    if !settings.is_object() || !object_or_none(projects) || !object_or_none(project) {
         return Err(not_json());
     }
     let before = settings.clone();
@@ -123,7 +125,7 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
     if settings["theme"].is_null() {
         settings["theme"] = "dark".into();
     }
-    settings["projects"][folder.to_string_lossy().as_ref()]["hasTrustDialogAccepted"] = true.into();
+    settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
     if settings == before {
         return Ok(());
     }
@@ -485,7 +487,12 @@ mod tests {
     fn a_claude_config_that_is_not_its_json_is_left_alone() {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join(".claude.json");
-        for text in ["{oops", "[]", r#"{"projects": []}"#] {
+        for text in [
+            "{oops",
+            "[]",
+            r#"{"projects": []}"#,
+            r#"{"projects": {"/a": []}}"#,
+        ] {
             std::fs::write(&config, text).unwrap();
             let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
             assert!(

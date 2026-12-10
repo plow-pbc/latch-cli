@@ -131,6 +131,12 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
         Err(e) => return Err(cant(&path, e)),
     };
     merge(&mut kept, file);
+    // A renderer chosen means Claude Code never asks which to try; the
+    // person's choice, if the file has one, stands.
+    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
+    if tui.is_null() {
+        *tui = "default".into();
+    }
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
     crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
@@ -344,7 +350,7 @@ mod tests {
                 "sous": {"claude": {
                     "model": "opus",
                     "pluginDirs": [plugin],
-                    "settings": {"env": env},
+                    "settings": {"env": env, "tui": "default"},
                 }},
                 "cooks": {"claude": {"settings": {
                     "enabledPlugins": {"plow@plow": false},
@@ -353,6 +359,14 @@ mod tests {
                 }}},
             })
         );
+        // A renderer the person chose there stands.
+        let mut chosen = file;
+        chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
+        fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
+        run(&folder, &tools, WATCH).unwrap();
+        let file: Value =
+            serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
+        assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
     }
 
     /// After a restart either may have stopped: a rerun starts only that,
