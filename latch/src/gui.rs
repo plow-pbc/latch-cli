@@ -190,8 +190,12 @@ fn too_old() {
         ) -> i32;
     }
     let header = CFString::new("Latch's window needs macOS 26 or later.");
-    let message =
-        CFString::new("On this Mac, set up Latch in Terminal instead: run `latch setup`.");
+    // An app dragged from the disk image has no `latch` command yet.
+    let message = CFString::new(
+        "On this Mac, set up Latch in Terminal instead: run `latch setup`. If Terminal has no \
+         `latch` command, install it first:\n\ncurl -fsSLO \
+         https://releases.plow.co/latch-cli/install.sh && sh install.sh",
+    );
     let ok = CFString::new("OK");
     let mut response = 0;
     // SAFETY: live CFStrings for the texts; null for the optional icon,
