@@ -34,6 +34,7 @@ pub async fn run(
     // it since: none of that is skipped.
     if fresh && receiving.is_new() {
         until_ok(|| async { receiving.begin(Default::default()) }).await;
+        receiving.not_new();
     } else if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }

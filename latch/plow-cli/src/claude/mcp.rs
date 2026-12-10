@@ -1026,6 +1026,8 @@ mod tests {
         settle().await;
         assert!(first.take().await.unwrap().contains(">hi Robin<"));
         assert_eq!(first.take().await, None);
+        // Only that first session: the mark is gone.
+        assert!(!home.path().join("claude/receive/new").exists());
     }
 
     #[tokio::test(start_paused = true)]

@@ -7,12 +7,21 @@
 //! never get plow. Nothing is registered with Claude Code.
 
 use std::fs;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde_json::{Value, json};
 
 use crate::failure::{FAILED, Failure};
+
+/// Where plow and latch take an agent's credential or a Plow from.
+const PLOW_SESSION_ENV: [&str; 4] = [
+    "PLOW_AGENT_TOKEN",
+    "PLOW_TOKEN_FILE",
+    "PLOW_API_BASE",
+    "PLOW_API_URL",
+];
 
 /// The programs setup works with.
 pub struct Tools {
@@ -58,8 +67,11 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
 /// `latch` never acts as the owner.
 fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     let pinned = |home: &Path| {
-        json!({"PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "",
-               "PLOW_API_BASE": "", "PLOW_API_URL": ""})
+        let mut env = json!({"PLOW_HOME": home});
+        for name in PLOW_SESSION_ENV {
+            env[name] = json!("");
+        }
+        env
     };
     let env = pinned(home);
     let cooks = home.join("cooks");
@@ -79,7 +91,16 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
     let path = folder.join(".kitchen.json");
-    let mut kept = match fs::read(&path) {
+    // Never through a link: setup would copy whatever it points to here.
+    let read = fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .and_then(|mut file| {
+            let mut text = Vec::new();
+            std::io::Read::read_to_end(&mut file, &mut text).map(|_| text)
+        });
+    let mut kept = match read {
         Ok(text) => serde_json::from_slice(&text).map_err(|e| {
             Failure::new(
                 FAILED,
@@ -134,14 +155,7 @@ pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
 /// inside one, carries.
 pub(crate) fn for_owner(program: &Path) -> Command {
     let mut command = Command::new(program);
-    let session = [
-        "LATCH_STATE_DIR",
-        "PLOW_AGENT_TOKEN",
-        "PLOW_TOKEN_FILE",
-        "PLOW_API_BASE",
-        "PLOW_API_URL",
-    ];
-    for name in session {
+    for name in PLOW_SESSION_ENV.into_iter().chain(["LATCH_STATE_DIR"]) {
         command.env_remove(name);
     }
     command
@@ -347,6 +361,23 @@ mod tests {
                 "{latch:?}"
             );
         }
+    }
+
+    /// A link where `.kitchen.json` goes is refused: setup would copy what
+    /// it points to into the agent's folder.
+    #[test]
+    fn a_kitchen_json_link_is_refused() {
+        let (dir, folder, tools) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
+        let secret = dir.path().join("secret");
+        fs::write(&secret, r#"{"key": "do not copy"}"#).unwrap();
+        std::os::unix::fs::symlink(&secret, folder.join(".kitchen.json")).unwrap();
+        assert!(run(&folder, &tools).is_err());
+        assert!(
+            fs::symlink_metadata(folder.join(".kitchen.json"))
+                .unwrap()
+                .is_symlink()
+        );
+        assert!(calls(dir.path(), "kitchen").is_empty());
     }
 
     #[test]

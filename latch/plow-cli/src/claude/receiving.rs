@@ -126,6 +126,12 @@ impl Receiving {
         self.home.join("new").exists()
     }
 
+    /// The mark goes once this folder's first record is kept: a session in
+    /// another folder later starts at the history boundary.
+    pub fn not_new(&self) {
+        let _ = std::fs::remove_file(self.home.join("new"));
+    }
+
     /// Why this server doesn't receive, once it knows.
     pub fn refused(&self) -> Option<Failure> {
         self.refused.lock().unwrap().clone()
