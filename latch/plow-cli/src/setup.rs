@@ -550,12 +550,11 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
             // A plow plugin installed for every folder must not receive the agent's chats here.
             .env("PLOW_RECEIVE", "off")
             .stdin(Stdio::null())
-            .output()
+            .stdout(Stdio::null())
+            .stderr(progress::to_log())
+            .status()
     });
-    if !answered.as_ref().is_ok_and(|out| out.status.success()) {
-        if let Ok(out) = &answered {
-            progress::log(&String::from_utf8_lossy(&out.stderr));
-        }
+    if !answered.is_ok_and(|status| status.success()) {
         // A key in the environment wins over the login; a new login cannot fix it.
         let keys = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
         let key = keys.into_iter().find(|key| std::env::var_os(key).is_some());
