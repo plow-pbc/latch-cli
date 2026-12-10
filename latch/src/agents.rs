@@ -763,6 +763,13 @@ impl CredentialFile {
         if path.symlink_metadata().is_ok() {
             return exists(&path);
         }
+        if path.as_os_str().as_encoded_bytes().ends_with(b"/") {
+            let message = format!(
+                "{} names a folder: give --credential-file a file",
+                path.display()
+            );
+            return Err(Failure::new(code::credential_file_unwritable, message));
+        }
         let opened = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

@@ -4777,6 +4777,11 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             2,
             "credential_file_unwritable",
         ),
+        (
+            with(&["--own", "--credential-file", "no-such.env/"]),
+            2,
+            "credential_file_unwritable",
+        ),
         (with(&["--own", "--credential-file", "-"]), 2, "usage"),
         (
             with(&[
