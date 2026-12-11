@@ -68,7 +68,8 @@ A model judges each action, so it isn't a guarantee.
 ## The vault
 
 The vault keeps logins, cards, identities and notes on the host, encrypted.
-Your agents use them, and latch never hands them the values.
+Your agents use them without latch returning the values; a site can still
+show one (below).
 
 - You add secrets at a prompt, from your phone (`latch vault link`), or from
   another password manager's export (`latch vault import`).
