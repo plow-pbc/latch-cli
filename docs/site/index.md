@@ -40,8 +40,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## First run
 
-The installer starts setup. On macOS 26 or later, the Plow Latch app opens
-and walks you through it.
+Opening Plow Latch starts setup, and so does the installer. On macOS 26 or
+later, the Plow Latch app opens and walks you through it.
 
 1. **Log in to Plow.** Text the code it shows from your phone.
 2. **Optional: connect Google.**
