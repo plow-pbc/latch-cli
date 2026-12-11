@@ -33,6 +33,9 @@
 //!   versions it does not run.
 //! - `leftovers/`: what an older install left in an unmarked `~/.latch`,
 //!   moved there, a folder per run (see `check_format`).
+//! - `app-update/`, on a Mac: the output of the `latch update` Latch's
+//!   window started, which outlives the window (see the app's
+//!   `LatchClient.update`).
 //! - `latch.json`: the folder's format (see `FORMAT`), which every command
 //!   checks before it reads or writes anything else.
 
@@ -132,7 +135,8 @@ impl StateDir {
     /// Refuses unmarked peer state and folders of another format.
     /// Missing, empty or plugin-only folders are initialized only by `create`;
     /// an empty lock file a command left there holds no state either, nor
-    /// does the Finder's `.DS_Store`, nor `leftovers/`. In the default
+    /// does the Finder's `.DS_Store`, nor `leftovers/`, nor `app-update/`,
+    /// where the app has a first `latch update` write. In the default
     /// folder, anything else without a marker is what an older install left:
     /// it is moved into `leftovers/` (`move_aside`), never read or deleted,
     /// and the command goes on.
@@ -198,14 +202,14 @@ impl StateDir {
     }
 
     /// What an unmarked folder holds that latch neither made nor ignores:
-    /// not the plugins or leftovers folder, an empty lock file or a
-    /// `.DS_Store`.
+    /// not the plugins, leftovers or app's update folder, an empty lock
+    /// file or a `.DS_Store`.
     fn leftovers(&self) -> std::io::Result<Vec<String>> {
         let mut found = Vec::new();
         for entry in fs::read_dir(&self.path)? {
             let entry = entry?;
             let path = entry.path();
-            let ours = (["plugins", "leftovers"]
+            let ours = (["plugins", "leftovers", "app-update"]
                 .map(std::ffi::OsStr::new)
                 .contains(&&*entry.file_name())
                 && path.is_dir())
@@ -702,6 +706,23 @@ mod tests {
         fs::create_dir(&finder.path).unwrap();
         fs::write(finder.path.join(".DS_Store"), "finder").unwrap();
         finder.check_format_moving(false).unwrap();
+    }
+
+    /// On a fresh Mac the app starts `latch update` before any command has
+    /// marked the folder, its output going to `app-update/`: that folder is
+    /// the app's, never an older install's, and stays put while it runs.
+    #[test]
+    fn the_apps_update_folder_is_no_leftover() {
+        let dir = test_dir();
+        let state = StateDir::new(Some(dir.path().join(".latch"))).unwrap();
+        fs::create_dir_all(state.path.join("app-update")).unwrap();
+        fs::write(state.path.join("app-update/out.json"), "").unwrap();
+        fs::write(state.path.join("app-update/pid"), "1 1").unwrap();
+
+        state.check_format_moving(true).unwrap();
+        state.check_format_moving(false).unwrap();
+        assert!(state.path.join("app-update/out.json").is_file());
+        assert!(!state.path.join("leftovers").exists());
     }
 
     #[test]
