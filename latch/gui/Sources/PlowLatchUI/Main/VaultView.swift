@@ -38,7 +38,7 @@ struct VaultView: View {
     private func publish(_ canChange: Bool) {
         guard let actions else { return }
         actions.newItem = canChange ? { newItem() } : nil
-        actions.importItems = canChange ? { if let host = app.host { app.beginImport(on: host) } } : nil
+        actions.importItems = canChange ? { source in if let host = app.host { app.beginImport(on: host, from: source) } } : nil
     }
 
     private func newItem() {
@@ -71,9 +71,21 @@ private struct HostVault: View {
                 ContentUnavailableView {
                     Label("No items on \(host.name)", systemImage: "lock.rectangle.stack")
                 } description: {
-                    Text("Agents fill logins and cards from here without ever seeing them. Add an item, or import another password manager's export.")
+                    Text("Agents fill logins and cards from here without ever seeing them. Bring your passwords over from another password manager to get started.")
                 } actions: {
-                    Button("New Item…") { app.sheet = .vaultItem(VaultEditor(on: host)) }
+                    VStack(spacing: 14) {
+                        LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                            ForEach(ImportSource.allCases) { source in
+                                Button { app.beginImport(on: host, from: source) } label: {
+                                    Label(source.guide.name, systemImage: source.guide.symbol).frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                        .controlSize(.large)
+                        .frame(width: 340)
+                        Button("Or add an item by hand…") { app.sheet = .vaultItem(VaultEditor(on: host)) }
+                            .buttonStyle(.link)
+                    }
                 }
             case let .success(vault)? where app.vaultRows(vault).isEmpty:
                 ContentUnavailableView.search(text: app.vaultSearch)
