@@ -657,6 +657,30 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     );
 }
 
+/// A first setup cut off in its browser download (the installer's first
+/// helper) has put in neither gog nor the Messages reader, so the app
+/// finds it unfinished, and the engine folder it began has the next
+/// install name Camoufox, though its engine is not there yet.
+#[test]
+fn a_first_setup_cut_off_in_its_browser_download_is_finished_with_it() {
+    let world = World::new();
+    let state = &world.state.path;
+    let home = tempfile::tempdir().unwrap();
+    let app = home
+        .path()
+        .join("Applications/Plow Latch.app/Contents/MacOS");
+    std::fs::create_dir_all(&app).unwrap();
+    let exe = app.join("latch");
+    std::fs::write(&exe, "").unwrap();
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
+    std::fs::create_dir_all(state.join("plugins/camoufox/1.0/.download.abc")).unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
+    assert_eq!(unfinished.missing, ["gog", "messages"]);
+    assert_eq!(helpers(state), ["--browser", "camoufox"]);
+}
+
 /// A state folder no installer has run on yet, as an app copied from the
 /// disk image starts with, gets the installer's default engine; once one
 /// has, the engines it holds are kept, and none if the owner has none.

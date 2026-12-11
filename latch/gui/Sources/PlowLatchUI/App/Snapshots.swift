@@ -1044,7 +1044,7 @@ package enum SnapshotRunner {
                 let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
                 app.stage(status: try Fixtures.decode(Fixtures.unfinished))
                 app.stage(finishInstall: finish)
-                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: name.hasSuffix("failed") ? 185 : 130),
+                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: name.hasSuffix("failed") ? 170 : 150),
                                  dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
             try await renderAlert(InstallPlace.moveAlert(), dark: dark, file: output.appending(path: "28-move-to-applications-\(dark ? "dark" : "light").png"))
