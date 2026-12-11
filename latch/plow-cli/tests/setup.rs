@@ -250,13 +250,19 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     assert!(first.starts_with("   ▄▄▄██▄▄ "), "the logo first: {first}");
     for line in [
         "  ✓ Nothing set up yet",
-        "    • tmux         keeps your agent running in the background",
+        "    • computer use (latch): lets your agent use this Mac",
+        "    • agent harness (kitchen): starts your agent and keeps it going",
         "  Install them now? [Y/n] ",
-        "  ✓ latch 1.0\n",
-        "  ✓ kitchen 1.0\n",
+        "  ✓ computer use (latch) 1.0\n",
+        "  ✓ agent harness (kitchen) 1.0\n",
     ] {
         assert!(first.contains(line), "{first}");
     }
+    // tmux comes with kitchen, on its line.
+    assert!(
+        !first.contains("tmux") && first.matches("(kitchen) 1.0").count() == 1,
+        "{first}"
+    );
     // What installers print is kept in the log, off the screen.
     assert!(
         !first.contains("brew noise") && !first.contains("Pouring"),
@@ -294,10 +300,10 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     std::fs::write(bin.join("kitchen.newer"), "kitchen 1.1").unwrap();
     let again = said(&mac.setup());
     for line in [
-        "  ✓ 4 of 4 tools already here",
-        "  ✓ latch 9.0 · already installed",
-        "  ✓ latch 9.0 · repaired",
-        "  ✓ kitchen updated from kitchen 1.0 to kitchen 1.1",
+        "  ✓ 3 of 3 tools already here",
+        "  ✓ computer use (latch) 9.0 · already installed",
+        "  ✓ computer use (latch) 9.0 · repaired",
+        "  ✓ agent harness (kitchen) updated from kitchen 1.0 to kitchen 1.1",
         "  ✓ Claude is ready",
     ] {
         assert!(again.contains(line), "{again}");
@@ -326,6 +332,21 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     for installs in ["curl", "brew", "auth login"] {
         assert!(!calls.contains(installs), "{calls}");
     }
+
+    // Without tmux, the agent harness is listed and gets it, kitchen as it was.
+    std::fs::remove_file(mac.fakes.path().join("tmux")).unwrap();
+    // One more answer: the list's own question.
+    let harness = said(&mac.answering("\n\n\n\n\n"));
+    for line in [
+        "  ✓ 2 of 3 tools already here",
+        "    • agent harness (kitchen): starts your agent and keeps it going",
+        "  ✓ agent harness (kitchen) 1.1\n",
+    ] {
+        assert!(harness.contains(line), "{harness}");
+    }
+    let calls = mac.calls();
+    assert!(calls.contains("brew install tmux"), "{calls}");
+    assert!(!calls.contains("kitchen install.sh"), "{calls}");
 }
 
 #[test]
@@ -432,6 +453,19 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
     );
     // Still opened, so the person can answer Claude's first-run screens.
     assert!(calls.contains("kitchen attach"), "{calls}");
+}
+
+#[test]
+fn only_a_yes_installs_what_is_missing() {
+    let mac = Mac::new(true);
+    let out = mac.answering("cancel\n");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && stderr.contains("Nothing was installed."),
+        "{out:?}"
+    );
+    let calls = mac.calls();
+    assert!(!calls.contains("install"), "{calls}");
 }
 
 #[test]

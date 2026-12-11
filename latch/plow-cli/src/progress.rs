@@ -14,7 +14,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use crate::failure::{FAILED, Failure};
-use crate::paint::{self, AMBER, DIM, RED, SHINE, VOLT};
+use crate::paint::{self, AMBER, DIM, RED, VOLT};
 
 /// The log, and its path as shown.
 static LOG: OnceLock<(File, String)> = OnceLock::new();
@@ -111,7 +111,7 @@ pub fn warn(text: &str) {
 }
 
 pub fn heading(title: &str) {
-    say(&format!("\n  {}", paint::bold(title, SHINE)));
+    say(&format!("\n  {}", paint::strong(title)));
 }
 
 pub fn dim(text: &str) -> String {

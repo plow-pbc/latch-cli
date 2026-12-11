@@ -37,6 +37,12 @@ pub fn bold(text: &str, color: Rgb) -> String {
     styled(text, Some(color), None, true)
 }
 
+/// `text` in bold, in the terminal's own text color, which reads on a light
+/// background and a dark one alike; plain `text` when color is off.
+pub fn strong(text: &str) -> String {
+    styled(text, None, None, true)
+}
+
 /// `text` with a foreground and a background color (the logo uses this to
 /// put two colored pixels in one character cell).
 pub fn fg_bg(text: &str, color: Rgb, background: Rgb) -> String {
