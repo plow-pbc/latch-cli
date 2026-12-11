@@ -102,26 +102,25 @@ final class ImportGuide {
     }
 
     /// What didn't come over, and why, most first: the rows of vaults left
-    /// out, those latch set aside or couldn't save, and those not picked.
+    /// out, those latch set aside or couldn't save, those it left unchanged
+    /// (picked or not, with latch's warning if it gave one), and those not
+    /// picked.
     func leftBehind(_ result: ImportResult) -> [(reason: String, titles: [String])] {
         guard let importer, case let .success(preview)? = importer.preview else { return [] }
-        // "in Work, a vault you left out", for a row of one.
         let leftOut = { (vault: ImportPreview.Source?) in
-            vault.flatMap { self.keep.contains($0.id) ? nil : "in \($0.name), a vault you left out" }
+            vault.flatMap { importer.vaults.isEmpty || importer.vaults.contains($0.id) ? nil : "in \($0.name), a vault you left out" }
         }
         var rows = (whole?.items ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
         rows += (whole?.skipped ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
         rows += (preview.skipped ?? []).map { ($0.title, $0.reason) }
-        rows += preview.items.filter { !importer.picked.contains($0.pick) }
-            .map { ($0.title, $0.duplicate ? "already in the vault" : "not picked") }
-        rows += result.failed.map { ($0.title, $0.reason) }
-        var reasons: [String] = []
-        var titles: [String: [String]] = [:]
-        for (title, reason) in rows {
-            if titles[reason] == nil { reasons.append(reason) }
-            titles[reason, default: []].append(title)
+        rows += preview.items.filter(\.duplicate).map { row in
+            (row.title, "left unchanged: " + ((row.warnings ?? []).isEmpty ? "already in the vault" : (row.warnings ?? []).joined(separator: "; ")))
         }
-        return reasons.map { ($0, titles[$0]!) }.sorted { $0.titles.count > $1.titles.count }
+        rows += preview.items.filter { !$0.duplicate && !importer.picked.contains($0.pick) }.map { ($0.title, "not picked") }
+        rows += result.failed.map { ($0.title, $0.reason) }
+        return Dictionary(grouping: rows, by: \.1)
+            .map { (reason: $0.key, titles: $0.value.map(\.0)) }
+            .sorted { (-$0.titles.count, $0.reason) < (-$1.titles.count, $1.reason) }
     }
 
     /// Dropped onto the export's steps: one file, the export.
@@ -140,7 +139,7 @@ final class ImportGuide {
         self.importer = importer
         if let whole {
             ask(whole)
-            if whole != preview { keep = Set(importer.vaults); asking = false }
+            if whole != preview { asking = false }
         }
     }
 }
@@ -318,9 +317,11 @@ struct ImportGuideSheet: View {
                           systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 // One section per 1Password vault, in the export's order.
-                let vaults = (preview.vaults ?? []).map { vault in (name: "\(vault.name) vault", rows: preview.items.filter { $0.vault?.id == vault.id }) }
-                let groups = vaults.isEmpty ? [(name: "", rows: preview.items)] : vaults
-                ForEach(groups, id: \.name) { group in
+                let vaults = (preview.vaults ?? []).map { vault in
+                    (id: Optional(vault.id), name: "\(vault.name) vault", rows: preview.items.filter { $0.vault?.id == vault.id })
+                }
+                let groups = vaults.isEmpty ? [(id: String?.none, name: "", rows: preview.items)] : vaults
+                ForEach(groups, id: \.id) { group in
                     Section {
                         ForEach(group.rows) { row in
                             Toggle(isOn: Binding { importer.picked.contains(row.pick) } set: { on in
@@ -335,7 +336,7 @@ struct ImportGuideSheet: View {
                     } header: {
                         if !group.name.isEmpty { Text(group.name) }
                     } footer: {
-                        if group.name == groups.last?.name {
+                        if group.id == groups.last?.id {
                             Text("Only the rows you pick are imported.").foregroundStyle(.secondary)
                         }
                     }
@@ -394,18 +395,16 @@ struct ImportGuideSheet: View {
                                     Text("\(titles.count)").font(.callout.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text(reason.prefix(1).uppercased() + reason.dropFirst()).fixedSize(horizontal: false, vertical: true)
-                                        Text(titles.prefix(4).joined(separator: ", ") + (titles.count > 4 ? ", …" : ""))
-                                            .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                        Text(titles.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                             }
-                            Text("Importing the same export again is safe: what's already in the vault is recognized.")
-                                .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
                         }
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
-                        Text("Exports leave out passkeys and accounts you sign in to with Google or Apple. Add those by hand with New Item.")
+                        Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
