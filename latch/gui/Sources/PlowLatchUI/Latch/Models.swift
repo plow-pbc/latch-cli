@@ -81,6 +81,9 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     var thisMachine: ThisMachine
     /// The bundle's latch, in words: version, commit and build.
     var version: String?
+    /// `version`'s release and build number, `0.1.0 (197)`; nil from a
+    /// latch older than the field.
+    var versionSummary: String?
     var lastError: LatchFailure?
     var update: Update?
     var unfinishedInstall: UnfinishedInstall?

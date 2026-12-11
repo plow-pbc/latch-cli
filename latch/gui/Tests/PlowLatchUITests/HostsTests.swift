@@ -118,6 +118,16 @@ struct HostSettingsTests {
         #expect(Connections(nil) == .unknown)
     }
 
+    /// A status says its version's release and build number apart from
+    /// the whole line; a latch older than the field leaves it out.
+    @Test func aStatusSaysItsVersionSummary() throws {
+        let serving: LocalStatus = try Fixtures.decode(Fixtures.serving)
+        #expect(serving.versionSummary == "0.1.0 (197)")
+        #expect(serving.version?.hasPrefix("0.1.0 (197): commit") == true)
+        let older: LocalStatus = try Fixtures.decode(Fixtures.laptop)
+        #expect(older.versionSummary == nil)
+    }
+
     /// Another host's version is its own `status --local`, asked with
     /// `--host`; one Plow counts offline isn't asked.
     @Test func anotherHostsVersionIsWhatItSays() async throws {
@@ -129,7 +139,7 @@ struct HostSettingsTests {
         await app.refreshAccount()
         app.chosenHost = "pi-kitchen"
         await app.enter(.host(.settings, app.host))
-        #expect(try app.summaries["pi-kitchen"]?.status?.get().version?.hasPrefix("0.1.0 (138)") == true)
+        #expect(try app.summaries["pi-kitchen"]?.status?.get().versionSummary == "0.1.0 (138)")
         app.chosenHost = "sidecar"
         await app.enter(.host(.settings, app.host))
         #expect(app.summaries["sidecar"]?.status == nil)

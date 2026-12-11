@@ -73,10 +73,24 @@ pub fn version() -> &'static str {
     })
 }
 
+/// The release and build number of `version()`, e.g. `0.1.0 (1327)`, or
+/// `0.1.0` for a local build: the short form an app shows.
+pub fn version_summary() -> String {
+    let package = env!("CARGO_PKG_VERSION");
+    numbered_summary(package, BUILD_NUMBER).unwrap_or_else(|| package.to_owned())
+}
+
+/// `package (number)`, for a numbered build only.
+fn numbered_summary(package: &str, number: Option<&str>) -> Option<String> {
+    number
+        .filter(|number| !number.is_empty())
+        .map(|number| format!("{package} ({number})"))
+}
+
 /// `package (number): about` for a numbered build, else `package (about)`.
 fn version_line(package: &str, number: Option<&str>, about: &str) -> String {
-    match number.filter(|number| !number.is_empty()) {
-        Some(number) => format!("{package} ({number}): {about}"),
+    match numbered_summary(package, number) {
+        Some(summary) => format!("{summary}: {about}"),
         None => format!("{package} ({about})"),
     }
 }
@@ -1940,6 +1954,12 @@ mod tests {
             "0.1.0 (commit abc, local build)"
         );
         assert_eq!(version_line("0.1.0", Some(""), "x"), "0.1.0 (x)");
+        assert_eq!(
+            numbered_summary("0.1.0", Some("1327")).as_deref(),
+            Some("0.1.0 (1327)")
+        );
+        assert_eq!(numbered_summary("0.1.0", None), None);
+        assert_eq!(numbered_summary("0.1.0", Some("")), None);
     }
 
     fn serve(args: &[&str]) -> ServeArgs {
