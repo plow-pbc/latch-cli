@@ -1020,6 +1020,8 @@ fn only_the_vaults_kept_are_matched_previewed_and_saved() {
         false,
     );
     let mut both = parse(&export).unwrap();
+    keep_vaults(&mut both, &[]).unwrap();
+    assert_eq!((both.items.len(), both.skipped.len()), (2, 1));
     mark_against(&own, &mut both).unwrap();
     assert!(both.items.iter().all(|r| r.update.is_none()));
 
@@ -1037,13 +1039,27 @@ fn only_the_vaults_kept_are_matched_previewed_and_saved() {
     let outcome = commit(&mut own, &personal, &[1]);
     assert_eq!(outcome.updated, 1);
     assert_eq!(passwords(&own), ["personal-new"]);
+}
 
-    let mut all = parse(&export).unwrap();
-    keep_vaults(&mut all, &[]).unwrap();
-    assert_eq!((all.items.len(), all.skipped.len()), (2, 1));
-    let unknown = keep_vaults(&mut all, &["v-Nope".into()]).unwrap_err();
-    assert_eq!(unknown.code, "bad_import");
-    assert!(unknown.message.contains("v-Nope"), "{}", unknown.message);
+#[test]
+fn a_vault_with_no_rows_is_listed_and_can_be_kept() {
+    let export = onepux(
+        json!([
+            vault("Personal", json!([pux_login("GitHub")])),
+            vault("Empty", json!([]))
+        ]),
+        false,
+    );
+    let mut parsed = parse(&export).unwrap();
+    assert_eq!(
+        preview(&parsed)["vaults"],
+        json!([
+            {"id": "v-Personal", "name": "Personal", "items": 1},
+            {"id": "v-Empty", "name": "Empty", "items": 0}
+        ])
+    );
+    keep_vaults(&mut parsed, &["v-Personal".into(), "v-Empty".into()]).unwrap();
+    assert_eq!(parsed.items.len(), 1);
 }
 
 #[test]

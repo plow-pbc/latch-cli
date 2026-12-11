@@ -242,9 +242,10 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                     code::no_terminal,
                     "the rows to import are picked at a prompt, and there is no terminal".into(),
                 );
+                let kept: String = vaults.iter().map(|v| format!(" --vault {v}")).collect();
                 failure.next = Some(
                     format!(
-                        "latch vault import {} --preview, then --pick ROWS",
+                        "latch vault import {}{kept} --preview, then --pick ROWS",
                         file.display()
                     )
                     .into(),
@@ -655,19 +656,25 @@ async fn import(
     // One stream: the go-ahead, the bytes, the preview, the picks, the
     // outcome. The host drops the export if the stream ends before picks.
     let (mut send, mut recv) = dial::start(connection, &request).await?;
-    dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
+    let go = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
+    if !vaults.is_empty() && go["vaults"] != json!(vaults) {
+        // A host that predates `--vault` would preview every vault.
+        let mut outdated = Failure::new(
+            code::host_outdated,
+            "that host's latch can't import only some vaults; nothing was sent".into(),
+        );
+        outdated.next = Some("update latch on that host, then run this command again".into());
+        return Err(outdated);
+    }
     wire::copy(&mut export.as_slice(), &mut send, size)
         .await
         .map_err(|_| dial::lost(connection, true))?;
     if preview {
         send.finish().map_err(|_| dial::lost(connection, true))?;
-        let previewed = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
-        only_vaults(&previewed["preview"], vaults)?;
-        return Ok(previewed);
+        return dial::answer(connection, &mut recv, ANSWER_WITHIN).await;
     }
     let previewed = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
     let preview = &previewed["preview"];
-    only_vaults(preview, vaults)?;
     let picks = choose(preview, pick)?;
     if expect.is_some() && preview["expect"].is_null() {
         // A host that predates `expect` would import unchecked.
@@ -688,21 +695,6 @@ async fn import(
     outcome["source"] = preview["source"].clone();
     outcome["picked"] = json!(picks);
     Ok(outcome)
-}
-
-/// A host that predates `--vault` previews every vault: refused before a
-/// row of a vault left out can be picked.
-fn only_vaults(preview: &Value, vaults: &[String]) -> Result<(), Failure> {
-    let mut shown = preview["vaults"].as_array().into_iter().flatten();
-    if vaults.is_empty() || shown.all(|v| vaults.iter().any(|id| v["id"] == **id)) {
-        return Ok(());
-    }
-    let mut outdated = Failure::new(
-        code::host_outdated,
-        "that host's latch can't import only some vaults".into(),
-    );
-    outdated.next = Some("update latch on that host, or import without --vault".into());
-    Err(outdated)
 }
 
 /// The rows `given` names (`--pick`), or those picked at a prompt.
@@ -835,18 +827,6 @@ mod tests {
         assert!(pick("5", 4).is_err());
         assert!(pick("2-1", 4).is_err());
         assert!(pick("x", 4).is_err());
-    }
-
-    #[test]
-    fn a_host_that_previews_a_vault_left_out_is_refused_as_outdated() {
-        let preview = json!({"vaults": [{"id": "personal"}, {"id": "work"}]});
-        let kept = |ids: &[&str]| {
-            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
-            only_vaults(&preview, &ids)
-        };
-        assert!(kept(&[]).is_ok());
-        assert!(kept(&["personal", "work"]).is_ok());
-        assert_eq!(kept(&["personal"]).unwrap_err().code, "host_outdated");
     }
 
     #[test]

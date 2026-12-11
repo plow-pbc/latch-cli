@@ -515,9 +515,9 @@ fn lost() -> Failure {
     )
 }
 
-/// An export sent on the stream after the host's go-ahead, parsed, kept to
-/// the 1Password vaults `args` names (all if none) and marked against the
-/// vault.
+/// An export sent on the stream after the host's go-ahead, which names the
+/// 1Password vaults `args` keeps it to (all if none), parsed, kept to them
+/// and marked against the vault.
 async fn receive(
     vault: &Vault,
     args: &Value,
@@ -533,7 +533,13 @@ async fn receive(
             "that export is too large".into(),
         ));
     }
-    wire::write_frame(send, &frame(json!({})))
+    let vaults: Vec<String> = args["vaults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    wire::write_frame(send, &frame(json!({"vaults": vaults})))
         .await
         .map_err(|_| lost())?;
     let mut bytes = Vec::with_capacity(size as usize);
@@ -542,12 +548,6 @@ async fn receive(
         .map_err(|_| lost())?;
     let mut parsed = import::parse(&bytes)?;
     drop(bytes);
-    let vaults: Vec<String> = args["vaults"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|v| v.as_str().map(str::to_string))
-        .collect();
     import::keep_vaults(&mut parsed, &vaults)?;
     vault.with(|store| import::mark_against(store, &mut parsed))?;
     Ok(parsed)
@@ -894,7 +894,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 next(wire::read_frame(&mut recv).await.unwrap()),
-                json!({"ok": {}})
+                json!({"ok": {"vaults": vaults}})
             );
             wire::copy(&mut &export[..], &mut send, export.len() as u64)
                 .await

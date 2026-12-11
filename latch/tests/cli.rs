@@ -8132,6 +8132,17 @@ fn a_local_vault_import_keeps_only_the_vaults_named() {
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["saved"],
         1
     );
+    // Without a terminal, the way on keeps the vaults named.
+    let refused = latch(
+        &host,
+        &["vault", "import", file, "--vault", "vault-shared"],
+        &[],
+    );
+    let error = one_error_line(&String::from_utf8_lossy(&refused.stderr), Some(2));
+    assert_eq!(
+        error["error"]["next"],
+        format!("latch vault import {file} --vault vault-shared --preview, then --pick ROWS")
+    );
     let unknown = latch(
         &host,
         &["vault", "import", file, "--preview", "--vault", "nope"],
