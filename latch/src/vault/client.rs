@@ -242,13 +242,9 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                     code::no_terminal,
                     "the rows to import are picked at a prompt, and there is no terminal".into(),
                 );
-                let kept: String = vaults.iter().map(|v| format!(" --vault {v}")).collect();
                 failure.next = Some(
-                    format!(
-                        "latch vault import {}{kept} --preview, then --pick ROWS",
-                        file.display()
-                    )
-                    .into(),
+                    "run the same command with --preview, then with --pick ROWS --expect TOKEN (the preview's expect) in place of --preview"
+                        .into(),
                 );
                 return Err(failure);
             }

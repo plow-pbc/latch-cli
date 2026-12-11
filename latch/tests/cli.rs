@@ -8080,7 +8080,7 @@ fn a_local_vault_import_saves_only_picked_rows_without_serve() {
     assert_eq!(error["error"]["code"], "no_terminal", "{error}");
     assert_eq!(
         error["error"]["next"],
-        format!("latch vault import {file} --preview, then --pick ROWS")
+        "run the same command with --preview, then with --pick ROWS --expect TOKEN (the preview's expect) in place of --preview"
     );
     let output = latch(&host, &["vault", "import", file, "--pick", "all"], &[]);
     assert!(output.status.success(), "{output:?}");
@@ -8131,17 +8131,6 @@ fn a_local_vault_import_keeps_only_the_vaults_named() {
     assert_eq!(
         serde_json::from_slice::<Value>(&output.stdout).unwrap()["saved"],
         1
-    );
-    // Without a terminal, the way on keeps the vaults named.
-    let refused = latch(
-        &host,
-        &["vault", "import", file, "--vault", "vault-shared"],
-        &[],
-    );
-    let error = one_error_line(&String::from_utf8_lossy(&refused.stderr), Some(2));
-    assert_eq!(
-        error["error"]["next"],
-        format!("latch vault import {file} --vault vault-shared --preview, then --pick ROWS")
     );
     let unknown = latch(
         &host,
