@@ -296,7 +296,7 @@ pub struct LocalStatus {
     pub state_dir: PathBuf,
     pub version: &'static str,
     /// `version`'s release and build number, `0.1.0 (1327)`.
-    pub version_summary: &'static str,
+    pub version_summary: String,
     pub protocol: u32,
     /// An older latch's plaintext audit log in the state folder, which this
     /// latch never reads: it can be deleted.
