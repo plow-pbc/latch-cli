@@ -1,4 +1,6 @@
-//! Setup's agent step: the person picks a free number and names their agent;
+//! Setup's agent step: the person picks a free number, shown with its
+//! persona's name (the one on its contact card), and names their agent,
+//! that name by default;
 //! latch creates it with their owner login (plow never holds that login), the
 //! agent's line greets them, and its credential lands in
 //! `ROOT/<slug>/.plow/agent.env`. Safe to rerun: an unfinished create is
@@ -37,7 +39,14 @@ struct Pending {
 /// What `make` calls before anything texts the person.
 pub type Ready<'a> = dyn FnMut(&Agent, bool, &mut dyn BufRead) -> Result<(), Failure> + 'a;
 
-/// Asks for a name and a free number, and has `latch` create the agent in a
+/// A free phone line: its uid, number and persona's name, if it has one.
+struct Line {
+    uid: String,
+    number: String,
+    persona: String,
+}
+
+/// Asks for a free number and a name, and has `latch` create the agent in a
 /// folder under `root`, talking to the person over `input` and `out`.
 /// `ready` has the agent, whether it is new, and the input: after each
 /// number the person picks and before latch makes the agent with it, so
@@ -50,10 +59,17 @@ pub fn make(
     out: &mut impl Write,
     ready: &mut Ready,
 ) -> Result<Agent, Failure> {
+    // The number first, so its persona's name can be the agent's. With
+    // none free, an agent already made here is still kept; a new one fails
+    // when it needs a number.
+    let mut picked = pick_line(free_lines(latch)?, input, out)?;
+    let persona = picked.as_ref().map(|line| line.persona.clone());
+    let default = persona.filter(|name| !name.is_empty());
+    let default = default.unwrap_or_else(|| "Agent".into());
     let (name, folder) = loop {
-        let name = ask(input, out, "  Name your agent [Agent]: ")?;
+        let name = ask(input, out, &format!("  Name your agent [{default}]: "))?;
         let name = if name.is_empty() {
-            "Agent".into()
+            default.clone()
         } else {
             name
         };
@@ -105,7 +121,19 @@ pub fn make(
         let pending = match saved {
             Some(pending) => pending,
             None => {
-                let (line, number) = choose_line(latch, input, out)?;
+                let line = picked.take().ok_or_else(|| {
+                    fail("Plow has no free number for an agent right now; try again later")
+                })?;
+                if !line.persona.is_empty() && line.persona != name {
+                    let persona = &line.persona;
+                    let note = format!(
+                        "  Note: {name}'s number goes by {persona}; its contact card shows that name."
+                    );
+                    writeln!(out, "{note}").ok();
+                }
+                let Line {
+                    uid: line, number, ..
+                } = line;
                 let picked = Agent {
                     folder: folder.clone(),
                     name: name.clone(),
@@ -199,6 +227,7 @@ pub fn make(
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
+                picked = pick_line(free_lines(latch)?, input, out)?;
             }
             "no_text_handle" => {
                 let _ = fs::remove_file(&pending_file);
@@ -265,26 +294,37 @@ fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure>
     })
 }
 
-/// Lists the free numbers with one picked at random, so not everyone lands
-/// on the first, and returns the uid and number of the line the person
-/// takes.
-fn choose_line(
-    latch: &Path,
-    input: &mut impl BufRead,
-    out: &mut impl Write,
-) -> Result<(String, String), Failure> {
+/// The lines free for a new agent, as `latch agents lines` lists them.
+fn free_lines(latch: &Path) -> Result<Vec<Line>, Failure> {
     let listed = latch_json(latch, &["agents", "lines"])?;
     let lines = listed["lines"].as_array().into_iter().flatten();
-    let free: Vec<&Value> = lines.filter(|line| line["available"] == true).collect();
-    if free.is_empty() {
-        return Err(fail(
-            "Plow has no free number for an agent right now; try again later",
-        ));
-    }
+    let free = lines.filter(|line| line["available"] == true);
+    Ok(free
+        .map(|line| Line {
+            uid: text(line, "/uid"),
+            number: text(line, "/number"),
+            persona: text(line, "/name"),
+        })
+        .collect())
+}
+
+/// Lists the free numbers, each with its persona's name, one picked at
+/// random so not everyone lands on the first, and returns the line the
+/// person takes; none when none is free.
+fn pick_line(
+    mut free: Vec<Line>,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<Option<Line>, Failure> {
+    let Some(width) = free.iter().map(|line| line.persona.chars().count()).max() else {
+        return Ok(None);
+    };
     let picked = rand::random_range(0..free.len());
     for (i, line) in free.iter().enumerate() {
         let mark = if i == picked { '*' } else { ' ' };
-        writeln!(out, "  {mark} {}) {}", i + 1, text(line, "/number")).ok();
+        let (persona, number) = (&line.persona, &line.number);
+        let shown = format!("{persona:<width$}  {number}");
+        writeln!(out, "  {mark} {}) {}", i + 1, shown.trim_start()).ok();
     }
     loop {
         let answer = ask(input, out, &format!("  Enter option [{}]: ", picked + 1))?;
@@ -292,8 +332,8 @@ fn choose_line(
             "" => Some(picked),
             number => number.parse::<usize>().ok().and_then(|n| n.checked_sub(1)),
         };
-        if let Some(line) = chosen.and_then(|i| free.get(i)) {
-            return Ok((text(line, "/uid"), text(line, "/number")));
+        if let Some(i) = chosen.filter(|&i| i < free.len()) {
+            return Ok(Some(free.swap_remove(i)));
         }
     }
 }
@@ -376,7 +416,8 @@ mod tests {
 
     use super::*;
 
-    /// A stand-in latch with three lines, the middle one held. `agents new`
+    /// A stand-in latch with three lines, the middle one held, and the
+    /// others too while its folder holds `none-free`. `agents new`
     /// writes the credential file as latch does, unless a `fail` file in its
     /// folder holds an error code and exit status to answer with once.
     fn fake_latch(dir: &Path) -> PathBuf {
@@ -386,9 +427,10 @@ mod tests {
             r#"#!/bin/sh
 echo "$*" >> '{d}/calls'
 case "$1 $2" in
-"agents lines") echo '{{"lines": [{{"uid": "ln_1", "number": "+15550000001", "available": true}},
-  {{"uid": "ln_2", "number": "+15550000002", "available": false}},
-  {{"uid": "ln_3", "number": "+15550000003", "available": true}}]}}';;
+"agents lines") [ -e '{d}/none-free' ] && free=false || free=true
+  echo '{{"lines": [{{"uid": "ln_1", "number": "+15550000001", "name": "Elm", "available": '$free'}},
+  {{"uid": "ln_2", "number": "+15550000002", "name": "Oak", "available": false}},
+  {{"uid": "ln_3", "number": "+15550000003", "name": "Juniper", "available": '$free'}}]}}';;
 "agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
 "agents new")
   if [ -e '{d}/fail' ]; then
@@ -437,7 +479,7 @@ esac
     #[test]
     fn only_free_numbers_are_offered_one_picked_at_random_and_the_agent_greets() {
         let dir = tempfile::tempdir().unwrap();
-        let (made, said) = run(dir.path(), "Robin Hood\n\n");
+        let (made, said) = run(dir.path(), "\nRobin Hood\n");
         let made = made.unwrap();
         assert!(
             said.contains("+15550000001") && said.contains("+15550000003"),
@@ -461,43 +503,84 @@ esac
         assert!(!made.folder.join(".plow/setup.json").exists());
         // The preselected number, taken by Enter, isn't always the same.
         let latch = fake_latch(dir.path());
-        let picks: std::collections::HashSet<(String, String)> = (0..32)
-            .map(|_| choose_line(&latch, &mut &b"\n"[..], &mut Vec::new()).unwrap())
+        let picks: std::collections::HashSet<String> = (0..32)
+            .map(|_| {
+                let free = free_lines(&latch).unwrap();
+                pick_line(free, &mut &b"\n"[..], &mut Vec::new())
+                    .unwrap()
+                    .unwrap()
+                    .uid
+            })
             .collect();
         assert_eq!(picks.len(), 2, "{picks:?}");
     }
 
     #[test]
-    fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
+    fn the_number_comes_first_and_its_persona_names_the_agent_by_default() {
         let dir = tempfile::tempdir().unwrap();
+        let (made, said) = run(dir.path(), "2\n\n");
+        assert!(said.contains("1) Elm      +15550000001\n"), "{said}");
+        assert!(said.contains("2) Juniper  +15550000003\n"), "{said}");
+        assert!(said.contains("Name your agent [Juniper]: "), "{said}");
+        assert!(!said.contains("Note:"), "{said}");
+        assert_eq!(made.unwrap().folder, dir.path().join("agents/juniper"));
+        assert!(creates(dir.path())[0].contains("--name=Juniper --line ln_3"));
+    }
+
+    #[test]
+    fn with_no_number_free_an_agent_already_made_is_kept_and_a_new_one_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), "\nRobin\n").0.unwrap();
+        fs::write(dir.path().join("none-free"), "").unwrap();
+        let (kept, said) = run(dir.path(), "Robin\ny\n");
+        assert_eq!(kept.unwrap().folder, dir.path().join("agents/robin"));
+        assert!(said.contains("Name your agent [Agent]: "), "{said}");
+        let (new, _) = run(dir.path(), "Sam\n");
+        assert!(new.unwrap_err().message.contains("no free number"));
+    }
+
+    #[test]
+    fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
+        // A saved create refused on the next run: the number picked before
+        // the name is not taken for granted; the numbers are listed again.
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
+        run(dir.path(), "1\nRobin\n").0.unwrap_err();
         fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
-        let (made, said) = run(dir.path(), "Robin\n1\n2\n");
+        let (made, said) = run(dir.path(), "1\nRobin\ny\n2\n");
         made.unwrap();
         assert!(said.contains("pick another"), "{said}");
         let creates = creates(dir.path());
-        assert!(creates[0].contains("--line ln_1") && creates[1].contains("--line ln_3"));
-        assert_ne!(key(&creates[0]), key(&creates[1]));
+        let [_, refused, replaced] = &creates[..] else {
+            panic!("{creates:?}")
+        };
+        assert!(refused.contains("--line ln_1") && replaced.contains("--line ln_3"));
+        assert_ne!(key(refused), key(replaced));
+        assert!(
+            said.contains("Note: Robin's number goes by Juniper;"),
+            "{said}"
+        );
     }
 
     #[test]
     fn a_lost_create_is_sent_again_with_its_key_on_the_next_run() {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
-        let (made, _) = run(dir.path(), "Robin\n\n");
+        let (made, _) = run(dir.path(), "\nRobin\n");
         assert_eq!(made.unwrap_err().code.name, "outcome_unknown");
         // While another setup holds the folder, this one stops.
         let lock = fs::File::open(dir.path().join("agents/robin/.plow/setup.lock")).unwrap();
         lock.lock().unwrap();
-        let (busy, _) = run(dir.path(), "robin\ny\n");
+        let (busy, _) = run(dir.path(), "\nrobin\ny\n");
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
         // An interrupted latch's temporary file is the person's to move aside.
         fs::write(dir.path().join("fail"), "credential_file_exists 2").unwrap();
-        let (stuck, _) = run(dir.path(), "robin\ny\n");
+        let (stuck, _) = run(dir.path(), "\nrobin\ny\n");
         assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
         // A line gone from the list keeps the key: the agent may exist.
         fs::write(dir.path().join("fail"), "no_such_line 2").unwrap();
-        let (gone, _) = run(dir.path(), "robin\ny\n");
+        let (gone, _) = run(dir.path(), "\nrobin\ny\n");
         let gone = gone.unwrap_err();
         assert_eq!(gone.code.name, "outcome_unknown");
         assert!(
@@ -511,7 +594,7 @@ esac
         make(
             &fake_latch(dir.path()),
             &dir.path().join("agents"),
-            &mut &b"robin\ny\n"[..],
+            &mut &b"\nrobin\ny\n"[..],
             &mut Vec::new(),
             &mut |_, made, _| {
                 handed.push(made);
@@ -539,11 +622,11 @@ esac
         fs::create_dir_all(env.parent().unwrap()).unwrap();
         fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();
 
-        let (made, said) = run(dir.path(), "Robin\nn\nSam\n\n");
+        let (made, said) = run(dir.path(), "\nRobin\nn\nSam\n");
         assert!(said.contains("robin already exists. Use it?"), "{said}");
         assert_eq!(made.unwrap().folder, dir.path().join("agents/sam"));
 
-        let (made, _) = run(dir.path(), "Robin\ny\n");
+        let (made, _) = run(dir.path(), "\nRobin\ny\n");
         let made = made.unwrap();
         assert_eq!(made.name, "Robin");
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
@@ -556,7 +639,7 @@ esac
             let home = dir.path().join("agents").join(slug(name)).join(".plow");
             fs::create_dir_all(&home).unwrap();
             std::os::unix::fs::symlink(&outside, home.join(file)).unwrap();
-            let (made, _) = run(dir.path(), &format!("{name}\ny\n\n"));
+            let (made, _) = run(dir.path(), &format!("\n{name}\ny\n"));
             assert_eq!(made.is_ok(), succeeds, "{file}");
             assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
         }
