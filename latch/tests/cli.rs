@@ -5627,6 +5627,8 @@ fn leftovers_in_the_home_state_folder_are_moved_aside_and_elsewhere_refused() {
     let other = dir.path().join("other");
     for folder in [&state, &other] {
         fs::create_dir_all(folder.join("plugins")).unwrap();
+        fs::create_dir_all(folder.join("app-update")).unwrap();
+        fs::write(folder.join("app-update/out.json"), "").unwrap();
         fs::write(folder.join("dev.json"), "{}").unwrap();
         fs::write(folder.join("mba.json"), "{}").unwrap();
     }
@@ -5651,6 +5653,8 @@ fn leftovers_in_the_home_state_folder_are_moved_aside_and_elsewhere_refused() {
     );
     assert!(aside.join("dev.json").is_file() && aside.join("mba.json").is_file());
     assert!(state.join("plugins").is_dir() && !state.join("dev.json").exists());
+    // The app's running update writes its result here.
+    assert!(state.join("app-update/out.json").is_file());
     // From then on, a fresh folder: the next command says nothing.
     latch(&state, &["prune-helpers"], &[]);
 
