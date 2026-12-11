@@ -388,7 +388,6 @@ nonisolated struct ImportPreview: Decodable, Equatable {
         var title: String
         var reason: String
     }
-    var source: String
     /// What `--pick --expect` checks the rows still mean; nil from a host
     /// whose latch can't check it.
     var expect: String?
