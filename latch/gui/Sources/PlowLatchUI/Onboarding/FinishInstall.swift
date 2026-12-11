@@ -22,7 +22,7 @@ struct FinishInstallSheet: View {
                 Text("Finishing Latch's Install").font(.headline)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Latch is adding its command, Google's tools and the Messages reader to this Mac. This takes a minute.")
+                    Text("Latch is adding its command, Google's tools and the Messages reader to this Mac. This can take a few minutes. First-time setup can include a browser download of about 400 MB.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }

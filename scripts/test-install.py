@@ -611,6 +611,23 @@ class BinaryInstall(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--client-only installs no browser", result.stderr)
 
+    def test_a_browser_download_that_fails_comes_before_the_other_helpers(self):
+        # The Mac app finishes an install that lacks gog or the Messages
+        # reader: one cut off in its browser download must still lack them.
+        parent = ROOT / ".dev/tests"
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            root = Path(directory)
+            state = root / "state"
+            setup, binary, tools = fixture(root, state, "#!/bin/sh\necho installed-fixture\n")
+            tool(setup, "browser-engines.sh", "exit 42\n")
+            env = {**os.environ, "HOME": str(root / "home"), "PATH": f"{tools}:{os.environ['PATH']}"}
+            result = subprocess.run(["sh", str(setup / "install-binary.sh"), "--state-dir", str(state),
+                                     "--non-interactive", str(binary)],
+                                    cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+            self.assertNotIn("gog 1.0 already installed", result.stdout)
+
     def test_help_needs_no_binary_or_setup(self):
         result = subprocess.run([str(ROOT / "latch/install-binary.sh"), "--help"],
                                 capture_output=True, text=True)

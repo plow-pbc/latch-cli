@@ -569,8 +569,14 @@ fn target() -> Result<&'static str, Failure> {
 
 /// What the installer puts in beside latch: nothing on a machine that
 /// `install-binary.sh --client-only` left latch alone on; else the host's
-/// helpers and the browser engines installed in `state`, or none.
+/// helpers and the browser engines installed in `state`, or none. With no
+/// plugins folder no installer has run on `state` (an app copied from the
+/// disk image), so it installs what install.sh does, its default engine
+/// included; after that, an engine the owner left out stays out.
 fn helpers(state: &Path) -> Vec<&'static str> {
+    if !state.join("plugins").is_dir() {
+        return Vec::new();
+    }
     if state.join("plugins/client-only").is_file() {
         return vec!["--client-only"];
     }

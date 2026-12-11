@@ -211,6 +211,7 @@ async fn a_newer_build_is_installed_by_its_own_installer_where_latch_runs() {
     let world = World::new();
     let release = world.release(1328);
     world.latest(&release);
+    std::fs::create_dir_all(world.state.path.join("plugins/gog")).unwrap();
     let bin = world.dir.path().join("home/bin");
     let answer = update(
         &world.state,
@@ -614,6 +615,13 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.tag, "v0.1.0-1328");
     assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
+    // Cut off in its browser download, the installer's first helper: still
+    // unfinished, and the engine folder it began has the next install name
+    // Camoufox.
+    std::fs::create_dir_all(state.join("plugins/camoufox/1.0/.download.abc")).unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
+    assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
+    assert_eq!(helpers(state), ["--browser", "camoufox"]);
 
     let bin = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -656,10 +664,15 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     );
 }
 
+/// A state folder no installer has run on yet, as an app copied from the
+/// disk image starts with, gets the installer's default engine; once one
+/// has, the engines it holds are kept, and none if the owner has none.
 #[test]
 fn the_installed_engines_are_the_ones_kept_up_to_date() {
     let world = World::new();
     let state = &world.state.path;
+    assert!(helpers(state).is_empty());
+    std::fs::create_dir_all(state.join("plugins/gog")).unwrap();
     assert_eq!(helpers(state), ["--no-browser"]);
     std::fs::create_dir_all(state.join("plugins/cft")).unwrap();
     assert_eq!(helpers(state), ["--browser", "chrome"]);

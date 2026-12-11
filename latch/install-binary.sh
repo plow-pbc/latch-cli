@@ -496,7 +496,49 @@ else
   rm -f "$client_record"
 fi
 
-# 2. The pinned gog, which only a host runs. The pin is JSON, but its shape
+# 2. Linux hosts: work out what needs root, then run it all under one sudo.
+# What the browser needs is browser-engines.sh's to install, then or later.
+if [ "$(uname -s)" = Linux ] && [ -z "$client_only" ]; then
+  packages=""
+  want() { packages="${packages:+$packages }$1"; }
+  command -v bwrap >/dev/null 2>&1 || want bubblewrap
+
+  # Ubuntu 24.04 and later let a program create user namespaces only if an
+  # AppArmor profile allows it (the kernel setting below reads 1). Ubuntu's
+  # bwrap-userns-restrict profile allows it for /usr/bin/bwrap; 24.04 ships it
+  # in apparmor-profiles, later releases install it already. Without AppArmor
+  # (a container, WSL) the setting is absent and nothing is needed. The profile
+  # is copied only after it loads, so a rerun can trust the copy.
+  apparmor=""
+  profile=/etc/apparmor.d/bwrap-userns-restrict
+  restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+  if [ "$(cat "$restrict" 2>/dev/null)" = 1 ] && [ ! -f "$profile" ]; then
+    want "apparmor apparmor-profiles"
+    extra=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
+    apparmor="apparmor_parser -r $extra && cp $extra $profile"
+  fi
+
+  if [ -z "$packages" ]; then
+    say "bubblewrap already installed"
+  else
+    . "$(dirname "$0")/install-packages.sh"
+    if [ -n "$apparmor" ]; then
+      as_root_install --then "$apparmor" "loading the bwrap-userns-restrict AppArmor profile" $packages
+    else
+      as_root_install $packages
+    fi
+  fi
+fi
+
+# 3. The browser engines, before the other helpers: an install cut off
+# here has not yet put in gog or the Messages reader, so the Mac app
+# still finds its install unfinished and runs it again, and the engine
+# folder this step makes first has `latch update` name the engine then.
+if [ -n "$browsers" ]; then
+  sh "$(dirname "$0")/browser-engines.sh" --state-dir "$state_dir" $browsers
+fi
+
+# 4. The pinned gog, which only a host runs. The pin is JSON, but its shape
 # is fixed: one version string and a list of sha256 hashes, one for each OS
 # and architecture.
 if [ -z "$client_only" ]; then
@@ -548,7 +590,7 @@ if [ -z "$client_only" ]; then
   fi
 fi
 
-# 3. macOS: the Messages reader packaged beside this latch, if there is one,
+# 5. macOS: the Messages reader packaged beside this latch, if there is one,
 # in a folder named for this latch's version (the one that runs it).
 reader="$(dirname "$src")/latch-messages"
 if [ "$(uname -s)" = Darwin ] && [ -f "$reader" ] && [ -z "$client_only" ]; then
@@ -561,45 +603,6 @@ if [ "$(uname -s)" = Darwin ] && [ -f "$reader" ] && [ -z "$client_only" ]; then
   chmod 755 "$reader_dir/latch-messages.tmp"
   mv "$reader_dir/latch-messages.tmp" "$reader_dir/latch-messages"
   say "installed the Messages reader to $reader_dir/latch-messages"
-fi
-
-# 4. Linux hosts: work out what needs root, then run it all under one sudo.
-# What the browser needs is browser-engines.sh's to install, then or later.
-if [ "$(uname -s)" = Linux ] && [ -z "$client_only" ]; then
-  packages=""
-  want() { packages="${packages:+$packages }$1"; }
-  command -v bwrap >/dev/null 2>&1 || want bubblewrap
-
-  # Ubuntu 24.04 and later let a program create user namespaces only if an
-  # AppArmor profile allows it (the kernel setting below reads 1). Ubuntu's
-  # bwrap-userns-restrict profile allows it for /usr/bin/bwrap; 24.04 ships it
-  # in apparmor-profiles, later releases install it already. Without AppArmor
-  # (a container, WSL) the setting is absent and nothing is needed. The profile
-  # is copied only after it loads, so a rerun can trust the copy.
-  apparmor=""
-  profile=/etc/apparmor.d/bwrap-userns-restrict
-  restrict=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
-  if [ "$(cat "$restrict" 2>/dev/null)" = 1 ] && [ ! -f "$profile" ]; then
-    want "apparmor apparmor-profiles"
-    extra=/usr/share/apparmor/extra-profiles/bwrap-userns-restrict
-    apparmor="apparmor_parser -r $extra && cp $extra $profile"
-  fi
-
-  if [ -z "$packages" ]; then
-    say "bubblewrap already installed"
-  else
-    . "$(dirname "$0")/install-packages.sh"
-    if [ -n "$apparmor" ]; then
-      as_root_install --then "$apparmor" "loading the bwrap-userns-restrict AppArmor profile" $packages
-    else
-      as_root_install $packages
-    fi
-  fi
-fi
-
-# 5. The browser engines.
-if [ -n "$browsers" ]; then
-  sh "$(dirname "$0")/browser-engines.sh" --state-dir "$state_dir" $browsers
 fi
 
 # 6. The helper versions an older latch installed and this one does not

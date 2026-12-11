@@ -11,9 +11,7 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 On a Mac, [download Plow Latch](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
 open it and drag Plow Latch to Applications. It needs macOS 26 or later: on an
-older Mac, it shows you how to install in Terminal. To let your agent use the
-browser, finish setup in Plow Latch, then run `~/.local/bin/latch browser setup`
-in Terminal.
+older Mac, it shows you how to install in Terminal.
 
 On Linux, or in Terminal on a Mac:
 

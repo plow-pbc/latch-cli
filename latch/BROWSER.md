@@ -4,7 +4,9 @@ A host runs Camoufox, a Firefox build (see "Camoufox, the default
 engine"), and Chrome for Testing (CfT) if its owner adds it. latch
 downloads them, it does not ship them: on macOS and on Linux arm64/x86_64
 `install.sh` installs Camoufox by default, about 1 GB on macOS and 1.5 GB
-on Linux. `--browser chrome` installs Chrome instead, about 360 MB (name
+on Linux, and so does the Mac app's first setup, when it is copied from
+the disk image. `latch update` keeps the engines installed, and installs
+none on a host that has none. `--browser chrome` installs Chrome instead, about 360 MB (name
 both engines with `--browser camoufox --browser chrome`), and
 `install.sh --no-browser` installs no engine. On another platform it says
 there is no build and installs none. On Linux it also installs Xvfb, for
