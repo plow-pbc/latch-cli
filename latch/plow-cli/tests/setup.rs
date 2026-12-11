@@ -466,16 +466,17 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
 #[test]
 fn only_a_yes_installs_what_is_missing() {
     let mac = Mac::new(true);
-    let out = mac.answering("cancel\n");
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        !out.status.success() && stderr.contains("Nothing was installed."),
-        "{out:?}"
-    );
     // Nor spaces with no Enter after them.
-    assert!(!mac.answering("  ").status.success());
-    let calls = mac.calls();
-    assert!(!calls.contains("install"), "{calls}");
+    for input in ["cancel\n", "  "] {
+        let out = mac.answering(input);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && stderr.contains("Nothing was installed."),
+            "{out:?}"
+        );
+        let calls = mac.calls();
+        assert!(!calls.contains("install"), "{calls}");
+    }
 }
 
 #[test]
