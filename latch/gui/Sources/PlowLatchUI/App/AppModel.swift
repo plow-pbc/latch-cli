@@ -26,6 +26,9 @@ final class AppModel {
     /// only ever on a person's click. A test build records them instead, so
     /// a run never opens anything.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Shows a file selected in a Finder window; only on a click. A test
+    /// build records it.
+    var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// Puts text on the clipboard (a number, a handle, a message to send);
     /// only on a click. A test build records it.
     var copy: (String) -> Void = { text in

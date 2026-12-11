@@ -380,6 +380,15 @@ struct ImportGuideSheet: View {
                             .foregroundStyle(result.failed.isEmpty ? .green : .orange)
                     }
                     leftBehind(guide.leftBehind(result), title: "What didn't come over, and why")
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("This file holds your passwords unencrypted. It may also hold attachments Latch didn't import — save anything you still need, then delete it.",
+                                  systemImage: "exclamationmark.shield.fill")
+                                .font(.headline).fixedSize(horizontal: false, vertical: true)
+                            Button("Show in Finder", systemImage: "folder") { app.reveal(importer.file) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
                         Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
