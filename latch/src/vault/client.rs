@@ -234,6 +234,7 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
             preview,
             pick,
             expect,
+            vaults,
         } => {
             // Rows are picked at a prompt only by a person who can see it.
             if !preview && pick.is_none() && !term::interactive() {
@@ -252,8 +253,14 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
             }
             let Some(host) = &target.host else {
                 return match preview {
-                    true => super::local::preview(state, &file),
-                    false => super::local::import(state, &file, pick.as_deref(), expect.as_deref()),
+                    true => super::local::preview(state, &file, &vaults),
+                    false => super::local::import(
+                        state,
+                        &file,
+                        pick.as_deref(),
+                        expect.as_deref(),
+                        &vaults,
+                    ),
                 };
             };
             let link = dial::connect(state, host).await?;
@@ -263,6 +270,7 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                 preview,
                 pick.as_deref(),
                 expect.as_deref(),
+                &vaults,
             )
             .await;
             link.close();
@@ -623,19 +631,25 @@ fn link_url(page: &str, opened: &Value) -> String {
 /// Sends the export and gets the preview; with `preview` that is the
 /// answer, and the host keeps nothing. Otherwise picks rows (`pick`, or at
 /// a prompt) and commits only those; with `expect`, only if the host finds
-/// the rows unchanged since the preview that gave it.
+/// the rows unchanged since the preview that gave it. With `vaults`, the
+/// host previews and imports only those 1Password vaults' rows.
 async fn import(
     connection: &crate::transport::Connection,
     path: &Path,
     preview: bool,
     pick: Option<&str>,
     expect: Option<&str>,
+    vaults: &[String],
 ) -> Result<Value, Failure> {
     let export = super::import::read(path)?;
     let size = export.len() as u64;
+    let mut args = json!({"command": if preview { "preview" } else { "import" }, "size": size});
+    if !vaults.is_empty() {
+        args["vaults"] = json!(vaults);
+    }
     let request = Request {
         op: "vault".to_string(),
-        args: json!({"command": if preview { "preview" } else { "import" }, "size": size}),
+        args,
         intent: None,
     };
     // One stream: the go-ahead, the bytes, the preview, the picks, the
@@ -647,10 +661,13 @@ async fn import(
         .map_err(|_| dial::lost(connection, true))?;
     if preview {
         send.finish().map_err(|_| dial::lost(connection, true))?;
-        return dial::answer(connection, &mut recv, ANSWER_WITHIN).await;
+        let previewed = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
+        only_vaults(&previewed["preview"], vaults)?;
+        return Ok(previewed);
     }
     let previewed = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
     let preview = &previewed["preview"];
+    only_vaults(preview, vaults)?;
     let picks = choose(preview, pick)?;
     if expect.is_some() && preview["expect"].is_null() {
         // A host that predates `expect` would import unchecked.
@@ -671,6 +688,21 @@ async fn import(
     outcome["source"] = preview["source"].clone();
     outcome["picked"] = json!(picks);
     Ok(outcome)
+}
+
+/// A host that predates `--vault` previews every vault: refused before a
+/// row of a vault left out can be picked.
+fn only_vaults(preview: &Value, vaults: &[String]) -> Result<(), Failure> {
+    let mut shown = preview["vaults"].as_array().into_iter().flatten();
+    if vaults.is_empty() || shown.all(|v| vaults.iter().any(|id| v["id"] == **id)) {
+        return Ok(());
+    }
+    let mut outdated = Failure::new(
+        code::host_outdated,
+        "that host's latch can't import only some vaults".into(),
+    );
+    outdated.next = Some("update latch on that host, or import without --vault".into());
+    Err(outdated)
 }
 
 /// The rows `given` names (`--pick`), or those picked at a prompt.
@@ -803,6 +835,18 @@ mod tests {
         assert!(pick("5", 4).is_err());
         assert!(pick("2-1", 4).is_err());
         assert!(pick("x", 4).is_err());
+    }
+
+    #[test]
+    fn a_host_that_previews_a_vault_left_out_is_refused_as_outdated() {
+        let preview = json!({"vaults": [{"id": "personal"}, {"id": "work"}]});
+        let kept = |ids: &[&str]| {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            only_vaults(&preview, &ids)
+        };
+        assert!(kept(&[]).is_ok());
+        assert!(kept(&["personal", "work"]).is_ok());
+        assert_eq!(kept(&["personal"]).unwrap_err().code, "host_outdated");
     }
 
     #[test]

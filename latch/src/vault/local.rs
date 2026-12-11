@@ -42,19 +42,25 @@ pub(super) fn call(state: &StateDir, args: Value) -> Result<Value, Failure> {
     })
 }
 
-/// An export in `path`, parsed and marked against the vault.
-fn read_export(vault: &host::Vault, path: &Path) -> Result<import::Parsed, Failure> {
+/// An export in `path`, parsed, kept to the 1Password `vaults` named (all
+/// if none) and marked against the vault.
+fn read_export(
+    vault: &host::Vault,
+    path: &Path,
+    vaults: &[String],
+) -> Result<import::Parsed, Failure> {
     let mut parsed = import::parse(&import::read(path)?)?;
+    import::keep_vaults(&mut parsed, vaults)?;
     vault.with(|store| import::mark_against(store, &mut parsed))?;
     Ok(parsed)
 }
 
 /// What an export holds, as an import would show it. It changes nothing,
 /// so, like a rules preview, it is not audited.
-pub(super) fn preview(state: &StateDir, path: &Path) -> Result<Value, Failure> {
+pub(super) fn preview(state: &StateDir, path: &Path, vaults: &[String]) -> Result<Value, Failure> {
     let config = state.require_login()?;
     host::owner_only(&config.peer.kind)?;
-    let parsed = read_export(&host::Vault::new(state.path.clone()), path)?;
+    let parsed = read_export(&host::Vault::new(state.path.clone()), path, vaults)?;
     Ok(json!({"preview": import::preview(&parsed)}))
 }
 
@@ -65,9 +71,10 @@ pub(super) fn import(
     path: &Path,
     pick: Option<&str>,
     expect: Option<&str>,
+    vaults: &[String],
 ) -> Result<Value, Failure> {
     audited(state, "import", |vault, audit| {
-        let mut parsed = read_export(vault, path)?;
+        let mut parsed = read_export(vault, path, vaults)?;
         audit.insert("source".into(), json!(parsed.source));
         audit.insert("rows".into(), json!(parsed.items.len()));
         let preview = import::preview(&parsed);

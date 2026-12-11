@@ -984,3 +984,76 @@ fn only_picked_rows_are_saved_and_a_bad_row_does_not_sink_the_rest() {
     assert!(outcome.failed[0].reason.contains("title"));
     assert!(outcome.failed[1].reason.contains("no such row"));
 }
+
+fn pux_login_with(title: &str, password: &str) -> Value {
+    let mut login = pux_login(title);
+    login["details"]["loginFields"][1]["value"] = json!(password);
+    login
+}
+
+#[test]
+fn only_the_vaults_kept_are_matched_previewed_and_saved() {
+    let (_dir, mut own) = store();
+    let mut held = parse(&onepux(
+        json!([vault("Personal", json!([pux_login("GitHub")]))]),
+        false,
+    ))
+    .unwrap();
+    mark_against(&own, &mut held).unwrap();
+    commit(&mut own, &held, &[1]);
+
+    // The same login, changed, in two vaults: matched together, neither may
+    // update the one held; with Work left out, Personal's updates it.
+    let mut archived = pux_login("Old");
+    archived["state"] = json!("archived");
+    let export = onepux(
+        json!([
+            vault(
+                "Personal",
+                json!([pux_login_with("GitHub", "personal-new")])
+            ),
+            vault(
+                "Work",
+                json!([pux_login_with("GitHub", "work-new"), archived])
+            )
+        ]),
+        false,
+    );
+    let mut both = parse(&export).unwrap();
+    mark_against(&own, &mut both).unwrap();
+    assert!(both.items.iter().all(|r| r.update.is_none()));
+
+    let mut personal = parse(&export).unwrap();
+    keep_vaults(&mut personal, &["v-Personal".into()]).unwrap();
+    mark_against(&own, &mut personal).unwrap();
+    let shown = preview(&personal);
+    assert_eq!(shown["items"].as_array().unwrap().len(), 1);
+    assert_eq!(shown["items"][0]["changed"], json!(["password"]));
+    assert_eq!(shown["skipped"], json!([]));
+    assert_eq!(
+        shown["vaults"],
+        json!([{"id": "v-Personal", "name": "Personal", "items": 1}])
+    );
+    let outcome = commit(&mut own, &personal, &[1]);
+    assert_eq!(outcome.updated, 1);
+    assert_eq!(passwords(&own), ["personal-new"]);
+
+    let mut all = parse(&export).unwrap();
+    keep_vaults(&mut all, &[]).unwrap();
+    assert_eq!((all.items.len(), all.skipped.len()), (2, 1));
+    let unknown = keep_vaults(&mut all, &["v-Nope".into()]).unwrap_err();
+    assert_eq!(unknown.code, "bad_import");
+    assert!(unknown.message.contains("v-Nope"), "{}", unknown.message);
+}
+
+#[test]
+fn a_row_moved_to_another_vault_changes_the_expect() {
+    let export = |name: &str| {
+        parse(&onepux(
+            json!([vault(name, json!([pux_login("GitHub")]))]),
+            false,
+        ))
+        .unwrap()
+    };
+    assert_ne!(expect(&export("Personal")), expect(&export("Work")));
+}

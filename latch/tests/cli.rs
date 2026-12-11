@@ -8091,6 +8091,57 @@ fn a_local_vault_import_saves_only_picked_rows_without_serve() {
 }
 
 #[test]
+fn a_local_vault_import_keeps_only_the_vaults_named() {
+    let plow = LivePlow::start();
+    let dir = test_dir();
+    let host = owner_host_on(&plow, dir.path());
+    let file = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/import/onepassword.1pux"
+    );
+    let shown = latch(
+        &host,
+        &[
+            "vault",
+            "import",
+            file,
+            "--preview",
+            "--vault",
+            "vault-shared",
+        ],
+        &[],
+    );
+    assert!(shown.status.success(), "{shown:?}");
+    let preview = &serde_json::from_slice::<Value>(&shown.stdout).unwrap()["preview"];
+    assert_eq!(preview["items"][0]["title"], "Shared wiki");
+    assert_eq!(preview["items"].as_array().unwrap().len(), 1);
+    assert_eq!(preview["skipped"], json!([]));
+    let expect = preview["expect"].as_str().unwrap();
+    let args = ["vault", "import", file, "--pick", "1", "--expect", expect];
+    // The same pick and token over the whole export would mean another row.
+    let refused = latch(&host, &args, &[]);
+    let error = one_error_line(&String::from_utf8_lossy(&refused.stderr), Some(4));
+    assert_eq!(error["error"]["code"], "stale_revision", "{error}");
+    let output = latch(
+        &host,
+        &[&args[..], &["--vault", "vault-shared"]].concat(),
+        &[],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()["saved"],
+        1
+    );
+    let unknown = latch(
+        &host,
+        &["vault", "import", file, "--preview", "--vault", "nope"],
+        &[],
+    );
+    let error = one_error_line(&String::from_utf8_lossy(&unknown.stderr), Some(2));
+    assert_eq!(error["error"]["code"], "bad_import", "{error}");
+}
+
+#[test]
 fn a_local_agent_cannot_manage_a_vault() {
     let plow = LivePlow::start();
     let dir = test_dir();

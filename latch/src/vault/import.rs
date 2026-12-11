@@ -820,6 +820,33 @@ fn parse_bitwarden_json(root: &Value) -> Result<Parsed, Failure> {
     Ok(parsed)
 }
 
+/// Keeps only the rows (and the rows set aside) of the 1Password vaults
+/// `ids` names, as if the export held no other, so nothing from a vault
+/// left out is matched, previewed or saved. No ids keeps every row; an id
+/// the export doesn't hold is refused.
+pub fn keep_vaults(parsed: &mut Parsed, ids: &[String]) -> Result<(), Failure> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let held: Vec<&str> = parsed
+        .items
+        .iter()
+        .map(|r| &r.vault)
+        .chain(parsed.skipped.iter().map(|s| &s.vault))
+        .flatten()
+        .map(|v| v.id.as_str())
+        .collect();
+    if let Some(unknown) = ids.iter().find(|id| !held.contains(&id.as_str())) {
+        return Err(usage(&format!(
+            "that export has no vault {unknown}; its preview's vaults give their ids"
+        )));
+    }
+    let kept = |vault: &Option<Source>| vault.as_ref().is_some_and(|v| ids.contains(&v.id));
+    parsed.items.retain(|row| kept(&row.vault));
+    parsed.skipped.retain(|row| kept(&row.vault));
+    Ok(())
+}
+
 /// The rows' logins against what the vault holds: the same title, username
 /// and first site name the same item, and the secrets decide. Identical
 /// secrets mark a duplicate; a changed password or key marks an update of
@@ -1016,7 +1043,8 @@ pub fn preview(parsed: &Parsed) -> Value {
 }
 
 /// What a pick would do, as a digest: each row as the preview numbers it
-/// (kind, title, username, first site) and what the vault made of it
+/// (kind, title, username, first site, the 1Password vault it came from)
+/// and what the vault made of it
 /// (new, a duplicate, or an update of which item at which revision and of
 /// which secrets). Never a value. A later run of the same export gets the
 /// same digest only if no row would now touch the vault differently.
@@ -1040,6 +1068,7 @@ pub fn expect(parsed: &Parsed) -> String {
                 row.item.raw.name,
                 username,
                 row.item.sites.first(),
+                row.vault.as_ref().map(|v| &v.id),
                 row.duplicate,
                 update,
             ])
