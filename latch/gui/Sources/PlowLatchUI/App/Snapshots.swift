@@ -78,10 +78,10 @@ nonisolated struct FakeLatchClient: LatchClient {
         throw LatchError.unreachable("a still")
     }
     func vaultRemove(_ item: String, revision: Int, host: String?) async throws {}
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview {
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
         (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
     }
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult { try Fixtures.decode(Fixtures.importResult) }
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult { try Fixtures.decode(Fixtures.importResult) }
     func perform(_ args: [String]) async throws {}
     func stop() async throws {}
     func disable(_ plugin: String) async throws {}
@@ -250,6 +250,10 @@ nonisolated enum Fixtures {
     // An import's preview of a Chrome export (one row updating a password)
     // and that import, at the preview's `expect`: real runs.
     static let importPreview = #"{"preview":{"expect":"20b372fbab51d631bac7849e16bd8e97fa8545e1df8a297e3f458f995437038a","items":[{"changed":["password"],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":1,"title":"shop.example","url":"https://shop.example/login","username":"ada","warnings":[]},{"changed":[],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":2,"title":"grocer.example","url":"https://grocer.example","username":"ada@example.com","warnings":[]}],"skipped":[{"reason":"has no website address; add it by hand as a new item if you still use it","title":"nosite"}],"source":"Chrome","vaults":[]}}"#
+    // `vault import onepassword.1pux --preview` of latch's test fixture, a
+    // 1PUX of two vaults, then with `--vault vault-shared`: real runs.
+    static let importPreview1Password = #"{"preview":{"expect":"add6267984e3f16e0c1c5c79e34a54a7e0a780a4aee427eb145f00aef8caa086","items":[{"changed":[],"duplicate":false,"has_password":true,"has_totp":true,"kind":"login","pick":1,"title":"Practice login","url":"https://practicetestautomation.com/practice-test-login/","username":"made-up-user-1pux","vault":{"id":"vault-personal","name":"Personal"},"warnings":[]},{"changed":[],"duplicate":false,"has_password":false,"has_totp":false,"kind":"card","pick":2,"title":"Made-up Visa","url":"","username":"","vault":{"id":"vault-personal","name":"Personal"},"warnings":["the export holds no card number for it"]},{"changed":[],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":3,"title":"Shared wiki","url":"https://wiki.example.org","username":"team","vault":{"id":"vault-shared","name":"Shared"},"warnings":[]}],"skipped":[{"reason":"archived in 1Password","title":"Old login","vault":{"id":"vault-personal","name":"Personal"}}],"source":"1Password","vaults":[{"id":"vault-personal","items":2,"name":"Personal"},{"id":"vault-shared","items":1,"name":"Shared"}]}}"#
+    static let importPreview1PasswordShared = #"{"preview":{"expect":"7d0fff6ccdfcf18b1a177bccf7d726431ed0bf47e3ed1cfc1dd3c5d98c154c32","items":[{"changed":[],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":1,"title":"Shared wiki","url":"https://wiki.example.org","username":"team","vault":{"id":"vault-shared","name":"Shared"},"warnings":[]}],"skipped":[],"source":"1Password","vaults":[{"id":"vault-shared","items":1,"name":"Shared"}]}}"#
     static let importResult = #"{"audit_id":"cef0158ca075e6aa3d62b3072bab64a7c7c6e04d82e251ea471306f3929ee12d","duplicates":0,"failed":[],"picked":[1,2],"saved":1,"source":"Chrome","updated":1}"#
     // `latch audit` on studio and, from laptop, `latch audit --host pi-kitchen`:
     // real runs, with names and home folders shortened, and each record's
@@ -896,6 +900,14 @@ package enum SnapshotRunner {
                 guide.stage(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), preview: preview, result: result, notice: notice)
                 return AnyView(ImportGuideSheet(guide: guide) {})
             }
+            let whole = (try Fixtures.decode(Fixtures.importPreview1Password) as ImportPreviewFixture).preview
+            let shared = (try Fixtures.decode(Fixtures.importPreview1PasswordShared) as ImportPreviewFixture).preview
+            func onePassword(_ preview: ImportPreview, result: ImportResult? = nil, asked: Bool = true) -> AnyView {
+                let guide = ImportGuide(on: studio, from: .onePassword)
+                guide.stage(file: URL(filePath: "/Users/me/Downloads/1PasswordExport.1pux"), preview: preview, result: result,
+                            whole: asked ? whole : nil)
+                return AnyView(ImportGuideSheet(guide: guide) {})
+            }
             let sheets: [(String, AnyView)] = [
                 ("18-vault-new-login", AnyView(VaultItemSheet(editor: newLogin))),
                 ("18-vault-new-identity", AnyView(VaultItemSheet(editor: VaultEditor(kind: .identity, on: studio)))),
@@ -904,6 +916,10 @@ package enum SnapshotRunner {
                 ("18-vault-import-preview", importing()),
                 ("18-vault-import-done", importing(result: try Fixtures.decode(Fixtures.importResult))),
                 ("18-vault-import-changed-since-preview", importing(notice: VaultImport.changedSincePreview)),
+                ("18-vault-import-vaults", onePassword(whole)),
+                ("18-vault-import-review-all-vaults", onePassword(whole, asked: false)),
+                ("18-vault-import-review-shared", onePassword(shared)),
+                ("18-vault-import-done-left-out", onePassword(shared, result: ImportResult(saved: 1, updated: 0, duplicates: 0, failed: []))),
             ]
             for (name, sheet) in sheets {
                 let size = name.contains("import") ? CGSize(width: 620, height: 640)

@@ -14,6 +14,11 @@ final class VaultClient: LatchClient, @unchecked Sendable {
     var staleImports = 0
     private(set) var expected: [String] = []
     private(set) var previews = 0
+    /// Previews are of latch's two-vault 1PUX fixture, narrowed to the
+    /// vaults asked; the vaults each preview and import named.
+    var onePassword = false
+    private(set) var previewed: [[String]] = []
+    private(set) var imported: [[String]] = []
     /// Holds each `vault show` until opened.
     var showGate: Gate?
     /// Each item was changed elsewhere since the app listed it: latch says
@@ -52,12 +57,16 @@ final class VaultClient: LatchClient, @unchecked Sendable {
         }
         return (try Fixtures.decode(Fixtures.vaultShows[item]!) as VaultShow).item
     }
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview {
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
         previews += 1
-        return (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
+        previewed.append(vaults)
+        let fixture = !onePassword ? Fixtures.importPreview
+            : vaults == ["vault-shared"] ? Fixtures.importPreview1PasswordShared : Fixtures.importPreview1Password
+        return (try Fixtures.decode(fixture) as ImportPreviewFixture).preview
     }
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult {
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult {
         expected.append(expect)
+        imported.append(vaults)
         if staleImports > 0 {
             staleImports -= 1
             throw LatchError.failed(LatchFailure(code: "stale_revision", message: "the vault or the export changed since the preview; nothing was saved; preview it again"))
@@ -118,11 +127,55 @@ struct VaultTests {
         importer.picked = [2]
         await importer.run(app: app)
         #expect(importer.result == nil && importer.notice == VaultImport.changedSincePreview)
-        #expect(client.previews == 2 && importer.picked == [2])
+        // Picked afresh: a row's number may now mean another row.
+        #expect(client.previews == 2 && importer.picked == [1, 2])
         await importer.run(app: app)
         #expect(client.expected == [expect, expect])
         guard case let .success(result)? = importer.result else { Issue.record("not imported"); return }
         #expect(result.saved == 1 && result.updated == 1)
+    }
+
+    // An export of several vaults asks which; those left out are previewed
+    // and imported no more, and the Done page says what stayed, and why.
+    @Test func anExportOfSeveralVaultsAsksWhichAndImportsOnlyThose() async throws {
+        let client = VaultClient()
+        client.onePassword = true
+        let (app, studio) = try app(client)
+        let guide = ImportGuide(on: studio, from: .onePassword)
+        guide.chose(URL(filePath: "/tmp/export.1pux"), app: app)
+        await waitUntil { guide.asking }
+        #expect(guide.keep == ["vault-personal", "vault-shared"])
+        guide.keep.remove("vault-personal")
+        guide.keepVaults(app: app)
+        let importer = try #require(guide.importer)
+        await waitUntil { importer.checkable }
+        #expect(!guide.asking && client.previewed == [[], ["vault-shared"]])
+        #expect(try importer.preview?.get().items.map(\.title) == ["Shared wiki"] && importer.picked == [1])
+        await importer.run(app: app)
+        #expect(client.imported == [["vault-shared"]])
+        guard case let .success(result)? = importer.result else { Issue.record("not imported"); return }
+        let behind = guide.leftBehind(result)
+        #expect(behind.map(\.reason) == ["in Personal, a vault you left out"])
+        #expect(behind.first?.titles == ["Practice login", "Made-up Visa", "Old login"])
+    }
+
+    // Kept whole, the first preview is the one imported, and what stays
+    // behind is latch's reasons and the rows not picked.
+    @Test func keepingEveryVaultImportsTheWholeExport() async throws {
+        let client = VaultClient()
+        client.onePassword = true
+        let (app, studio) = try app(client)
+        let guide = ImportGuide(on: studio, from: .onePassword)
+        guide.chose(URL(filePath: "/tmp/export.1pux"), app: app)
+        await waitUntil { guide.asking }
+        let first = try #require(guide.importer)
+        guide.keepVaults(app: app)
+        #expect(guide.importer === first && !guide.asking && client.previewed == [[]])
+        first.picked = [1, 3]
+        await first.run(app: app)
+        #expect(client.imported == [[]])
+        guard case let .success(result)? = first.result else { Issue.record("not imported"); return }
+        #expect(guide.leftBehind(result).map(\.reason) == ["archived in 1Password", "not picked"])
     }
 
     @Test func aLoginTurnedNoteSendsNoSites() throws {

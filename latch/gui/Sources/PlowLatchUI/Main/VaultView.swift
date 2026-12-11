@@ -578,6 +578,8 @@ final class VaultImport {
     let file: URL
     /// The host it imports into: the one it was opened on.
     let host: HostEntry
+    /// The 1Password vaults whose rows it previews and imports; all if none.
+    let vaults: [String]
     private(set) var preview: Result<ImportPreview, LatchError>?
     /// Rows to import, by preview number; duplicates start unpicked.
     var picked: Set<Int> = []
@@ -586,30 +588,30 @@ final class VaultImport {
     /// Said over a preview read again because the last one went stale.
     private(set) var notice: String?
 
-    init(file: URL, on host: HostEntry) {
+    init(file: URL, vaults: [String] = [], on host: HostEntry) {
         self.file = file
+        self.vaults = vaults
         self.host = host
     }
 
     func load(app: AppModel) async {
-        guard let read = await AppModel.result({ try await app.previewImport(self.file, on: host) }) else { return }
+        guard let read = await AppModel.result({ try await app.previewImport(self.file, vaults: vaults, on: host) }) else { return }
         preview = read
         if case let .success(shown) = read { picked = Set(shown.items.filter { !$0.duplicate }.map(\.pick)) }
     }
 
     /// Imports the picked rows. If the vault or the export changed since the
-    /// preview, nothing is saved: the preview is read again, the picks that
-    /// still exist kept, for the person to check and import again.
+    /// preview, nothing is saved: the preview is read again and picked
+    /// afresh, since a row's number may now mean another row, for the person
+    /// to check and import again.
     func run(app: AppModel) async {
         guard case let .success(shown)? = preview, let expect = shown.expect, !picked.isEmpty, !importing else { return }
         importing = true
         defer { importing = false }
         do {
-            result = .success(try await app.importRows(picked.sorted(), expect: expect, from: file, on: host))
+            result = .success(try await app.importRows(picked.sorted(), expect: expect, from: file, vaults: vaults, on: host))
         } catch let error as LatchError where error.code == "stale_revision" {
-            let kept = picked
             await load(app: app)
-            if case let .success(fresh)? = preview { picked = kept.intersection(fresh.items.map(\.pick)) }
             notice = Self.changedSincePreview
         } catch {
             result = .failure(.from(error))

@@ -51,25 +51,77 @@ enum ImportSource: String, CaseIterable, Identifiable {
 }
 
 /// Import, walked through: where the passwords are, how to export them
-/// there, the export (dropped or chosen), the rows to import, and what the
-/// import saved.
+/// there, the export (dropped or chosen), which 1Password vaults, the rows
+/// to import, and what the import saved and what it didn't, and why.
 @Observable
 final class ImportGuide {
     let host: HostEntry
     var source: ImportSource?
     private(set) var importer: VaultImport?
     var dropTargeted = false
+    /// The whole export's preview, for an export of several vaults: the
+    /// vaults to choose from, and the rows of those left out.
+    private(set) var whole: ImportPreview?
+    /// The vaults to import, by id: all of them to start.
+    var keep: Set<String> = []
+    /// Which vaults is being asked.
+    private(set) var asking = false
 
     init(on host: HostEntry, from source: ImportSource? = nil) {
         self.host = host
         self.source = source
     }
 
-    /// The export, dropped or chosen: read, for the review.
+    /// The export, dropped or chosen: read, then which vaults asked if it
+    /// holds several, else on to the review.
     func chose(_ file: URL, app: AppModel) {
         let importer = VaultImport(file: file, on: host)
         self.importer = importer
-        Task { await importer.load(app: app) }
+        Task {
+            await importer.load(app: app)
+            if case let .success(preview)? = importer.preview { ask(preview) }
+        }
+    }
+
+    private func ask(_ preview: ImportPreview) {
+        guard let vaults = preview.vaults, vaults.count > 1 else { return }
+        whole = preview
+        keep = Set(vaults.map(\.id))
+        asking = true
+    }
+
+    /// The vaults chosen: previewed again with only those, so a vault left
+    /// out neither shows nor changes what the rest do.
+    func keepVaults(app: AppModel) {
+        guard let importer, let vaults = whole?.vaults, !keep.isEmpty else { return }
+        asking = false
+        guard keep.count < vaults.count else { return }
+        let narrowed = VaultImport(file: importer.file, vaults: vaults.map(\.id).filter(keep.contains), on: host)
+        self.importer = narrowed
+        Task { await narrowed.load(app: app) }
+    }
+
+    /// What didn't come over, and why, most first: the rows of vaults left
+    /// out, those latch set aside or couldn't save, and those not picked.
+    func leftBehind(_ result: ImportResult) -> [(reason: String, titles: [String])] {
+        guard let importer, case let .success(preview)? = importer.preview else { return [] }
+        // "in Work, a vault you left out", for a row of one.
+        let leftOut = { (vault: ImportPreview.Source?) in
+            vault.flatMap { self.keep.contains($0.id) ? nil : "in \($0.name), a vault you left out" }
+        }
+        var rows = (whole?.items ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
+        rows += (whole?.skipped ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
+        rows += (preview.skipped ?? []).map { ($0.title, $0.reason) }
+        rows += preview.items.filter { !importer.picked.contains($0.pick) }
+            .map { ($0.title, $0.duplicate ? "already in the vault" : "not picked") }
+        rows += result.failed.map { ($0.title, $0.reason) }
+        var reasons: [String] = []
+        var titles: [String: [String]] = [:]
+        for (title, reason) in rows {
+            if titles[reason] == nil { reasons.append(reason) }
+            titles[reason, default: []].append(title)
+        }
+        return reasons.map { ($0, titles[$0]!) }.sorted { $0.titles.count > $1.titles.count }
     }
 
     /// Dropped onto the export's steps: one file, the export.
@@ -79,11 +131,17 @@ final class ImportGuide {
         return true
     }
 
-    /// For snapshots: a preview read, or imported.
-    func stage(file: URL, preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil) {
-        let importer = VaultImport(file: file, on: host)
+    /// For snapshots: a preview read, or imported; with `whole`, an export
+    /// of several vaults, asked about, or narrowed to `preview`'s.
+    func stage(file: URL, preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil,
+               whole: ImportPreview? = nil) {
+        let importer = VaultImport(file: file, vaults: (preview.vaults ?? []).map(\.id), on: host)
         importer.stage(preview: preview, result: result, notice: notice)
         self.importer = importer
+        if let whole {
+            ask(whole)
+            if whole != preview { keep = Set(importer.vaults); asking = false }
+        }
     }
 }
 
@@ -104,6 +162,13 @@ struct ImportGuideSheet: View {
                     page(done(importer)) {
                         Spacer()
                         Button("Done") { app.sheet = nil }.keyboardShortcut(.defaultAction).disabled(importer.importing)
+                    }
+                } else if guide.asking, let vaults = guide.whole?.vaults {
+                    page(vaultsQuestion(vaults).padding(20)) {
+                        Spacer()
+                        cancel
+                        Button("Continue") { guide.keepVaults(app: app) }
+                            .keyboardShortcut(.defaultAction).disabled(guide.keep.isEmpty)
                     }
                 } else {
                     page(review(importer)) {
@@ -213,6 +278,26 @@ struct ImportGuideSheet: View {
         }
     }
 
+    private func vaultsQuestion(_ vaults: [ImportPreview.Vault]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("This export has \(vaults.count) vaults. Which should come into \(guide.host.name)?")
+                .font(.title3.weight(.semibold))
+            ForEach(vaults, id: \.id) { vault in
+                Toggle(isOn: Binding { guide.keep.contains(vault.id) } set: { on in
+                    if on { guide.keep.insert(vault.id) } else { guide.keep.remove(vault.id) }
+                }) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(vault.name)
+                        Text(vault.items == 1 ? "1 item" : "\(vault.items) items").font(.callout).foregroundStyle(.secondary)
+                    }
+                }
+                .toggleStyle(.checkbox)
+            }
+            Text("You'll see every item before anything is saved, and afterwards what stayed behind, and why.")
+                .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
+        }
+    }
+
     @ViewBuilder private func review(_ importer: VaultImport) -> some View {
         switch importer.preview {
         case nil:
@@ -232,19 +317,28 @@ struct ImportGuideSheet: View {
                     Label("\(guide.host.name)'s Latch can't check an import against its preview. Update Latch there, then import.",
                           systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
-                Section {
-                    ForEach(preview.items) { row in
-                        Toggle(isOn: Binding { importer.picked.contains(row.pick) } set: { on in
-                            if on { importer.picked.insert(row.pick) } else { importer.picked.remove(row.pick) }
-                        }) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title)
-                                Text(Self.detail(row)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                // One section per 1Password vault, in the export's order.
+                let vaults = (preview.vaults ?? []).map { vault in (name: "\(vault.name) vault", rows: preview.items.filter { $0.vault?.id == vault.id }) }
+                let groups = vaults.isEmpty ? [(name: "", rows: preview.items)] : vaults
+                ForEach(groups, id: \.name) { group in
+                    Section {
+                        ForEach(group.rows) { row in
+                            Toggle(isOn: Binding { importer.picked.contains(row.pick) } set: { on in
+                                if on { importer.picked.insert(row.pick) } else { importer.picked.remove(row.pick) }
+                            }) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title)
+                                    Text(Self.detail(row)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                }
                             }
                         }
+                    } header: {
+                        if !group.name.isEmpty { Text(group.name) }
+                    } footer: {
+                        if group.name == groups.last?.name {
+                            Text("Only the rows you pick are imported.").foregroundStyle(.secondary)
+                        }
                     }
-                } footer: {
-                    Text("Only the rows you pick are imported.").foregroundStyle(.secondary)
                 }
                 if let skipped = preview.skipped, !skipped.isEmpty {
                     Section("Can't come over") {
@@ -291,11 +385,28 @@ struct ImportGuideSheet: View {
                         Image(systemName: result.failed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(result.failed.isEmpty ? .green : .orange)
                     }
-                    if !result.failed.isEmpty {
-                        Text("Couldn't be saved").font(.headline)
-                        ForEach(Array(result.failed.enumerated()), id: \.0) { _, row in
-                            LabeledContent(row.title) { Text(row.reason).foregroundStyle(.secondary) }
+                    let behind = guide.leftBehind(result)
+                    if !behind.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("What didn't come over, and why (\(behind.map(\.titles.count).reduce(0, +)))").font(.headline)
+                            ForEach(behind, id: \.reason) { reason, titles in
+                                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                                    Text("\(titles.count)").font(.callout.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(reason.prefix(1).uppercased() + reason.dropFirst()).fixedSize(horizontal: false, vertical: true)
+                                        Text(titles.prefix(4).joined(separator: ", ") + (titles.count > 4 ? ", …" : ""))
+                                            .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                                    }
+                                }
+                            }
+                            Text("Importing the same export again is safe: what's already in the vault is recognized.")
+                                .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
                         }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Missing a login?").font(.headline)
+                        Text("Exports leave out passkeys and accounts you sign in to with Google or Apple. Add those by hand with New Item.")
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(20)

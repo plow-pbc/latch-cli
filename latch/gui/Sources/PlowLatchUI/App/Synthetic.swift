@@ -277,9 +277,11 @@ nonisolated struct SyntheticLatchClient: LatchClient {
         try await base.vaultEdit(item, revision: revision, draft, host: host)
     }
     func vaultRemove(_ item: String, revision: Int, host: String?) async throws {}
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview { try await base.vaultImportPreview(file, host: host) }
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult {
-        try await base.vaultImport(file, picks: picks, expect: expect, host: host)
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
+        try await base.vaultImportPreview(file, vaults: vaults, host: host)
+    }
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult {
+        try await base.vaultImport(file, picks: picks, expect: expect, vaults: vaults, host: host)
     }
     func enable(_ plugin: String) async throws -> GoogleEnabled? {
         guard spec.connectors > 0 else { return nil }

@@ -45,11 +45,12 @@ nonisolated protocol LatchClient: Sendable {
     func vaultEdit(_ item: String, revision: Int, _ draft: VaultDraft, host: String?) async throws -> VaultList.Item
     /// `latch vault remove ITEM --revision R`.
     func vaultRemove(_ item: String, revision: Int, host: String?) async throws
-    /// `latch vault import FILE --preview`: what it holds; nothing is saved.
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview
-    /// `latch vault import FILE --pick ROWS --expect TOKEN`: saves those rows
-    /// of the preview, only if they still mean what it showed.
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult
+    /// `latch vault import FILE --preview [--vault ID]...`: what it holds,
+    /// only those 1Password vaults' rows if any are named; nothing is saved.
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview
+    /// `latch vault import FILE --pick ROWS --expect TOKEN [--vault ID]...`:
+    /// saves those rows of the preview, only if they still mean what it showed.
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult
     /// `latch plugins enable NAME`; Google answers with its accounts.
     func enable(_ plugin: String) async throws -> GoogleEnabled?
     /// `latch plugins enable google --events [--add-account]`: each sign-in
@@ -256,14 +257,16 @@ nonisolated struct LiveLatchClient: LatchClient {
         _ = try await run(["vault", "remove", item, "--revision", String(revision)] + on(host))
     }
 
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview {
-        try decode(ImportPreviewAnswer.self, try await run(["vault", "import", file.path, "--preview"] + on(host))).preview
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
+        try decode(ImportPreviewAnswer.self, try await run(["vault", "import", file.path, "--preview"] + kept(vaults) + on(host))).preview
     }
 
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult {
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult {
         let rows = picks.map(String.init).joined(separator: ",")
-        return try decode(ImportResult.self, try await run(["vault", "import", file.path, "--pick", rows, "--expect", expect] + on(host)))
+        return try decode(ImportResult.self, try await run(["vault", "import", file.path, "--pick", rows, "--expect", expect] + kept(vaults) + on(host)))
     }
+
+    private func kept(_ vaults: [String]) -> [String] { vaults.flatMap { ["--vault", $0] } }
 
     /// Field values as `--stdin` takes them: one JSON object of strings.
     private static func values(_ values: [String: String]) throws -> Data {
