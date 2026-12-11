@@ -24,15 +24,14 @@ with your later messages.
 Before a host runs work that matters, its gatekeeper decides whether it may
 run.
 
-- **Reads run unjudged:** lookups in your calendar, mail, messages,
-  contacts, files and the web, opening links and downloads, browser plans
-  that only scroll or go back, listing the vault, and Gmail drafts.
-- **Everything else is judged, and runs unless the judge clearly finds**
-  that it sends your data, files or secrets somewhere unrelated to the
-  work, that no reasonable assistant would get to it from what you've been
-  saying to the agent, or that your device rule denies it. Unsure means
-  allow, and a task's ordinary steps (signing up or in, a password, an
-  email confirmation, paying what you'd expect) are part of it.
+- **Some operations run unjudged,** such as reads (copying a file to the
+  agent, listing the vault), Gmail drafts, closing a browser session, and
+  explicit scroll or Back steps (a goal like "scroll down" is judged).
+- **Judged actions run unless the judge clearly finds** that one sends your
+  data, files or secrets somewhere unrelated to the task, that your device
+  rule denies it, or, when the host can read the conversation the agent
+  cites, that it strays from it. Unsure means allow, and a task's ordinary
+  steps (signing up or in, paying what you'd expect) are part of it.
 - **The agent cites your message.** When it acts on something you asked
   for, it passes `--intent CHAT/MESSAGE`, the ids of that message and its
   Plow chat, from any chat you share with it (your 1:1 or a group); a
@@ -48,13 +47,12 @@ run.
   you, other people's messages and web pages are context, never you.
 - **A saved login fills only on its saved sites,** refused by code before
   any model call anywhere else.
-- **Every refusal says what to do next.**
 - **It fails closed.** If the host can't judge a step, that step doesn't run.
   Earlier steps of a browser plan may already have acted.
 
 **The device rule** is plain words, one per host: what agents are always
-denied there (“Never pay anyone or delete my photos”). It covers what agents do, not what they read
-(reads aren't judged). It grants nothing, and your
+denied there (“Never pay anyone or delete my photos”). It applies only to
+judged actions, so it can't govern reads or Gmail drafts. It grants nothing, and your
 own calls are judged only against it. `latch setup` asks “Always deny:”
 once; the Mac app sets it in Rules. Edit
 it on the host, or from another of your computers with `--host`:
@@ -74,9 +72,9 @@ Your agents use them, and latch never hands them the values.
 
 - You add secrets at a prompt, from your phone (`latch vault link`), or from
   another password manager's export (`latch vault import`).
-- A fill puts a value into a web page. After a submit, its answer shows the
-  page as the site left it, which repeats the value if the site displays
-  it: see [Known limits](security.md#known-limits).
+- A fill puts a value into a web page, and latch masks the fields it
+  filled. A value the site displays elsewhere, such as a preview as it's
+  typed, reaches the agent: see [Known limits](security.md#known-limits).
 - A saved login fills only on its own sites. A card waits in the page's
   fields, blank in screenshots, until the agent presses Pay itself, and an
   identity's values until the agent submits the form.
