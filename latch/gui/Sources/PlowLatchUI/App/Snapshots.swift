@@ -54,11 +54,11 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    /// The gate's rulings on the samples citing the first message: the
-    /// first three asked for, the last two not.
+    /// The samples the first message asks for, as the gate rules.
+    static let coveredActions = SampleRequest.all.prefix(3).map(\.action)
     func rulesTry(message: String, action: String) async throws -> Ruling {
         guard message == SampleRequest.message else { throw LatchError.unreachable("not scripted") }
-        return Ruling(covered: SampleRequest.all.prefix(3).contains { $0.action == action })
+        return Ruling(covered: Self.coveredActions.contains(action))
     }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
@@ -376,7 +376,7 @@ package enum SnapshotRunner {
             ("02-login-verified", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio") }),
             ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
             ("04-gatekeeper", .gatekeeper, Fixtures.stopped, Progress(), {
-                $0.stage(signedIn: true, verdicts: [true, true, true, false, false].map { Ruling(covered: $0) })
+                $0.stage(signedIn: true, verdicts: SampleRequest.all.map { Ruling(covered: FakeLatchClient.coveredActions.contains($0.action)) })
             }),
             // Signed out: no judge, so no marks.
             ("04-gatekeeper-signed-out", .gatekeeper, Fixtures.stopped, Progress(), {

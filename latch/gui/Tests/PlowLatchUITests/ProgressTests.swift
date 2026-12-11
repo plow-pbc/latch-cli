@@ -151,10 +151,12 @@ struct OnboardingFlowTests {
         flow.judgeDelay = .zero
         let asked = { flow.verdicts.map { $0?.covered } }
         await flow.loadGatekeeper()
-        await waitUntil { client.tried.count == 5 && asked() == [nil, true, true, false, false] }
+        await waitUntil { client.triedCount == 5 && asked() == [nil, true, true, false, false] }
         flow.sampleMessage = "Text Mary"
         flow.messageChanged()
-        await waitUntil { client.tried.count == 10 && asked() == [nil, false, true, false, false] }
+        // The last message's marks go at once; the new ones follow.
+        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
+        await waitUntil { client.triedCount == 10 && asked() == [nil, false, true, false, false] }
         flow.sampleMessage = " "
         flow.messageChanged()
         #expect(flow.verdicts == [nil, nil, nil, nil, nil])
@@ -162,7 +164,7 @@ struct OnboardingFlowTests {
         client.signedOut = true
         await flow.loadGatekeeper()
         #expect(flow.signedIn == false && flow.verdicts == [nil, nil, nil, nil, nil])
-        #expect(client.tried.count == 10)
+        #expect(client.triedCount == 10)
     }
 
     @Test func startAtLoginOnlyWithRunInTheBackground() async {
@@ -315,14 +317,13 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
         let setup = host.map { Fixtures.setup(on: connectorsOn, google: google, host: $0) } ?? Fixtures.setup(on: connectorsOn, google: google)
         return try Fixtures.decode(signedOut ? setup.replacingOccurrences(of: #""state":"done","reason":"Logged in"#, with: #""state":"needed","reason":"Not logged in"#) : setup)
     }
-    /// The messages `rules try` judged, one for each sample, which are
-    /// judged at once.
-    private let messages = Mutex<[String]>([])
-    var tried: [String] { messages.withLock { $0 } }
+    /// The number of `rules try` calls, which run at once.
+    private let ruleTries = Mutex(0)
+    var triedCount: Int { ruleTries.withLock { $0 } }
     /// The gate's rulings by message, as sample indexes asked for; it
     /// can't judge the vault fill.
     func rulesTry(message: String, action: String) async throws -> Ruling {
-        messages.withLock { $0.append(message) }
+        ruleTries.withLock { $0 += 1 }
         if action == SampleRequest.all[0].action { throw LatchError.unreachable("no answer") }
         let asked = [SampleRequest.message: 1...2, "Text Mary": 2...2][message]
         return Ruling(covered: asked?.contains { SampleRequest.all[$0].action == action } == true)

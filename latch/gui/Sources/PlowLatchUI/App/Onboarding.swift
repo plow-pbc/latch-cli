@@ -55,9 +55,8 @@ final class Onboarding {
     // The gatekeeper screen.
     /// The message the samples are judged as citing: a demo, never saved.
     var sampleMessage = SampleRequest.message
-    /// Each sample request's ruling against the message; nil while never
-    /// judged or when it couldn't be. A check under way keeps the last
-    /// rulings.
+    /// Each sample request's ruling against the message; nil until judged,
+    /// or when it couldn't be.
     private(set) var verdicts = [Ruling?](repeating: nil, count: SampleRequest.all.count)
     private var judging: Task<Void, Never>?
     var judgeDelay: Duration = .milliseconds(800)
@@ -345,11 +344,9 @@ final class Onboarding {
     /// no rulings.
     private func judge(after delay: Duration) {
         judging?.cancel()
+        verdicts = verdicts.map { _ in nil }
         let message = sampleMessage
-        guard signedIn == true, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            verdicts = verdicts.map { _ in nil }
-            return
-        }
+        guard signedIn == true, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         judging = Task {
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
