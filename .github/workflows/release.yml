@@ -95,6 +95,7 @@ jobs:
       LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
       LATCH_BUILD_NUMBER: ${{ github.run_number }}
       LATCH_BUILD_COMMIT: ${{ github.sha }}
+      NAME: latch-${{ needs.version.outputs.tag }}-aarch64-apple-darwin
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install && rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -162,9 +163,7 @@ jobs:
           mkdir -p target/universal-apple-darwin/release
           lipo -create -output target/universal-apple-darwin/release/latch \
             target/aarch64-apple-darwin/release/latch target/x86_64-apple-darwin/release/latch
-          codesign --force --sign - target/universal-apple-darwin/release/latch
           test "$(lipo -archs target/universal-apple-darwin/release/latch)" = 'x86_64 arm64'
-          target/universal-apple-darwin/release/latch --version
           # The app's window, one universal library too.
           gui/build.sh
       # Packaged once, under the Apple silicon archive's name; the Intel one
@@ -180,31 +179,27 @@ jobs:
       - name: Sign
         shell: bash
         run: |
-          archive=$(find dist -name 'latch-*-aarch64-apple-darwin.tar.gz')
-          name=$(basename "$archive" .tar.gz)
-          mkdir unpacked
-          tar -xzf "$archive" -C unpacked
-          app="unpacked/$name/$LATCH_APP_NAME.app"
+          app="dist/$NAME/$LATCH_APP_NAME.app"
           test -f "$app/Contents/embedded.provisionprofile"
           sh scripts/macos-sign-app.sh "$app" "$LATCH_SIGNING_IDENTITY" "$KEYCHAIN_PATH"
           codesign --verify --deep --strict --verbose=2 "$app"
-          echo "NAME=$name" >> "$GITHUB_ENV"
+          "dist/$NAME/latch" --version
       # The ticket is stapled to the app, so Gatekeeper need not look it up
       # online the first time a quarantined copy runs.
       - name: Notarize
         shell: bash
         run: |
-          app="unpacked/$NAME/$LATCH_APP_NAME.app"
+          app="dist/$NAME/$LATCH_APP_NAME.app"
           # The whole folder, so the Messages reader beside the app is
           # notarized too. Only the app can carry a stapled ticket; Gatekeeper
           # finds the reader's online.
-          ditto -c -k --keepParent "unpacked/$NAME" "$RUNNER_TEMP/latch.zip"
+          ditto -c -k --keepParent "dist/$NAME" "$RUNNER_TEMP/latch.zip"
           sh scripts/macos-notarize.sh "$RUNNER_TEMP/latch.zip" "$KEYCHAIN_PATH"
           xcrun stapler staple "$app"
       - name: Verify and repackage
         shell: bash
         run: |
-          app="unpacked/$NAME/$LATCH_APP_NAME.app"
+          app="dist/$NAME/$LATCH_APP_NAME.app"
           codesign --verify --deep --strict --verbose=2 "$app"
           # The app, and the Messages reader beside it: each signed by the
           # team, under its own id, hardened and time-stamped.
@@ -218,8 +213,8 @@ jobs:
             grep -E '^Timestamp=' <<< "$details"
           }
           signed "$app" "$LATCH_BUNDLE_ID"
-          codesign --verify --strict --verbose=2 "unpacked/$NAME/latch-messages"
-          signed "unpacked/$NAME/latch-messages" "$LATCH_READER_ID"
+          codesign --verify --strict --verbose=2 "dist/$NAME/latch-messages"
+          signed "dist/$NAME/latch-messages" "$LATCH_READER_ID"
           # Each build distinct to macOS (and Sparkle): its build number.
           test "$(plutil -extract CFBundleVersion raw "$app/Contents/Info.plist")" = "${VERSION##*-}"
           entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - -)
@@ -228,13 +223,12 @@ jobs:
           sh scripts/macos-notarized.sh --type execute "$app"
           # Gatekeeper rejects any bare program as "not an app" under
           # --type execute, so the reader is assessed by its own signature.
-          sh scripts/macos-notarized.sh --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
-          "unpacked/$NAME/latch" --version
-          tar -czf "dist/$NAME.tar.gz" -C unpacked "$NAME"
+          sh scripts/macos-notarized.sh --type open --context context:primary-signature "dist/$NAME/latch-messages"
+          tar -czf "dist/$NAME.tar.gz" -C dist "$NAME"
           # The Intel archive: the same signed, stapled files, file for file.
           intel="latch-$VERSION-x86_64-apple-darwin"
-          ditto "unpacked/$NAME" "unpacked/$intel"
-          tar -czf "dist/$intel.tar.gz" -C unpacked "$intel"
+          ditto "dist/$NAME" "dist/$intel"
+          tar -czf "dist/$intel.tar.gz" -C dist "$intel"
       # The disk image people drag the app to Applications from: the app as
       # signed, stapled and checked above, beside a link to /Applications,
       # laid out as latch/macos/dmg-settings.py says. dmgbuild writes the
@@ -249,7 +243,7 @@ jobs:
           "$RUNNER_TEMP/dmgbuild/bin/pip" install --require-hashes --no-deps -r latch/macos/dmg-requirements.txt
           dmg="dist/latch-$VERSION-universal-apple-darwin.dmg"
           "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
-            -D app="unpacked/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
+            -D app="dist/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
             "$LATCH_APP_NAME" "$dmg"
           codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$dmg"
           sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"

@@ -32,6 +32,7 @@ jobs:
     env:
       TAG: ${{ github.event.release.tag_name }}
       RELEASES: s3://releases.plow.co/latch-cli
+      DMG: latch-${{ github.event.release.tag_name }}-universal-apple-darwin.dmg
     steps:
       # The tag reaches the shell only through env, and must be exactly a
       # release's: v<version>-<build>.
@@ -67,12 +68,11 @@ jobs:
           key="$RUNNER_TEMP/minisign.key"
           (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
           minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
-          dmg="latch-$TAG-universal-apple-darwin.dmg"
-          for file in SHA256SUMS SHA256SUMS.minisig install.sh "$dmg"; do
+          for file in SHA256SUMS SHA256SUMS.minisig install.sh "$DMG"; do
             aws s3 cp "$RELEASES/releases/$TAG/$file" "$file"
           done
           minisign -V -p "$RUNNER_TEMP/minisign.pub" -m SHA256SUMS | grep -Fx "Trusted comment: latch $TAG"
-          for file in install.sh "$dmg"; do
+          for file in install.sh "$DMG"; do
             awk -v name="$file" '$2 == name {print; found=1} END {if (!found) exit 1}' SHA256SUMS | sha256sum -c
           done
           printf '{"tag":"%s","build":%s}\n' "$TAG" "$BUILD" > latest.json
@@ -83,7 +83,7 @@ jobs:
         run: |
           aws s3 cp install.sh "$RELEASES/install.sh" --cache-control no-cache --content-type text/x-shellscript
           for stable in Plow-Latch.dmg Plow-Latch-Intel.dmg; do
-            aws s3 cp "latch-$TAG-universal-apple-darwin.dmg" "$RELEASES/$stable" \
+            aws s3 cp "$DMG" "$RELEASES/$stable" \
               --cache-control no-cache --content-type application/x-apple-diskimage
           done
           aws s3 cp latest.json.minisig "$RELEASES/latest.json.minisig" --cache-control no-cache
