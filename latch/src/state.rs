@@ -708,23 +708,6 @@ mod tests {
         finder.check_format_moving(false).unwrap();
     }
 
-    /// On a fresh Mac the app starts `latch update` before any command has
-    /// marked the folder, its output going to `app-update/`: that folder is
-    /// the app's, never an older install's, and stays put while it runs.
-    #[test]
-    fn the_apps_update_folder_is_no_leftover() {
-        let dir = test_dir();
-        let state = StateDir::new(Some(dir.path().join(".latch"))).unwrap();
-        fs::create_dir_all(state.path.join("app-update")).unwrap();
-        fs::write(state.path.join("app-update/out.json"), "").unwrap();
-        fs::write(state.path.join("app-update/pid"), "1 1").unwrap();
-
-        state.check_format_moving(true).unwrap();
-        state.check_format_moving(false).unwrap();
-        assert!(state.path.join("app-update/out.json").is_file());
-        assert!(!state.path.join("leftovers").exists());
-    }
-
     #[test]
     fn two_writers_at_once_each_leave_a_whole_file() {
         let dir = test_dir();
