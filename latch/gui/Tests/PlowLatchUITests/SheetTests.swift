@@ -354,35 +354,34 @@ struct SheetTests {
         #expect(guide.source == nil && guide.host.name == "pi-kitchen")
         guide.source = .chrome
         // Cancelled.
-        guide.chooseFile()
+        opened.presenting.chooseExport(for: guide)
         await waitUntil { opened.sheets.panel != nil }
         let sheetWindow = try #require(opened.sheets.sheet?.view.window)
         #expect(opened.sheets.panel?.over === sheetWindow)
         #expect(opened.sheets.panel?.panel is NSOpenPanel)
         opened.sheets.choose(nil)
-        #expect(guide.importer == nil && guide.stage == .export)
+        #expect(guide.importer == nil)
         #expect(opened.sheets.sheet != nil)
         // Chosen.
-        guide.chooseFile()
+        opened.presenting.chooseExport(for: guide)
         await waitUntil { opened.sheets.panel != nil }
         let export = URL(filePath: "/tmp/passwords.csv")
         opened.sheets.choose(export)
         let importer = try #require(guide.importer)
         #expect(importer.file == export && importer.host.name == "pi-kitchen")
         await waitUntil { importer.checkable }
-        #expect(guide.stage == .review)
         // Refused.
         opened.client.refuse(.failed(LatchFailure(code: "host_offline", message: "pi-kitchen is offline")))
         await importer.run(app: opened.app)
         guard case let .failure(error)? = importer.result else { Issue.record("no refusal: \(String(describing: importer.result))"); return }
-        #expect(error.code == "host_offline" && guide.stage == .done)
+        #expect(error.code == "host_offline")
         opened.app.sheet = nil
         await waitUntil { opened.sheets.sheet == nil }
         // Imported, from a new guide.
         opened.client.refuse(nil)
         opened.app.beginImport(on: try host(opened.app, "pi-kitchen"), from: .chrome)
         guard let again = await guideShowing(opened) else { return }
-        again.chooseFile()
+        opened.presenting.chooseExport(for: again)
         await waitUntil { opened.sheets.panel != nil }
         opened.sheets.choose(export)
         let second = try #require(again.importer)
@@ -409,7 +408,8 @@ struct SheetTests {
         let drag = Drag(files: [export], at: point, in: window)
         // AppKit's destination: the deepest view under the point that
         // takes dragged files.
-        let destination = try #require(Self.views(in: window.contentView).last {
+        let content = try #require(window.contentView)
+        let destination = try #require(views(in: content).last {
             !$0.registeredDraggedTypes.isEmpty && $0.bounds.contains($0.convert(point, from: nil))
         } as NSDraggingDestination?)
         #expect(destination.draggingEntered?(drag) != [])
@@ -418,13 +418,7 @@ struct SheetTests {
         await waitUntil { guide.importer != nil }
         #expect(guide.importer?.file == export && guide.importer?.host.name == "pi-kitchen")
         await waitUntil { guide.importer?.checkable == true }
-        #expect(guide.stage == .review)
         #expect(opened.client.asked.isEmpty)
-    }
-
-    private static func views(in view: NSView?) -> [NSView] {
-        guard let view else { return [] }
-        return [view] + view.subviews.flatMap { views(in: $0) }
     }
 
     // Cancel imports nothing, and takes the open panel with the sheet.
@@ -433,7 +427,7 @@ struct SheetTests {
         defer { opened.close() }
         opened.app.beginImport(on: try host(opened.app, "pi-kitchen"), from: .apple)
         guard let guide = await guideShowing(opened) else { return }
-        guide.chooseFile()
+        opened.presenting.chooseExport(for: guide)
         await waitUntil { opened.sheets.panel != nil }
         opened.app.sheet = nil
         await waitUntil { opened.sheets.sheet == nil }

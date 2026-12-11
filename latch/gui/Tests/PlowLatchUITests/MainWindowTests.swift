@@ -495,7 +495,7 @@ private func searchFields(in view: NSView) -> [NSSearchField] {
 }
 
 @MainActor
-private func views(in view: NSView) -> [NSView] {
+func views(in view: NSView) -> [NSView] {
     [view] + view.subviews.flatMap(views)
 }
 

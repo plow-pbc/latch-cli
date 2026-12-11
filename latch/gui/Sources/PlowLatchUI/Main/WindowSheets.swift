@@ -126,18 +126,19 @@ struct AppKitSheets: SheetPresenting {
         case let .sheet(.newAgent(flow)): present(NewAgentSheet(flow: flow), wanted, over: controller)
         case let .sheet(.vaultItem(editor)): present(VaultItemSheet(editor: editor), wanted, over: controller)
         case let .sheet(.importGuide(guide)):
-            present(ImportGuideSheet(guide: guide), wanted, over: controller)
-            guide.chooseFile = { [weak self] in self?.chooseExport(for: guide) }
+            present(ImportGuideSheet(guide: guide) { [weak self, weak guide] in
+                if let guide { self?.chooseExport(for: guide) }
+            }, wanted, over: controller)
         case let .sheet(.confirm(confirmation)): ask(confirmation, wanted, over: window)
         }
     }
 
     /// Import's Choose File…: the open panel over the guide's sheet; the
     /// file chosen goes to the guide.
-    private func chooseExport(for guide: ImportGuide) {
+    func chooseExport(for guide: ImportGuide) {
         guard choosing == nil, shown?.what == .sheet(.importGuide(guide)), let sheet = shown?.controller?.view.window else { return }
         let panel = NSOpenPanel()
-        panel.message = "Choose the \(guide.source?.exportKind ?? "export") to import into \(guide.host.name)'s vault."
+        panel.message = "Choose the \(guide.source?.guide.export ?? "export") to import into \(guide.host.name)'s vault."
         panel.prompt = "Choose"
         panel.allowedContentTypes = [.commaSeparatedText, .json, .data]
         choosing = (panel, sheet)

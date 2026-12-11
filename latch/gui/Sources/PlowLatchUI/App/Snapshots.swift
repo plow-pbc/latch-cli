@@ -908,7 +908,7 @@ package enum SnapshotRunner {
             func importing(result: ImportResult? = nil, notice: String? = nil) -> AnyView {
                 let guide = ImportGuide(on: studio, from: .chrome)
                 guide.stage(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), preview: preview, result: result, notice: notice)
-                return AnyView(ImportGuideSheet(guide: guide))
+                return AnyView(ImportGuideSheet(guide: guide) {})
             }
             let sheets: [(String, AnyView)] = [
                 ("18-vault-new-login", AnyView(VaultItemSheet(editor: newLogin))),
