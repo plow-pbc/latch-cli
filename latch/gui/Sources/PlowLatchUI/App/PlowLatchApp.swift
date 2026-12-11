@@ -7,6 +7,7 @@ import SwiftUI
 nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ stateDir: UnsafePointer<CChar>, _ launched: Int32) -> Int32 {
     let latch = URL(filePath: String(cString: executable)), given = String(cString: stateDir)
     MainActor.assumeIsolated {
+        guard !InstallPlace.mustMove(Bundle.main.bundleURL) else { return InstallPlace.askToMove() }
         let (state, isDefault) = LaunchedOn(rawValue: launched).map {
             StateFolder.choose(given: given, launched: $0, defaults: .standard)
         } ?? (given, false)

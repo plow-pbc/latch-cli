@@ -83,7 +83,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func devices() async throws -> DeviceList { try Fixtures.decode(Fixtures.devices) }
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try Fixtures.decode(Fixtures.updateCheck) }
-    func update() async throws -> UpdateResult { UpdateResult(updated: false) }
+    func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
@@ -169,6 +169,8 @@ nonisolated enum Fixtures {
     }
     static let serving = #"{"login":{"kind":"device"},"this_machine":{"name":"studio","key":"6b55a78f","hosting":{"running":true,"ready":true,"configuring":false,"managed":true,"attached":false,"state":"serving","pid":32250,"blocked":null,"keep_awake":{"enabled":false,"held":false,"reason":"disabled"}}},"update":{"available":false,"build":null,"checked_at":null},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":2}"#
     static let stopped = #"{"login":{"kind":"device"},"this_machine":{"name":"studio","key":"6b55a78f","hosting":{"running":false,"ready":false,"configuring":false,"managed":false,"attached":false,"state":"stopped","pid":null,"blocked":null,"keep_awake":{"enabled":false,"held":false,"reason":"disabled"}}},"update":{"available":true,"build":1342,"checked_at":"2026-10-22T22:07:54.186472Z"},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":2}"#
+    /// An app dragged from the disk image, opened the first time.
+    static let unfinished = #"{"login":null,"this_machine":{"name":null,"key":null,"hosting":{"running":false,"ready":false,"configuring":false,"managed":false,"attached":false,"state":"stopped","pid":null,"blocked":null,"keep_awake":{"enabled":true,"held":false,"reason":"not_serving"}}},"update":{"available":false,"build":null,"checked_at":null},"unfinished_install":{"tag":"v0.1.0-1342","missing":["latch","gog","messages"]},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":4}"#
     static let loggedOut = #"{"login":null,"this_machine":{"name":null,"key":null,"hosting":{"running":false,"ready":false,"configuring":false,"managed":false,"attached":false,"state":"stopped","pid":null,"blocked":null,"keep_awake":{"enabled":false,"held":false,"reason":"disabled"}}},"update":{"available":false,"build":null,"checked_at":null},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":2}"#
     static let servingAttached = #"{"login":{"kind":"device"},"this_machine":{"name":"studio","key":"6b55a78f","hosting":{"running":true,"ready":true,"configuring":false,"managed":true,"attached":true,"state":"serving","pid":32250,"blocked":null,"keep_awake":{"enabled":false,"held":false,"reason":"disabled"}}},"update":{"available":false,"build":null,"checked_at":null},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":2}"#
     static let otherVersion = #"{"login":{"kind":"device"},"this_machine":{"name":"studio","key":"6b55a78f","hosting":{"running":true,"ready":false,"configuring":false,"managed":true,"attached":false,"state":"serving","pid":4242,"blocked":{"code":"other_version","message":"a host from another latch version (pid 4242) holds this state folder; stop it with `kill 4242`, then start latch again"}}},"update":{"available":false,"build":null,"checked_at":null},"last_error":null,"state_dir":"/Users/me/.latch","version":"0.1.0","protocol":2}"#
@@ -1033,6 +1035,18 @@ package enum SnapshotRunner {
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 380), dark: dark,
                                        file: output.appending(path: "26-update-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
+            // An app dragged from the disk image finishing its install, and
+            // failing to; and one opened on the disk image itself.
+            let offline = LatchError.failed(LatchFailure(code: "releases_unreachable",
+                message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
+            for (name, finish) in [("28-finish-install", AppModel.FinishInstall.running), ("28-finish-install-failed", .failed(offline))] {
+                let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
+                app.stage(status: try Fixtures.decode(Fixtures.unfinished))
+                app.stage(finishInstall: finish)
+                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: name.hasSuffix("failed") ? 170 : 110),
+                                 dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+            }
+            try await renderAlert(InstallPlace.moveAlert(), dark: dark, file: output.appending(path: "28-move-to-applications-\(dark ? "dark" : "light").png"))
             // Settings' account: what `latch status` says of it, and Plow down.
             let plowDown = LatchError.failed(LatchFailure(code: "plow_unreachable", message: "could not reach Plow at https://api.plow.co: operation timed out"))
             for (name, error) in [("27-account-settings", nil), ("27-account-settings-plow-unreachable", plowDown)] as [(String, LatchError?)] {
@@ -1141,6 +1155,23 @@ package enum SnapshotRunner {
         try Render.window(window, to: file)
         window.orderOut(nil)
         withExtendedLifetime(owner) {}
+        print(file.path)
+    }
+
+    /// An alert's window as the window server shows it, off every display.
+    private static func renderAlert(_ alert: NSAlert, dark: Bool, file: URL) async throws {
+        guard wanted(file) else { return }
+        alert.window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        alert.layout()
+        alert.window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        alert.window.orderFrontRegardless()
+        try await Task.sleep(for: .milliseconds(400))
+        guard let view = alert.window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try rep.representation(using: .png, properties: [:])?.write(to: file)
+        alert.window.orderOut(nil)
         print(file.path)
     }
 

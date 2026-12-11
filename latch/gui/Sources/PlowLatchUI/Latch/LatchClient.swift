@@ -87,10 +87,11 @@ nonisolated protocol LatchClient: Sendable {
     func removeDevice(_ name: String) async throws
     /// `latch update --check`.
     func updateCheck() async throws -> UpdateCheck
-    /// `latch update`: installs the newest build. The installer stops and
-    /// restarts this Mac's host, and quits this window and opens it again
-    /// on the new version.
-    func update() async throws -> UpdateResult
+    /// `latch update [TAG]`: installs the newest build, or the one `tag`
+    /// names. The installer stops and restarts this Mac's host, and quits
+    /// this window and opens it again on the new version; installing this
+    /// very build again changes neither.
+    func update(tag: String?) async throws -> UpdateResult
     /// How an update this app started and didn't see end failed, once: a
     /// window the installer quit, or one quit while it ran.
     func unseenUpdateFailure() async -> LatchError?
@@ -109,6 +110,7 @@ nonisolated protocol LatchClient: Sendable {
 
 extension LatchClient {
     func rulesShow() async throws -> RulesShow { try await rulesShow(host: nil) }
+    func update() async throws -> UpdateResult { try await update(tag: nil) }
 }
 
 /// The bundle's own latch, by absolute path, always with `--state-dir`.
@@ -308,10 +310,10 @@ nonisolated struct LiveLatchClient: LatchClient {
     /// Detached, its output in the state folder's `app-update/`: the
     /// installer quits this app, and the update must outlive it. One that
     /// hasn't ended in `updateWithin` fails, and the next stops it.
-    func update() async throws -> UpdateResult {
+    func update(tag: String?) async throws -> UpdateResult {
         let folder = updateFolder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let out = try await LatchProcess.detached(executable: executable, arguments: withState(["update"]), environment: Self.environment,
+        let out = try await LatchProcess.detached(executable: executable, arguments: withState(["update"] + (tag.map { [$0] } ?? [])), environment: Self.environment,
                                                   out: folder.appending(path: "out.json"), err: folder.appending(path: "err.log"),
                                                   record: folder.appending(path: "pid"), within: updateWithin)
         return try decode(UpdateResult.self, out)

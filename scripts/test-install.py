@@ -382,10 +382,17 @@ class BinaryInstall(unittest.TestCase):
                 self.assertEqual((installed / "Contents/Info.plist").read_text(),
                                  "<plist>co.plow.latch.cli</plist>\n")
             self.assertFalse((home / "Applications/Plow Latch.app.new").exists())
+            # The same build again, as the app's own `latch update TAG`
+            # installs it to finish an install dragged from the disk image:
+            # its window, which asked for it, is never quit.
+            asked = root / "lsappinfo-asked"
+            tool(tools, "lsappinfo", f'echo "$*" >> "{asked}"\n')
             again = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(again.returncode, 0, again.stderr)
             self.assertIn("Plow Latch.app already installed", again.stdout)
             self.assertIn("latch already linked", again.stdout)
+            self.assertFalse(asked.exists())
+            (tools / "lsappinfo").unlink()
 
             # A new window with the same latch is a new app, and installs.
             (app / "Contents/Frameworks").mkdir()

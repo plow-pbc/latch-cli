@@ -69,7 +69,7 @@ fn app_of(os: &str, exe: &Path, state_dir: Option<&Path>) -> Result<PathBuf, Fai
 
 /// The `.app` whose `Contents/MacOS` holds `exe`, after following links
 /// (`~/.local/bin/latch` is one); `None` for a latch outside any app.
-fn bundle_of(exe: &Path) -> Option<PathBuf> {
+pub fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
     let macos = exe.parent()?;
     let contents = macos.parent()?;

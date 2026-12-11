@@ -297,7 +297,7 @@ async fn update(
         return Ok(json!({"updated": false, "current": current, "latest": release}));
     }
     let before = crate::status::local(state)?.this_machine.hosting;
-    install(state, source, &release, bin).await?;
+    install(state, source, &release, bin, release.build == current).await?;
     let mut answer = json!({"updated": true, "from": current, "to": release});
     if !repair.is_empty() {
         answer["repaired"] = json!(repair);
@@ -457,12 +457,16 @@ fn host_after(was_running: bool, attached: bool, running: bool) -> Option<Value>
 }
 
 /// Downloads `release`'s archive for this platform, checks it, and runs its
-/// `install-binary.sh` on this state folder, into `bin` if given.
+/// `install-binary.sh` on this state folder, into `bin` if given. An
+/// install of this very build (`again`) finishes what an install left out,
+/// so it also puts latch on PATH in the shell's profile, as install.sh
+/// does; its output still goes to the trace, so it never runs setup.
 async fn install(
     state: &StateDir,
     source: &Source,
     release: &Release,
     bin: Option<&Path>,
+    again: bool,
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
@@ -529,7 +533,7 @@ async fn install(
         installer.arg("--bin-dir").arg(bin);
     }
     let installed = installer
-        .arg("--non-interactive")
+        .args((!again).then_some("--non-interactive"))
         .args(helpers(&dir))
         .arg(setup.join("latch"))
         .stdin(Stdio::null())
@@ -605,6 +609,67 @@ fn missing_helpers(state: &Path) -> Vec<&'static str> {
         missing.push("camoufox");
     }
     missing
+}
+
+/// What the installer puts in beside a release's app that this Mac lacks:
+/// all of it for an app copied into place from the disk image, which no
+/// installer ran for. Only with no other install here: no other app in the
+/// installer's folders, and no `~/.local/bin/latch` leading to another
+/// latch. An app copy opened beside an install, perhaps an older build,
+/// must not install itself over it. `latch update TAG`, this build's own tag, installs
+/// this build again, which puts them in; install-binary.sh keeps an app
+/// identical to the one it installs where it is, its window open.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Unfinished {
+    pub tag: String,
+    /// `latch` (no `~/.local/bin/latch`), `gog` and `messages` (the
+    /// reader this latch runs).
+    pub missing: Vec<&'static str>,
+}
+
+/// `status --local`'s `unfinished_install`: only for a release's app on a
+/// Mac, installed with its host's helpers.
+pub fn unfinished(state: &Path) -> Option<Unfinished> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let tag = crate::cli::BUILD_CHANNEL?.strip_prefix("standalone tag ")?;
+    let exe = std::env::current_exe().ok()?;
+    crate::app::bundle_of(&exe)?;
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    unfinished_in(state, &home, &exe, &installations(), tag)
+}
+
+/// `installed`: the latch of each app in the installer's folders, and this one.
+fn unfinished_in(
+    state: &Path,
+    home: &Path,
+    exe: &Path,
+    installed: &[PathBuf],
+    tag: &str,
+) -> Option<Unfinished> {
+    let me = exe.canonicalize().ok();
+    if state.join("plugins/client-only").is_file()
+        || installed.iter().any(|latch| Some(latch) != me.as_ref())
+    {
+        return None;
+    }
+    let mut missing = Vec::new();
+    match home.join(".local/bin/latch").canonicalize() {
+        Err(_) => missing.push("latch"),
+        Ok(linked) if me.as_ref() != Some(&linked) => return None,
+        Ok(_) => {}
+    }
+    if crate::google::host::gog_program(state, &crate::google::PIN.version).is_err() {
+        missing.push("gog");
+    }
+    if !crate::messages::host::reader_installed(state) {
+        missing.push("messages");
+    }
+    (!missing.is_empty()).then(|| Unfinished {
+        tag: tag.to_string(),
+        missing,
+    })
 }
 
 impl Signer {
