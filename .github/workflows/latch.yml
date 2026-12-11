@@ -29,16 +29,19 @@ concurrency:
 
 jobs:
   # What this run tests: everything, except a pull request or a push whose
-  # changes are only docs. Pull requests test on Linux, run the Mac app's
-  # Swift tests (mac-smoke-build), and run the macOS archives on older Macs
-  # (mac-smoke); the full Mac suite runs on main, and by hand on any branch
-  # with the mac-tests workflow.
+  # changes are only docs. Pull requests test on Linux and compile for macOS
+  # (mac-check); one that touches the Mac app, its packaging or this
+  # workflow also runs the app's Swift tests (mac-smoke-build) and the macOS
+  # archives on older Macs (mac-smoke). Main runs the full Mac suite and both
+  # mac-smoke jobs; on any branch, the mac-tests workflow runs the suite and
+  # a dispatch of this one the smoke.
   changes:
     if: github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.pick.outputs.code }}
+      mac-app: ${{ steps.pick.outputs.mac_app }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,7 +55,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, subprocess
-          code = True
+          code = mac_app = True
           base = None
           if os.environ["EVENT"] == "pull_request":
               base = "HEAD^1"
@@ -60,11 +63,22 @@ jobs:
               subprocess.run(["git", "fetch", "--quiet", "--depth=1", "origin", os.environ["BEFORE"]], check=True)
               base = os.environ["BEFORE"]
           if base:
-              files = subprocess.check_output(["git", "diff", "--name-only", base, "HEAD"], text=True).split()
+              # NUL-separated, so no path is quoted or split, and a rename
+              # lists both of its paths.
+              diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"], text=True)
+              files = [f for f in diff.split("\0") if f]
               code = any(not (f.endswith(".md") or f.startswith("docs/")) for f in files)
-          print(f"code={code}")
+              # macOS runners bill at 10x Linux, so a pull request runs the
+              # mac-smoke jobs only for these paths; main runs them always.
+              mac_paths = ("latch/gui/", "latch/macos/", "latch/messages-reader/",
+                           "scripts/package-release.sh", "scripts/macos-app-bundle.sh",
+                           "scripts/macos-sign-app.sh", "scripts/macos-smoke.sh",
+                           ".github/workflows/latch.yml")
+              mac_app = code and (os.environ["EVENT"] != "pull_request"
+                                  or any(f.startswith(mac_paths) for f in files))
+          print(f"code={code} mac_app={mac_app}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"code={str(code).lower()}\n")
+              out.write(f"code={str(code).lower()}\nmac_app={str(mac_app).lower()}\n")
           PY
 
   # The staging branch only probes runner access on push; benchmarks are dispatched.
@@ -89,6 +103,29 @@ jobs:
     with:
       ref: ${{ inputs.source-ref }}
       shards: 1
+
+  # latch's macOS-only Rust, which Linux never compiles, type-checked
+  # wherever the full Mac suite (whose clippy covers it) does not run, from
+  # that suite's cache.
+  mac-check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && github.event_name != 'push' && inputs.mode != 'main'
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: latch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latch -> target
+          shared-key: mac-macos-26
+          save-if: false
+      - run: cargo check --workspace --locked --all-targets --features fake-gog
 
   # The Linux gate (`just test`) on arm64, where both engines are pinned:
   # linux-build lints and builds the tests once into a nextest archive, and
@@ -329,7 +366,7 @@ jobs:
   # and in debug), for mac-smoke to run on older Macs.
   mac-smoke-build:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.mac-app == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -394,7 +431,7 @@ jobs:
   ci-required:
     name: ${{ inputs.source-ref != '' && 'ci-benchmark' || 'ci-required' }}
     if: always() && (github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe'))
-    needs: [changes, mac, linux-build, linux, linux-restricted, linux-x64, linux-static, mac-smoke-build, mac-smoke]
+    needs: [changes, mac, mac-check, linux-build, linux, linux-restricted, linux-x64, linux-static, mac-smoke-build, mac-smoke]
     runs-on: ubuntu-24.04
     env:
       RESULTS: ${{ toJSON(needs) }}
