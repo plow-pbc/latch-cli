@@ -1,31 +1,19 @@
 //! Project each command's published JSON result, without guessing from text.
 use serde_json::{Value, json};
 
+use super::policy::Plan;
+
 /// One account's result for a fan-out read, as a list of items, each tagged
-/// with `account`. When the agent projected the fields itself (`projected`),
-/// gog already returned just those, so they pass through. Otherwise each
-/// command's list is taken from the field gog publishes it in.
-pub fn items(command: &str, result: Value, projected: bool, account: &str) -> Vec<Value> {
-    let mut values = if projected {
+/// with `account`. When the agent projected the fields itself, gog already
+/// returned just those, so they pass through. Otherwise each command's list
+/// is taken from the field gog publishes it in.
+pub fn items(plan: &Plan, result: Value, account: &str) -> Vec<Value> {
+    let mut values = if plan.projected() {
         result.as_array().cloned().unwrap_or_else(|| vec![result])
-    } else if command == "calendar.freebusy" {
-        result["calendars"]
-            .as_object()
-            .map(|calendars| {
-                calendars
-                    .iter()
-                    .map(|(id, availability)| {
-                        json!({
-                            "calendar": id,
-                            "busy": availability["busy"],
-                            "errors": availability["errors"],
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
+    } else if plan.command == "calendar.freebusy" {
+        free_busy(&result["calendars"], plan.free_busy_calendars())
     } else {
-        let field = match command {
+        let field = match plan.command.as_str() {
             "gmail.search" => "threads",
             "calendar.events" => "events",
             "calendar.calendars" => "calendars",
@@ -40,6 +28,54 @@ pub fn items(command: &str, result: Value, projected: bool, account: &str) -> Ve
         }
     }
     values
+}
+
+/// One account's free/busy answer (`calendars`), one item per calendar.
+/// Google can answer a person's calendar that is not shared with the
+/// account under `primary`, with the account's own busy time. So when
+/// calendars were `named`, a `primary` answer is kept only if `primary` was
+/// one of them, and beside any `primary` answer each named id that got no
+/// answer of its own is an error. Only ids with `@` are checked: gog looks
+/// up any other name, which answers under the id it finds.
+fn free_busy(calendars: &Value, named: Option<Vec<String>>) -> Vec<Value> {
+    let Some(calendars) = calendars.as_object() else {
+        return Vec::new();
+    };
+    let named = named.unwrap_or_default();
+    let unasked_primary =
+        |id: &str| id == "primary" && !named.is_empty() && !named.iter().any(|n| n == "primary");
+    let mut items: Vec<Value> = calendars
+        .iter()
+        .filter(|(id, _)| !unasked_primary(id))
+        .map(|(id, availability)| {
+            json!({
+                "calendar": id,
+                "busy": availability["busy"],
+                "errors": availability["errors"],
+            })
+        })
+        .collect();
+    if calendars.contains_key("primary") {
+        let mut unanswered: Vec<&String> = Vec::new();
+        for id in &named {
+            if id.contains('@') && !calendars.contains_key(id) && !unanswered.contains(&id) {
+                unanswered.push(id);
+            }
+        }
+        items.extend(unanswered.into_iter().map(|id| {
+            json!({
+                "calendar": id,
+                "busy": [],
+                "errors": [{
+                    "reason": "notShared",
+                    "message": format!(
+                        "Google didn't answer for {id}; its free/busy isn't shared with this account"
+                    ),
+                }],
+            })
+        }));
+    }
+    items
 }
 
 /// How much of a merged calendar event list is kept, in serialized
@@ -179,12 +215,14 @@ pub fn sort(command: &str, items: &mut [Value]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::google::policy;
     #[test]
     fn explicit_calendar_projection_survives_fanout() {
+        let plan =
+            policy::parse(&["calendar", "events", "--select", "id"].map(String::from)).unwrap();
         let values = items(
-            "calendar.events",
+            &plan,
             json!([{"id":"event","description":"requested"}]),
-            true,
             "owner@example.com",
         );
         assert_eq!(
@@ -375,5 +413,118 @@ mod compact_tests {
         sort("calendar.events", &mut items);
         let order: Vec<_> = items.iter().map(|item| &item["summary"]).collect();
         assert_eq!(order, ["allday", "early", "late"]);
+    }
+}
+
+#[cfg(test)]
+mod free_busy_tests {
+    use super::*;
+    use crate::google::policy;
+
+    fn answer(args: &[&str], calendars: Value) -> Vec<Value> {
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let plan = policy::parse(&args).unwrap();
+        items(&plan, json!({"calendars": calendars}), "a@example.com")
+    }
+
+    fn busy(id: &str) -> Value {
+        json!({"calendar": id, "busy": [{"start": "s", "end": "e"}], "errors": null, "account": "a@example.com"})
+    }
+
+    fn not_shared(id: &str) -> Value {
+        json!({
+            "calendar": id,
+            "busy": [],
+            "errors": [{
+                "reason": "notShared",
+                "message": format!(
+                    "Google didn't answer for {id}; its free/busy isn't shared with this account"
+                ),
+            }],
+            "account": "a@example.com",
+        })
+    }
+
+    /// Google's answer under `primary` alone, as it answers an unshared one.
+    fn own() -> Value {
+        json!({"primary": {"busy": [{"start": "s", "end": "e"}]}})
+    }
+
+    #[test]
+    fn an_unasked_primary_answer_is_an_error_for_each_calendar_named() {
+        for args in [
+            &["calendar", "freebusy", "p@example.com"][..],
+            &["calendar", "freebusy", "--cal", "p@example.com"][..],
+            &["calendar", "freebusy", "--cal=p@example.com,p@example.com"][..],
+            &["calendar", "freebusy", "--", "p@example.com"][..],
+        ] {
+            assert_eq!(
+                answer(args, own()),
+                [not_shared("p@example.com")],
+                "{args:?}"
+            );
+        }
+        let both = answer(
+            &[
+                "calendar",
+                "freebusy",
+                "p@example.com",
+                "--cal",
+                "q@example.com",
+            ],
+            own(),
+        );
+        assert_eq!(
+            both,
+            [not_shared("q@example.com"), not_shared("p@example.com")]
+        );
+    }
+
+    #[test]
+    fn primary_named_beside_an_unshared_calendar_keeps_both_apart() {
+        for args in [
+            &["calendar", "freebusy", "--cal", "primary,p@example.com"][..],
+            &["calendar", "freebusy", "Primary,p@example.com"][..],
+        ] {
+            assert_eq!(
+                answer(args, own()),
+                [busy("primary"), not_shared("p@example.com")],
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_answers_named_ones_and_primary_by_default_stay_as_they_are() {
+        let shared = json!({
+            "primary": {"busy": [{"start": "s", "end": "e"}]},
+            "s@example.com": {"busy": [{"start": "s", "end": "e"}]},
+            "family-id@group.calendar.google.com": {"busy": [{"start": "s", "end": "e"}]},
+        });
+        let all = [
+            busy("family-id@group.calendar.google.com"),
+            busy("primary"),
+            busy("s@example.com"),
+        ];
+        assert_eq!(
+            answer(
+                &["calendar", "freebusy", "primary,s@example.com,Family"],
+                shared.clone()
+            ),
+            all
+        );
+        assert_eq!(answer(&["calendar", "freebusy", "--all"], shared), all);
+        assert_eq!(answer(&["calendar", "freebusy"], own()), [busy("primary")]);
+        let unshared_and_shared = json!({
+            "primary": {"busy": [{"start": "s", "end": "e"}]},
+            "s@example.com": {"busy": [{"start": "s", "end": "e"}]},
+        });
+        assert_eq!(
+            answer(
+                &["calendar", "freebusy", "p@example.com,s@example.com"],
+                unshared_and_shared
+            ),
+            [busy("s@example.com"), not_shared("p@example.com")]
+        );
     }
 }

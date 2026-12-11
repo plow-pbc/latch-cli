@@ -164,6 +164,32 @@ impl Plan {
         self.command == "calendar.events" && !self.projected()
     }
 
+    /// The calendars a `calendar freebusy` named, as gog reads them (the
+    /// positional list and each `--cal`, comma lists both), with `primary`
+    /// in any case written `primary`. `None` for any other command, and when
+    /// none was named (gog reads `primary`) or `--all` was given.
+    pub fn free_busy_calendars(&self) -> Option<Vec<String>> {
+        if self.command != "calendar.freebusy" || self.flag("all") == Some("true") {
+            return None;
+        }
+        let cal = self.flags.iter().filter(|(name, _)| name == "cal");
+        let named: Vec<String> = cal
+            .map(|(_, value)| value)
+            .chain(&self.positionals)
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .map(|id| {
+                if id.eq_ignore_ascii_case("primary") {
+                    "primary".to_owned()
+                } else {
+                    id.to_owned()
+                }
+            })
+            .collect();
+        (!named.is_empty()).then_some(named)
+    }
+
     /// For a timed `calendar create`, which is checked for conflicts first:
     /// the calendar it books on. `None` for every other command, and for an
     /// all-day create.
@@ -436,6 +462,7 @@ fn read_arguments(args: &[String], plan: &mut Plan) -> Result<&'static Node, Fai
                 return Err(denied());
             }
             plan.argv.extend_from_slice(&args[i..]);
+            plan.positionals.extend_from_slice(&args[i + 1..]);
             break;
         }
         // gog always runs with `--json`, so the agent's own is dropped. It is

@@ -217,12 +217,7 @@ async fn operation(
         for (account, run) in selected.iter().zip(runs) {
             match run? {
                 Ok(output) => {
-                    let values = super::merge::items(
-                        &plan.command,
-                        output.result,
-                        plan.projected(),
-                        &account.account,
-                    );
+                    let values = super::merge::items(&plan, output.result, &account.account);
                     let status = if values.is_empty() { "empty" } else { "ok" };
                     outcomes.push(json!({ "account": account.account, "status": status }));
                     items.extend(values);

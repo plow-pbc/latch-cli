@@ -6,6 +6,10 @@
 //!
 //! The token the test's fake Plow mints for the account is `shop=ORIGIN`,
 //! the test shop the email links to.
+//!
+//! It also answers a `calendar freebusy` of `unshared@example.com`, a
+//! person's calendar not shared with the account, as Google can: under
+//! `primary`, with the account's own busy time.
 
 use std::process::ExitCode;
 
@@ -40,6 +44,16 @@ pub fn run_if_gog() -> Option<ExitCode> {
 
 /// gog's JSON for the command in `args`, after its global flags.
 fn answer(args: &[String], shop: &str) -> Option<Value> {
+    if args
+        .windows(2)
+        .any(|words| words == ["calendar", "freebusy"])
+        && args.iter().any(|arg| arg == "unshared@example.com")
+    {
+        return Some(json!({"calendars": {"primary": {"busy": [{
+            "start": "2026-12-11T17:00:00Z",
+            "end": "2026-12-11T18:00:00Z",
+        }]}}}));
+    }
     let at = args.iter().position(|arg| arg == "gmail")?;
     let words: Vec<&str> = args[at + 1..]
         .iter()
