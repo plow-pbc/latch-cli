@@ -587,26 +587,6 @@ final class VaultImport {
     private(set) var result: Result<ImportResult, LatchError>?
     /// Said over a preview read again because the last one went stale.
     private(set) var notice: String?
-    /// The export as it was when imported, to trash only that file.
-    private var imported: Export?
-    /// Where Move Export to Trash left the export.
-    private(set) var trash: Trash?
-    enum Trash { case moved, changed, failed }
-
-    /// Which file is at a path, and its contents' size and age.
-    private struct Export: Equatable {
-        var id: String
-        var size: Int?
-        var modified: Date?
-
-        init?(_ file: URL) {
-            guard let values = try? file.resourceValues(forKeys: [.fileResourceIdentifierKey, .fileSizeKey, .contentModificationDateKey]),
-                  let id = values.fileResourceIdentifier else { return nil }
-            self.id = "\(id)"
-            size = values.fileSize
-            modified = values.contentModificationDate
-        }
-    }
 
     init(file: URL, vaults: [String] = [], on host: HostEntry) {
         self.file = file
@@ -628,7 +608,6 @@ final class VaultImport {
         guard case let .success(shown)? = preview, let expect = shown.expect, !picked.isEmpty, !importing else { return }
         importing = true
         defer { importing = false }
-        imported = Export(file)
         do {
             result = .success(try await app.importRows(picked.sorted(), expect: expect, from: file, vaults: vaults, on: host))
         } catch let error as LatchError where error.code == "stale_revision" {
@@ -640,28 +619,6 @@ final class VaultImport {
         }
     }
 
-    /// Every picked row was saved (or already there): the export has
-    /// nothing left to give, and can go.
-    var trashable: Bool {
-        if case let .success(done)? = result { return done.failed.isEmpty }
-        return false
-    }
-
-    /// The export holds every password unencrypted: to the Trash, but only
-    /// the file that was imported. Another now at its path stays; one that
-    /// took its place as it was moved is put back.
-    func trashExport(app: AppModel) {
-        guard trashable, trash != .moved else { return }
-        guard Export(file) == imported, imported != nil else { trash = .changed; return }
-        guard let moved = app.trash(file) else { trash = .failed; return }
-        guard Export(moved) == imported else {
-            try? FileManager.default.moveItem(at: moved, to: file)
-            trash = .changed
-            return
-        }
-        trash = .moved
-    }
-
     /// The preview carries what an import is checked against.
     var checkable: Bool {
         if case let .success(preview)? = preview { return preview.expect != nil }
@@ -671,12 +628,11 @@ final class VaultImport {
     static let changedSincePreview = "The vault or the export changed since this preview, so nothing was imported. Here it is again: pick the rows, then import."
 
     /// For snapshots: as latch said.
-    func stage(preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil, trash: Trash? = nil) {
+    func stage(preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil) {
         self.preview = .success(preview)
         // Read again after a stale import, nothing is picked.
         picked = notice == nil ? Set(preview.items.filter { !$0.duplicate }.map(\.pick)) : []
         self.result = result.map { .success($0) }
         self.notice = notice
-        self.trash = trash
     }
 }

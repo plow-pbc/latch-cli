@@ -899,15 +899,10 @@ fn twins_never_write_over_a_guessed_password() {
         &mut vault,
         "Title,URL,Username,Password,Notes,OTPAuth\nMail,https://mail.example,jon,third-secret,,",
     );
-    // Picked, a row left alone this way failed: its password wasn't saved.
     assert_eq!(
         third,
         Outcome {
-            failed: vec![Skipped {
-                title: "Mail".into(),
-                reason: TWINS_LEFT_ALONE.into(),
-                vault: None,
-            }],
+            duplicates: 1,
             ..Outcome::default()
         }
     );
@@ -938,8 +933,13 @@ fn twin_rows_over_one_item_update_nothing_and_extra_twins_are_new() {
         "Title,URL,Username,Password,Notes,OTPAuth\nMail,https://mail.example,jon,old-secret,,",
     );
     let (parsed, outcome) = run(&mut vault, TWINS);
-    assert_eq!(outcome.failed.len(), 2);
-    assert!(outcome.failed.iter().all(|f| f.reason == TWINS_LEFT_ALONE));
+    assert_eq!(
+        outcome,
+        Outcome {
+            duplicates: 2,
+            ..Outcome::default()
+        }
+    );
     assert!(
         parsed
             .items

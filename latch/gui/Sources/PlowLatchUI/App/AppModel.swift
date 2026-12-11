@@ -26,14 +26,9 @@ final class AppModel {
     /// only ever on a person's click. A test build records them instead, so
     /// a run never opens anything.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
-    /// Moves a file to the Trash, from where the person can still take it
-    /// back: where it is now, or nil if it wasn't moved. Only on a click; a
-    /// test build records it.
-    var trash: (URL) -> URL? = { file in
-        var moved: NSURL?
-        try? FileManager.default.trashItem(at: file, resultingItemURL: &moved)
-        return moved as URL?
-    }
+    /// Shows a file selected in a Finder window; only on a click. A test
+    /// build records it.
+    var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
     /// Puts text on the clipboard (a number, a handle, a message to send);
     /// only on a click. A test build records it.
     var copy: (String) -> Void = { text in

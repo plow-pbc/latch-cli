@@ -180,63 +180,6 @@ struct VaultTests {
         ])
     }
 
-    // Move Export to Trash moves the export imported, once every picked row
-    // was saved: not another file now at its path, nor one that took its
-    // place as it was moved (put back), and not after a failure.
-    @Test func onlyTheExportImportedGoesToTheTrashAndOnlyWhenNothingFailed() async throws {
-        let (app, studio) = try app(VaultClient())
-        let folder = FileManager.default.temporaryDirectory.appending(path: "trash-\(UUID().uuidString)")
-        let bin = folder.appending(path: "Trash")
-        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let export = folder.appending(path: "Chrome Passwords.csv")
-        let newer = Data("name,url,username,password\nnewer,https://n.example,ada,made-up\n".utf8)
-        func replace() throws {
-            try FileManager.default.removeItem(at: export)
-            try newer.write(to: export)
-        }
-        // The Trash, as a folder; `swapFirst` puts a newer export in place
-        // just before the move.
-        var trashed = 0
-        var swapFirst = false
-        app.trash = { file in
-            if swapFirst { try? replace() }
-            trashed += 1
-            let moved = bin.appending(path: "\(trashed).csv")
-            return (try? FileManager.default.moveItem(at: file, to: moved)).map { moved }
-        }
-        func imported() async throws -> VaultImport {
-            try Data("name,url,username,password\n".utf8).write(to: export)
-            let importer = VaultImport(file: export, on: studio)
-            await importer.load(app: app)
-            await importer.run(app: app)
-            #expect(importer.trashable)
-            return importer
-        }
-
-        let importer = try await imported()
-        importer.trashExport(app: app)
-        #expect(trashed == 1 && importer.trash == .moved && !FileManager.default.fileExists(atPath: export.path))
-
-        let replaced = try await imported()
-        try replace()
-        replaced.trashExport(app: app)
-        #expect(trashed == 1 && replaced.trash == .changed)
-
-        let swapped = try await imported()
-        swapFirst = true
-        swapped.trashExport(app: app)
-        #expect(trashed == 2 && swapped.trash == .changed)
-        #expect(FileManager.default.contents(atPath: export.path) == newer)
-
-        let failed = VaultImport(file: export, on: studio)
-        failed.stage(preview: try #require(try importer.preview?.get()),
-                     result: ImportResult(saved: 0, updated: 0, duplicates: 0, failed: [.init(title: "Shop", reason: "the vault couldn't be written")]))
-        #expect(!failed.trashable)
-        failed.trashExport(app: app)
-        #expect(trashed == 2 && failed.trash == nil)
-    }
-
     @Test func aLoginTurnedNoteSendsNoSites() throws {
         let (_, studio) = try app(VaultClient())
         let editor = VaultEditor(on: studio)

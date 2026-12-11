@@ -132,9 +132,9 @@ final class ImportGuide {
     /// For snapshots: a preview read, or imported; with `whole`, an export
     /// of several vaults, asked about, or narrowed to `preview`'s.
     func stage(file: URL, preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil,
-               whole: ImportPreview? = nil, trash: VaultImport.Trash? = nil) {
+               whole: ImportPreview? = nil) {
         let importer = VaultImport(file: file, vaults: (preview.vaults ?? []).map(\.id), on: host)
-        importer.stage(preview: preview, result: result, notice: notice, trash: trash)
+        importer.stage(preview: preview, result: result, notice: notice)
         self.importer = importer
         if let whole {
             ask(whole)
@@ -380,7 +380,15 @@ struct ImportGuideSheet: View {
                             .foregroundStyle(result.failed.isEmpty ? .green : .orange)
                     }
                     leftBehind(guide.leftBehind(result), title: "What didn't come over, and why")
-                    if importer.trashable { deleteExport(importer) }
+                    GroupBox {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("This file holds your passwords unencrypted. Delete it when you're done.",
+                                  systemImage: "exclamationmark.shield.fill")
+                                .font(.headline).fixedSize(horizontal: false, vertical: true)
+                            Button("Show in Finder", systemImage: "folder") { app.reveal(importer.file) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                    }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
                         Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
@@ -408,35 +416,6 @@ struct ImportGuideSheet: View {
                     }
                 }
             }
-        }
-    }
-
-    private func deleteExport(_ importer: VaultImport) -> some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Delete the export", systemImage: "exclamationmark.shield.fill").font(.headline)
-                switch importer.trash {
-                case .moved?:
-                    Label("Moved to the Trash. To delete only this export, select it in the Trash and choose File › Delete Immediately.",
-                          systemImage: "trash").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                case .changed?:
-                    Text("\(importer.file.lastPathComponent) changed since the import, so it was left where it is. Delete it yourself once you've checked it.")
-                        .fixedSize(horizontal: false, vertical: true)
-                case .failed?, nil:
-                    Text("\(importer.file.lastPathComponent) contains unencrypted passwords.")
-                        .fixedSize(horizontal: false, vertical: true)
-                    // Latch reads only a 1PUX's items, never its attached files.
-                    if case let .success(preview)? = importer.preview, !(preview.vaults ?? []).isEmpty {
-                        Text("It also holds any files attached in 1Password, which Latch doesn't import. Save those from 1Password first.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    }
-                    if importer.trash == .failed {
-                        Text("It couldn't be moved to the Trash.").foregroundStyle(.orange)
-                    }
-                    Button("Move Export to Trash", systemImage: "trash") { importer.trashExport(app: app) }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding(6)
         }
     }
 

@@ -86,8 +86,7 @@ row (values reduced to whether they are there), marks rows the vault
 already holds (a login by its title, username, site and secrets; a card
 or note only when every field it keeps is the same, custom fields
 included, so a renewed card is new) or that would update a changed
-password; a row left unchanged says why in `unchanged`, and one picked
-that latch won't match to a single item is reported in `failed`. It imports only the rows you pick,
+password; a row left unchanged says why in `unchanged`. It imports only the rows you pick,
 writing the vault once; nothing is picked by default. Without a prompt,
 `--preview` returns that preview as JSON, imports nothing and is not
 audited; and `--pick

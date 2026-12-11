@@ -53,7 +53,7 @@ enum TestHooks {
         // Nothing leaves the app: links and copies are recorded.
         app.open = { opened.append("open \(recorded($0))") }
         app.copy = { opened.append("copy \($0)") }
-        app.trash = { opened.append("trash \(recorded($0))"); return nil }
+        app.reveal = { opened.append("reveal \(recorded($0))") }
         GrantHelper.settingsApp = { standIn }
         let guide = app.guideGrant
         app.guideGrant = { bundle in
