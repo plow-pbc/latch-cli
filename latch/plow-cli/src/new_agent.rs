@@ -316,12 +316,10 @@ fn pick_line(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<Option<Line>, Failure> {
-    if free.is_empty() {
+    let Some(width) = free.iter().map(|line| line.persona.chars().count()).max() else {
         return Ok(None);
-    }
+    };
     let picked = rand::random_range(0..free.len());
-    let width = free.iter().map(|line| line.persona.chars().count()).max();
-    let width = width.unwrap_or(0);
     for (i, line) in free.iter().enumerate() {
         let mark = if i == picked { '*' } else { ' ' };
         let (persona, number) = (&line.persona, &line.number);
@@ -543,15 +541,6 @@ esac
 
     #[test]
     fn a_refused_number_lists_the_numbers_again_and_takes_a_new_key() {
-        let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
-        let (made, said) = run(dir.path(), "1\nRobin\n2\n");
-        made.unwrap();
-        assert!(said.contains("pick another"), "{said}");
-        let creates = creates(dir.path());
-        assert!(creates[0].contains("--line ln_1") && creates[1].contains("--line ln_3"));
-        assert_ne!(key(&creates[0]), key(&creates[1]));
-
         // A saved create refused on the next run: the number picked before
         // the name is not taken for granted; the numbers are listed again.
         let dir = tempfile::tempdir().unwrap();
@@ -560,11 +549,13 @@ esac
         fs::write(dir.path().join("fail"), "line_taken 2").unwrap();
         let (made, said) = run(dir.path(), "1\nRobin\ny\n2\n");
         made.unwrap();
-        let creates = self::creates(dir.path());
-        let [.., refused, replaced] = &creates[..] else {
+        assert!(said.contains("pick another"), "{said}");
+        let creates = creates(dir.path());
+        let [_, refused, replaced] = &creates[..] else {
             panic!("{creates:?}")
         };
         assert!(refused.contains("--line ln_1") && replaced.contains("--line ln_3"));
+        assert_ne!(key(refused), key(replaced));
         assert!(
             said.contains("Note: Robin's number goes by Juniper;"),
             "{said}"
