@@ -382,7 +382,7 @@ struct ImportGuideSheet: View {
                     leftBehind(guide.leftBehind(result), title: "What didn't come over, and why")
                     GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label("This file holds your passwords unencrypted. Delete it when you're done.",
+                            Label("This file holds your passwords unencrypted. It may also hold attachments Latch didn't import — save anything you still need, then delete it.",
                                   systemImage: "exclamationmark.shield.fill")
                                 .font(.headline).fixedSize(horizontal: false, vertical: true)
                             Button("Show in Finder", systemImage: "folder") { app.reveal(importer.file) }
