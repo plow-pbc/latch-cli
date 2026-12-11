@@ -25,8 +25,9 @@ Before a host runs work that matters, its gatekeeper decides whether it may
 run.
 
 - **Some operations run unjudged,** such as reads (copying a file to the
-  agent, listing the vault), Gmail drafts, closing a browser session, and
-  explicit scroll or Back steps (a goal like "scroll down" is judged).
+  agent, listing the vault), saving a Gmail draft, closing a browser session,
+  and browser plans made only of explicit scroll or Back steps (a goal like
+  "scroll down" is judged).
 - **Judged actions run unless the judge clearly finds** that one sends your
   data, files or secrets somewhere unrelated to the task, that your device
   rule denies it, or, when the host can read the conversation the agent
@@ -52,7 +53,7 @@ run.
 
 **The device rule** is plain words, one per host: what agents are always
 denied there (“Never pay anyone or delete my photos”). It applies only to
-judged actions, so it can't govern reads or Gmail drafts. It grants nothing, and your
+judged actions, so it can't stop an agent copying a file from the host. It grants nothing, and your
 own calls are judged only against it. `latch setup` asks “Always deny:”
 once; the Mac app sets it in Rules. Edit
 it on the host, or from another of your computers with `--host`:
