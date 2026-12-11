@@ -228,7 +228,7 @@ struct ImportGuideSheet: View {
                 if let notice = importer.notice {
                     Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
-                if preview.expect == nil {
+                if !importer.checkable {
                     Label("\(guide.host.name)'s Latch can't check an import against its preview. Update Latch there, then import.",
                           systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
