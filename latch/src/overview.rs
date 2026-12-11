@@ -20,7 +20,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::failure::{Failure, code};
 use crate::lifecycle::Phase;
 use crate::logo;
-use crate::paint::{self, AMBER, DIM, Rgb, VOLT};
+use crate::paint::{self, AMBER, DIM, VOLT};
 use crate::state::StateDir;
 use crate::status::{self, Directory, Hosted, Login, Plugin};
 use crate::term;
@@ -925,15 +925,13 @@ fn colored(line: &Line) -> String {
     line.iter()
         .map(|(text, tone)| match tone {
             Tone::Plain => text.clone(),
-            Tone::Bold => paint::bold(text, WHITE),
+            Tone::Bold => paint::strong(text),
             Tone::Dim => paint::fg(text, DIM),
             Tone::Good => paint::fg(text, VOLT),
             Tone::Warn => paint::fg(text, AMBER),
         })
         .collect()
 }
-
-const WHITE: Rgb = Rgb(240, 240, 232);
 
 /// Where the mark goes: beside the facts when 80 columns fit, else above.
 #[derive(PartialEq, Debug)]

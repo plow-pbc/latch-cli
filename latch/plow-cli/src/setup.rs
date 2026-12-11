@@ -24,17 +24,26 @@ use crate::progress::{self, dim, done, say};
 use crate::{logo, owner_login, paint, signature};
 
 /// What the agent runs on, in the order setup installs it: the program,
-/// its name for people, and why the agent needs it.
-const TOOLS: [(&str, &str, &str); 4] = [
-    ("tmux", "tmux", "keeps your agent running in the background"),
+/// its name for people, and why the agent needs it. kitchen runs the agent
+/// in tmux, which comes with it.
+const TOOLS: [(&str, &str, &str); 3] = [
     ("claude", "Claude Code", "the AI your agent thinks with"),
     (
         "latch",
-        "latch",
-        "connects your agent to Plow and your texts",
+        "computer use (latch)",
+        "lets your agent use this Mac, and connects it to Plow and your texts",
     ),
-    ("kitchen", "kitchen", "starts your agent and keeps it going"),
+    ("kitchen", HARNESS, "starts your agent and keeps it going"),
 ];
+
+/// kitchen's name for people.
+const HARNESS: &str = "agent harness (kitchen)";
+
+/// `program`'s name for people.
+fn label(program: &str) -> &str {
+    let tool = TOOLS.iter().find(|(name, ..)| *name == program);
+    tool.map_or(program, |(_, label, _)| label)
+}
 
 /// Setup, failing at a terminal with a line a person reads; the whole
 /// error goes to the log, and to stderr for a program.
@@ -56,31 +65,40 @@ fn run() -> Result<(), Failure> {
     let home = std::env::home_dir().expect("a home folder");
     progress::open_log(&home)?;
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
-    let title = paint::bold("Plow setup", paint::SHINE);
+    let title = paint::strong("Plow setup");
     say(&format!(
         "  {title}  {}\n",
         dim("· a texting agent on this Mac")
     ));
-    let found = progress::spin("Checking your system…", || {
+    let [claude, latch, kitchen] = progress::spin("Checking your system…", || {
         TOOLS.map(|(name, ..)| find(name))
     });
+    let tmux = find("tmux");
     let brew = find("brew").is_some();
     done(match brew {
         true => "Homebrew found",
         false => "Checked your system",
     });
-    if found[0].is_none() && !brew {
-        let message = "kitchen runs the agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH";
+    if tmux.is_none() && !brew {
+        let message = format!(
+            "the {HARNESS} runs your agent in tmux, which setup installs with Homebrew, and Homebrew is not on PATH"
+        );
         let fix = format!(
             "install Homebrew from https://brew.sh (or add it to PATH), then run {}",
             again()
         );
-        return Err(Failure::new(NEEDS_SETUP, message.into()).next(&fix));
+        return Err(Failure::new(NEEDS_SETUP, message).next(&fix));
     }
+    // Without tmux, the agent harness is not all there.
     let versions = progress::spin("Checking configuration…", || {
-        found.clone().map(|path| path.map(|path| version(&path)))
+        [
+            claude.as_ref(),
+            latch.as_ref(),
+            tmux.as_ref().and(kitchen.as_ref()),
+        ]
+        .map(|path| path.map(|path| version(path)))
     });
-    done(&match found.iter().flatten().count() {
+    done(&match versions.iter().flatten().count() {
         0 => "Nothing set up yet".into(),
         n => format!("{n} of {} tools already here", TOOLS.len()),
     });
@@ -91,11 +109,7 @@ fn run() -> Result<(), Failure> {
                 "{} · already installed",
                 shown(name, label, version)
             )),
-            None => missing.push(format!(
-                "    • {} {}",
-                paint::bold(&format!("{label:<12}"), paint::SHINE),
-                dim(why)
-            )),
+            None => missing.push(wanted(label, why)),
         }
     }
     if !missing.is_empty() {
@@ -103,33 +117,35 @@ fn run() -> Result<(), Failure> {
             "\n  To run your agent, Plow needs to install:\n\n{}\n",
             missing.join("\n")
         ));
-        let mut stdin = std::io::stdin().lock();
-        let answer = new_agent::ask(
-            &mut stdin,
-            &mut std::io::stdout(),
-            "  Install them now? [Y/n] ",
-        )?;
-        if answer.to_lowercase().starts_with('n') {
+        print!("  Install them now? [Y/n] ");
+        std::io::stdout().flush().ok();
+        // Enter itself, y or yes: not spaces with no Enter after them.
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        let yes = ["y", "yes"].contains(&answer.trim().to_lowercase().as_str());
+        if !yes && !matches!(answer.as_str(), "\n" | "\r\n") {
             return Err(Failure::new(FAILED, "Nothing was installed.".into()).next(&again()));
         }
         say("");
     }
     let mut unfinished = Vec::new();
-    let [tmux, claude, latch, kitchen] = found;
-    if tmux.is_none() {
-        install("tmux", "tmux", || {
-            Ok(run_logged(Command::new("brew").args(["install", "tmux"])))
-        })?;
-    }
     let claude = match claude {
         Some(claude) => claude,
-        None => install("claude", "Claude Code", install_claude)?,
+        None => install("claude", install_claude)?,
     };
     // Its own setup and login are left to plow's.
     let latch = LATCH.ensure(latch, &mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
+        Ok(())
     })?;
-    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| {})?;
+    let add_tmux = || match &tmux {
+        Some(_) => Ok(()),
+        None => install_tmux(),
+    };
+    if kitchen.is_some() && tmux.is_none() {
+        install("kitchen", || add_tmux().map(|()| true))?;
+    }
+    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| add_tmux())?;
     progress::heading("Claude");
     claude_signed_in(&claude)?;
     progress::heading("Plow");
@@ -270,6 +286,20 @@ fn tilde(path: &Path, home: &Path) -> String {
     }
 }
 
+/// tmux, which kitchen runs the agent in, installed with Homebrew.
+fn install_tmux() -> Result<(), Failure> {
+    if run_logged(Command::new("brew").args(["install", "tmux"])) && find("tmux").is_some() {
+        return Ok(());
+    }
+    let message = format!("Setup couldn't make tmux available for the {HARNESS} using Homebrew.");
+    Err(Failure::new(FAILED, message))
+}
+
+/// A line of the list of what setup installs: the tool and why.
+fn wanted(label: &str, why: &str) -> String {
+    format!("    • {}: {}", paint::strong(label), dim(why))
+}
+
 /// A tool and its version: the first word `--version` says after its name.
 fn shown(name: &str, label: &str, version: &str) -> String {
     let version = version.strip_prefix(name).unwrap_or(version);
@@ -351,12 +381,13 @@ const KITCHEN: Releases = Releases {
 
 impl Releases {
     /// The program where it is, updated, else installed by its checked
-    /// installer, given its arguments by `arguments` with the release's tag.
+    /// installer, given its arguments by `arguments` with the release's tag,
+    /// which can stop the install.
     fn ensure(
         &self,
         found: Option<PathBuf>,
         unfinished: &mut Vec<String>,
-        arguments: impl FnOnce(&mut Command, &str),
+        arguments: impl FnOnce(&mut Command, &str) -> Result<(), Failure>,
     ) -> Result<PathBuf, Failure> {
         if let Some(path) = found {
             return self.update(path, unfinished);
@@ -365,10 +396,10 @@ impl Releases {
             let (dir, tag) = self.installer()?;
             let mut installer = (self.acting)(Path::new("/bin/sh"));
             installer.arg(dir.path().join("install.sh"));
-            arguments(&mut installer, &tag);
+            arguments(&mut installer, &tag)?;
             Ok(run_logged(&mut installer))
         };
-        install(self.program, self.program, installer)
+        install(self.program, installer)
     }
 
     /// The program at `path`, updated by its own `NAME update`, which
@@ -378,7 +409,7 @@ impl Releases {
     fn update(&self, path: PathBuf, unfinished: &mut Vec<String>) -> Result<PathBuf, Failure> {
         let name = self.program;
         let before = version(&path);
-        let update = progress::spin(&format!("Checking {name} for updates…"), || {
+        let update = progress::spin(&format!("Checking {} for updates…", label(name)), || {
             (self.acting)(&path)
                 .arg("update")
                 .stdin(Stdio::null())
@@ -401,15 +432,16 @@ impl Releases {
             (false, _) => {
                 unfinished.push(format!("`{name} update`"));
                 progress::warn(&format!(
-                    "{name} couldn't update; setup goes on with this one"
+                    "{} couldn't update; setup goes on with this one",
+                    label(name)
                 ));
             }
             // latch reinstalls its own build when helpers it runs are missing.
             (true, Value::Bool(true)) => match version(&path) {
                 after if after == before => {
-                    done(&format!("{} · repaired", shown(name, name, &before)))
+                    done(&format!("{} · repaired", shown(name, label(name), &before)))
                 }
-                after => done(&format!("{name} updated from {before} to {after}")),
+                after => done(&format!("{} updated from {before} to {after}", label(name))),
             },
             (true, _) => {}
         }
@@ -485,9 +517,9 @@ impl Releases {
 /// `name` installed by `install`, behind a spinner.
 fn install(
     name: &str,
-    label: &str,
     install: impl FnOnce() -> Result<bool, Failure>,
 ) -> Result<PathBuf, Failure> {
+    let label = label(name);
     let installed = progress::spin(&format!("Installing {label}…"), install);
     let installed = installed.map_err(|failure| failure.next(&again()))?;
     let path = find(name).filter(|_| installed);
@@ -508,9 +540,12 @@ fn again() -> String {
 /// put it whether or not PATH has it yet; absolute, so it runs from any folder.
 fn find(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let local = std::env::home_dir().map(|home| home.join(".local/bin"));
+    let home = std::env::home_dir().unwrap_or_default();
+    // Where installers put programs a fresh shell's PATH may lack (some
+    // Macs have tmux from pixi), as kitchen looks for them too.
+    let installed = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir));
     let mut files = std::env::split_paths(&path)
-        .chain(local)
+        .chain(installed)
         .map(|dir| dir.join(name));
     files
         .find(|file| file.is_file())
@@ -553,8 +588,10 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
             .stderr(std::io::stdout())
             .status();
         if !status() {
-            let message = "Claude Code is not signed in, and kitchen needs it to start the agent";
-            return Err(Failure::new(NEEDS_SETUP, message.into()).next(&login));
+            let message = format!(
+                "Claude Code is not signed in, and the {HARNESS} needs it to start the agent"
+            );
+            return Err(Failure::new(NEEDS_SETUP, message).next(&login));
         }
     }
     done("Signed in to Claude");
@@ -640,6 +677,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn what_setup_will_install_is_named_in_the_terminals_own_text_color() {
+        paint::set_color(true);
+        let line = wanted("agent harness (kitchen)", "starts your agent");
+        paint::set_color(false);
+        // Bold, with no color of its own: a fixed white vanishes on a light
+        // background, a fixed black on a dark one.
+        assert!(
+            line.contains("\x1b[0;1magent harness (kitchen)\x1b[0m"),
+            "{line:?}"
+        );
+    }
 
     #[test]
     fn claudes_first_run_is_answered_and_the_rest_of_its_config_kept() {
