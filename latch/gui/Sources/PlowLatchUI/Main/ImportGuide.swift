@@ -417,17 +417,23 @@ struct ImportGuideSheet: View {
                 Label("Delete the export", systemImage: "exclamationmark.shield.fill").font(.headline)
                 switch importer.trash {
                 case .moved?:
-                    Label("Moved to the Trash. Empty the Trash to finish.", systemImage: "trash").foregroundStyle(.secondary)
+                    Label("Moved to the Trash. To delete only this export, select it in the Trash and choose File › Delete Immediately.",
+                          systemImage: "trash").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 case .changed?:
                     Text("\(importer.file.lastPathComponent) changed since the import, so it was left where it is. Delete it yourself once you've checked it.")
                         .fixedSize(horizontal: false, vertical: true)
                 case .failed?, nil:
-                    Text("\(importer.file.lastPathComponent) holds your passwords unencrypted. Move it to the Trash, then empty the Trash.")
+                    Text("\(importer.file.lastPathComponent) contains unencrypted passwords.")
                         .fixedSize(horizontal: false, vertical: true)
+                    // Latch reads only a 1PUX's items, never its attached files.
+                    if case let .success(preview)? = importer.preview, !(preview.vaults ?? []).isEmpty {
+                        Text("It also holds any files attached in 1Password, which Latch doesn't import. Save those from 1Password first.")
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                     if importer.trash == .failed {
                         Text("It couldn't be moved to the Trash.").foregroundStyle(.orange)
                     }
-                    Button("Move Export to Trash", systemImage: "trash") { Task { await importer.trashExport(app: app) } }
+                    Button("Move Export to Trash", systemImage: "trash") { importer.trashExport(app: app) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading).padding(6)

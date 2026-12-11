@@ -648,11 +648,18 @@ final class VaultImport {
     }
 
     /// The export holds every password unencrypted: to the Trash, but only
-    /// the file that was imported, not another now at its path.
-    func trashExport(app: AppModel) async {
+    /// the file that was imported. Another now at its path stays; one that
+    /// took its place as it was moved is put back.
+    func trashExport(app: AppModel) {
         guard trashable, trash != .moved else { return }
-        guard let now = Export(file), now == imported else { trash = .changed; return }
-        trash = await app.trash(file) ? .moved : .failed
+        guard Export(file) == imported, imported != nil else { trash = .changed; return }
+        guard let moved = app.trash(file) else { trash = .failed; return }
+        guard Export(moved) == imported else {
+            try? FileManager.default.moveItem(at: moved, to: file)
+            trash = .changed
+            return
+        }
+        trash = .moved
     }
 
     /// The preview carries what an import is checked against.

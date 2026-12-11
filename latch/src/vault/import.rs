@@ -1138,9 +1138,23 @@ pub fn commit(vault: &mut dyn Backend, parsed: &Parsed, picks: &[usize]) -> Outc
             });
             continue;
         };
-        if row.unchanged.is_some() {
-            outcome.duplicates += 1;
-            continue;
+        match row.unchanged {
+            Some(ALREADY_HELD) => {
+                outcome.duplicates += 1;
+                continue;
+            }
+            // Picked, but its password may differ from every item it
+            // matches: not saved, and said so, so the export isn't taken
+            // for done with.
+            Some(why) => {
+                outcome.failed.push(Skipped {
+                    title: row.item.raw.name.clone(),
+                    reason: why.into(),
+                    vault: row.vault.clone(),
+                });
+                continue;
+            }
+            None => {}
         }
         let fail = |outcome: &mut Outcome, failure: Failure| {
             outcome.failed.push(Skipped {
