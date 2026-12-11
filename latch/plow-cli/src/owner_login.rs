@@ -42,7 +42,7 @@ fn by_text(
     input: &mut dyn BufRead,
     mut out: &mut dyn Write,
 ) -> Result<String, Failure> {
-    let mut args = vec!["login".to_string(), "--events".into()];
+    let mut args = Vec::new();
     let ended = loop {
         let ended = login(latch, &args)?;
         let Some(taken) = ended["error"]["existing_name"].as_str() else {
@@ -63,9 +63,7 @@ fn by_text(
                 }
             },
         };
-        args = ["login", "--events", "--name", &name]
-            .map(String::from)
-            .to_vec();
+        args = vec!["--name".into(), name];
         if replace {
             args.push("--replace".into());
         }
@@ -89,10 +87,11 @@ fn by_text(
     Ok(name.to_string())
 }
 
-/// One `latch login --events` with `args`, showing the code to text when it
+/// One `latch login --events` with the further `args`, showing the code to text when it
 /// gives one: its last event, `verified`, `expired` or `error`.
 fn login(latch: &Path, args: &[String]) -> Result<Value, Failure> {
     let mut login = crate::background::for_owner(latch)
+        .args(["login", "--events"])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

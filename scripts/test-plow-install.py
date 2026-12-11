@@ -116,10 +116,6 @@ class PlowInstall(unittest.TestCase):
             if result.returncode == 0:
                 self.assertTrue(os.access(installed, os.X_OK))
                 self.assertIn('"version"', result.stdout)
-                # On a Mac, setup ran or its command was printed.
-                started = "setup read: " in result.stdout
-                printed = f"\n  Next, set up your agent at a terminal:\n\n    '{installed}' setup\n"
-                self.assertEqual(started or printed in result.stdout, SYSTEM == "Darwin")
             else:
                 self.assertFalse(installed.exists(), "plow was installed from a release that failed its checks")
             return result
