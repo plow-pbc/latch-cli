@@ -6,9 +6,10 @@ Latch lets an agent work on your computer without handing it the keys.
 
 - **Every caller is a key.** A host asks Plow who each key is, before every
   operation. A name is only a label.
-- **Work is judged first.** Programs, file copies, Google, Messages, Contacts
-  and risky browser steps go to the gatekeeper before they run. If it can't
-  judge a step, that step doesn't run.
+- **Actions are judged first.** Programs, file writes, sends and risky
+  browser steps go to the gatekeeper before they run: see
+  [what it judges](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+  If it can't judge a step, that step doesn't run.
 - **Work runs in a sandbox:** Seatbelt on macOS, bubblewrap on Linux. A
   program can't read the host's state folder. It writes only to the folders
   the request names, its own temp folder and existing tool caches, and it has
@@ -25,6 +26,9 @@ Latch lets an agent work on your computer without handing it the keys.
 - **Your host trusts its own user.** Anything running as that user on the
   host can act as you there. Run a host only where you trust everything that
   runs as that user.
+- **Reads aren't judged.** An agent looks things up and copies files from
+  the host without the gatekeeper, so the device rule can't keep a file from
+  it.
 - **The gatekeeper is a model,** and models make mistakes. Rules are judged,
   not guaranteed. `latch serve --deny-exec` is enforced in code.
 - **A page script can catch a filled value.** If an agent ran its own script
@@ -33,8 +37,10 @@ Latch lets an agent work on your computer without handing it the keys.
   before it runs, and one that reads form fields, listens to typing or sends
   page data away needs your explicit OK. That judgment is a model's, so a
   script that hides what it does may get through. A new session doesn't
-  start clean: an agent's sessions on a host keep one browser profile, so
-  what a script left for a site is still there in its later sessions.
+  start clean: with Chrome or Camoufox, an agent's sessions on a host keep
+  one browser profile, so what a script left for a site is still there in its
+  later sessions. The optional terminal-browser engine runs every session in
+  the owner's own browser profile, with the owner's logins.
 - **Latch protects a secret until the form is submitted or the fields are
   cleared.** What a site shows afterwards, such as a confirmation that
   repeats your card number, is the site's, and your agent reads it as you

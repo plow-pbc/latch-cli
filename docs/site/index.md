@@ -2,8 +2,9 @@
 
 Latch lets your AI agents use a computer you trust: its files, programs,
 browser, Google account and, on a Mac, Messages and Contacts. That computer is
-a host. Its gatekeeper stops an agent's actions that would send your data away,
-that have nothing to do with what you asked, or that you always deny.
+a host. Its gatekeeper refuses an agent's actions that send your data somewhere
+unrelated to the task, that have nothing to do with what you asked, or that
+you always deny: see [how it judges](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
@@ -50,10 +51,11 @@ or later.
 2. **Optional: connect Google.**
 3. **Optional, Mac only: turn on Messages and Contacts.** Grant Full Disk
    Access to Plow Latch.
-4. **Say what agents are always denied** on this host ("Never touch my tax
-   returns"), or nothing. `latch setup` asks; the Mac app doesn't. There,
-   set it in Rules once the host has started, or with `latch rules edit`
-   before.
+4. **Say what agents are always denied** on this host ("Never delete my tax
+   returns"), or nothing. It covers what agents do, not what they read: it
+   can't stop an agent reading or copying a file. `latch setup` asks; the
+   Mac app doesn't. There, set it in Rules once the host has started, or
+   with `latch rules edit` before.
 5. **Start the host.**
 
 Change that list any time:

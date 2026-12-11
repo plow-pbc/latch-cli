@@ -42,7 +42,8 @@ run.
   thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
   citation, someone else's message or a thread you closed with ✅ or ❌
   gives no conversation, and only the
-  other two checks are asked. For Swarm citations, each host maps the
+  other two checks are asked; `latch vault create` is refused outright
+  without one. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.
 - **A saved login fills only on its saved sites,** refused by code before
@@ -73,7 +74,9 @@ Your agents use them without seeing them.
 
 - You add secrets at a prompt, from your phone (`latch vault link`), or from
   another password manager's export (`latch vault import`).
-- A fill puts a value into a web page. The agent never receives it.
+- A fill puts a value into a web page, and its answer never carries the
+  value. What the site shows after a submit is the site's: see
+  [Known limits](security.md#known-limits).
 - A saved login fills only on its own sites. A card waits in the page's
   fields, blank in screenshots, until the agent presses Pay itself, and an
   identity's values until the agent submits the form.
