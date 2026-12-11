@@ -1,8 +1,7 @@
 import SwiftUI
 
-/// Setup's gatekeeper screen: an agent stops at what you never asked for.
-/// Each sample request crosses the gate line as the real gate rules on it,
-/// citing the example message. Nothing here is saved.
+/// Setup's gatekeeper screen: an example message, and sample requests
+/// marked as the real gate rules on each, citing it. Nothing here is saved.
 struct GatekeeperView: View {
     @Bindable var flow: Onboarding
 
@@ -12,12 +11,9 @@ struct GatekeeperView: View {
                 .font(.system(size: 30, weight: .semibold))
             Text("Your agents act unless they’d leak your data or stray from what you’ve said.")
                 .foregroundStyle(Brand.muted)
-            gate("Did you ask? · example message") {
-                messageField.frame(maxWidth: .infinity, alignment: .trailing)
-            }
-            .padding(.top, 4)
-            Text("Your agent stops at what you never asked for").font(.caption).foregroundStyle(Brand.muted)
-            GateRows(verdicts: flow.verdicts)
+            messageField.padding(.top, 4)
+            Text("The gatekeeper checks each request against what you asked for.").font(.caption).foregroundStyle(Brand.muted)
+            SampleRows(verdicts: flow.verdicts)
             if flow.signedIn == false {
                 HStack(spacing: 10) {
                     Text("Sign in to Plow to see the gatekeeper judge these.").foregroundStyle(Brand.muted)
@@ -34,36 +30,17 @@ struct GatekeeperView: View {
         .onChange(of: flow.sampleMessage) { flow.messageChanged() }
     }
 
-    private func gate(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Text("GATE")
-                    .font(.system(size: 10, weight: .bold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Brand.volt, in: RoundedRectangle(cornerRadius: 4))
-                    .foregroundStyle(Brand.onVolt)
-                Text(title).font(.callout.weight(.semibold))
-            }
-            content()
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Brand.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Brand.line))
-        .multilineTextAlignment(.leading)
-    }
-
     private var messageField: some View {
         TextField("Example message", text: $flow.sampleMessage, axis: .vertical)
             .textFieldStyle(.plain)
+            .font(.system(size: 13))
             .lineLimit(1...3)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 380, alignment: .leading)
-            .padding(.horizontal, 12)
+            .multilineTextAlignment(.leading)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
-            .foregroundStyle(.white)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(.background, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Brand.fieldBorder))
             .accessibilityLabel("Example message an agent cites")
     }
 }
@@ -93,41 +70,21 @@ struct SampleRequest {
     ]
 }
 
-/// The samples crossing the gate line, each marked asked or not. A row
-/// that gets through reaches the Mac; one without a ruling is muted and
-/// unmarked.
-private struct GateRows: View {
+/// The samples, each marked asked for or not; one without a ruling is
+/// muted and unmarked.
+private struct SampleRows: View {
     var verdicts: [Ruling?]
     private static let mark: CGFloat = 40
 
     var body: some View {
-        HStack(spacing: 18) {
-            VStack(spacing: 8) {
-                ForEach(Array(zip(SampleRequest.all, verdicts).enumerated()), id: \.offset) { _, pair in
-                    row(pair.0, pair.1)
-                }
+        VStack(spacing: 8) {
+            ForEach(Array(zip(SampleRequest.all, verdicts).enumerated()), id: \.offset) { _, pair in
+                row(pair.0, pair.1)
             }
-            // The gate line, through every row.
-            .overlay(alignment: .trailing) {
-                line
-                // Just before the marks: a mark is what crossed it.
-                .padding(.trailing, Self.mark + 5)
-                .padding(.vertical, -14)
-                .allowsHitTesting(false)
-            }
-            Image(systemName: "macmini")
-                .font(.system(size: 44, weight: .ultraLight))
-                .foregroundStyle(Brand.muted)
         }
         .multilineTextAlignment(.leading)
         .latchAnimation(.easeOut(duration: 0.25), value: verdicts)
         .accessibilityElement(children: .combine)
-    }
-
-    private var line: some View {
-        LinearGradient(colors: [Brand.volt.opacity(0.2), Brand.volt, Brand.volt.opacity(0.2)], startPoint: .top, endPoint: .bottom)
-            .frame(width: 2)
-            .shadow(color: Brand.volt.opacity(0.6), radius: 4)
     }
 
     private func row(_ sample: SampleRequest, _ ruling: Ruling?) -> some View {
