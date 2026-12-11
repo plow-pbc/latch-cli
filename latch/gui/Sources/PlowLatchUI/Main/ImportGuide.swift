@@ -72,9 +72,9 @@ final class ImportGuide {
         Task { await importer.load(app: app) }
     }
 
-    /// Dropped onto the export's steps: the first file.
+    /// Dropped onto the export's steps: one file, the export.
     func dropped(_ files: [URL], app: AppModel) -> Bool {
-        guard importer == nil, let file = files.first(where: \.isFileURL) else { return false }
+        guard importer == nil, files.count == 1, let file = files.first, file.isFileURL else { return false }
         chose(file, app: app)
         return true
     }
@@ -147,11 +147,14 @@ struct ImportGuideSheet: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            if let source = guide.source {
+            // The source's until a file is chosen, which may be another
+            // app's export: latch reads what it is.
+            let source = guide.importer == nil ? guide.source : nil
+            if let source {
                 source.icon.resizable().scaledToFit().frame(width: 36, height: 36)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(guide.source.map { "Import from \($0.guide.name)" } ?? "Import passwords").font(.headline)
+                Text(source.map { "Import from \($0.guide.name)" } ?? "Import passwords").font(.headline)
                 Text(guide.importer.map { "\($0.file.lastPathComponent) into \(guide.host.name)'s vault" } ?? notice)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(2).truncationMode(.middle)
             }
@@ -200,7 +203,7 @@ struct ImportGuideSheet: View {
             }
             VStack(spacing: 6) {
                 Image(systemName: "arrow.down.doc").font(.title2)
-                Text("Drop the \(source.guide.export) here, or click Choose File…")
+                Text("Drop the \(source.guide.export) here (one file), or click Choose File…")
             }
             .frame(maxWidth: .infinity).padding(16)
             .background(guide.dropTargeted ? AnyShapeStyle(Color.accentColor.opacity(0.12)) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 10))

@@ -405,13 +405,20 @@ struct SheetTests {
         // Over the middle of the steps.
         let export = URL(filePath: "/tmp/1PasswordExport.1pux")
         let point = CGPoint(x: 310, y: 320)
-        let drag = Drag(files: [export], at: point, in: window)
         // AppKit's destination: the deepest view under the point that
         // takes dragged files.
         let content = try #require(window.contentView)
         let destination = try #require(views(in: content).last {
             !$0.registeredDraggedTypes.isEmpty && $0.bounds.contains($0.convert(point, from: nil))
         } as NSDraggingDestination?)
+        // Two files at once: neither is taken.
+        let two = Drag(files: [export, URL(filePath: "/tmp/other.csv")], at: point, in: window)
+        _ = destination.draggingEntered?(two)
+        _ = destination.performDragOperation?(two)
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(guide.importer == nil)
+        destination.draggingExited?(two)
+        let drag = Drag(files: [export], at: point, in: window)
         #expect(destination.draggingEntered?(drag) != [])
         _ = destination.draggingUpdated?(drag)
         #expect(destination.performDragOperation?(drag) == true)
