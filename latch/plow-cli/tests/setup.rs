@@ -172,7 +172,11 @@ impl Mac {
         setup.stderr(std::process::Stdio::piped());
         let mut child = setup.spawn().unwrap();
         let mut stdin = child.stdin.take().unwrap();
-        std::io::Write::write_all(&mut stdin, input.as_bytes()).unwrap();
+        // Setup may stop before it reads its answers; what it did is in its
+        // output, and an answer it never read is not the test's failure.
+        if let Err(err) = std::io::Write::write_all(&mut stdin, input.as_bytes()) {
+            assert_eq!(err.kind(), std::io::ErrorKind::BrokenPipe, "{err}");
+        }
         drop(stdin);
         child.wait_with_output().unwrap()
     }
@@ -208,6 +212,15 @@ impl Mac {
 fn said(out: &Output) -> String {
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     String::from_utf8(out.stdout.clone()).unwrap()
+}
+
+#[test]
+fn answers_a_program_exits_without_reading_are_not_an_error() {
+    let mac = Mac::new(true);
+    // More than a pipe holds, so the write is still under way when `true`
+    // exits and its end of the pipe closes.
+    let out = mac.answer(&mut Command::new("/usr/bin/true"), &"\n".repeat(1 << 20));
+    assert!(out.status.success());
 }
 
 #[test]
