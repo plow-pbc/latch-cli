@@ -31,9 +31,9 @@ jobs:
   # What this run tests: everything, except a pull request or a push whose
   # changes are only docs. Pull requests test on Linux; one that touches the
   # Mac app, its packaging or this workflow also runs the app's Swift tests
-  # (mac-smoke-build) and the macOS archives on older Macs (mac-smoke). The
-  # full Mac suite and both mac-smoke jobs run on main, and by hand on any
-  # branch with the mac-tests workflow.
+  # (mac-smoke-build) and the macOS archives on older Macs (mac-smoke). Main
+  # runs the full Mac suite and both mac-smoke jobs; on any branch, the
+  # mac-tests workflow runs the suite and a dispatch of this one the smoke.
   changes:
     if: github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe')
     runs-on: ubuntu-24.04
@@ -67,7 +67,8 @@ jobs:
               # macOS runners bill at 10x Linux, so a pull request runs the
               # mac-smoke jobs only for these paths; main runs them always.
               mac_paths = ("latch/gui/", "latch/macos/", "latch/messages-reader/",
-                           "scripts/package-release.sh", "scripts/macos-smoke.sh",
+                           "scripts/package-release.sh", "scripts/macos-app-bundle.sh",
+                           "scripts/macos-sign-app.sh", "scripts/macos-smoke.sh",
                            ".github/workflows/latch.yml")
               mac_app = code and (os.environ["EVENT"] != "pull_request"
                                   or any(f.startswith(mac_paths) for f in files))
