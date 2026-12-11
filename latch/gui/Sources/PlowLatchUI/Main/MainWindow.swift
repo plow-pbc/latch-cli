@@ -493,23 +493,12 @@ final class ScreenTabs: NSSegmentedControl {
     override var acceptsFirstResponder: Bool { NSApp.isFullKeyboardAccessEnabled && super.acceptsFirstResponder }
 }
 
-/// A screen's own button in the bar: the command its File menu item
-/// sends, to the same screen.
-struct PageButton {
-    var title: String
-    var symbol: String
-    var help: String
-    var action: Selector
-    /// A titled pull-down of these, in place of a symbol alone.
-    var sources: [ImportSource] = []
-
-    static let newItem = PageButton(title: "New Item", symbol: "plus", help: "Add a login, card, identity or note",
-                                    action: MenuBridge.newItem)
-    static let importItems = PageButton(title: "Import", symbol: "square.and.arrow.down",
-                                        help: "Import passwords from 1Password, Apple Passwords, Chrome or another password manager",
-                                        action: MenuBridge.importItems, sources: ImportSource.allCases)
+/// A screen's own control in the bar, sending the command its File menu
+/// item sends, to the same screen.
+enum PageButton {
+    case newItem, importItems
     /// Vault's, the most any screen has.
-    static let vault = [newItem, importItems]
+    static let vault: [Self] = [.newItem, .importItems]
 }
 
 /// The bar over a host's screen: its screen tabs, the screen's own
@@ -522,7 +511,7 @@ final class ContentBar: NSView {
     weak var pageTarget: AnyObject?
     private let tabs = ScreenTabs(labels: HostScreen.allCases.map(\.title), trackingMode: .selectOne, target: nil, action: nil)
     private let pages = NSStackView()
-    private var shownPages: [Selector] = []
+    private var shownPages: [PageButton] = []
     private let field = NSSearchField()
 
     init() {
@@ -575,8 +564,8 @@ final class ContentBar: NSView {
         tabs.isHidden = screen == nil
         let index = screen.flatMap(HostScreen.allCases.firstIndex(of:)) ?? 0
         if tabs.selectedSegment != index { tabs.selectedSegment = index }
-        if shownPages != pages.map(\.0.action) {
-            shownPages = pages.map(\.0.action)
+        if shownPages != pages.map(\.0) {
+            shownPages = pages.map(\.0)
             self.pages.setViews(pages.map { Self.button($0.0, target: pageTarget) }, in: .leading)
         }
         for (button, page) in zip(self.pages.views.compactMap { $0 as? NSButton }, pages) where button.isEnabled != page.enabled {
@@ -588,33 +577,32 @@ final class ContentBar: NSView {
         if field.stringValue != search.text { field.stringValue = search.text }
     }
 
-    /// A screen's button: a symbol, as a toolbar button's, since the tabs
-    /// and the search field leave no room for words beside them.
+    /// New Item: a symbol, as a toolbar button's, since the tabs and the
+    /// search field leave little room for words. Import: titled, since its
+    /// symbol alone went unfound, with a menu of where the passwords are now.
     private static func button(_ page: PageButton, target: AnyObject?) -> NSButton {
-        if !page.sources.isEmpty { return pullDown(page, target: target) }
-        let button = NSButton(image: NSImage(systemSymbolName: page.symbol, accessibilityDescription: page.title)!,
-                              target: target, action: page.action)
-        button.setAccessibilityLabel(page.title)
-        button.toolTip = page.help
-        return button
-    }
-
-    /// Import's button: titled, since its symbol alone went unfound, with
-    /// a menu of where the passwords are now.
-    private static func pullDown(_ page: PageButton, target: AnyObject?) -> NSButton {
-        let button = NSPopUpButton(frame: .zero, pullsDown: true)
-        let title = NSMenuItem(title: page.title, action: nil, keyEquivalent: "")
-        title.image = NSImage(systemSymbolName: page.symbol, accessibilityDescription: nil)
-        button.menu?.addItem(title)
-        for source in page.sources {
-            let item = NSMenuItem(title: "From \(source.guide.name)…", action: page.action, keyEquivalent: "")
-            item.target = target
-            item.representedObject = source
-            button.menu?.addItem(item)
+        switch page {
+        case .newItem:
+            let button = NSButton(image: NSImage(systemSymbolName: "plus", accessibilityDescription: "New Item")!,
+                                  target: target, action: MenuBridge.newItem)
+            button.setAccessibilityLabel("New Item")
+            button.toolTip = "Add a login, card, identity or note"
+            return button
+        case .importItems:
+            let button = NSPopUpButton(frame: .zero, pullsDown: true)
+            let title = NSMenuItem(title: "Import", action: nil, keyEquivalent: "")
+            title.image = NSImage(systemSymbolName: "square.and.arrow.down", accessibilityDescription: nil)
+            button.menu?.addItem(title)
+            for source in ImportSource.allCases {
+                let item = NSMenuItem(title: "From \(source.guide.name)…", action: MenuBridge.importItems, keyEquivalent: "")
+                item.target = target
+                item.representedObject = source
+                button.menu?.addItem(item)
+            }
+            button.setAccessibilityLabel("Import")
+            button.toolTip = "Import from an export file"
+            return button
         }
-        button.setAccessibilityLabel(page.title)
-        button.toolTip = page.help
-        return button
     }
 
     func focusSearch() {
