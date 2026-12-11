@@ -570,10 +570,8 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
     assert_eq!(answer["to"]["build"], 1328);
     assert_eq!(answer["repaired"], json!(["gog", "camoufox"]));
     let arguments = world.arguments().expect("install-binary.sh ran");
-    assert_eq!(
-        arguments[2..5],
-        ["--non-interactive", "--browser", "camoufox"]
-    );
+    // This build again: the installer may put latch on PATH.
+    assert_eq!(arguments[2..4], ["--browser", "camoufox"]);
 
     let complete = World::new();
     complete.latest(&complete.release(1328));
@@ -621,6 +619,12 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::create_dir_all(&bin).unwrap();
     let other = home.path().join("other-latch");
     std::fs::write(&other, "").unwrap();
+    // Another app in the installer's folders: nothing, with no link too.
+    let installed = [exe.canonicalize().unwrap(), other.canonicalize().unwrap()];
+    assert_eq!(
+        unfinished_in(state, home.path(), &exe, &installed, "v0.1.0-1328"),
+        None
+    );
     std::os::unix::fs::symlink(&other, bin.join("latch")).unwrap();
     let gog = state.join("plugins/gog").join(&crate::google::PIN.version);
     std::fs::create_dir_all(&gog).unwrap();
@@ -639,16 +643,6 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::write(&reader, "").unwrap();
     assert_eq!(
         unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
-        None
-    );
-
-    // Another app in the installer's folders: nothing, link or none.
-    std::fs::remove_file(&reader).unwrap();
-    std::fs::remove_file(bin.join("latch")).unwrap();
-    let other = home.path().join("other-latch");
-    let installed = [exe.canonicalize().unwrap(), other.canonicalize().unwrap()];
-    assert_eq!(
-        unfinished_in(state, home.path(), &exe, &installed, "v0.1.0-1328"),
         None
     );
 

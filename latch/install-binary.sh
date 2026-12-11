@@ -14,8 +14,8 @@
 # there to the login profile of the user's shell: ~/.zprofile for zsh, and
 # ~/.bashrc and the login profile for bash on Linux. For any other shell it
 # says what to add. --no-modify-path, --client-only (an image sets its own
-# PATH) and --non-interactive (`latch update`, dev builds) leave profiles
-# alone.
+# PATH) and --non-interactive (`latch update` to another build, dev
+# builds) leave profiles alone.
 #
 # With no binary path, installs the latch next to this script. Options can
 # appear before or after the path. --help prints usage without installing.

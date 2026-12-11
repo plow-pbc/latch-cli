@@ -297,7 +297,7 @@ async fn update(
         return Ok(json!({"updated": false, "current": current, "latest": release}));
     }
     let before = crate::status::local(state)?.this_machine.hosting;
-    install(state, source, &release, bin).await?;
+    install(state, source, &release, bin, release.build == current).await?;
     let mut answer = json!({"updated": true, "from": current, "to": release});
     if !repair.is_empty() {
         answer["repaired"] = json!(repair);
@@ -457,12 +457,16 @@ fn host_after(was_running: bool, attached: bool, running: bool) -> Option<Value>
 }
 
 /// Downloads `release`'s archive for this platform, checks it, and runs its
-/// `install-binary.sh` on this state folder, into `bin` if given.
+/// `install-binary.sh` on this state folder, into `bin` if given. An
+/// install of this very build (`again`) finishes what an install left out,
+/// so it also puts latch on PATH in the shell's profile, as install.sh
+/// does; its output still goes to the trace, so it never runs setup.
 async fn install(
     state: &StateDir,
     source: &Source,
     release: &Release,
     bin: Option<&Path>,
+    again: bool,
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
@@ -529,7 +533,7 @@ async fn install(
         installer.arg("--bin-dir").arg(bin);
     }
     let installed = installer
-        .arg("--non-interactive")
+        .args((!again).then_some("--non-interactive"))
         .args(helpers(&dir))
         .arg(setup.join("latch"))
         .stdin(Stdio::null())
