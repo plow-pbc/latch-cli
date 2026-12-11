@@ -29,11 +29,12 @@ concurrency:
 
 jobs:
   # What this run tests: everything, except a pull request or a push whose
-  # changes are only docs. Pull requests test on Linux; one that touches the
-  # Mac app, its packaging or this workflow also runs the app's Swift tests
-  # (mac-smoke-build) and the macOS archives on older Macs (mac-smoke). Main
-  # runs the full Mac suite and both mac-smoke jobs; on any branch, the
-  # mac-tests workflow runs the suite and a dispatch of this one the smoke.
+  # changes are only docs. Pull requests test on Linux and compile for macOS
+  # (mac-check); one that touches the Mac app, its packaging or this
+  # workflow also runs the app's Swift tests (mac-smoke-build) and the macOS
+  # archives on older Macs (mac-smoke). Main runs the full Mac suite and both
+  # mac-smoke jobs; on any branch, the mac-tests workflow runs the suite and
+  # a dispatch of this one the smoke.
   changes:
     if: github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe')
     runs-on: ubuntu-24.04
@@ -62,7 +63,10 @@ jobs:
               subprocess.run(["git", "fetch", "--quiet", "--depth=1", "origin", os.environ["BEFORE"]], check=True)
               base = os.environ["BEFORE"]
           if base:
-              files = subprocess.check_output(["git", "diff", "--name-only", base, "HEAD"], text=True).split()
+              # NUL-separated, so no path is quoted or split, and a rename
+              # lists both of its paths.
+              diff = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD"], text=True)
+              files = [f for f in diff.split("\0") if f]
               code = any(not (f.endswith(".md") or f.startswith("docs/")) for f in files)
               # macOS runners bill at 10x Linux, so a pull request runs the
               # mac-smoke jobs only for these paths; main runs them always.
@@ -99,6 +103,29 @@ jobs:
     with:
       ref: ${{ inputs.source-ref }}
       shards: 1
+
+  # latch's macOS-only Rust, which Linux never compiles, type-checked on
+  # every run that tests code. Main's run also keeps the cache warm for pull
+  # requests, whose own caches no other branch can read.
+  mac-check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: latch
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source-ref || github.sha }}
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: latch -> target
+          shared-key: mac-check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo check --workspace --locked --all-targets --features fake-gog --target aarch64-apple-darwin
 
   # The Linux gate (`just test`) on arm64, where both engines are pinned:
   # linux-build lints and builds the tests once into a nextest archive, and
@@ -404,7 +431,7 @@ jobs:
   ci-required:
     name: ${{ inputs.source-ref != '' && 'ci-benchmark' || 'ci-required' }}
     if: always() && (github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe'))
-    needs: [changes, mac, linux-build, linux, linux-restricted, linux-x64, linux-static, mac-smoke-build, mac-smoke]
+    needs: [changes, mac, mac-check, linux-build, linux, linux-restricted, linux-x64, linux-static, mac-smoke-build, mac-smoke]
     runs-on: ubuntu-24.04
     env:
       RESULTS: ${{ toJSON(needs) }}

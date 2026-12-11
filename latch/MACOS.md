@@ -224,10 +224,12 @@ built for Apple silicon and Intel (Xcode 26 or later), is built by `just
 test`'s installer suite on macOS (`scripts/test-app-bundle.sh`: ad hoc
 signed, to check it is valid; with the window's Swift tests), which
 `mac-tests.yml` runs on macOS 26, and by `keychain.yml` (Developer ID
-signed, to test the Keychain). Every push to main that changes more than
-docs, and every pull request that touches the Mac app, its packaging
-scripts or `latch.yml`, also builds the macOS archives on macOS 26 and
-runs them on the oldest macOS images GitHub offers (macOS 15, Apple
-silicon and Intel; on any other branch, dispatch `latch` by hand): `scripts/macos-smoke.sh` runs latch's
+signed, to test the Keychain). Every pull request and push that changes
+more than docs type-checks the workspace for macOS (`mac-check`), so the
+macOS-only Rust compiles before it merges. Every such push to main, and
+every pull request that touches the Mac app, its packaging scripts or
+`latch.yml`, also builds the macOS archives on macOS 26 and runs them on
+the oldest macOS images GitHub offers (macOS 15, Apple silicon and Intel;
+on any other branch, dispatch `latch` by hand): `scripts/macos-smoke.sh` runs latch's
 offline commands, the Messages reader up to a database it may not read,
 and opens the app, which must show its needs-macOS-26 alert.
