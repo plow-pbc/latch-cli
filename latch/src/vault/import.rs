@@ -46,8 +46,10 @@ pub struct Imported {
     pub url: String,
     pub warnings: Vec<String>,
     pub vault: Option<Source>,
-    /// The vault already holds this item with the same secrets.
-    pub duplicate: bool,
+    /// Why saving it would leave the vault as it is: it holds this item
+    /// with the same secrets, or several rows and items match and none is
+    /// guessed at. None for a row that adds or updates an item.
+    pub unchanged: Option<&'static str>,
     /// The vault holds this login with a changed password or key: saving it
     /// edits that item, only these fields, at the revision read here.
     pub update: Option<Update>,
@@ -378,7 +380,7 @@ fn login_row(
         item,
         warnings,
         vault,
-        duplicate: false,
+        unchanged: None,
         update: None,
     });
 }
@@ -390,7 +392,7 @@ fn push_other(parsed: &mut Parsed, item: Item, vault: Option<Source>) {
         url: String::new(),
         warnings: Vec::new(),
         vault,
-        duplicate: false,
+        unchanged: None,
         update: None,
     });
 }
@@ -741,7 +743,7 @@ fn onepux_card(parsed: &mut Parsed, item: &Value, title: &str, vault: Option<Sou
         url: String::new(),
         warnings,
         vault,
-        duplicate: false,
+        unchanged: None,
         update: None,
     });
 }
@@ -863,9 +865,8 @@ pub fn keep_vaults(parsed: &mut Parsed, ids: &[String]) -> Result<(), Failure> {
 /// Marking again starts over from the rows as parsed.
 pub fn mark_against(vault: &dyn Backend, parsed: &mut Parsed) -> Result<(), Failure> {
     for row in &mut parsed.items {
-        row.duplicate = false;
+        row.unchanged = None;
         row.update = None;
-        row.warnings.retain(|w| w != TWINS_LEFT_ALONE);
     }
     let key =
         |title: &str, username: &str, site: &str| format!("{title}\u{0}{username}\u{0}{site}");
@@ -926,7 +927,7 @@ pub fn mark_against(vault: &dyn Backend, parsed: &mut Parsed) -> Result<(), Fail
             let exact = (0..items.len()).find(|&j| free[j] && diffs[i][j] == (false, false));
             match exact {
                 Some(j) => {
-                    parsed.items[r].duplicate = true;
+                    parsed.items[r].unchanged = Some(ALREADY_HELD);
                     free[j] = false;
                 }
                 None => unmatched.push(i),
@@ -948,8 +949,7 @@ pub fn mark_against(vault: &dyn Backend, parsed: &mut Parsed) -> Result<(), Fail
         }
         for i in unmatched {
             let row = &mut parsed.items[rows[i]];
-            row.duplicate = true;
-            row.warnings.push(TWINS_LEFT_ALONE.into());
+            row.unchanged = Some(TWINS_LEFT_ALONE);
         }
     }
     // A card or note the vault already holds with every stored field the
@@ -979,13 +979,14 @@ pub fn mark_against(vault: &dyn Backend, parsed: &mut Parsed) -> Result<(), Fail
                 })
         });
         if let Some(meta) = same {
-            row.duplicate = true;
+            row.unchanged = Some(ALREADY_HELD);
             matched.push(&meta.item);
         }
     }
     Ok(())
 }
 
+const ALREADY_HELD: &str = "already in the vault";
 const TWINS_LEFT_ALONE: &str = "several entries share this name, username and site; left alone rather than guess which updates which";
 
 /// What the owner is shown before picking: never a value.
@@ -1026,11 +1027,14 @@ pub fn preview(parsed: &Parsed) -> Value {
                 "has_password": login.password.is_some(),
                 "has_totp": login.totp.is_some(),
                 "warnings": row.warnings,
-                "duplicate": row.duplicate,
+                "duplicate": row.unchanged.is_some(),
                 "changed": changed,
             });
             if let Some(vault) = &row.vault {
                 entry["vault"] = json!(vault);
+            }
+            if let Some(why) = row.unchanged {
+                entry["unchanged"] = json!(why);
             }
             entry
         })
@@ -1071,7 +1075,7 @@ pub fn expect(parsed: &Parsed) -> String {
                 username,
                 row.item.sites.first(),
                 row.vault.as_ref().map(|v| &v.id),
-                row.duplicate,
+                row.unchanged.is_some(),
                 update,
             ])
         })
@@ -1134,7 +1138,7 @@ pub fn commit(vault: &mut dyn Backend, parsed: &Parsed, picks: &[usize]) -> Outc
             });
             continue;
         };
-        if row.duplicate {
+        if row.unchanged.is_some() {
             outcome.duplicates += 1;
             continue;
         }

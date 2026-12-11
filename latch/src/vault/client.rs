@@ -721,7 +721,11 @@ fn show(preview: &Value) {
             facts.push("authenticator key");
         }
         let state = if row["duplicate"] == true {
-            " (already in the vault)".to_string()
+            // A host's latch from before `unchanged` says only `duplicate`.
+            format!(
+                " ({})",
+                row["unchanged"].as_str().unwrap_or("left unchanged")
+            )
         } else if row["changed"].as_array().is_some_and(|c| !c.is_empty()) {
             format!(" (updates the vault's {})", row["changed"])
         } else {

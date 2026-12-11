@@ -371,25 +371,41 @@ nonisolated struct ImportPreview: Decodable, Equatable {
         var title: String
         var username: String?
         var url: String?
-        /// The vault already holds it.
+        /// Importing it would leave the vault as it is; `unchanged` says
+        /// why (nil from a latch that doesn't say).
         var duplicate: Bool
+        var unchanged: String?
         /// It updates an item the vault holds: the fields it changes.
         var changed: [String]?
         var hasPassword: Bool?
         var hasTotp: Bool?
         var warnings: [String]?
+        /// The 1Password vault it came from.
+        var vault: Source?
 
         var id: Int { pick }
     }
     struct Skipped: Decodable, Equatable {
         var title: String
         var reason: String
+        var vault: Source?
+    }
+    struct Source: Decodable, Equatable {
+        var id: String
+        var name: String
+    }
+    /// A 1PUX's vault, and how many of its rows can come over.
+    struct Vault: Decodable, Equatable {
+        var id: String
+        var name: String
+        var items: Int
     }
     /// What `--pick --expect` checks the rows still mean; nil from a host
     /// whose latch can't check it.
     var expect: String?
     var items: [Row]
     var skipped: [Skipped]?
+    var vaults: [Vault]?
 }
 
 /// What `latch vault import FILE --pick ROWS` did.

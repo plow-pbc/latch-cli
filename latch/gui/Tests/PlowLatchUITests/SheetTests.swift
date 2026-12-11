@@ -30,7 +30,9 @@ final class ChangesClient: LatchClient, @unchecked Sendable {
     func rulesShow(host: String?) async throws -> RulesShow { try await synthetic.rulesShow(host: host) }
     func vaultList(host: String?) async throws -> VaultList { try await synthetic.vaultList(host: host) }
     func vaultShow(_ item: String, host: String?) async throws -> VaultShow { try await synthetic.vaultShow(item, host: host) }
-    func vaultImportPreview(_ file: URL, host: String?) async throws -> ImportPreview { try await synthetic.vaultImportPreview(file, host: host) }
+    func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
+        try await synthetic.vaultImportPreview(file, vaults: vaults, host: host)
+    }
     /// This Mac's host isn't running: Start Hosting starts it.
     func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: [], google: Fixtures.googleConnected(["morgan@example.com"]))) }
     func devices() async throws -> DeviceList { try await synthetic.devices() }
@@ -51,9 +53,9 @@ final class ChangesClient: LatchClient, @unchecked Sendable {
     func vaultRemove(_ item: String, revision: Int, host: String?) async throws {
         try change("vault remove \(item) --revision \(revision)", on: host)
     }
-    func vaultImport(_ file: URL, picks: [Int], expect: String, host: String?) async throws -> ImportResult {
+    func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult {
         try change("vault import \(file.lastPathComponent) --pick \(picks.map(String.init).joined(separator: ","))", on: host)
-        return try await synthetic.vaultImport(file, picks: picks, expect: expect, host: host)
+        return try await synthetic.vaultImport(file, picks: picks, expect: expect, vaults: vaults, host: host)
     }
     func removeAgent(_ uid: String) async throws { try change("agents remove \(uid) --yes") }
     func removeDevice(_ name: String) async throws { try change("devices remove \(name) --yes") }

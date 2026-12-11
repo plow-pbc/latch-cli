@@ -436,15 +436,16 @@ final class AppModel {
         sheet = .importGuide(ImportGuide(on: host, from: source))
     }
 
-    /// `latch vault import FILE --preview` on a host.
-    func previewImport(_ file: URL, on host: HostEntry) async throws -> ImportPreview {
-        try await client.vaultImportPreview(file, host: host.isThisMac ? nil : host.name)
+    /// `latch vault import FILE --preview` on a host, only the 1Password
+    /// `vaults` named if any.
+    func previewImport(_ file: URL, vaults: [String], on host: HostEntry) async throws -> ImportPreview {
+        try await client.vaultImportPreview(file, vaults: vaults, host: host.isThisMac ? nil : host.name)
     }
 
     /// Imports the rows picked from a preview, only if the vault and the
     /// export still mean what it showed (`stale_revision` otherwise).
-    func importRows(_ picks: [Int], expect: String, from file: URL, on host: HostEntry) async throws -> ImportResult {
-        try await vaultChange(on: host, stale: nil) { try await self.client.vaultImport(file, picks: picks, expect: expect, host: $0) }
+    func importRows(_ picks: [Int], expect: String, from file: URL, vaults: [String], on host: HostEntry) async throws -> ImportResult {
+        try await vaultChange(on: host, stale: nil) { try await self.client.vaultImport(file, picks: picks, expect: expect, vaults: vaults, host: $0) }
     }
 
     /// A change to a host's vault, then the vault read again, whether it
