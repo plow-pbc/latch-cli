@@ -6,7 +6,8 @@ import SwiftUI
 /// window's content column (`ScreenController`) runs them.
 @MainActor @Observable final class ScreenActions {
     var newItem: (() -> Void)? { didSet { MenuBridge.shared.setNeedsRefresh() } }
-    var importItems: (() -> Void)? { didSet { MenuBridge.shared.setNeedsRefresh() } }
+    /// Import, at the source picked (nil: asking which).
+    var importItems: ((ImportSource?) -> Void)? { didSet { MenuBridge.shared.setNeedsRefresh() } }
 }
 
 /// The menu bar's commands for the main window, sent along the key

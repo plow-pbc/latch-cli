@@ -428,6 +428,19 @@ struct SheetTests {
         #expect(opened.client.asked.isEmpty)
     }
 
+    // The bar's Import menu opens the guide at the source picked from it.
+    @Test func theBarsImportMenuOpensTheGuideAtItsSource() async throws {
+        let opened = try await open(.host(.vault), window: true)
+        defer { opened.close() }
+        await waitUntil { MenuBridge.state(MenuBridge.importItems, in: opened.window).enabled }
+        let content = try #require(opened.window.contentView)
+        let menu = try #require(views(in: content).compactMap { $0 as? NSPopUpButton }.first { $0.pullsDown }?.menu)
+        #expect(menu.items.map(\.title) == ["Import"] + ImportSource.allCases.map { "From \($0.guide.name)…" })
+        menu.performActionForItem(at: 1 + ImportSource.allCases.firstIndex(of: .chrome)!)
+        guard let guide = await guideShowing(opened) else { return }
+        #expect(guide.source == .chrome && guide.host.name == "studio")
+    }
+
     // Cancel imports nothing, and takes the open panel with the sheet.
     @Test func importsCancelImportsNothing() async throws {
         let opened = try await open(.host(.vault), host: "pi-kitchen")
