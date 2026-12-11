@@ -118,6 +118,20 @@ struct HostSettingsTests {
         #expect(Connections(nil) == .unknown)
     }
 
+    /// Settings shows a version as its release and build number; the rest
+    /// of `latch --version` (commit, build time, channel, protocol) is for
+    /// Details.
+    @Test(arguments: [
+        ("0.1.0 (197): commit c22c4d29, built 2026-12-11 06:19 UTC, standalone tag v0.1.0-197, protocol plow/latch/4", "0.1.0 (197)"),
+        ("0.1.0 (commit 6031e5a50, built 2026-10-22 22:03 UTC, local build, protocol plow/latch/2)", "0.1.0"),
+        ("0.1.0", "0.1.0"),
+    ])
+    func aVersionShowsItsReleaseAndBuild(full: String, release: String) throws {
+        var status: LocalStatus = try Fixtures.decode(Fixtures.serving)
+        status.version = full
+        #expect(status.release == release)
+    }
+
     /// Another host's version is its own `status --local`, asked with
     /// `--host`; one Plow counts offline isn't asked.
     @Test func anotherHostsVersionIsWhatItSays() async throws {

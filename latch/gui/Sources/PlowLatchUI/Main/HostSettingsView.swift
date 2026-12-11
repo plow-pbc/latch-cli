@@ -73,12 +73,13 @@ private struct HostSection: View {
                     ErrorText(error: error).foregroundStyle(.red)
                 }
                 if let status = app.status {
-                    if let version = status.version {
-                        LabeledContent("Version") { Text(version).textSelection(.enabled).multilineTextAlignment(.trailing) }
+                    if let release = status.release {
+                        LabeledContent("Version") { Text(release).textSelection(.enabled) }
                     }
                     DisclosureGroup("Details") {
                         LabeledContent("Key") { Text(status.thisMachine.key ?? "—").font(.body.monospaced()).textSelection(.enabled) }
                         LabeledContent("State folder") { Text(app.client.stateDir).font(.body.monospaced()).textSelection(.enabled) }
+                        if let version = status.version { BuildRow(version: version) }
                     }
                 }
             } else {
@@ -86,10 +87,13 @@ private struct HostSection: View {
                     LabeledContent("Version") {
                         switch app.summaries[host.name]?.status {
                         case let .success(status)?:
-                            Text(status.version ?? "—").textSelection(.enabled).multilineTextAlignment(.trailing)
+                            Text(status.release ?? "—").textSelection(.enabled)
                         case .failure?: Text("\(host.name) didn't say")
                         case nil: ProgressView().controlSize(.small)
                         }
+                    }
+                    if case let .success(status)? = app.summaries[host.name]?.status, let version = status.version {
+                        DisclosureGroup("Details") { BuildRow(version: version) }
                     }
                 }
                 Text("Start, stop and update \(host.name) on \(host.name) itself.").foregroundStyle(.secondary)
@@ -106,6 +110,16 @@ private struct HostSection: View {
             return state.title
         }
         return host.seenText.map { "\(state.title) · \($0)" } ?? state.title
+    }
+}
+
+/// A host's whole `latch --version`, commit, build time, channel and
+/// protocol included, to copy for support.
+private struct BuildRow: View {
+    var version: String
+
+    var body: some View {
+        LabeledContent("Build") { Text(version).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing) }
     }
 }
 
