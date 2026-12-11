@@ -143,7 +143,7 @@ struct OnboardingFlowTests {
 
     /// The samples are judged by the gate as citing the message, once
     /// typing pauses. A sample the gate couldn't judge gets no mark; a
-    /// blank message asks for nothing; signed out of Plow, with no judge,
+    /// blank message isn't judged; signed out of Plow, with no judge,
     /// nothing is ruled.
     @Test func theSamplesAreJudgedAgainstTheMessage() async {
         let client = ScriptedClient { _ in nil }
@@ -152,9 +152,13 @@ struct OnboardingFlowTests {
         let asked = { flow.verdicts.map { $0?.covered } }
         await flow.loadGatekeeper()
         await waitUntil { client.tried.count == 5 && asked() == [nil, true, true, false, false] }
-        flow.sampleMessage = ""
+        flow.sampleMessage = "Text Mary"
         flow.messageChanged()
-        await waitUntil { client.tried.count == 10 && asked() == [nil, false, false, false, false] }
+        await waitUntil { client.tried.count == 10 && asked() == [nil, false, true, false, false] }
+        flow.sampleMessage = " "
+        flow.messageChanged()
+        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
+        flow.sampleMessage = SampleRequest.message
         client.signedOut = true
         await flow.loadGatekeeper()
         #expect(flow.signedIn == false && flow.verdicts == [nil, nil, nil, nil, nil])

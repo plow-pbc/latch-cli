@@ -340,11 +340,13 @@ final class Onboarding {
     func messageChanged() { judge(after: judgeDelay) }
 
     /// Judges every sample with the real gate, as an agent's request citing
-    /// the message. Signed out, there's no judge, so no rulings.
+    /// the message. Signed out, there's no judge, and a blank message cites
+    /// nothing (the gate would judge each as a request with no message), so
+    /// no rulings.
     private func judge(after delay: Duration) {
         judging?.cancel()
         let message = sampleMessage
-        guard signedIn == true else {
+        guard signedIn == true, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             verdicts = verdicts.map { _ in nil }
             return
         }
