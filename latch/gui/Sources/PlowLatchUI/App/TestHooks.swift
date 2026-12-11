@@ -80,7 +80,6 @@ enum TestHooks {
         on("primary") { _ in app.onboarding?.primary() }
         on("skip") { _ in app.onboarding?.skip() }
         on("back") { _ in app.onboarding?.back() }
-        on("type") { text in app.onboarding?.draftRules = text ?? "" }
         on("use-name") { name in
             app.onboarding?.loginName = name ?? ""
             app.onboarding?.useAnotherName()
@@ -270,7 +269,6 @@ enum TestHooks {
                 "step": flow?.step.rawValue ?? "",
                 "primary": flow.map { "\($0.primaryTitle)\($0.primaryEnabled ? "" : " (disabled)")" } ?? "",
                 "login": flow.map { "\($0.login)" } ?? "",
-                "rules": flow?.savedRules?.text ?? "",
                 "google": flow.map { "\($0.google)" } ?? "",
                 "messages": flow.map { "\($0.messages)" } ?? "",
                 "contacts": flow.map { "\($0.contacts)" } ?? "",

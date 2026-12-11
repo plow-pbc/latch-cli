@@ -16,9 +16,14 @@ struct ResumeTests {
 
     @Test func loggedInResumesAtTheFirstScreenNotPassed() {
         #expect(Progress().destination(loggedIn: true) == .onboarding(.privacy))
-        let skippedRules = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .rules: .skipped])
-        #expect(skippedRules.destination(loggedIn: true) == .onboarding(.access))
-        let allPassed = Progress(passed: [.privacy: .continued, .rules: .continued, .access: .skipped, .start: .continued])
+        // Saved when the gatekeeper screen asked for a rule: still passed,
+        // so a Mac that quit at Done resumes there, not at Start again.
+        let memory = ProgressStore.Memory()
+        let store = ProgressStore(memory: memory, stateDir: "/Users/me/.latch")
+        memory.all[store.stateDir] = ["passed": ["welcome": "continued", "login": "continued", "privacy": "continued",
+                                                 "rules": "continued", "access": "skipped", "start": "continued"]]
+        #expect(store.load().destination(loggedIn: true) == .onboarding(.done))
+        let allPassed = Progress(passed: [.privacy: .continued, .gatekeeper: .continued, .access: .skipped, .start: .continued])
         #expect(allPassed.destination(loggedIn: true) == .onboarding(.done))
     }
 
@@ -48,15 +53,15 @@ struct ResumeTests {
     }
 
     @Test func setUpAgainWalksEveryScreen() {
-        let all = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .rules: .continued,
-                                    .access: .skipped, .start: .continued, .done: .continued], finished: true)
+        let all = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .gatekeeper: .continued, .access: .skipped,
+                                    .start: .continued, .done: .continued], finished: true)
         let again = all.settingUpAgain()
         #expect(again.destination(loggedIn: true) == .onboarding(.welcome))
         #expect(again.passed.isEmpty)
         #expect(!again.finished)
         // Quit midway through: the next launch carries on from there.
         var midway = again
-        for step in [Step.welcome, .login, .privacy, .rules] { midway.passed[step] = .continued }
+        for step in [Step.welcome, .login, .privacy, .gatekeeper] { midway.passed[step] = .continued }
         #expect(midway.destination(loggedIn: true) == .onboarding(.access))
     }
 
@@ -119,116 +124,48 @@ struct DecodingTests {
 }
 
 @MainActor
-struct GatekeeperTests {
-    private func flow(_ client: ScriptedClient) -> Onboarding {
-        AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true).stage(.rules)
+struct OnboardingFlowTests {
+    private func gatekeeper(_ client: ScriptedClient) -> Onboarding {
+        AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true).stage(.gatekeeper)
     }
 
-    /// Never answered, a blank box is an answer: Continue writes it, nothing
-    /// denied, and the screen moves on.
-    @Test func aBlankFirstAnswerIsSaved() async {
+    /// The gatekeeper screen only explains: Continue goes to Grant access,
+    /// and onboarding leaves this Mac's device rule as it was (never
+    /// answered, nothing denied) until it's set in Rules.
+    @Test func theGatekeeperScreenSavesNoRule() async {
         let client = ScriptedClient { _ in nil }
-        let flow = flow(client)
-        await flow.loadRules()
-        #expect(flow.draftRules == "" && flow.primaryTitle == "Continue")
+        let flow = gatekeeper(client)
+        await flow.loadGatekeeper()
+        #expect(flow.primaryTitle == "Continue")
         flow.primary()
-        await waitUntil { flow.step != .rules }
-        #expect(client.saved == [""])
-        #expect(flow.savedRules?.text == "")
-    }
-
-    /// The samples are judged by the gate as citing the message, against
-    /// the draft, once typing pauses, and sort into lanes, the rule winning.
-    /// A sample the gate couldn't judge gets no lane; a blank message asks
-    /// for nothing; signed out of Plow, with no judge, nothing is ruled.
-    @Test func theSamplesAreJudgedAgainstTheMessageAndTheDraft() async {
-        let client = ScriptedClient { _ in nil }
-        let flow = flow(client)
-        flow.judgeDelay = .zero
-        let lanes = { flow.verdicts.map { $0?.lane } }
-        await flow.loadRules()
-        await waitUntil { client.tried.count == 5 && lanes() == [nil, .goesAhead, .goesAhead, .notAsked, .notAsked] }
-        flow.draftRules = "Never shop on Instacart."
-        flow.draftChanged()
-        await waitUntil { client.tried.count == 10 && lanes() == [nil, .forbidden, .goesAhead, .notAsked, .notAsked] }
-        #expect(Set(client.tried.suffix(5)) == ["Never shop on Instacart."])
-        flow.draftRules = ""
-        flow.sampleMessage = ""
-        flow.draftChanged()
-        await waitUntil { client.tried.count == 15 && lanes() == [nil, .notAsked, .notAsked, .notAsked, .notAsked] }
-        client.signedOut = true
-        await flow.loadRules()
-        #expect(flow.signedIn == false && flow.verdicts == [nil, nil, nil, nil, nil])
-        #expect(client.tried.count == 15)
-    }
-
-    /// Answered already: the box holds the answer, and Continue writes
-    /// nothing unless it changed.
-    @Test func anAnswerAlreadyHereIsKeptUnlessChanged() async {
-        let client = ScriptedClient { _ in nil }
-        client.savedText = "Never touch ~/Finance."
-        let flow = flow(client)
-        await flow.loadRules()
-        #expect(flow.draftRules == "Never touch ~/Finance." && flow.primaryTitle == "Continue")
-        flow.primary()
-        await waitUntil { flow.step != .rules }
+        #expect(flow.step == .access)
         #expect(client.saved.isEmpty)
-
-        let again = self.flow(client)
-        await again.loadRules()
-        again.draftRules = ""
-        again.primary()
-        await waitUntil { again.step != .rules }
-        #expect(client.saved == [""])
     }
 
-    /// Read again on a return: an unedited box takes the newer answer; an
-    /// edit keeps the answer it began from, so its save can't replace it.
-    @Test func aReturnReadsANewerAnswerOnlyUnderAnUneditedBox() async {
+    /// The samples are judged by the gate as citing the message, once
+    /// typing pauses. A sample the gate couldn't judge gets no mark; a
+    /// blank message isn't judged; signed out of Plow, with no judge,
+    /// nothing is ruled.
+    @Test func theSamplesAreJudgedAgainstTheMessage() async {
         let client = ScriptedClient { _ in nil }
-        client.savedText = "Never touch ~/Finance."
-        let flow = flow(client)
-        await flow.loadRules()
-        client.savedText = "Changed on the laptop."
-        await flow.loadRules()
-        #expect(flow.draftRules == "Changed on the laptop.")
-        for edit in ["My edit.", ""] {
-            flow.draftRules = edit
-            client.savedText = "Changed again."
-            await flow.loadRules()
-            #expect(flow.draftRules == edit && flow.savedRules?.text == "Changed on the laptop.")
-        }
-    }
-
-    /// Saved, then a failed read: a return reads the answer and its revision.
-    @Test func aReturnAfterASaveWhoseReadFailedReadsTheAnswer() async {
-        let client = ScriptedClient { _ in nil }
-        client.savedText = "Never touch ~/Finance."
-        let flow = flow(client)
-        await flow.loadRules()
-        flow.draftRules = "Never send email."
-        client.failShowAfterSave = true
-        await flow.saveRules()
-        client.failShowAfterSave = false
-        await flow.loadRules()
-        #expect(flow.savedRules?.text == "Never send email." && !flow.rulesChanged)
-    }
-
-    /// An answer that couldn't be read can't be saved over; Continue
-    /// still goes on, and it is answered later at the top of Activity.
-    @Test func anUnreadAnswerCantBeSavedOver() async {
-        let client = ScriptedClient { _ in nil }
-        client.showFailure = LatchFailure(code: "state_busy", message: "the state folder is busy")
-        let flow = flow(client)
-        await flow.loadRules()
-        #expect(flow.rulesUnreadable && flow.primaryTitle == "Continue")
-        flow.draftRules = "Never send email."
-        await flow.saveRules()
-        #expect(client.saved.isEmpty && flow.step != .rules)
-        client.showFailure = nil
-        let again = self.flow(client)
-        await again.loadRules()
-        #expect(!again.rulesUnreadable && again.primaryEnabled)
+        let flow = gatekeeper(client)
+        flow.judgeDelay = .zero
+        let asked = { flow.verdicts.map { $0?.covered } }
+        await flow.loadGatekeeper()
+        await waitUntil { client.triedCount == 5 && asked() == [nil, true, true, false, false] }
+        flow.sampleMessage = "Text Mary"
+        flow.messageChanged()
+        // The last message's marks go at once; the new ones follow.
+        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
+        await waitUntil { client.triedCount == 10 && asked() == [nil, false, true, false, false] }
+        flow.sampleMessage = " "
+        flow.messageChanged()
+        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
+        flow.sampleMessage = SampleRequest.message
+        client.signedOut = true
+        await flow.loadGatekeeper()
+        #expect(flow.signedIn == false && flow.verdicts == [nil, nil, nil, nil, nil])
+        #expect(client.triedCount == 10)
     }
 
     @Test func startAtLoginOnlyWithRunInTheBackground() async {
@@ -381,38 +318,25 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
         let setup = host.map { Fixtures.setup(on: connectorsOn, google: google, host: $0) } ?? Fixtures.setup(on: connectorsOn, google: google)
         return try Fixtures.decode(signedOut ? setup.replacingOccurrences(of: #""state":"done","reason":"Logged in"#, with: #""state":"needed","reason":"Not logged in"#) : setup)
     }
-    /// The drafts `rules try` judged, one for each sample, which are
-    /// judged at once.
-    private let drafts = Mutex<[String]>([])
-    var tried: [String] { drafts.withLock { $0 } }
-    /// A stand-in judge that can't judge a vault fill.
-    func rulesTry(draft: String, message: String?, action: String) async throws -> Ruling {
-        drafts.withLock { $0.append(draft) }
-        if action.contains("vault_fill") { throw LatchError.unreachable("no answer") }
-        return wordsRuling(draft: draft, message: message, action: action)
+    /// The number of `rules try` calls, which run at once.
+    private let ruleTries = Mutex(0)
+    var triedCount: Int { ruleTries.withLock { $0 } }
+    /// The gate's rulings by message, as sample indexes asked for; it
+    /// can't judge the vault fill.
+    func rulesTry(message: String, action: String) async throws -> Ruling {
+        ruleTries.withLock { $0 += 1 }
+        if action == SampleRequest.all[0].action { throw LatchError.unreachable("no answer") }
+        let asked = [SampleRequest.message: 1...2, "Text Mary": 2...2][message]
+        return Ruling(covered: asked?.contains { SampleRequest.all[$0].action == action } == true)
     }
     /// What `--check-access` says of Full Disk Access.
     var access: String?
     func setupStatusCheckingAccess() async throws -> SetupStatus {
         try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google, access: access))
     }
-    /// The device rule `rules show` gives, if it was ever set.
-    var savedText: String?
-    /// `rules show` fails with this.
-    var showFailure: LatchFailure?
-    /// `rules show` fails while set, once a rule was saved.
-    var failShowAfterSave = false
-    func rulesShow(host: String?) async throws -> RulesShow {
-        if let showFailure { throw LatchError.failed(showFailure) }
-        if failShowAfterSave, !saved.isEmpty { throw LatchError.failed(LatchFailure(code: "state_busy", message: "busy")) }
-        let rule = try savedText.map { String(decoding: try JSONEncoder().encode(["text": $0, "revision": "r1"]), as: UTF8.self) } ?? "null"
-        return try Fixtures.decode(#"{"agents":{},"device_rule":\#(rule)}"#)
-    }
-    func rulesSet(_ text: String, host: String?, revision: String?) async throws {
-        saved.append(text)
-        await held("save")
-        savedText = text
-    }
+    func rulesShow(host: String?) async throws -> RulesShow { try Fixtures.decode(#"{"agents":{},"device_rule":null}"#) }
+    /// The device rules `rules set` was asked to save.
+    func rulesSet(_ text: String, host: String?, revision: String?) async throws { saved.append(text) }
     private(set) var saved: [String] = []
     /// How a setup step (`serve -d`) fails, if it does.
     var serveFailure: LatchFailure?
@@ -551,25 +475,6 @@ struct ClosingTests {
         #expect(set.isEmpty)
     }
 
-    @Test func skipWaitsWhileTheRulesSave() async {
-        let client = ScriptedClient { _ in nil }
-        let save = Gate()
-        client.holds["save"] = save
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        let flow = app.stage(.rules)
-        flow.draftRules = "Never send email."
-        let saving = Task { await flow.saveRules() }
-        await waitUntil { flow.savingRules }
-        flow.skip()
-        #expect(flow.step == .rules)
-        save.open()
-        await saving.value
-        // The save moves on from the gatekeeper question, and Grant access is still to do.
-        #expect(flow.step == .access)
-        #expect(flow.progress.passed[.rules] == .continued)
-        #expect(flow.progress.passed[.access] == nil)
-    }
-
     /// Contacts & Messages refused for want of Full Disk Access, on a host
     /// this Mac runs in the background or in a terminal (`attached`), and
     /// checked once: both wait for access until `granted` says so.
@@ -684,11 +589,10 @@ struct ClosingTests {
     }
 
     /// Every screen's Back and Skip for now: Back goes to the screen
-    /// before, from Log in on; Skip for now is on Grant access only (the
-    /// gatekeeper question is answered, blank or not), and goes to the
-    /// screen after.
+    /// before, from Log in on; Skip for now is on Grant access only, and
+    /// goes to the screen after.
     @Test func backAndSkipOnEveryScreen() {
-        let order: [Step] = [.welcome, .login, .privacy, .rules, .access, .start, .done]
+        let order: [Step] = [.welcome, .login, .privacy, .gatekeeper, .access, .start, .done]
         #expect(Step.allCases == order)
         #expect(order.filter(\.skippable) == [.access])
         let app = AppModel(client: ScriptedClient { _ in nil }, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
@@ -773,7 +677,7 @@ struct ClosingTests {
         // latch answers after the screen went.
         look.open()
         await check?.value
-        #expect(flow.step == .rules)
+        #expect(flow.step == .gatekeeper)
         #expect(client.enabled.isEmpty)
         // Elsewhere, a return to the app checks nothing.
         flow.recheckGoogle()

@@ -54,7 +54,8 @@ run.
 **The device rule** is plain words, one per host: what agents are always
 denied there (“Never pay anyone or delete my photos”). It covers what agents do, not what they read
 (reads aren't judged). It grants nothing, and your
-own calls are judged only against it. Setup asks “Always deny:” once. Edit
+own calls are judged only against it. `latch setup` asks “Always deny:”
+once; the Mac app sets it in Rules. Edit
 it on the host, or from another of your computers with `--host`:
 
 ```sh host

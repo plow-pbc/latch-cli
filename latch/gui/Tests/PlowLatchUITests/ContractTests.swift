@@ -125,7 +125,7 @@ final class ContractTests {
     /// as needing a login, not a usage error.
     @Test func judgingTheSamplesIsALatchCommand() async throws {
         for sample in SampleRequest.all {
-            let refusal = await AppModel.result { try await client.rulesTry(draft: "Never post my taxes.", message: "- Order groceries", action: sample.action) }
+            let refusal = await AppModel.result { try await client.rulesTry(message: "- Order groceries", action: sample.action) }
             guard case let .failure(error) = refusal else {
                 Issue.record("`rules try` answered without a login: \(refusal)")
                 return

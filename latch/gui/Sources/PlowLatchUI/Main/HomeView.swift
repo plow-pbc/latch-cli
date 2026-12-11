@@ -300,7 +300,7 @@ private struct OnHostSection: View {
     }
 
     private static func rules(_ rules: RulesShow) -> String {
-        guard let text = rules.deviceRule?.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return "Not answered yet" }
+        guard let text = rules.deviceRule?.text.trimmingCharacters(in: .whitespacesAndNewlines) else { return "No rule set" }
         return text.isEmpty ? "Nothing" : text
     }
 
