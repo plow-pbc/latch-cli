@@ -48,11 +48,12 @@ fn by_text(
         let Some(taken) = ended["error"]["existing_name"].as_str() else {
             break ended;
         };
+        // Replacing signs that Mac out, and two Macs may share a name: only
+        // an explicit yes replaces it.
         let question =
-            format!("  A Mac named {taken} is already on your account. Replace it? [Y/n] ");
-        let replace = !ask(input, &mut out, &question)?
-            .to_lowercase()
-            .starts_with('n');
+            format!("  A Mac named {taken} is already on your account. Replace it? [y/N] ");
+        let answer = ask(input, &mut out, &question)?.to_lowercase();
+        let replace = matches!(answer.as_str(), "y" | "yes");
         let name = match replace {
             true => taken.to_string(),
             false => loop {
@@ -236,7 +237,7 @@ mod tests {
 
     #[test]
     fn a_name_another_mac_holds_is_replaced_once_the_person_says_yes() {
-        for yes in ["\n", "y\n", "Yes\n"] {
+        for yes in ["y\n", "Yes\n"] {
             let (result, calls, said) = after_a_taken_name(yes);
             assert_eq!(result.unwrap(), "mac");
             assert_eq!(
@@ -244,7 +245,7 @@ mod tests {
                 "login --events\nlogin --events --name mac --replace\n"
             );
             assert!(
-                said.contains("A Mac named mac is already on your account. Replace it? [Y/n]"),
+                said.contains("A Mac named mac is already on your account. Replace it? [y/N]"),
                 "{said}"
             );
         }
@@ -264,6 +265,18 @@ mod tests {
             3,
             "{said}"
         );
+    }
+
+    /// Replacing signs the other Mac out, and two Macs can share a name, so
+    /// Enter, or any answer but yes, keeps it.
+    #[test]
+    fn only_yes_replaces_the_other_mac() {
+        for keep in ["\n", "sure\n", "yep\n"] {
+            let (result, calls, said) = after_a_taken_name(&format!("{keep}studio\n"));
+            assert_eq!(result.unwrap(), "studio", "{keep:?}");
+            assert_eq!(calls, "login --events\nlogin --events --name studio\n");
+            assert!(said.contains("Another name for this Mac:"), "{said}");
+        }
     }
 
     /// An agent's credential in the environment logs latch in as that
