@@ -235,47 +235,38 @@ mod tests {
         (result, calls(dir.path()), String::from_utf8(out).unwrap())
     }
 
+    /// Replacing signs the other Mac out, and two Macs can share a name, so
+    /// only y or yes replaces it; Enter or any other answer asks for another
+    /// name, again while it is empty or taken too.
     #[test]
-    fn a_name_another_mac_holds_is_replaced_once_the_person_says_yes() {
-        for yes in ["y\n", "Yes\n"] {
-            let (result, calls, said) = after_a_taken_name(yes);
-            assert_eq!(result.unwrap(), "mac");
-            assert_eq!(
-                calls,
-                "login --events\nlogin --events --name mac --replace\n"
-            );
+    fn only_an_explicit_yes_replaces_a_mac_of_the_same_name() {
+        let replace = "login --events --name mac --replace\n";
+        let rename = "login --events --name studio\n";
+        // The answers, the name signed in, latch's logins after the first,
+        // and how often another name is asked for.
+        let cases = [
+            ("y\n", "mac", replace, 0),
+            ("Yes\n", "mac", replace, 0),
+            ("\nstudio\n", "studio", rename, 1),
+            ("sure\nstudio\n", "studio", rename, 1),
+            ("yep\nstudio\n", "studio", rename, 1),
+            (
+                "n\n\ntaken\nn\nstudio\n",
+                "studio",
+                "login --events --name taken\nlogin --events --name studio\n",
+                3,
+            ),
+        ];
+        for (input, name, retries, asked) in cases {
+            let (result, calls, said) = after_a_taken_name(input);
+            assert_eq!(result.unwrap(), name, "{input:?}");
+            assert_eq!(calls, format!("login --events\n{retries}"), "{input:?}");
             assert!(
                 said.contains("A Mac named mac is already on your account. Replace it? [y/N]"),
                 "{said}"
             );
-        }
-    }
-
-    #[test]
-    fn a_person_who_keeps_the_other_mac_names_this_one_anew() {
-        // An empty name, and one taken too, are asked for again.
-        let (result, calls, said) = after_a_taken_name("n\n\ntaken\nn\nstudio\n");
-        assert_eq!(result.unwrap(), "studio");
-        assert_eq!(
-            calls,
-            "login --events\nlogin --events --name taken\nlogin --events --name studio\n"
-        );
-        assert_eq!(
-            said.matches("Another name for this Mac:").count(),
-            3,
-            "{said}"
-        );
-    }
-
-    /// Replacing signs the other Mac out, and two Macs can share a name, so
-    /// Enter, or any answer but yes, keeps it.
-    #[test]
-    fn only_yes_replaces_the_other_mac() {
-        for keep in ["\n", "sure\n", "yep\n"] {
-            let (result, calls, said) = after_a_taken_name(&format!("{keep}studio\n"));
-            assert_eq!(result.unwrap(), "studio", "{keep:?}");
-            assert_eq!(calls, "login --events\nlogin --events --name studio\n");
-            assert!(said.contains("Another name for this Mac:"), "{said}");
+            let another = said.matches("Another name for this Mac:").count();
+            assert_eq!(another, asked, "{said}");
         }
     }
 

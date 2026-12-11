@@ -166,10 +166,11 @@ esac
 # On a Mac, setup next: by the path just installed, which PATH may not
 # have yet (nor, without it, the agent setup starts, whose Claude Code runs
 # plow by name), reading the terminal, since `curl | sh` gives this script's
-# input to curl. With no terminal to read, the command to run.
+# input to curl. With no terminal to read, or a bin folder PATH can't name,
+# the command to run.
 [ "$(uname -s)" = Darwin ] || exit 0
 # A subshell tries it: a failed redirection would end this one.
-if [ -n "$setup" ] && [ -z "${CI:-}" ] && (: < /dev/tty) 2>/dev/null; then
+if [ -n "$setup" ] && [ -z "$colon" ] && [ -z "${CI:-}" ] && (: < /dev/tty) 2>/dev/null; then
   echo
   PATH="$bin:$PATH" "$bin/plow" setup < /dev/tty
 else

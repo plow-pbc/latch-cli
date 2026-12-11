@@ -231,7 +231,9 @@ class PlowInstall(unittest.TestCase):
     def test_with_no_terminal_in_ci_or_with_no_setup_setup_is_only_named(self):
         for options in [dict(), dict(typed=b"Robin\n", env={"CI": "true"}),
                         dict(typed=b"Robin\n", args=("--no-setup", TAG, "--bin-dir", "tools bin")),
-                        dict(typed=b"Robin\n", args=(TAG, "--bin-dir", "tools bin", "--no-setup"))]:
+                        dict(typed=b"Robin\n", args=(TAG, "--bin-dir", "tools bin", "--no-setup")),
+                        # Setup's PATH would split a folder with a colon in two.
+                        dict(typed=b"Robin\n", args=(TAG, "--bin-dir", "a b:c"))]:
             with self.subTest(**{k: v for k, v in options.items() if k != "typed"}):
                 result = self.install(**options)
                 self.assertEqual(result.returncode, 0, result.stderr)
