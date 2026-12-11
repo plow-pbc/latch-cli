@@ -332,55 +332,112 @@ struct SheetTests {
         #expect(opened.client.asked == ["vault edit v3 --revision 1 Renamed --host pi-kitchen"])
     }
 
-    // Import… (File › Import…): the open panel over the window. Cancelled,
-    // nothing is read; an export chosen is previewed and imported into the
-    // host it was chosen for; a refused import is said in the sheet.
-    @Test func importChoosesAnExportAndImportsIntoItsHost() async throws {
+    /// The import guide showing, once the window has presented it.
+    private func guideShowing(_ opened: Opened) async -> ImportGuide? {
+        await waitUntil { opened.sheets.sheetName?.contains("ImportGuideSheet") == true }
+        guard case let .importGuide(guide)? = opened.app.sheet else { Issue.record("no import guide"); return nil }
+        return guide
+    }
+
+    // File › Import… opens the guide at "where are your passwords now?".
+    // Its Choose File… is the open panel over the guide's own sheet:
+    // cancelled, the steps stay; a file chosen is previewed into the host
+    // the guide was opened for and imported there; a refusal is said in
+    // the sheet.
+    @Test func importsChooseFileOpensOverTheSheetAndImportsIntoItsHost() async throws {
         let opened = try await open(.host(.vault), host: "pi-kitchen", window: true)
         defer { opened.close() }
         let window = opened.window
         await waitUntil { MenuBridge.state(MenuBridge.importItems, in: window).enabled }
         MenuBridge.send(MenuBridge.importItems, in: window)
+        guard let guide = await guideShowing(opened) else { return }
+        #expect(guide.source == nil && guide.host.name == "pi-kitchen")
+        guide.source = .chrome
+        // Cancelled.
+        guide.chooseFile()
         await waitUntil { opened.sheets.panel != nil }
-        #expect(opened.sheets.panel?.over === window)
+        let sheetWindow = try #require(opened.sheets.sheet?.view.window)
+        #expect(opened.sheets.panel?.over === sheetWindow)
         #expect(opened.sheets.panel?.panel is NSOpenPanel)
         opened.sheets.choose(nil)
-        #expect(opened.app.sheet == nil)
+        #expect(guide.importer == nil && guide.stage == .export)
+        #expect(opened.sheets.sheet != nil)
         // Chosen.
-        MenuBridge.send(MenuBridge.importItems, in: window)
+        guide.chooseFile()
         await waitUntil { opened.sheets.panel != nil }
         let export = URL(filePath: "/tmp/passwords.csv")
         opened.sheets.choose(export)
-        await waitUntil { opened.sheets.sheetName?.contains("ImportSheet") == true }
-        guard case let .vaultImport(importer)? = opened.app.sheet else { Issue.record("no import"); return }
-        #expect(importer.host.name == "pi-kitchen" && importer.file == export)
+        let importer = try #require(guide.importer)
+        #expect(importer.file == export && importer.host.name == "pi-kitchen")
         await waitUntil { importer.checkable }
+        #expect(guide.stage == .review)
         // Refused.
         opened.client.refuse(.failed(LatchFailure(code: "host_offline", message: "pi-kitchen is offline")))
         await importer.run(app: opened.app)
         guard case let .failure(error)? = importer.result else { Issue.record("no refusal: \(String(describing: importer.result))"); return }
-        #expect(error.code == "host_offline")
+        #expect(error.code == "host_offline" && guide.stage == .done)
         opened.app.sheet = nil
         await waitUntil { opened.sheets.sheet == nil }
-        // Imported, from a new choice.
+        // Imported, from a new guide.
         opened.client.refuse(nil)
-        opened.app.beginImport(export, on: try host(opened.app, "pi-kitchen"))
-        await waitUntil { opened.sheets.sheetName?.contains("ImportSheet") == true }
-        guard case let .vaultImport(again)? = opened.app.sheet else { Issue.record("no import"); return }
-        await waitUntil { again.checkable }
-        await again.run(app: opened.app)
-        guard case .success? = again.result else { Issue.record("not imported: \(String(describing: again.result))"); return }
+        opened.app.beginImport(on: try host(opened.app, "pi-kitchen"), from: .chrome)
+        guard let again = await guideShowing(opened) else { return }
+        again.chooseFile()
+        await waitUntil { opened.sheets.panel != nil }
+        opened.sheets.choose(export)
+        let second = try #require(again.importer)
+        await waitUntil { second.checkable }
+        await second.run(app: opened.app)
+        guard case .success? = second.result else { Issue.record("not imported: \(String(describing: second.result))"); return }
         #expect(opened.client.asked.last == "vault import passwords.csv --pick 1,2 --host pi-kitchen")
     }
 
-    // Import's Cancel imports nothing.
+    // An export dropped onto the guide's steps, as AppKit delivers a drag
+    // from the Finder to the sheet's view, is previewed like one chosen.
+    @Test func anExportDroppedOnTheGuideIsPreviewed() async throws {
+        let opened = try await open(.host(.vault), host: "pi-kitchen")
+        defer { opened.close() }
+        opened.app.beginImport(on: try host(opened.app, "pi-kitchen"), from: .onePassword)
+        guard let guide = await guideShowing(opened) else { return }
+        let view = try #require(opened.sheets.sheet?.view)
+        let window = try #require(view.window)
+        window.setContentSize(CGSize(width: 620, height: 640))
+        view.layoutSubtreeIfNeeded()
+        // Over the middle of the steps.
+        let export = URL(filePath: "/tmp/1PasswordExport.1pux")
+        let point = CGPoint(x: 310, y: 320)
+        let drag = Drag(files: [export], at: point, in: window)
+        // AppKit's destination: the deepest view under the point that
+        // takes dragged files.
+        let destination = try #require(Self.views(in: window.contentView).last {
+            !$0.registeredDraggedTypes.isEmpty && $0.bounds.contains($0.convert(point, from: nil))
+        } as NSDraggingDestination?)
+        #expect(destination.draggingEntered?(drag) != [])
+        _ = destination.draggingUpdated?(drag)
+        #expect(destination.performDragOperation?(drag) == true)
+        await waitUntil { guide.importer != nil }
+        #expect(guide.importer?.file == export && guide.importer?.host.name == "pi-kitchen")
+        await waitUntil { guide.importer?.checkable == true }
+        #expect(guide.stage == .review)
+        #expect(opened.client.asked.isEmpty)
+    }
+
+    private static func views(in view: NSView?) -> [NSView] {
+        guard let view else { return [] }
+        return [view] + view.subviews.flatMap { views(in: $0) }
+    }
+
+    // Cancel imports nothing, and takes the open panel with the sheet.
     @Test func importsCancelImportsNothing() async throws {
         let opened = try await open(.host(.vault), host: "pi-kitchen")
         defer { opened.close() }
-        opened.app.beginImport(URL(filePath: "/tmp/passwords.csv"), on: try host(opened.app, "pi-kitchen"))
-        await waitUntil { opened.sheets.sheetName?.contains("ImportSheet") == true }
+        opened.app.beginImport(on: try host(opened.app, "pi-kitchen"), from: .apple)
+        guard let guide = await guideShowing(opened) else { return }
+        guide.chooseFile()
+        await waitUntil { opened.sheets.panel != nil }
         opened.app.sheet = nil
         await waitUntil { opened.sheets.sheet == nil }
+        #expect(opened.sheets.panel == nil && guide.importer == nil)
         #expect(opened.client.asked.isEmpty)
     }
 
@@ -467,4 +524,35 @@ struct SheetTests {
         closed = true
         sheets.end(over: window)
     }
+}
+
+/// A drag from the Finder as AppKit hands it to a view: files on a
+/// pasteboard of its own, over a point in the window.
+private final class Drag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    let draggingLocation: NSPoint
+    let draggingDestinationWindow: NSWindow?
+
+    init(files: [URL], at point: CGPoint, in window: NSWindow) {
+        draggingPasteboard = NSPasteboard(name: .init("latch-test-drag-\(UUID().uuidString)"))
+        draggingPasteboard.clearContents()
+        draggingPasteboard.writeObjects(files as [NSURL])
+        draggingLocation = point
+        draggingDestinationWindow = window
+    }
+
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?,
+                                classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
 }

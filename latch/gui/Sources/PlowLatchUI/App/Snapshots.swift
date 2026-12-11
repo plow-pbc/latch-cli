@@ -905,23 +905,22 @@ package enum SnapshotRunner {
             let stale = VaultEditor(editing: try Fixtures.decode(Fixtures.vaultShows["v1"]!), on: studio)
             stale.values["username"] = "ada2"; stale.error = .unreachable(AppModel.itemChangedElsewhere)
             let preview = (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
-            let previewing = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            previewing.stage(preview: preview)
-            let imported = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            imported.stage(preview: preview, result: try Fixtures.decode(Fixtures.importResult))
-            let stalePreview = VaultImport(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), on: studio)
-            stalePreview.stage(preview: preview, notice: VaultImport.changedSincePreview)
+            func importing(result: ImportResult? = nil, notice: String? = nil) -> AnyView {
+                let guide = ImportGuide(on: studio, from: .chrome)
+                guide.stage(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), preview: preview, result: result, notice: notice)
+                return AnyView(ImportGuideSheet(guide: guide))
+            }
             let sheets: [(String, AnyView)] = [
                 ("18-vault-new-login", AnyView(VaultItemSheet(editor: newLogin))),
                 ("18-vault-new-identity", AnyView(VaultItemSheet(editor: VaultEditor(kind: .identity, on: studio)))),
                 ("18-vault-edit-card", AnyView(VaultItemSheet(editor: editCard))),
                 ("18-vault-edit-changed-elsewhere", AnyView(VaultItemSheet(editor: stale))),
-                ("18-vault-import-preview", AnyView(ImportSheet(importer: previewing))),
-                ("18-vault-import-done", AnyView(ImportSheet(importer: imported))),
-                ("18-vault-import-changed-since-preview", AnyView(ImportSheet(importer: stalePreview))),
+                ("18-vault-import-preview", importing()),
+                ("18-vault-import-done", importing(result: try Fixtures.decode(Fixtures.importResult))),
+                ("18-vault-import-changed-since-preview", importing(notice: VaultImport.changedSincePreview)),
             ]
             for (name, sheet) in sheets {
-                let size = name.contains("import") ? CGSize(width: 560, height: 460)
+                let size = name.contains("import") ? CGSize(width: 620, height: 640)
                     : name.contains("identity") ? CGSize(width: 480, height: 640) : CGSize(width: 480, height: 520)
                 try await render(sheet.environment(app), size: size, dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))

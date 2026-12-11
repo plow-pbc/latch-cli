@@ -38,11 +38,7 @@ struct VaultView: View {
     private func publish(_ canChange: Bool) {
         guard let actions else { return }
         actions.newItem = canChange ? { newItem() } : nil
-        actions.importItems = canChange ? { chooseImport() } : nil
-    }
-
-    private func chooseImport() {
-        if let host = app.host { app.sheet = .choosingExport(host) }
+        actions.importItems = canChange ? { if let host = app.host { app.beginImport(on: host) } } : nil
     }
 
     private func newItem() {
@@ -622,126 +618,5 @@ final class VaultImport {
         picked = Set(preview.items.filter { !$0.duplicate }.map(\.pick))
         self.result = result.map { .success($0) }
         self.notice = notice
-    }
-}
-
-struct ImportSheet: View {
-    var importer: VaultImport
-    private var host: HostEntry { importer.host }
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Import into \(host.name)'s vault").font(.headline)
-                Text(importer.file.lastPathComponent).font(.callout).foregroundStyle(.secondary)
-            }
-            .padding()
-            Divider()
-            content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
-            HStack {
-                if case let .success(preview)? = importer.preview, importer.result == nil {
-                    Text("\(importer.picked.count) of \(preview.items.count) picked · from \(preview.source)")
-                        .font(.callout).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if importer.result == nil {
-                    Button("Cancel") { app.sheet = nil }
-                        .keyboardShortcut(.cancelAction)
-                    Button(importer.importing ? "Importing…" : "Import") { Task { await importer.run(app: app) } }
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(importer.importing || importer.picked.isEmpty || !importer.checkable)
-                } else {
-                    Button("Done") { app.sheet = nil }
-                        .keyboardShortcut(.defaultAction)
-                }
-            }
-            .padding()
-        }
-        .frame(width: 560, height: 460)
-    }
-
-    @ViewBuilder
-    private var content: some View {
-        switch (importer.preview, importer.result) {
-        case (nil, _):
-            ProgressView("Reading the export…").frame(maxWidth: .infinity, maxHeight: .infinity)
-        case let (.failure(error)?, _):
-            ContentUnavailableView {
-                Label("Couldn't read this export", systemImage: "exclamationmark.triangle")
-            } description: {
-                ErrorText(error: error, host: host.spoken, titled: true)
-            }
-        case let (_, .success(result)?):
-            ContentUnavailableView {
-                Label(Self.saved(result), systemImage: result.failed.isEmpty ? "checkmark.circle" : "exclamationmark.triangle")
-            } description: {
-                Text(result.failed.map { "\($0.title): \($0.reason)" }.joined(separator: "\n"))
-            }
-        case let (_, .failure(error)?):
-            ContentUnavailableView {
-                Label("Couldn't confirm the import", systemImage: "exclamationmark.triangle")
-            } description: {
-                ErrorText(error: error, host: host.spoken, titled: true)
-            }
-        case let (.success(preview)?, nil):
-            List {
-                if let notice = importer.notice {
-                    Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-                if preview.expect == nil {
-                    Label("\(host.name)'s Latch can't check an import against its preview. Update Latch there, then import.",
-                          systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
-                }
-                Section {
-                    ForEach(preview.items) { row in
-                        Toggle(isOn: pick(row.pick)) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title)
-                                Text(Self.detail(row)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                    }
-                } footer: {
-                    Text("Only the rows you pick are imported.")
-                        .foregroundStyle(.secondary)
-                }
-                if let skipped = preview.skipped, !skipped.isEmpty {
-                    Section("Not imported") {
-                        ForEach(skipped, id: \.title) { row in
-                            LabeledContent(row.title) { Text(row.reason).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
-                        }
-                    }
-                }
-            }
-            // The rows sent are the ones picked when Import was pressed.
-            .disabled(importer.importing)
-        }
-    }
-
-    private func pick(_ number: Int) -> Binding<Bool> {
-        Binding { importer.picked.contains(number) } set: { on in
-            if on { importer.picked.insert(number) } else { importer.picked.remove(number) }
-        }
-    }
-
-    /// "Login · ada · shop.example/login · already in the vault".
-    static func detail(_ row: ImportPreview.Row) -> String {
-        var words = [VaultKind(rawValue: row.kind)?.title ?? row.kind]
-        if let username = row.username, !username.isEmpty { words.append(username) }
-        if let url = row.url, !url.isEmpty { words.append(url) }
-        if row.duplicate { words.append("already in the vault") }
-        if let changed = row.changed, !changed.isEmpty { words.append("updates \(changed.joined(separator: ", "))") }
-        words += row.warnings ?? []
-        return words.joined(separator: " · ")
-    }
-
-    static func saved(_ result: ImportResult) -> String {
-        var parts = ["\(result.saved) saved"]
-        if result.updated > 0 { parts.append("\(result.updated) updated") }
-        if result.duplicates > 0 { parts.append("\(result.duplicates) already there") }
-        if !result.failed.isEmpty { parts.append("\(result.failed.count) failed") }
-        return parts.joined(separator: " · ")
     }
 }
