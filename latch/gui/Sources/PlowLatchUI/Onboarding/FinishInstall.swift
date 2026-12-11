@@ -10,7 +10,7 @@ struct FinishInstallSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             if case let .failed(error)? = app.finishInstall {
                 Text("Latch Couldn't Finish Installing").font(.headline)
-                ErrorText(error: error, said: "Latch needs its command, Google's tools and the Messages reader on this Mac. Check your internet connection, then try again.")
+                ErrorText(error: error, said: "Latch needs its command, Google's tools, the Messages reader and its browser on this Mac. Check your internet connection, then try again.")
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
@@ -22,7 +22,7 @@ struct FinishInstallSheet: View {
                 Text("Finishing Latch's Install").font(.headline)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Latch is adding its command, Google's tools and the Messages reader to this Mac. This takes a minute.")
+                    Text("Latch is adding its command, Google's tools, the Messages reader and its browser (a download of about 400 MB) to this Mac. This takes a few minutes.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
