@@ -111,7 +111,7 @@ jobs:
       - run: |
           cp install.sh dist/
           cd dist
-          # Every archive, and a release's macOS disk images.
+          # Every archive, and a release's macOS disk image.
           sha256sum latch-* install.sh > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
@@ -150,9 +150,10 @@ jobs:
           if [[ '${{ runner.os }}' == macOS ]]; then
             . "$GITHUB_WORKSPACE/latch/macos/identity.sh"
             codesign --verify --deep --strict --verbose=2 "$folder/$LATCH_APP_NAME.app"
-            # The disk image: notarized with its ticket stapled, holding the
-            # archive's app, file for file, beside a link to /Applications.
-            dmg="$folder.dmg"
+            # The universal disk image: notarized with its ticket stapled,
+            # holding the archive's app, file for file, beside a link to
+            # /Applications.
+            dmg=$(find . -name 'latch-*-universal-apple-darwin.dmg')
             xcrun stapler validate "$dmg"
             sh "$GITHUB_WORKSPACE/scripts/macos-notarized.sh" --type open --context context:primary-signature "$dmg"
             volume=$(mktemp -d)
