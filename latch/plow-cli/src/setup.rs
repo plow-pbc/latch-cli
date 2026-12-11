@@ -138,7 +138,6 @@ fn run() -> Result<(), Failure> {
         latch.args([tag, "--non-interactive"]);
         Ok(())
     })?;
-    // tmux comes with the agent harness: installed in its step.
     let add_tmux = || match &tmux {
         Some(_) => Ok(()),
         None => install_tmux(),
