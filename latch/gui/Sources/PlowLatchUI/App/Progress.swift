@@ -3,7 +3,11 @@ import Foundation
 /// The onboarding screens, in order.
 enum Step: String, CaseIterable, Codable {
     /// `access` is Grant access: Contacts & Messages and Google.
-    case welcome, login, privacy, gatekeeper, access, start, done
+    case welcome, login, privacy
+    /// Saved as "rules", its name when it asked for the device rule, so
+    /// progress saved then still counts it passed.
+    case gatekeeper = "rules"
+    case access, start, done
 
     /// The screens a person may skip.
     var skippable: Bool { self == .access }

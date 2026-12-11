@@ -16,12 +16,13 @@ struct ResumeTests {
 
     @Test func loggedInResumesAtTheFirstScreenNotPassed() {
         #expect(Progress().destination(loggedIn: true) == .onboarding(.privacy))
-        // Saved when the gatekeeper screen asked for a rule: its key is
-        // ignored, and the screen is shown again.
+        // Saved when the gatekeeper screen asked for a rule: still passed,
+        // so a Mac that quit at Done resumes there, not at Start again.
         let memory = ProgressStore.Memory()
         let store = ProgressStore(memory: memory, stateDir: "/Users/me/.latch")
-        memory.all[store.stateDir] = ["passed": ["privacy": "continued", "rules": "continued"]]
-        #expect(store.load().destination(loggedIn: true) == .onboarding(.gatekeeper))
+        memory.all[store.stateDir] = ["passed": ["welcome": "continued", "login": "continued", "privacy": "continued",
+                                                 "rules": "continued", "access": "skipped", "start": "continued"]]
+        #expect(store.load().destination(loggedIn: true) == .onboarding(.done))
         let allPassed = Progress(passed: [.privacy: .continued, .gatekeeper: .continued, .access: .skipped, .start: .continued])
         #expect(allPassed.destination(loggedIn: true) == .onboarding(.done))
     }
