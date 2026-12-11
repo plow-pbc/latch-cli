@@ -1,8 +1,9 @@
 name: release
 # A release is a manual run from main: it mints v<version>-<run number>, e.g.
 # v0.1.0-1327, titled `latch 0.1.0 (1327)`, builds the Linux archives (the
-# package workflow), builds, signs and notarizes the macOS ones and a disk
-# image of each one's app, checks them all (the package workflow again),
+# package workflow), builds, signs and notarizes the macOS ones (one
+# universal app in both) and a disk image of that app, checks them all (the
+# package workflow again),
 # signs SHA256SUMS with latch's release key, uploads the release to
 # releases.plow.co/latch-cli/releases/<tag>/ and adds the same files to a
 # draft release it made at the start, for a person to publish. Publishing it runs the promote workflow, which makes it the
@@ -75,23 +76,20 @@ jobs:
   mac-tests:
     needs: version
     uses: ./.github/workflows/mac-tests.yml
-  # The macOS archives, each built, packaged, signed and notarized in one job
-  # on Apple Silicon: x86_64 is cross-compiled (the Messages reader is
-  # universal already), and the check stage runs it on an Intel Mac. Only
-  # here: pull requests never reach the release environment or its
-  # credentials.
+  # One universal app (Apple silicon and Intel), built, signed and notarized
+  # once on Apple Silicon: x86_64 is cross-compiled and the check stage runs
+  # it on an Intel Mac. The same signed app goes into both macOS archives,
+  # which keep their per-architecture names for the latches that update from
+  # them, and into one disk image. Only here: pull requests never reach the
+  # release environment or its credentials.
   macos:
     needs: version
     environment: release
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [aarch64-apple-darwin, x86_64-apple-darwin]
     # macOS 26's Xcode: the app's window (latch/gui) needs the macOS 26 SDK.
     runs-on: macos-26
-    # Room for two notarizations (the app, then its disk image) of up to
-    # 30 minutes each.
-    timeout-minutes: 75
+    # Room for two Rust builds and two notarizations (the app, then its disk
+    # image) of up to 30 minutes each.
+    timeout-minutes: 90
     env:
       VERSION: ${{ needs.version.outputs.tag }}
       LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
@@ -99,12 +97,12 @@ jobs:
       LATCH_BUILD_COMMIT: ${{ github.sha }}
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install && rustup target add '${{ matrix.target }}'
+      - run: rustup toolchain install && rustup target add aarch64-apple-darwin x86_64-apple-darwin
         working-directory: latch
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: latch -> target
-          key: release-${{ matrix.target }}
+          key: release-apple-darwin
       # For dmgbuild, which builds the disk image; set up before any
       # credential is loaded.
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
@@ -151,24 +149,29 @@ jobs:
           security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "\"$LATCH_SIGNING_IDENTITY\""
           xcrun notarytool store-credentials latch-notary --keychain "$KEYCHAIN_PATH" \
             --apple-id "$APPLE_NOTARY_APPLE_ID" --team-id "$APPLE_NOTARY_TEAM_ID" --password "$APPLE_NOTARY_PASSWORD"
-      # The Messages reader first, signed with the Developer ID: this latch
-      # runs only the one built here, pinned by its sha256 as signed.
+      # The Messages reader first, signed with the Developer ID: both of
+      # latch's architectures run only the one built here, pinned by its
+      # sha256 as signed. Then latch for each, joined into one binary.
       - name: Build
         working-directory: latch
         shell: bash
         run: |
           LATCH_MESSAGES_READER_SHA256=$(LATCH_CODESIGN_IDENTITY="$LATCH_SIGNING_IDENTITY" messages-reader/build.sh | tail -n 1)
           export LATCH_MESSAGES_READER_SHA256
-          cargo build --release --locked --target '${{ matrix.target }}'
-          codesign --force --sign - 'target/${{ matrix.target }}/release/latch'
-          'target/${{ matrix.target }}/release/latch' --version
-          # The app's window, one universal library for both archives.
+          cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+          mkdir -p target/universal-apple-darwin/release
+          lipo -create -output target/universal-apple-darwin/release/latch \
+            target/aarch64-apple-darwin/release/latch target/x86_64-apple-darwin/release/latch
+          codesign --force --sign - target/universal-apple-darwin/release/latch
+          test "$(lipo -archs target/universal-apple-darwin/release/latch)" = 'x86_64 arm64'
+          target/universal-apple-darwin/release/latch --version
+          # The app's window, one universal library too.
           gui/build.sh
+      # Packaged once, under the Apple silicon archive's name; the Intel one
+      # is a copy of it once signed and notarized.
       - name: Package
         shell: bash
-        run: |
-          binary='latch/target/${{ matrix.target }}/release/latch'
-          sh scripts/package-release.sh "$VERSION" '${{ matrix.target }}' "$binary"
+        run: sh scripts/package-release.sh "$VERSION" aarch64-apple-darwin latch/target/universal-apple-darwin/release/latch
       # The app is signed inside out: its window's library, then the app,
       # whose latch takes the bundle's identity,
       # LATCH_BUNDLE_ID, which Full Disk Access is granted to, and latch's
@@ -177,7 +180,7 @@ jobs:
       - name: Sign
         shell: bash
         run: |
-          archive=$(find dist -name 'latch-*-${{ matrix.target }}.tar.gz')
+          archive=$(find dist -name 'latch-*-aarch64-apple-darwin.tar.gz')
           name=$(basename "$archive" .tar.gz)
           mkdir unpacked
           tar -xzf "$archive" -C unpacked
@@ -228,6 +231,10 @@ jobs:
           sh scripts/macos-notarized.sh --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
           "unpacked/$NAME/latch" --version
           tar -czf "dist/$NAME.tar.gz" -C unpacked "$NAME"
+          # The Intel archive: the same signed, stapled files, file for file.
+          intel="latch-$VERSION-x86_64-apple-darwin"
+          ditto "unpacked/$NAME" "unpacked/$intel"
+          tar -czf "dist/$intel.tar.gz" -C unpacked "$intel"
       # The disk image people drag the app to Applications from: the app as
       # signed, stapled and checked above, beside a link to /Applications,
       # laid out as latch/macos/dmg-settings.py says. dmgbuild writes the
@@ -240,7 +247,7 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/dmgbuild"
           "$RUNNER_TEMP/dmgbuild/bin/pip" install --require-hashes --no-deps -r latch/macos/dmg-requirements.txt
-          dmg="dist/$NAME.dmg"
+          dmg="dist/latch-$VERSION-universal-apple-darwin.dmg"
           "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
             -D app="unpacked/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
             "$LATCH_APP_NAME" "$dmg"
@@ -250,7 +257,7 @@ jobs:
           codesign -dvvv "$dmg" 2>&1 | grep -Fx "TeamIdentifier=$LATCH_TEAM_ID"
       - uses: actions/upload-artifact@v4
         with:
-          name: latch-${{ matrix.target }}
+          name: latch-apple-darwin
           path: |
             dist/*.tar.gz
             dist/*.dmg
