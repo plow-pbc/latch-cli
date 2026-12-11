@@ -73,6 +73,8 @@ pub struct Parsed {
     pub source: String,
     pub items: Vec<Imported>,
     pub skipped: Vec<Skipped>,
+    /// A 1PUX's vaults, in its order, those with no rows too.
+    pub vaults: Vec<Source>,
 }
 
 fn usage(message: &str) -> Failure {
@@ -172,6 +174,7 @@ fn parse_csv(text: &str) -> Result<Parsed, Failure> {
         source: source.into(),
         items: Vec::new(),
         skipped: Vec::new(),
+        vaults: Vec::new(),
     };
     for row in rows.iter().skip(1) {
         let mut record: Map<String, Value> = Map::new();
@@ -457,6 +460,7 @@ fn parse_onepassword_item(item: &Value) -> Result<Parsed, Failure> {
         source: "1Password item".into(),
         items: Vec::new(),
         skipped: Vec::new(),
+        vaults: Vec::new(),
     };
     if urls.is_empty() {
         skip(
@@ -547,6 +551,7 @@ pub fn parse_1pux(bytes: &[u8]) -> Result<Parsed, Failure> {
         source: "1Password".into(),
         items: Vec::new(),
         skipped: Vec::new(),
+        vaults: Vec::new(),
     };
     for account in accounts {
         for vault in account["vaults"].as_array().into_iter().flatten() {
@@ -561,6 +566,9 @@ pub fn parse_1pux(bytes: &[u8]) -> Result<Parsed, Failure> {
                 },
                 name,
             };
+            if !parsed.vaults.contains(&from) {
+                parsed.vaults.push(from.clone());
+            }
             for item in vault["items"].as_array().into_iter().flatten() {
                 onepux_item(&mut parsed, item, &from);
             }
@@ -769,6 +777,7 @@ fn parse_bitwarden_json(root: &Value) -> Result<Parsed, Failure> {
         source: "Bitwarden".into(),
         items: Vec::new(),
         skipped: Vec::new(),
+        vaults: Vec::new(),
     };
     for value in items {
         let title = value["name"].as_str().unwrap_or("").trim().to_string();
@@ -818,6 +827,29 @@ fn parse_bitwarden_json(root: &Value) -> Result<Parsed, Failure> {
         }
     }
     Ok(parsed)
+}
+
+/// Keeps only the rows (and the rows set aside) of the 1Password vaults
+/// `ids` names, as if the export held no other, so nothing from a vault
+/// left out is matched, previewed or saved. No ids keeps every row; an id
+/// the export doesn't hold is refused.
+pub fn keep_vaults(parsed: &mut Parsed, ids: &[String]) -> Result<(), Failure> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    if let Some(unknown) = ids
+        .iter()
+        .find(|id| !parsed.vaults.iter().any(|v| v.id == **id))
+    {
+        return Err(usage(&format!(
+            "that export has no vault {unknown}; its preview's vaults give their ids"
+        )));
+    }
+    let kept = |vault: &Option<Source>| vault.as_ref().is_some_and(|v| ids.contains(&v.id));
+    parsed.items.retain(|row| kept(&row.vault));
+    parsed.skipped.retain(|row| kept(&row.vault));
+    parsed.vaults.retain(|v| ids.contains(&v.id));
+    Ok(())
 }
 
 /// The rows' logins against what the vault holds: the same title, username
@@ -958,21 +990,18 @@ const TWINS_LEFT_ALONE: &str = "several entries share this name, username and si
 
 /// What the owner is shown before picking: never a value.
 pub fn preview(parsed: &Parsed) -> Value {
-    let mut vaults: Vec<(Source, usize)> = Vec::new();
-    let mut note = |vault: &Option<Source>, counts: bool| {
-        if let Some(vault) = vault {
-            match vaults.iter_mut().find(|(v, _)| v.id == vault.id) {
-                Some((_, n)) => *n += usize::from(counts),
-                None => vaults.push((vault.clone(), usize::from(counts))),
-            }
-        }
-    };
-    for item in &parsed.items {
-        note(&item.vault, true);
-    }
-    for skipped in &parsed.skipped {
-        note(&skipped.vault, false);
-    }
+    let vaults: Vec<Value> = parsed
+        .vaults
+        .iter()
+        .map(|v| {
+            let n = parsed
+                .items
+                .iter()
+                .filter(|r| r.vault.as_ref() == Some(v))
+                .count();
+            json!({"id": v.id, "name": v.name, "items": n})
+        })
+        .collect();
     let items: Vec<Value> = parsed
         .items
         .iter()
@@ -1011,12 +1040,13 @@ pub fn preview(parsed: &Parsed) -> Value {
         "expect": expect(parsed),
         "items": items,
         "skipped": parsed.skipped,
-        "vaults": vaults.iter().map(|(v, n)| json!({"id": v.id, "name": v.name, "items": n})).collect::<Vec<_>>(),
+        "vaults": vaults,
     })
 }
 
 /// What a pick would do, as a digest: each row as the preview numbers it
-/// (kind, title, username, first site) and what the vault made of it
+/// (kind, title, username, first site, the 1Password vault it came from)
+/// and what the vault made of it
 /// (new, a duplicate, or an update of which item at which revision and of
 /// which secrets). Never a value. A later run of the same export gets the
 /// same digest only if no row would now touch the vault differently.
@@ -1040,6 +1070,7 @@ pub fn expect(parsed: &Parsed) -> String {
                 row.item.raw.name,
                 username,
                 row.item.sites.first(),
+                row.vault.as_ref().map(|v| &v.id),
                 row.duplicate,
                 update,
             ])

@@ -920,6 +920,10 @@ pub enum VaultCommand {
         /// `expect`; otherwise stale_revision and nothing is saved
         #[arg(long, value_name = "TOKEN", requires = "pick")]
         expect: Option<String>,
+        /// Only the rows of this 1Password vault, by the `id` the preview's
+        /// `vaults` gives; repeat it for each vault to keep [default: all]
+        #[arg(long = "vault", value_name = "ID")]
+        vaults: Vec<String>,
     },
 }
 

@@ -96,7 +96,12 @@ would do to the vault changed since the preview (an item it would update
 was edited on another device, or a row it would add is now in the
 vault), the import is refused with `stale_revision` (exit 4), the new
 token in its `expect`, and nothing is saved. An edit no row touches
-doesn't count. For a remote import,
+doesn't count. A 1PUX preview's `vaults` gives each 1Password vault's
+`id`, `name` and row count; `--vault ID`, repeated for each vault to keep,
+previews and imports only those vaults' rows, as if the export held no
+other, so a vault left out never matches, updates or holds back a row.
+Pass the same `--vault`s with `--pick` as with `--preview`: the `expect`
+covers which vault each row came from. For a remote import,
 the uploaded copy stays on the host only while the command runs: if you
 quit, the connection drops, or you pick nothing within 15 minutes, it is
 dropped and nothing is saved. A local import reads the file in place;

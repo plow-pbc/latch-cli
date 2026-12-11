@@ -515,8 +515,9 @@ fn lost() -> Failure {
     )
 }
 
-/// An export sent on the stream after the host's go-ahead, parsed and
-/// marked against the vault.
+/// An export sent on the stream after the host's go-ahead, which names the
+/// 1Password vaults `args` keeps it to (all if none), parsed, kept to them
+/// and marked against the vault.
 async fn receive(
     vault: &Vault,
     args: &Value,
@@ -532,7 +533,13 @@ async fn receive(
             "that export is too large".into(),
         ));
     }
-    wire::write_frame(send, &frame(json!({})))
+    let vaults: Vec<String> = args["vaults"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|v| v.as_str().map(str::to_string))
+        .collect();
+    wire::write_frame(send, &frame(json!({"vaults": vaults})))
         .await
         .map_err(|_| lost())?;
     let mut bytes = Vec::with_capacity(size as usize);
@@ -541,6 +548,7 @@ async fn receive(
         .map_err(|_| lost())?;
     let mut parsed = import::parse(&bytes)?;
     drop(bytes);
+    import::keep_vaults(&mut parsed, &vaults)?;
     vault.with(|store| import::mark_against(store, &mut parsed))?;
     Ok(parsed)
 }
@@ -836,9 +844,15 @@ mod tests {
         }
     }
 
-    /// One import over a real stream, from the client's side: the go-ahead,
-    /// the bytes, the preview, then `picks`, or a dropped connection.
-    async fn import_over_a_stream(vault: &Vault, picks: Option<Value>) -> Result<Value, Failure> {
+    /// One import of the fixture `export` over a real stream, from the
+    /// client's side: the go-ahead, the bytes, the preview (returned too),
+    /// then `picks`, or a dropped connection.
+    async fn import_over_a_stream(
+        vault: &Vault,
+        export: &str,
+        vaults: &[&str],
+        picks: Option<Value>,
+    ) -> (Value, Result<Value, Failure>) {
         use iroh::RelayMode;
         let bind = |alpns: Vec<Vec<u8>>| {
             crate::dial::endpoint()
@@ -853,7 +867,7 @@ mod tests {
             tokio::join!(async { accepting.await.unwrap().await.unwrap() }, async {
                 client.connect(host.addr(), wire::ALPN).await.unwrap()
             });
-        let export = fs_export();
+        let export = fs_export(export);
         let serving = async {
             let (send, mut recv) = accepted.accept_bi().await.unwrap();
             let request: Value =
@@ -874,23 +888,18 @@ mod tests {
         let owner = async {
             let (mut send, mut recv) = connection.open_bi().await.unwrap();
             let next = |json: Vec<u8>| serde_json::from_slice::<Value>(&json).unwrap();
-            let request =
-                json!({"op": "vault", "args": {"command": "import", "size": export.len()}});
+            let request = json!({"op": "vault", "args": {"command": "import", "size": export.len(), "vaults": vaults}});
             wire::write_frame(&mut send, &serde_json::to_vec(&request).unwrap())
                 .await
                 .unwrap();
             assert_eq!(
                 next(wire::read_frame(&mut recv).await.unwrap()),
-                json!({"ok": {}})
+                json!({"ok": {"vaults": vaults}})
             );
             wire::copy(&mut &export[..], &mut send, export.len() as u64)
                 .await
                 .unwrap();
             let preview = next(wire::read_frame(&mut recv).await.unwrap());
-            assert_eq!(
-                preview["ok"]["preview"]["items"].as_array().unwrap().len(),
-                2
-            );
             match &picks {
                 Some(picks) => {
                     let picked = serde_json::to_vec(&json!({"picks": picks})).unwrap();
@@ -900,16 +909,17 @@ mod tests {
                 }
                 None => connection.close(0u32.into(), b"gone"),
             }
+            preview["ok"]["preview"].clone()
         };
-        let (result, ()) = tokio::join!(serving, owner);
+        let (result, preview) = tokio::join!(serving, owner);
         client.close().await;
         host.close().await;
-        result
+        (preview, result)
     }
 
-    fn fs_export() -> Vec<u8> {
+    fn fs_export(name: &str) -> Vec<u8> {
         std::fs::read(format!(
-            "{}/tests/fixtures/import/chrome.csv",
+            "{}/tests/fixtures/import/{name}",
             env!("CARGO_MANIFEST_DIR")
         ))
         .unwrap()
@@ -920,15 +930,37 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::new(dir.path().to_path_buf());
 
-        let dropped = import_over_a_stream(&vault, None).await.unwrap_err();
-        assert_eq!(dropped.code, "connection_lost");
+        let (preview, dropped) = import_over_a_stream(&vault, "chrome.csv", &[], None).await;
+        assert_eq!(preview["items"].as_array().unwrap().len(), 2);
+        assert_eq!(dropped.unwrap_err().code, "connection_lost");
         assert!(vault.list_if_present().is_empty());
 
-        let outcome = import_over_a_stream(&vault, Some(json!([1, 2])))
-            .await
-            .unwrap();
-        assert_eq!(outcome["saved"], 2);
+        let (_, outcome) =
+            import_over_a_stream(&vault, "chrome.csv", &[], Some(json!([1, 2]))).await;
+        assert_eq!(outcome.unwrap()["saved"], 2);
         assert_eq!(vault.list_if_present().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_remote_import_keeps_only_the_vaults_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().to_path_buf());
+        let (preview, outcome) = import_over_a_stream(
+            &vault,
+            "onepassword.1pux",
+            &["vault-shared"],
+            Some(json!([1])),
+        )
+        .await;
+        let titles: Vec<&Value> = preview["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| &r["title"])
+            .collect();
+        assert_eq!(titles, [&json!("Shared wiki")]);
+        assert_eq!(outcome.unwrap()["saved"], 1);
+        assert_eq!(vault.list_if_present()[0].title, "Shared wiki");
     }
 }
 

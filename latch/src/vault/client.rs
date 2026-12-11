@@ -234,6 +234,7 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
             preview,
             pick,
             expect,
+            vaults,
         } => {
             // Rows are picked at a prompt only by a person who can see it.
             if !preview && pick.is_none() && !term::interactive() {
@@ -242,18 +243,21 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                     "the rows to import are picked at a prompt, and there is no terminal".into(),
                 );
                 failure.next = Some(
-                    format!(
-                        "latch vault import {} --preview, then --pick ROWS",
-                        file.display()
-                    )
-                    .into(),
+                    "run the same command with --preview, then with --pick ROWS --expect TOKEN (the preview's expect) in place of --preview"
+                        .into(),
                 );
                 return Err(failure);
             }
             let Some(host) = &target.host else {
                 return match preview {
-                    true => super::local::preview(state, &file),
-                    false => super::local::import(state, &file, pick.as_deref(), expect.as_deref()),
+                    true => super::local::preview(state, &file, &vaults),
+                    false => super::local::import(
+                        state,
+                        &file,
+                        pick.as_deref(),
+                        expect.as_deref(),
+                        &vaults,
+                    ),
                 };
             };
             let link = dial::connect(state, host).await?;
@@ -263,6 +267,7 @@ pub async fn run(state: &StateDir, args: VaultArgs) -> Result<Value, Failure> {
                 preview,
                 pick.as_deref(),
                 expect.as_deref(),
+                &vaults,
             )
             .await;
             link.close();
@@ -623,25 +628,40 @@ fn link_url(page: &str, opened: &Value) -> String {
 /// Sends the export and gets the preview; with `preview` that is the
 /// answer, and the host keeps nothing. Otherwise picks rows (`pick`, or at
 /// a prompt) and commits only those; with `expect`, only if the host finds
-/// the rows unchanged since the preview that gave it.
+/// the rows unchanged since the preview that gave it. With `vaults`, the
+/// host previews and imports only those 1Password vaults' rows.
 async fn import(
     connection: &crate::transport::Connection,
     path: &Path,
     preview: bool,
     pick: Option<&str>,
     expect: Option<&str>,
+    vaults: &[String],
 ) -> Result<Value, Failure> {
     let export = super::import::read(path)?;
     let size = export.len() as u64;
+    let mut args = json!({"command": if preview { "preview" } else { "import" }, "size": size});
+    if !vaults.is_empty() {
+        args["vaults"] = json!(vaults);
+    }
     let request = Request {
         op: "vault".to_string(),
-        args: json!({"command": if preview { "preview" } else { "import" }, "size": size}),
+        args,
         intent: None,
     };
     // One stream: the go-ahead, the bytes, the preview, the picks, the
     // outcome. The host drops the export if the stream ends before picks.
     let (mut send, mut recv) = dial::start(connection, &request).await?;
-    dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
+    let go = dial::answer(connection, &mut recv, ANSWER_WITHIN).await?;
+    if !vaults.is_empty() && go["vaults"] != json!(vaults) {
+        // A host that predates `--vault` would preview every vault.
+        let mut outdated = Failure::new(
+            code::host_outdated,
+            "that host's latch can't import only some vaults; nothing was sent".into(),
+        );
+        outdated.next = Some("update latch on that host, then run this command again".into());
+        return Err(outdated);
+    }
     wire::copy(&mut export.as_slice(), &mut send, size)
         .await
         .map_err(|_| dial::lost(connection, true))?;
