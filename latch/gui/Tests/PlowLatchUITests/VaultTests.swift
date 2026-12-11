@@ -13,7 +13,6 @@ final class VaultClient: LatchClient, @unchecked Sendable {
     /// each import was checked against.
     var staleImports = 0
     private(set) var expected: [String] = []
-    private(set) var previews = 0
     /// Previews are of latch's two-vault 1PUX fixture, narrowed to the
     /// vaults asked; the vaults each preview and import named.
     var onePassword = false
@@ -58,7 +57,6 @@ final class VaultClient: LatchClient, @unchecked Sendable {
         return (try Fixtures.decode(Fixtures.vaultShows[item]!) as VaultShow).item
     }
     func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview {
-        previews += 1
         previewed.append(vaults)
         let fixture = !onePassword ? Fixtures.importPreview
             : vaults == ["vault-shared"] ? Fixtures.importPreview1PasswordShared : Fixtures.importPreview1Password
@@ -127,8 +125,9 @@ struct VaultTests {
         importer.picked = [2]
         await importer.run(app: app)
         #expect(importer.result == nil && importer.notice == VaultImport.changedSincePreview)
-        // Picked afresh: a row's number may now mean another row.
-        #expect(client.previews == 2 && importer.picked == [1, 2])
+        // Nothing picked: a row's number may now mean another row.
+        #expect(client.previewed.count == 2 && importer.picked.isEmpty)
+        importer.picked = [2]
         await importer.run(app: app)
         #expect(client.expected == [expect, expect])
         guard case let .success(result)? = importer.result else { Issue.record("not imported"); return }
@@ -158,25 +157,25 @@ struct VaultTests {
         if !onlyShared { importer.picked = [1, 3] }
         await importer.run(app: app)
         #expect(client.imported == [vaults])
-        let behind = guide.leftBehind(try #require(try importer.result?.get()))
+        let behind = guide.leftBehind(failed: try #require(try importer.result?.get()).failed)
         #expect(behind.map(\.reason) == (onlyShared ? ["in Personal, a vault you left out"] : ["archived in 1Password", "not picked"]))
         #expect(behind.first?.titles == (onlyShared ? ["Practice login", "Made-up Visa", "Old login"] : ["Old login"]))
     }
 
     // A row latch leaves unchanged is listed whether picked or not, with
-    // its warning when latch gave one.
+    // latch's reason when it gives one.
     @Test func doneListsWhatLatchLeftUnchangedAndWhy() throws {
         let (_, studio) = try app(VaultClient())
         var preview = (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
         preview.items[0].duplicate = true
         preview.items[1].duplicate = true
-        preview.items[1].warnings = ["several entries share this name, username and site"]
+        preview.items[1].unchanged = "several entries share this name, username and site"
         let guide = ImportGuide(on: studio, from: .chrome)
-        guide.stage(file: URL(filePath: "/tmp/chrome.csv"), preview: preview, result: ImportResult(saved: 0, updated: 0, duplicates: 1, failed: []))
-        #expect(guide.importer?.picked == [])
-        #expect(guide.leftBehind(ImportResult(saved: 0, updated: 0, duplicates: 1, failed: [])).map(\.reason) == [
+        guide.stage(file: URL(filePath: "/tmp/chrome.csv"), preview: preview)
+        guide.importer?.picked = [2]
+        #expect(guide.leftBehind(failed: []).map(\.reason) == [
             "has no website address; add it by hand as a new item if you still use it",
-            "left unchanged: already in the vault",
+            "left unchanged",
             "left unchanged: several entries share this name, username and site",
         ])
     }

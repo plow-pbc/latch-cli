@@ -601,9 +601,9 @@ final class VaultImport {
     }
 
     /// Imports the picked rows. If the vault or the export changed since the
-    /// preview, nothing is saved: the preview is read again and picked
-    /// afresh, since a row's number may now mean another row, for the person
-    /// to check and import again.
+    /// preview, nothing is saved: the preview is read again with nothing
+    /// picked, since a row's number may now mean another row, for the person
+    /// to pick again.
     func run(app: AppModel) async {
         guard case let .success(shown)? = preview, let expect = shown.expect, !picked.isEmpty, !importing else { return }
         importing = true
@@ -612,6 +612,7 @@ final class VaultImport {
             result = .success(try await app.importRows(picked.sorted(), expect: expect, from: file, vaults: vaults, on: host))
         } catch let error as LatchError where error.code == "stale_revision" {
             await load(app: app)
+            picked = []
             notice = Self.changedSincePreview
         } catch {
             result = .failure(.from(error))
@@ -624,7 +625,7 @@ final class VaultImport {
         return false
     }
 
-    static let changedSincePreview = "The vault or the export changed since this preview, so nothing was imported. Here it is again: check the rows, then import."
+    static let changedSincePreview = "The vault or the export changed since this preview, so nothing was imported. Here it is again: pick the rows, then import."
 
     /// For snapshots: as latch said.
     func stage(preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil) {

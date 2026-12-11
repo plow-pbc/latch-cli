@@ -580,7 +580,7 @@ fn reimported_cards_and_notes_are_duplicates_and_changed_ones_are_new() {
     let (_, outcome) = run(&mut vault, &first);
     assert_eq!(outcome.saved, 2);
     let (parsed, again) = run(&mut vault, &first);
-    assert!(parsed.items.iter().all(|r| r.duplicate));
+    assert!(parsed.items.iter().all(|r| r.unchanged.is_some()));
     assert_eq!(
         again,
         Outcome {
@@ -599,7 +599,7 @@ fn reimported_cards_and_notes_are_duplicates_and_changed_ones_are_new() {
         {"type": 2, "name": "Wi-Fi", "notes": "guest network"},
     ]));
     let (parsed, outcome) = run(&mut vault, &others);
-    let duplicates: Vec<bool> = parsed.items.iter().map(|r| r.duplicate).collect();
+    let duplicates: Vec<bool> = parsed.items.iter().map(|r| r.unchanged.is_some()).collect();
     assert_eq!(duplicates, [false, false, true, false]);
     assert!(parsed.items.iter().all(|r| r.update.is_none()));
     assert_eq!((outcome.saved, outcome.duplicates), (3, 1));
@@ -617,7 +617,7 @@ fn a_card_kept_with_spaces_is_a_duplicate_on_reimport() {
     let parsed = parse_text(&export).unwrap();
     vault.add_as_stored(parsed.items[0].item.clone()).unwrap();
     let (parsed, again) = run(&mut vault, &export);
-    assert!(parsed.items[0].duplicate);
+    assert!(parsed.items[0].unchanged.is_some());
     assert_eq!((again.saved, again.duplicates), (0, 1));
     assert_eq!(vault.list().len(), 1);
 }
@@ -647,7 +647,7 @@ fn a_renewed_card_or_a_note_with_another_custom_field_is_new() {
         parsed
             .items
             .iter()
-            .all(|r| !r.duplicate && r.update.is_none())
+            .all(|r| r.unchanged.is_none() && r.update.is_none())
     );
     assert_eq!((outcome.saved, outcome.updated), (2, 0));
     assert_eq!(vault.list().len(), 4);
@@ -708,7 +708,7 @@ fn imports_land_and_reimports_double_nothing() {
         "drop-secret"
     );
     let (parsed, again) = run(&mut vault, APPLE);
-    assert!(parsed.items.iter().all(|r| r.duplicate));
+    assert!(parsed.items.iter().all(|r| r.unchanged.is_some()));
     assert_eq!(
         again,
         Outcome {
@@ -763,7 +763,7 @@ fn a_changed_password_or_key_updates_that_item_only() {
         )
         .replace("drop-secret", "drop-rotated");
     let (parsed, _) = run(&mut vault, &respelled);
-    assert!(parsed.items.iter().all(|r| r.duplicate));
+    assert!(parsed.items.iter().all(|r| r.unchanged.is_some()));
     let rotated = APPLE
         .replace(&format!("secret={TOTP_KEY}"), "secret=KRSXG5CTMVRXEZLU")
         .replace("drop-secret", "drop-rotated");
@@ -792,7 +792,7 @@ fn a_changed_password_or_key_updates_that_item_only() {
         &mut vault,
         "name,url,username,password,note\nDropbox,https://dropbox.com,so@example.com,drop-rotated,",
     );
-    assert!(parsed.items[0].duplicate);
+    assert!(parsed.items[0].unchanged.is_some());
     assert!(vault.release(&stored.item, "totp").is_ok());
 }
 
@@ -906,12 +906,7 @@ fn twins_never_write_over_a_guessed_password() {
             ..Outcome::default()
         }
     );
-    assert!(
-        parsed.items[0]
-            .warnings
-            .join(" ")
-            .contains("left alone rather than guess")
-    );
+    assert_eq!(preview(&parsed)["items"][0]["unchanged"], TWINS_LEFT_ALONE);
     assert_eq!(passwords(&vault), ["first-secret", "second-secret"]);
 
     let (parsed, rotated) = run(
@@ -945,11 +940,12 @@ fn twin_rows_over_one_item_update_nothing_and_extra_twins_are_new() {
             ..Outcome::default()
         }
     );
-    assert!(parsed.items.iter().all(|r| {
-        r.warnings
-            .join(" ")
-            .contains("left alone rather than guess")
-    }));
+    assert!(
+        parsed
+            .items
+            .iter()
+            .all(|r| r.unchanged == Some(TWINS_LEFT_ALONE))
+    );
     assert_eq!(passwords(&vault), ["old-secret"]);
 
     let (_dir, mut fresh) = store();

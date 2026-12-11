@@ -102,10 +102,9 @@ final class ImportGuide {
     }
 
     /// What didn't come over, and why, most first: the rows of vaults left
-    /// out, those latch set aside or couldn't save, those it left unchanged
-    /// (picked or not, with latch's warning if it gave one), and those not
-    /// picked.
-    func leftBehind(_ result: ImportResult) -> [(reason: String, titles: [String])] {
+    /// out, those latch set aside or couldn't save (`failed`), those it left
+    /// unchanged, picked or not, and those not picked.
+    func leftBehind(failed: [ImportPreview.Skipped]) -> [(reason: String, titles: [String])] {
         guard let importer, case let .success(preview)? = importer.preview else { return [] }
         let leftOut = { (vault: ImportPreview.Source?) in
             vault.flatMap { importer.vaults.isEmpty || importer.vaults.contains($0.id) ? nil : "in \($0.name), a vault you left out" }
@@ -113,11 +112,9 @@ final class ImportGuide {
         var rows = (whole?.items ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
         rows += (whole?.skipped ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
         rows += (preview.skipped ?? []).map { ($0.title, $0.reason) }
-        rows += preview.items.filter(\.duplicate).map { row in
-            (row.title, "left unchanged: " + ((row.warnings ?? []).isEmpty ? "already in the vault" : (row.warnings ?? []).joined(separator: "; ")))
-        }
+        rows += preview.items.filter(\.duplicate).map { ($0.title, $0.unchanged.map { "left unchanged: \($0)" } ?? "left unchanged") }
         rows += preview.items.filter { !$0.duplicate && !importer.picked.contains($0.pick) }.map { ($0.title, "not picked") }
-        rows += result.failed.map { ($0.title, $0.reason) }
+        rows += failed.map { ($0.title, $0.reason) }
         return Dictionary(grouping: rows, by: \.1)
             .map { (reason: $0.key, titles: $0.value.map(\.0)) }
             .sorted { (-$0.titles.count, $0.reason) < (-$1.titles.count, $1.reason) }
@@ -292,7 +289,7 @@ struct ImportGuideSheet: View {
                 }
                 .toggleStyle(.checkbox)
             }
-            Text("You'll see every item before anything is saved, and afterwards what stayed behind, and why.")
+            Text("Review the selected vaults before importing. Afterward, see what was left out and why.")
                 .font(.callout).foregroundStyle(.secondary).padding(.top, 4)
         }
     }
@@ -341,7 +338,9 @@ struct ImportGuideSheet: View {
                         }
                     }
                 }
-                if let skipped = preview.skipped, !skipped.isEmpty {
+                if importer.picked.isEmpty {
+                    Section { leftBehind(guide.leftBehind(failed: [])) }
+                } else if let skipped = preview.skipped, !skipped.isEmpty {
                     Section("Can't come over") {
                         ForEach(Array(skipped.enumerated()), id: \.0) { _, row in
                             LabeledContent(row.title) { Text(row.reason).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
@@ -359,7 +358,7 @@ struct ImportGuideSheet: View {
         var words = [VaultKind(rawValue: row.kind)?.title ?? row.kind]
         if let username = row.username, !username.isEmpty { words.append(username) }
         if let url = row.url, !url.isEmpty { words.append(url) }
-        if row.duplicate { words.append("already in the vault") }
+        if row.duplicate { words.append(row.unchanged ?? "left unchanged") }
         if let changed = row.changed, !changed.isEmpty { words.append("updates \(changed.joined(separator: ", "))") }
         words += row.warnings ?? []
         return words.joined(separator: " · ")
@@ -386,22 +385,7 @@ struct ImportGuideSheet: View {
                         Image(systemName: result.failed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(result.failed.isEmpty ? .green : .orange)
                     }
-                    let behind = guide.leftBehind(result)
-                    if !behind.isEmpty {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("What didn't come over, and why (\(behind.map(\.titles.count).reduce(0, +)))").font(.headline)
-                            ForEach(behind, id: \.reason) { reason, titles in
-                                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                                    Text("\(titles.count)").font(.callout.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(reason.prefix(1).uppercased() + reason.dropFirst()).fixedSize(horizontal: false, vertical: true)
-                                        Text(titles.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    leftBehind(guide.leftBehind(failed: result.failed))
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
                         Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
@@ -409,6 +393,26 @@ struct ImportGuideSheet: View {
                     }
                 }
                 .padding(20)
+            }
+        }
+    }
+
+    /// What didn't come over, and why: on Done, and on Review while nothing
+    /// is picked, so it can be read without importing.
+    @ViewBuilder private func leftBehind(_ behind: [(reason: String, titles: [String])]) -> some View {
+        if !behind.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("What didn't come over, and why (\(behind.map(\.titles.count).reduce(0, +)))").font(.headline)
+                ForEach(behind, id: \.reason) { reason, titles in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text("\(titles.count)").font(.callout.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(reason.prefix(1).uppercased() + reason.dropFirst()).fixedSize(horizontal: false, vertical: true)
+                            Text(titles.joined(separator: ", ")).font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
             }
         }
     }

@@ -1268,7 +1268,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "vault.import",
         runs_on: |_| RunsOn::Either,
-        output: "How many rows were `saved`, `updated` (a changed password or authenticator key), left as `duplicates`, and which `failed` and why, with the `source` and the rows `picked`. With --preview, only `preview`: its `source`, its `expect` token for --pick --expect, and `items`, each row's `pick` number, kind, title, username and site, whether it holds a password or authenticator key, whether the vault already holds it or it would update one, its 1Password vault, the rows set aside, and a 1PUX's `vaults` (each `id`, `name` and row count, for --vault); never a secret.",
+        output: "How many rows were `saved`, `updated` (a changed password or authenticator key), left as `duplicates`, and which `failed` and why, with the `source` and the rows `picked`. With --preview, only `preview`: its `source`, its `expect` token for --pick --expect, and `items`, each row's `pick` number, kind, title, username and site, whether it holds a password or authenticator key, whether it would update an item or leave the vault unchanged (`duplicate`, and why in `unchanged`), its 1Password vault, the rows set aside, and a 1PUX's `vaults` (each `id`, `name` and row count, for --vault); never a secret.",
         effect: Once(
             "adds the rows picked at the prompt or with --pick; --preview adds nothing and is not audited",
         ),

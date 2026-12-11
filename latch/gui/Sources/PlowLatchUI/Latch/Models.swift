@@ -371,8 +371,10 @@ nonisolated struct ImportPreview: Decodable, Equatable {
         var title: String
         var username: String?
         var url: String?
-        /// The vault already holds it.
+        /// Importing it would leave the vault as it is; `unchanged` says
+        /// why (nil from a latch that doesn't say).
         var duplicate: Bool
+        var unchanged: String?
         /// It updates an item the vault holds: the fields it changes.
         var changed: [String]?
         var hasPassword: Bool?
