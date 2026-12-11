@@ -180,6 +180,44 @@ struct VaultTests {
         ])
     }
 
+    // Move Export to Trash moves the export imported, once every picked row
+    // was saved; not another file now at its path, and not after a failure.
+    @Test func onlyTheExportImportedGoesToTheTrashAndOnlyWhenNothingFailed() async throws {
+        let (app, studio) = try app(VaultClient())
+        var trashed: [URL] = []
+        app.trash = { trashed.append($0); return true }
+        let folder = FileManager.default.temporaryDirectory.appending(path: "trash-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let export = folder.appending(path: "Chrome Passwords.csv")
+        func imported() async throws -> VaultImport {
+            try Data("name,url,username,password\n".utf8).write(to: export)
+            let importer = VaultImport(file: export, on: studio)
+            await importer.load(app: app)
+            await importer.run(app: app)
+            #expect(importer.trashable)
+            return importer
+        }
+
+        let importer = try await imported()
+        await importer.trashExport(app: app)
+        #expect(trashed == [export] && importer.trash == .moved)
+
+        // A newer export saved over it since: left where it is.
+        let replaced = try await imported()
+        try FileManager.default.removeItem(at: export)
+        try Data("name,url,username,password\nnewer,https://n.example,ada,made-up\n".utf8).write(to: export)
+        await replaced.trashExport(app: app)
+        #expect(trashed == [export] && replaced.trash == .changed)
+
+        let failed = VaultImport(file: export, on: studio)
+        failed.stage(preview: try #require(try importer.preview?.get()),
+                     result: ImportResult(saved: 0, updated: 0, duplicates: 0, failed: [.init(title: "Shop", reason: "the vault couldn't be written")]))
+        #expect(!failed.trashable)
+        await failed.trashExport(app: app)
+        #expect(trashed == [export] && failed.trash == nil)
+    }
+
     @Test func aLoginTurnedNoteSendsNoSites() throws {
         let (_, studio) = try app(VaultClient())
         let editor = VaultEditor(on: studio)

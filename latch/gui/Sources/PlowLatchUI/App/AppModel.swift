@@ -26,6 +26,13 @@ final class AppModel {
     /// only ever on a person's click. A test build records them instead, so
     /// a run never opens anything.
     var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Moves a file to the Trash, from where the person can still take it
+    /// back; true once it's there. Only on a click; a test build records it.
+    var trash: (URL) async -> Bool = { file in
+        await withCheckedContinuation { done in
+            NSWorkspace.shared.recycle([file]) { moved, _ in done.resume(returning: !moved.isEmpty) }
+        }
+    }
     /// Puts text on the clipboard (a number, a handle, a message to send);
     /// only on a click. A test build records it.
     var copy: (String) -> Void = { text in

@@ -895,9 +895,10 @@ package enum SnapshotRunner {
             let stale = VaultEditor(editing: try Fixtures.decode(Fixtures.vaultShows["v1"]!), on: studio)
             stale.values["username"] = "ada2"; stale.error = .unreachable(AppModel.itemChangedElsewhere)
             let preview = (try Fixtures.decode(Fixtures.importPreview) as ImportPreviewFixture).preview
-            func importing(result: ImportResult? = nil, notice: String? = nil) -> AnyView {
+            func importing(result: ImportResult? = nil, notice: String? = nil, trash: VaultImport.Trash? = nil) -> AnyView {
                 let guide = ImportGuide(on: studio, from: .chrome)
-                guide.stage(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), preview: preview, result: result, notice: notice)
+                guide.stage(file: URL(filePath: "/Users/me/Downloads/Chrome Passwords.csv"), preview: preview, result: result, notice: notice,
+                            trash: trash)
                 return AnyView(ImportGuideSheet(guide: guide) {})
             }
             let whole = (try Fixtures.decode(Fixtures.importPreview1Password) as ImportPreviewFixture).preview
@@ -915,6 +916,9 @@ package enum SnapshotRunner {
                 ("18-vault-edit-changed-elsewhere", AnyView(VaultItemSheet(editor: stale))),
                 ("18-vault-import-preview", importing()),
                 ("18-vault-import-done", importing(result: try Fixtures.decode(Fixtures.importResult))),
+                ("18-vault-import-done-trashed", importing(result: try Fixtures.decode(Fixtures.importResult), trash: .moved)),
+                ("18-vault-import-done-failed", importing(result: ImportResult(saved: 1, updated: 0, duplicates: 0,
+                                                                               failed: [.init(title: "grocer.example", reason: "the vault couldn't be written")]))),
                 ("18-vault-import-changed-since-preview", importing(notice: VaultImport.changedSincePreview)),
                 ("18-vault-import-vaults", onePassword(whole)),
                 ("18-vault-import-review-all-vaults", onePassword(whole, asked: false)),
