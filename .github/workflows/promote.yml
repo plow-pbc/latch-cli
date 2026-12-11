@@ -1,7 +1,9 @@
 name: promote
 # Publishing a release's draft makes it the newest: this writes
-# releases.plow.co/latch-cli/install.sh, then latest.json (which names the
-# newest release), signed, last, and has CloudFront drop its copies of both. The
+# releases.plow.co/latch-cli/install.sh, the stable copies of its macOS disk
+# images (Plow-Latch.dmg for Apple silicon, Plow-Latch-Intel.dmg), then
+# latest.json (which names the newest release), signed, last, and has
+# CloudFront drop its copies of install.sh and latest.json. The
 # release's own files were uploaded by the release workflow and are not
 # touched. Publishing the draft is the approval. It runs in the release
 # environment, the only place its key and upload role are available.
@@ -54,7 +56,8 @@ jobs:
           role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
           aws-region: us-west-2
       # Promote only what the release workflow uploaded and signed: its
-      # SHA256SUMS signed with this key, and its install.sh as listed there.
+      # SHA256SUMS signed with this key, and its install.sh and disk images as
+      # listed there.
       - name: Check the release
         shell: bash
         env:
@@ -64,11 +67,14 @@ jobs:
           key="$RUNNER_TEMP/minisign.key"
           (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
           minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
-          for file in SHA256SUMS SHA256SUMS.minisig install.sh; do
+          dmgs="latch-$TAG-aarch64-apple-darwin.dmg latch-$TAG-x86_64-apple-darwin.dmg"
+          for file in SHA256SUMS SHA256SUMS.minisig install.sh $dmgs; do
             aws s3 cp "$RELEASES/releases/$TAG/$file" "$file"
           done
           minisign -V -p "$RUNNER_TEMP/minisign.pub" -m SHA256SUMS | grep -Fx "Trusted comment: latch $TAG"
-          grep -E '  install\.sh$' SHA256SUMS | sha256sum -c
+          for file in install.sh $dmgs; do
+            awk -v name="$file" '$2 == name {print; found=1} END {if (!found) exit 1}' SHA256SUMS | sha256sum -c
+          done
           printf '{"tag":"%s","build":%s}\n' "$TAG" "$BUILD" > latest.json
           minisign -S -s "$key" -m latest.json -t "latch $TAG"
           rm "$key"
@@ -76,6 +82,10 @@ jobs:
       - name: Promote
         run: |
           aws s3 cp install.sh "$RELEASES/install.sh" --cache-control no-cache --content-type text/x-shellscript
+          aws s3 cp "latch-$TAG-aarch64-apple-darwin.dmg" "$RELEASES/Plow-Latch.dmg" \
+            --cache-control no-cache --content-type application/x-apple-diskimage
+          aws s3 cp "latch-$TAG-x86_64-apple-darwin.dmg" "$RELEASES/Plow-Latch-Intel.dmg" \
+            --cache-control no-cache --content-type application/x-apple-diskimage
           aws s3 cp latest.json.minisig "$RELEASES/latest.json.minisig" --cache-control no-cache
           aws s3 cp latest.json "$RELEASES/latest.json" --cache-control no-cache --content-type application/json
           aws cloudfront create-invalidation --distribution-id '${{ vars.AWS_LATCH_RELEASES_DISTRIBUTION_ID }}' \

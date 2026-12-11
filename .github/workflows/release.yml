@@ -1,11 +1,11 @@
 name: release
 # A release is a manual run from main: it mints v<version>-<run number>, e.g.
 # v0.1.0-1327, titled `latch 0.1.0 (1327)`, builds the Linux archives (the
-# package workflow), builds, signs and notarizes the macOS ones, checks them
-# all (the package workflow again), signs SHA256SUMS with latch's release
-# key, uploads the release to releases.plow.co/latch-cli/releases/<tag>/ and
-# adds the same files to a draft release it made at the start, for a person
-# to publish. Publishing it runs the promote workflow, which makes it the
+# package workflow), builds, signs and notarizes the macOS ones and a disk
+# image of each one's app, checks them all (the package workflow again),
+# signs SHA256SUMS with latch's release key, uploads the release to
+# releases.plow.co/latch-cli/releases/<tag>/ and adds the same files to a
+# draft release it made at the start, for a person to publish. Publishing it runs the promote workflow, which makes it the
 # release install.sh installs and latest.json names. The full macOS test
 # suite runs beside the build (its debug, fake-gog test build shares nothing
 # with the release build), and nothing is uploaded unless it passes too. The run number is the build
@@ -89,7 +89,9 @@ jobs:
         target: [aarch64-apple-darwin, x86_64-apple-darwin]
     # macOS 26's Xcode: the app's window (latch/gui) needs the macOS 26 SDK.
     runs-on: macos-26
-    timeout-minutes: 45
+    # Room for two notarizations (the app, then its disk image) of up to
+    # 30 minutes each.
+    timeout-minutes: 75
     env:
       VERSION: ${{ needs.version.outputs.tag }}
       LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
@@ -103,13 +105,21 @@ jobs:
         with:
           workspaces: latch -> target
           key: release-${{ matrix.target }}
+      # For dmgbuild, which builds the disk image; set up before any
+      # credential is loaded.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.13'
       # Who the app is (latch/macos/identity.sh), for every step after this.
       - name: Identity
         run: env -i /bin/sh -c 'set -a; . latch/macos/identity.sh; env' | grep '^LATCH_' >> "$GITHUB_ENV"
+      # The credentials reach only the step that imports them into a
+      # temporary keychain; later steps sign and notarize from that keychain.
       - name: Load signing credentials
+        id: credentials
         uses: 1password/load-secrets-action@v2
         with:
-          export-env: true
+          export-env: false
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           APPLE_CERTIFICATE_P12_BASE64: op://terraform/GitHub Actions Release Secrets/APPLE_CERTIFICATE_P12_BASE64
@@ -119,6 +129,12 @@ jobs:
           APPLE_NOTARY_PASSWORD: op://terraform/GitHub Actions Release Secrets/APPLE_NOTARY_PASSWORD  # pragma: allowlist secret
       - name: Import signing identity
         shell: bash
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ steps.credentials.outputs.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ steps.credentials.outputs.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_APPLE_ID: ${{ steps.credentials.outputs.APPLE_NOTARY_APPLE_ID }}
+          APPLE_NOTARY_TEAM_ID: ${{ steps.credentials.outputs.APPLE_NOTARY_TEAM_ID }}
+          APPLE_NOTARY_PASSWORD: ${{ steps.credentials.outputs.APPLE_NOTARY_PASSWORD }}
         run: |
           KEYCHAIN_PATH="$RUNNER_TEMP/signing.keychain-db"
           echo "KEYCHAIN_PATH=$KEYCHAIN_PATH" >> "$GITHUB_ENV"
@@ -180,13 +196,7 @@ jobs:
           # notarized too. Only the app can carry a stapled ticket; Gatekeeper
           # finds the reader's online.
           ditto -c -k --keepParent "unpacked/$NAME" "$RUNNER_TEMP/latch.zip"
-          xcrun notarytool submit "$RUNNER_TEMP/latch.zip" --keychain-profile latch-notary \
-            --keychain "$KEYCHAIN_PATH" --wait --timeout 30m --output-format json | tee "$RUNNER_TEMP/notary.json"
-          id=$(jq -r .id "$RUNNER_TEMP/notary.json")
-          if [[ "$(jq -r .status "$RUNNER_TEMP/notary.json")" != Accepted ]]; then
-            xcrun notarytool log "$id" --keychain-profile latch-notary --keychain "$KEYCHAIN_PATH"
-            exit 1
-          fi
+          sh scripts/macos-notarize.sh "$RUNNER_TEMP/latch.zip" "$KEYCHAIN_PATH"
           xcrun stapler staple "$app"
       - name: Verify and repackage
         shell: bash
@@ -212,23 +222,38 @@ jobs:
           entitlements=$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert xml1 -o - -)
           echo "$entitlements"
           grep -F "<string>$LATCH_TEAM_ID.co.plow.latch</string>" <<< "$entitlements"
-          notarized() {
-            local assessment
-            # Printed whatever spctl answers; the source line decides.
-            assessment=$(spctl --assess -vvv "$@" 2>&1) || true
-            echo "$assessment"
-            grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
-          }
-          notarized --type execute "$app"
+          sh scripts/macos-notarized.sh --type execute "$app"
           # Gatekeeper rejects any bare program as "not an app" under
           # --type execute, so the reader is assessed by its own signature.
-          notarized --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
+          sh scripts/macos-notarized.sh --type open --context context:primary-signature "unpacked/$NAME/latch-messages"
           "unpacked/$NAME/latch" --version
           tar -czf "dist/$NAME.tar.gz" -C unpacked "$NAME"
+      # The disk image people drag the app to Applications from: the app as
+      # signed, stapled and checked above, beside a link to /Applications,
+      # laid out as latch/macos/dmg-settings.py says. dmgbuild writes the
+      # Finder window's .DS_Store itself, with no Finder to drive. The image
+      # is signed, notarized and stapled too, so a quarantined copy opens
+      # offline; the app inside keeps its own ticket once dragged out. The
+      # check stage assesses the image as downloaded.
+      - name: Disk image
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/dmgbuild"
+          "$RUNNER_TEMP/dmgbuild/bin/pip" install --require-hashes --no-deps -r latch/macos/dmg-requirements.txt
+          dmg="dist/$NAME.dmg"
+          "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
+            -D app="unpacked/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
+            "$LATCH_APP_NAME" "$dmg"
+          codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$dmg"
+          sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"
+          xcrun stapler staple "$dmg"
+          codesign -dvvv "$dmg" 2>&1 | grep -Fx "TeamIdentifier=$LATCH_TEAM_ID"
       - uses: actions/upload-artifact@v4
         with:
           name: latch-${{ matrix.target }}
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.dmg
           if-no-files-found: error
       - name: Remove signing keychain
         if: always()
