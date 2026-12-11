@@ -54,7 +54,12 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    func rulesTry(message: String, action: String) async throws -> Ruling { wordsRuling(message: message, action: action) }
+    /// The gate's rulings on the samples citing the first message: the
+    /// first three asked for, the last two not.
+    func rulesTry(message: String, action: String) async throws -> Ruling {
+        guard message == SampleRequest.message else { throw LatchError.unreachable("not scripted") }
+        return Ruling(covered: SampleRequest.all.prefix(3).contains { $0.action == action })
+    }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {

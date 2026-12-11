@@ -48,7 +48,7 @@ struct GatekeeperView: View {
 /// A request setup shows the gatekeeper judging: what an agent might ask
 /// this Mac for, as the gatekeeper is shown it. Each is one the gate
 /// judges (a read never is), so the message can move it.
-struct SampleRequest {
+nonisolated struct SampleRequest {
     var symbol: String
     var text: String
     var action: String

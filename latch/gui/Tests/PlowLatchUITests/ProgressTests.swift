@@ -319,11 +319,13 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
     /// judged at once.
     private let messages = Mutex<[String]>([])
     var tried: [String] { messages.withLock { $0 } }
-    /// A stand-in judge that can't judge a vault fill.
+    /// The gate's rulings by message, as sample indexes asked for; it
+    /// can't judge the vault fill.
     func rulesTry(message: String, action: String) async throws -> Ruling {
         messages.withLock { $0.append(message) }
-        if action.contains("vault_fill") { throw LatchError.unreachable("no answer") }
-        return wordsRuling(message: message, action: action)
+        if action == SampleRequest.all[0].action { throw LatchError.unreachable("no answer") }
+        let asked = [SampleRequest.message: 1...2, "Text Mary": 2...2][message]
+        return Ruling(covered: asked?.contains { SampleRequest.all[$0].action == action } == true)
     }
     /// What `--check-access` says of Full Disk Access.
     var access: String?
