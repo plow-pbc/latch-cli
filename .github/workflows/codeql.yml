@@ -16,10 +16,14 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       security-events: write
@@ -28,12 +32,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        language: [actions, javascript-typescript, python, rust, swift]
         include:
-          - { language: actions, build-mode: none, os: ubuntu-latest }
-          - { language: javascript-typescript, build-mode: none, os: ubuntu-latest }
-          - { language: python, build-mode: none, os: ubuntu-latest }
-          - { language: rust, build-mode: none, os: ubuntu-latest }
           - { language: swift, build-mode: autobuild, os: macos-latest }
+        # Swift needs a macOS runner, billed at 10x Linux: it scans main and
+        # the weekly schedule, not pull requests.
+        exclude:
+          - language: ${{ github.event_name == 'pull_request' && 'swift' || '' }}
     env:
       CODEQL_EXTRACTOR_RUST_OPTION_CARGO_CFG_OVERRIDES: -test
     steps:
@@ -41,7 +46,7 @@ jobs:
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
+          build-mode: ${{ matrix.build-mode || 'none' }}
           config-file: ./.github/codeql/codeql-config.yml
       - if: matrix.build-mode == 'autobuild'
         uses: github/codeql-action/autobuild@v4

@@ -29,16 +29,18 @@ concurrency:
 
 jobs:
   # What this run tests: everything, except a pull request or a push whose
-  # changes are only docs. Pull requests test on Linux, run the Mac app's
-  # Swift tests (mac-smoke-build), and run the macOS archives on older Macs
-  # (mac-smoke); the full Mac suite runs on main, and by hand on any branch
-  # with the mac-tests workflow.
+  # changes are only docs. Pull requests test on Linux; one that touches the
+  # Mac app, its packaging or this workflow also runs the app's Swift tests
+  # (mac-smoke-build) and the macOS archives on older Macs (mac-smoke). The
+  # full Mac suite and both mac-smoke jobs run on main, and by hand on any
+  # branch with the mac-tests workflow.
   changes:
     if: github.ref != 'refs/heads/ci-speed' || (github.event_name == 'workflow_dispatch' && inputs.mode != 'probe')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       code: ${{ steps.pick.outputs.code }}
+      mac-app: ${{ steps.pick.outputs.mac_app }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,7 +54,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import os, subprocess
-          code = True
+          code = mac_app = True
           base = None
           if os.environ["EVENT"] == "pull_request":
               base = "HEAD^1"
@@ -62,9 +64,16 @@ jobs:
           if base:
               files = subprocess.check_output(["git", "diff", "--name-only", base, "HEAD"], text=True).split()
               code = any(not (f.endswith(".md") or f.startswith("docs/")) for f in files)
-          print(f"code={code}")
+              # macOS runners bill at 10x Linux, so a pull request runs the
+              # mac-smoke jobs only for these paths; main runs them always.
+              mac_paths = ("latch/gui/", "latch/macos/", "latch/messages-reader/",
+                           "scripts/package-release.sh", "scripts/macos-smoke.sh",
+                           ".github/workflows/latch.yml")
+              mac_app = code and (os.environ["EVENT"] != "pull_request"
+                                  or any(f.startswith(mac_paths) for f in files))
+          print(f"code={code} mac_app={mac_app}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
-              out.write(f"code={str(code).lower()}\n")
+              out.write(f"code={str(code).lower()}\nmac_app={str(mac_app).lower()}\n")
           PY
 
   # The staging branch only probes runner access on push; benchmarks are dispatched.
@@ -329,7 +338,7 @@ jobs:
   # and in debug), for mac-smoke to run on older Macs.
   mac-smoke-build:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.mac-app == 'true'
     runs-on: macos-26
     timeout-minutes: 30
     steps:
