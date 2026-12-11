@@ -12,7 +12,7 @@ struct GatekeeperView: View {
             Text("Your agents act unless they’d leak your data or stray from what you’ve said.")
                 .foregroundStyle(Brand.muted)
             messageField.padding(.top, 4)
-            Text("The gatekeeper checks each request against what you asked for.").font(.caption).foregroundStyle(Brand.muted)
+            Text("When an agent cites your message, the gatekeeper checks each request against it.").font(.caption).foregroundStyle(Brand.muted)
             SampleRows(verdicts: flow.verdicts)
             if flow.signedIn == false {
                 HStack(spacing: 10) {
