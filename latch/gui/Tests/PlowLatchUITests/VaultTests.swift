@@ -157,7 +157,7 @@ struct VaultTests {
         if !onlyShared { importer.picked = [1, 3] }
         await importer.run(app: app)
         #expect(client.imported == [vaults])
-        let behind = guide.leftBehind(failed: try #require(try importer.result?.get()).failed)
+        let behind = guide.leftBehind(try #require(try importer.result?.get()))
         #expect(behind.map(\.reason) == (onlyShared ? ["in Personal, a vault you left out"] : ["archived in 1Password", "not picked"]))
         #expect(behind.first?.titles == (onlyShared ? ["Practice login", "Made-up Visa", "Old login"] : ["Old login"]))
     }
@@ -173,7 +173,7 @@ struct VaultTests {
         let guide = ImportGuide(on: studio, from: .chrome)
         guide.stage(file: URL(filePath: "/tmp/chrome.csv"), preview: preview)
         guide.importer?.picked = [2]
-        #expect(guide.leftBehind(failed: []).map(\.reason) == [
+        #expect(guide.leftBehind().map(\.reason) == [
             "has no website address; add it by hand as a new item if you still use it",
             "left unchanged",
             "left unchanged: several entries share this name, username and site",

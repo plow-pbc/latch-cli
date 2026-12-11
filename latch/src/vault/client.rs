@@ -720,8 +720,12 @@ fn show(preview: &Value) {
         if row["has_totp"] == true {
             facts.push("authenticator key");
         }
-        let state = if let Some(why) = row["unchanged"].as_str() {
-            format!(" ({why})")
+        let state = if row["duplicate"] == true {
+            // A host's latch from before `unchanged` says only `duplicate`.
+            format!(
+                " ({})",
+                row["unchanged"].as_str().unwrap_or("left unchanged")
+            )
         } else if row["changed"].as_array().is_some_and(|c| !c.is_empty()) {
             format!(" (updates the vault's {})", row["changed"])
         } else {

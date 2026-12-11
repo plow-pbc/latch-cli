@@ -630,7 +630,8 @@ final class VaultImport {
     /// For snapshots: as latch said.
     func stage(preview: ImportPreview, result: ImportResult? = nil, notice: String? = nil) {
         self.preview = .success(preview)
-        picked = Set(preview.items.filter { !$0.duplicate }.map(\.pick))
+        // Read again after a stale import, nothing is picked.
+        picked = notice == nil ? Set(preview.items.filter { !$0.duplicate }.map(\.pick)) : []
         self.result = result.map { .success($0) }
         self.notice = notice
     }

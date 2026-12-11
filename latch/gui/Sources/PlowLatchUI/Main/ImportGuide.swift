@@ -101,10 +101,10 @@ final class ImportGuide {
         Task { await narrowed.load(app: app) }
     }
 
-    /// What didn't come over, and why, most first: the rows of vaults left
-    /// out, those latch set aside or couldn't save (`failed`), those it left
-    /// unchanged, picked or not, and those not picked.
-    func leftBehind(failed: [ImportPreview.Skipped]) -> [(reason: String, titles: [String])] {
+    /// What stays behind, and why, most first: the rows of vaults left out,
+    /// those latch sets aside, and those it leaves unchanged, picked or not;
+    /// once imported (`result`), also those not picked or that failed.
+    func leftBehind(_ result: ImportResult? = nil) -> [(reason: String, titles: [String])] {
         guard let importer, case let .success(preview)? = importer.preview else { return [] }
         let leftOut = { (vault: ImportPreview.Source?) in
             vault.flatMap { importer.vaults.isEmpty || importer.vaults.contains($0.id) ? nil : "in \($0.name), a vault you left out" }
@@ -113,8 +113,10 @@ final class ImportGuide {
         rows += (whole?.skipped ?? []).compactMap { row in leftOut(row.vault).map { (row.title, $0) } }
         rows += (preview.skipped ?? []).map { ($0.title, $0.reason) }
         rows += preview.items.filter(\.duplicate).map { ($0.title, $0.unchanged.map { "left unchanged: \($0)" } ?? "left unchanged") }
-        rows += preview.items.filter { !$0.duplicate && !importer.picked.contains($0.pick) }.map { ($0.title, "not picked") }
-        rows += failed.map { ($0.title, $0.reason) }
+        if let result {
+            rows += preview.items.filter { !$0.duplicate && !importer.picked.contains($0.pick) }.map { ($0.title, "not picked") }
+            rows += result.failed.map { ($0.title, $0.reason) }
+        }
         return Dictionary(grouping: rows, by: \.1)
             .map { (reason: $0.key, titles: $0.value.map(\.0)) }
             .sorted { (-$0.titles.count, $0.reason) < (-$1.titles.count, $1.reason) }
@@ -338,15 +340,7 @@ struct ImportGuideSheet: View {
                         }
                     }
                 }
-                if importer.picked.isEmpty {
-                    Section { leftBehind(guide.leftBehind(failed: [])) }
-                } else if let skipped = preview.skipped, !skipped.isEmpty {
-                    Section("Can't come over") {
-                        ForEach(Array(skipped.enumerated()), id: \.0) { _, row in
-                            LabeledContent(row.title) { Text(row.reason).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
-                        }
-                    }
-                }
+                Section { leftBehind(guide.leftBehind(), title: "What stays behind, and why") }
             }
             // The rows sent are the ones picked when Import was pressed.
             .disabled(importer.importing)
@@ -385,7 +379,7 @@ struct ImportGuideSheet: View {
                         Image(systemName: result.failed.isEmpty ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                             .foregroundStyle(result.failed.isEmpty ? .green : .orange)
                     }
-                    leftBehind(guide.leftBehind(failed: result.failed))
+                    leftBehind(guide.leftBehind(result), title: "What didn't come over, and why")
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
                         Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
@@ -397,12 +391,11 @@ struct ImportGuideSheet: View {
         }
     }
 
-    /// What didn't come over, and why: on Done, and on Review while nothing
-    /// is picked, so it can be read without importing.
-    @ViewBuilder private func leftBehind(_ behind: [(reason: String, titles: [String])]) -> some View {
+    /// What stays behind, and why: on Review, before importing, and on Done.
+    @ViewBuilder private func leftBehind(_ behind: [(reason: String, titles: [String])], title: String) -> some View {
         if !behind.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("What didn't come over, and why (\(behind.map(\.titles.count).reduce(0, +)))").font(.headline)
+                Text("\(title) (\(behind.map(\.titles.count).reduce(0, +)))").font(.headline)
                 ForEach(behind, id: \.reason) { reason, titles in
                     HStack(alignment: .firstTextBaseline, spacing: 10) {
                         Text("\(titles.count)").font(.callout.monospacedDigit().weight(.semibold)).frame(width: 28, alignment: .trailing)
@@ -417,11 +410,11 @@ struct ImportGuideSheet: View {
         }
     }
 
-    /// "8 new · 2 updated · 1 already there · 1 failed".
+    /// "8 new · 2 updated · 1 left unchanged · 1 failed".
     static func saved(_ result: ImportResult) -> String {
         var parts = ["\(result.saved) new"]
         if result.updated > 0 { parts.append("\(result.updated) updated") }
-        if result.duplicates > 0 { parts.append("\(result.duplicates) already there") }
+        if result.duplicates > 0 { parts.append("\(result.duplicates) left unchanged") }
         if !result.failed.isEmpty { parts.append("\(result.failed.count) failed") }
         return parts.joined(separator: " · ")
     }
