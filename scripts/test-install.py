@@ -620,12 +620,12 @@ class BinaryInstall(unittest.TestCase):
             root = Path(directory)
             state = root / "state"
             setup, binary, tools = fixture(root, state, "#!/bin/sh\necho installed-fixture\n")
-            tool(setup, "browser-engines.sh", "exit 1\n")
+            tool(setup, "browser-engines.sh", "exit 42\n")
             env = {**os.environ, "HOME": str(root / "home"), "PATH": f"{tools}:{os.environ['PATH']}"}
             result = subprocess.run(["sh", str(setup / "install-binary.sh"), "--state-dir", str(state),
                                      "--non-interactive", str(binary)],
                                     cwd=root, env=env, capture_output=True, text=True)
-            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
             self.assertNotIn("gog 1.0 already installed", result.stdout)
 
     def test_help_needs_no_binary_or_setup(self):
