@@ -151,7 +151,7 @@ jobs:
             . "$GITHUB_WORKSPACE/latch/macos/identity.sh"
             codesign --verify --deep --strict --verbose=2 "$folder/$LATCH_APP_NAME.app"
             # The disk image: notarized with its ticket stapled, holding the
-            # same signed app beside a link to /Applications.
+            # archive's app, file for file, beside a link to /Applications.
             dmg="$folder.dmg"
             xcrun stapler validate "$dmg"
             sh "$GITHUB_WORKSPACE/scripts/macos-notarized.sh" --type open --context context:primary-signature "$dmg"
@@ -160,5 +160,6 @@ jobs:
             test "$(readlink "$volume/Applications")" = /Applications
             codesign --verify --deep --strict --verbose=2 "$volume/$LATCH_APP_NAME.app"
             xcrun stapler validate "$volume/$LATCH_APP_NAME.app"
+            diff -rq "$volume/$LATCH_APP_NAME.app" "$folder/$LATCH_APP_NAME.app"
             hdiutil detach "$volume"
           fi

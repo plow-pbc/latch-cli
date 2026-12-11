@@ -103,7 +103,7 @@ struct UpdateTests {
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
         await app.refreshStatus()
         await app.refreshStatus()
-        await waitUntil(within: .seconds(2)) { app.finishInstall == .failed(.failed(refused)) }
+        await waitUntil { app.finishInstall == .failed(.failed(refused)) }
         #expect(client.calls == ["update v0.1.0-1342"])
 
         client.installs = .success(UpdateResult(updated: true))
