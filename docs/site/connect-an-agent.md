@@ -133,8 +133,7 @@ it.
 
 ## What an agent may do
 
-Agents may look things up, open web pages, download files and write Gmail
-drafts without asking. Everything else is judged: see
+For what a host judges, and against what, see
 [How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 When an agent acts on something you asked for, it cites your message with
 `--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
@@ -176,5 +175,5 @@ latch exec --host my-mac -- ls -la
 | 1 | Failed. | Read the error. |
 | 2 | The command is wrong, or it names no host. | Fix the command. |
 | 3 | The host couldn't be reached, or couldn't judge the request. | Retry later. A browser plan may have run some steps: read its `steps`. |
-| 4 | Refused. The refusal names the check. | Follow the error's `next` field. |
+| 4 | Refused. | Read the error. Follow `next` when present. |
 | 5 | Sent, but no answer came back. | Check what happened before you send it again. |

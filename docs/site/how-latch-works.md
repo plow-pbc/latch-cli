@@ -25,8 +25,8 @@ Before a host runs work that matters, its gatekeeper decides whether it may
 run.
 
 - **Reads run unjudged:** lookups in your calendar, mail, messages,
-  contacts, files and the web, opening links and downloads, listing the
-  vault, and Gmail drafts.
+  contacts, files and the web, opening links and downloads, browser plans
+  that only scroll or go back, listing the vault, and Gmail drafts.
 - **Everything else is judged, and runs unless the judge clearly finds**
   that it sends your data, files or secrets somewhere unrelated to the
   work, that no reasonable assistant would get to it from what you've been
@@ -70,13 +70,13 @@ A model judges each action, so it isn't a guarantee.
 ## The vault
 
 The vault keeps logins, cards, identities and notes on the host, encrypted.
-Your agents use them without seeing them.
+Your agents use them, and latch never hands them the values.
 
 - You add secrets at a prompt, from your phone (`latch vault link`), or from
   another password manager's export (`latch vault import`).
-- A fill puts a value into a web page, and its answer never carries the
-  value. What the site shows after a submit is the site's: see
-  [Known limits](security.md#known-limits).
+- A fill puts a value into a web page. After a submit, its answer shows the
+  page as the site left it, which repeats the value if the site displays
+  it: see [Known limits](security.md#known-limits).
 - A saved login fills only on its own sites. A card waits in the page's
   fields, blank in screenshots, until the agent presses Pay itself, and an
   identity's values until the agent submits the form.
