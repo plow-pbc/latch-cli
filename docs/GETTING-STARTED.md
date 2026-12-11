@@ -379,10 +379,13 @@ is a second folder. Below, the agent is `robin`.
 
    ```sh
    curl -fsSL https://claude.ai/install.sh | bash
-   curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | sh
+   curl -fsSL https://releases.plow.co/latch-cli/plow/install.sh | CI=1 sh
    ```
 
    Follow any PATH instructions the installer prints before running `plow`.
+   `CI=1` keeps the installer from going on to `plow setup`, which does the
+   steps below for you; it prints a hint to run setup instead. Go on with
+   step 2.
 
 2. Create the agent with its credential in its folder. Latch makes the
    folders. Do this instead of the `agents new` above.
