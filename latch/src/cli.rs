@@ -73,10 +73,25 @@ pub fn version() -> &'static str {
     })
 }
 
-/// `package (number): about` for a numbered build, else `package (about)`.
+/// The release and build number of `version()`, e.g. `0.1.0 (1327)`, or
+/// `0.1.0` for a local build: the short form an app shows.
+pub fn version_summary() -> &'static str {
+    static SUMMARY: OnceLock<String> = OnceLock::new();
+    SUMMARY.get_or_init(|| summary(env!("CARGO_PKG_VERSION"), BUILD_NUMBER))
+}
+
+/// `package (number)` for a numbered build, else `package`.
+fn summary(package: &str, number: Option<&str>) -> String {
+    match number.filter(|number| !number.is_empty()) {
+        Some(number) => format!("{package} ({number})"),
+        None => package.to_string(),
+    }
+}
+
+/// `summary: about` for a numbered build, else `package (about)`.
 fn version_line(package: &str, number: Option<&str>, about: &str) -> String {
     match number.filter(|number| !number.is_empty()) {
-        Some(number) => format!("{package} ({number}): {about}"),
+        Some(_) => format!("{}: {about}", summary(package, number)),
         None => format!("{package} ({about})"),
     }
 }
@@ -1940,6 +1955,9 @@ mod tests {
             "0.1.0 (commit abc, local build)"
         );
         assert_eq!(version_line("0.1.0", Some(""), "x"), "0.1.0 (x)");
+        assert_eq!(summary("0.1.0", Some("1327")), "0.1.0 (1327)");
+        assert_eq!(summary("0.1.0", None), "0.1.0");
+        assert_eq!(summary("0.1.0", Some("")), "0.1.0");
     }
 
     fn serve(args: &[&str]) -> ServeArgs {

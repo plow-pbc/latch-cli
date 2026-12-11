@@ -73,13 +73,13 @@ private struct HostSection: View {
                     ErrorText(error: error).foregroundStyle(.red)
                 }
                 if let status = app.status {
-                    if let release = status.release {
-                        LabeledContent("Version") { Text(release).textSelection(.enabled) }
+                    if let version = status.versionSummary ?? status.version {
+                        LabeledContent("Version") { Text(version).textSelection(.enabled).multilineTextAlignment(.trailing) }
                     }
                     DisclosureGroup("Details") {
                         LabeledContent("Key") { Text(status.thisMachine.key ?? "—").font(.body.monospaced()).textSelection(.enabled) }
                         LabeledContent("State folder") { Text(app.client.stateDir).font(.body.monospaced()).textSelection(.enabled) }
-                        if let version = status.version { BuildRow(version: version) }
+                        if let version = status.version { FullVersionRow(version: version) }
                     }
                 }
             } else {
@@ -87,13 +87,13 @@ private struct HostSection: View {
                     LabeledContent("Version") {
                         switch app.summaries[host.name]?.status {
                         case let .success(status)?:
-                            Text(status.release ?? "—").textSelection(.enabled)
+                            Text(status.versionSummary ?? status.version ?? "—").textSelection(.enabled).multilineTextAlignment(.trailing)
                         case .failure?: Text("\(host.name) didn't say")
                         case nil: ProgressView().controlSize(.small)
                         }
                     }
                     if case let .success(status)? = app.summaries[host.name]?.status, let version = status.version {
-                        DisclosureGroup("Details") { BuildRow(version: version) }
+                        DisclosureGroup("Details") { FullVersionRow(version: version) }
                     }
                 }
                 Text("Start, stop and update \(host.name) on \(host.name) itself.").foregroundStyle(.secondary)
@@ -115,11 +115,11 @@ private struct HostSection: View {
 
 /// A host's whole `latch --version`, commit, build time, channel and
 /// protocol included, to copy for support.
-private struct BuildRow: View {
+private struct FullVersionRow: View {
     var version: String
 
     var body: some View {
-        LabeledContent("Build") { Text(version).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing) }
+        LabeledContent("Full version") { Text(version).font(.body.monospaced()).textSelection(.enabled).multilineTextAlignment(.trailing) }
     }
 }
 

@@ -81,6 +81,9 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     var thisMachine: ThisMachine
     /// The bundle's latch, in words: version, commit and build.
     var version: String?
+    /// `version`'s release and build number, `0.1.0 (197)`; nil from a
+    /// latch older than the field.
+    var versionSummary: String?
     var lastError: LatchFailure?
     var update: Update?
     var unfinishedInstall: UnfinishedInstall?
@@ -89,12 +92,6 @@ nonisolated struct LocalStatus: Decodable, Equatable {
 
     /// This machine's name once logged in; nil before login.
     var loggedInAs: String? { login == nil ? nil : thisMachine.name }
-
-    /// The version's release and build number, `0.1.0 (197)` (a local
-    /// build has no number: `0.1.0`), without the rest `version` says.
-    var release: String? {
-        version.map { version in version.prefixMatch(of: /\S+(?: \(\d+\))?/).map { String($0.output) } ?? version }
-    }
 }
 
 /// `latch status`: the account's hosts, as Plow's directory lists them;

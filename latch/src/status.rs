@@ -295,6 +295,8 @@ pub struct LocalStatus {
     pub saved_default_host: Option<String>,
     pub state_dir: PathBuf,
     pub version: &'static str,
+    /// `version`'s release and build number, `0.1.0 (1327)`.
+    pub version_summary: &'static str,
     pub protocol: u32,
     /// An older latch's plaintext audit log in the state folder, which this
     /// latch never reads: it can be deleted.
@@ -390,6 +392,7 @@ pub fn local(state: &StateDir) -> Result<LocalStatus, Failure> {
         saved_default_host: hosts::saved_default(state)?,
         state_dir: dir.clone(),
         version: crate::cli::version(),
+        version_summary: crate::cli::version_summary(),
         protocol: crate::wire::protocol(),
         old_audit_log: crate::audit::plaintext(&dir),
         page_isolation: crate::sandbox::page_isolation_off()
