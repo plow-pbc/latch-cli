@@ -347,6 +347,14 @@ fn setup_installs_what_is_missing_then_only_updates_through_each_tools_updater()
     let calls = mac.calls();
     assert!(calls.contains("brew install tmux"), "{calls}");
     assert!(!calls.contains("kitchen install.sh"), "{calls}");
+
+    // tmux from pixi, off PATH, is found where kitchen finds it.
+    let pixi = mac.home.path().join(".pixi/bin");
+    std::fs::create_dir_all(&pixi).unwrap();
+    std::fs::rename(mac.fakes.path().join("tmux"), pixi.join("tmux")).unwrap();
+    let found = said(&mac.setup());
+    assert!(found.contains("  ✓ 3 of 3 tools already here"), "{found}");
+    assert!(!mac.calls().contains("brew"), "{}", mac.calls());
 }
 
 #[test]
@@ -464,6 +472,8 @@ fn only_a_yes_installs_what_is_missing() {
         !out.status.success() && stderr.contains("Nothing was installed."),
         "{out:?}"
     );
+    // Nor spaces with no Enter after them.
+    assert!(!mac.answering("  ").status.success());
     let calls = mac.calls();
     assert!(!calls.contains("install"), "{calls}");
 }

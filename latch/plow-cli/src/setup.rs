@@ -117,13 +117,13 @@ fn run() -> Result<(), Failure> {
             "\n  To run your agent, Plow needs to install:\n\n{}\n",
             missing.join("\n")
         ));
-        let mut stdin = std::io::stdin().lock();
-        let answer = new_agent::ask(
-            &mut stdin,
-            &mut std::io::stdout(),
-            "  Install them now? [Y/n] ",
-        )?;
-        if !["", "y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+        print!("  Install them now? [Y/n] ");
+        std::io::stdout().flush().ok();
+        // Enter itself, y or yes: not spaces with no Enter after them.
+        let mut answer = String::new();
+        let _ = std::io::stdin().read_line(&mut answer);
+        let yes = ["y", "yes"].contains(&answer.trim().to_lowercase().as_str());
+        if !yes && !matches!(answer.as_str(), "\n" | "\r\n") {
             return Err(Failure::new(FAILED, "Nothing was installed.".into()).next(&again()));
         }
         say("");
@@ -541,9 +541,12 @@ fn again() -> String {
 /// put it whether or not PATH has it yet; absolute, so it runs from any folder.
 fn find(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let local = std::env::home_dir().map(|home| home.join(".local/bin"));
+    let home = std::env::home_dir().unwrap_or_default();
+    // Where installers put programs a fresh shell's PATH may lack (some
+    // Macs have tmux from pixi), as kitchen looks for them too.
+    let installed = [".local/bin", ".pixi/bin"].map(|dir| home.join(dir));
     let mut files = std::env::split_paths(&path)
-        .chain(local)
+        .chain(installed)
         .map(|dir| dir.join(name));
     files
         .find(|file| file.is_file())
