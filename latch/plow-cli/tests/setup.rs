@@ -443,10 +443,15 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
         "{first}"
     );
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
-    let handoff = first.find("Press Enter to open Robin").expect(&first);
+    let handoff = first
+        .find("Press Enter to launch Robin's kitchen")
+        .expect(&first);
     for (line, after) in [
-        ("• Robin gets +15550000001 and texts you hello.", false),
-        (&format!("To open it again: {back}"), false),
+        (
+            "• Robin gets +15550000001 and sends you a quick hello.",
+            false,
+        ),
+        (&format!("To drop back in: {back}"), false),
         ("  ✓ Robin texted you\n", true),
         ("  Opening Robin…\n", true),
     ] {
@@ -454,9 +459,9 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
         assert_eq!(at > handoff, after, "{line}: {first}");
     }
     let ending = format!(
-        "  ✓ Robin is still running in the background.
-  Once you've answered Claude's setup questions, text it at +15550000001.
-  To open it again:  {back}
+        "  ✓ Robin's kitchen is still running in the background.
+  Text Robin at +15550000001 anytime.
+  To drop back in: {back}
 "
     );
     assert!(first.ends_with(&ending), "{first}");
@@ -498,7 +503,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // The same name: the agent is kept, nothing new is made.
     let again = said(&mac.answering("\nRobin\ny\n\n"));
     assert!(
-        again.contains("• Robin is already set up, on +15550000001."),
+        again.contains("• Robin is already set up on +15550000001."),
         "{again}"
     );
     assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
@@ -537,7 +542,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     // The input ends at "Press Enter": no agent is made, nothing texts.
     let out = mac.answering("\n\nRobin\n");
     assert!(!out.status.success());
-    assert!(String::from_utf8_lossy(&out.stdout).contains("Press Enter to open Robin"));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Press Enter to launch Robin's kitchen"));
     let calls = mac.calls();
     assert!(calls.contains("latch agents lines"), "{calls}");
     for call in ["agents new", "kitchen open", "attach"] {

@@ -88,6 +88,17 @@ fn help_without_json_is_the_commands_help_text() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("Usage: plow help"));
 }
 
+/// A person reading `plow setup --help` learns what Enter at the handoff does.
+#[test]
+fn setup_help_says_what_enter_does() {
+    let out = plow(&["setup", "--help"]);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8_lossy(&out.stdout);
+    for said in ["press Enter", "kitchen attach"] {
+        assert!(text.contains(said), "{said:?} not in: {text}");
+    }
+}
+
 #[test]
 fn a_wrong_command_line_is_a_usage_error_with_exit_2() {
     for args in [

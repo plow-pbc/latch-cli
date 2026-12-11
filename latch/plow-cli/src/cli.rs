@@ -63,6 +63,8 @@ pub enum Command {
     Chat(ChatCommand),
     /// On a Mac, at a terminal: install what a Plow agent runs on, sign in, make your agent and start it in the background; safe to run again
     ///
+    /// Once you've named your agent and picked its number, setup shows what happens next and waits: press Enter there (anything else stops setup before your agent is made) and it makes the agent, starts it in the background and opens it in this terminal, in its folder. Close the tab or window whenever you like, or press Ctrl-b then d to step out: the agent keeps running, and `kitchen attach` in its folder opens it again.
+    ///
     /// The agent runs under your macOS account, with its permissions. Its latch commands use its agent identity. Its session can also reach this Mac's latch host as you, through your local connection, where your device rule governs judged requests.
     Setup,
     /// Say which Claude Code session receives each agent's chats, by its folder

@@ -2,11 +2,18 @@
 # Installs plow from one of its releases on releases.plow.co into
 # ~/.local/bin or the folder --bin-dir names: the release a tag names, or
 # with no tag (or `latest`) the newest published one, which plow/latest.json
-# names.
+# names. On a Mac it then starts `plow setup` at this terminal, unless
+# --no-setup says not to or there is no terminal (as in CI), when it prints
+# that command instead.
 #
-#   sh install.sh [TAG|latest] [--bin-dir DIR]
+#   sh install.sh [TAG|latest] [--bin-dir DIR] [--no-setup]
 set -eu
-usage='usage: install.sh [TAG|latest] [--bin-dir DIR]'
+usage='usage: install.sh [TAG|latest] [--bin-dir DIR] [--no-setup]'
+setup=1
+for arg do
+  shift
+  case "$arg" in --no-setup) setup= ;; *) set -- "$@" "$arg" ;; esac
+done
 tag=latest
 case "${1:-}" in
   -h | --help) echo "$usage"; exit 0 ;;
@@ -156,5 +163,16 @@ case "$colon" in
     case ":$PATH:" in *":$bin:"*) ;; *) printf 'to run plow in this terminal, %s\n' "$hint" ;; esac
     ;;
 esac
-# On a Mac, the next command.
-[ "$(uname -s)" != Darwin ] || printf 'next: run %s setup\n' "$word"
+# On a Mac, setup next: by the path just installed, which PATH may not
+# have yet (nor, without it, the agent setup starts, whose Claude Code runs
+# plow by name), reading the terminal, since `curl | sh` gives this script's
+# input to curl. With no terminal to read, or a bin folder PATH can't name,
+# the command to run.
+[ "$(uname -s)" = Darwin ] || exit 0
+# A subshell tries it: a failed redirection would end this one.
+if [ -n "$setup" ] && [ -z "$colon" ] && [ -z "${CI:-}" ] && (: < /dev/tty) 2>/dev/null; then
+  echo
+  PATH="$bin:$PATH" "$bin/plow" setup < /dev/tty
+else
+  printf '\n  Next, set up your agent at a terminal:\n\n    %s setup\n\n' "$word"
+fi

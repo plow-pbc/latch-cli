@@ -3,18 +3,23 @@
 //! latch's sign-in by text (`latch login --events`), showing the person the
 //! code to text, where to and a QR code that opens Messages with it.
 
-use std::io::{BufRead, BufReader, IsTerminal};
+use std::io::{BufRead, BufReader, IsTerminal, Write};
 use std::path::Path;
 use std::process::Stdio;
 
 use serde_json::Value;
 
 use crate::failure::{FAILED, Failure};
+use crate::new_agent::ask;
 
 /// Signs this machine's latch in to Plow as the owner, unless it already
 /// is: the machine's name in the owner's account. Known limit: a saved
 /// login Plow has since revoked still counts, until a request with it fails.
-pub fn sign_in(latch: &Path) -> Result<String, Failure> {
+pub fn sign_in(
+    latch: &Path,
+    input: &mut dyn BufRead,
+    out: &mut dyn Write,
+) -> Result<String, Failure> {
     if let Some(name) = owner(latch)? {
         signed_in(&name);
         return Ok(name);
@@ -25,14 +30,69 @@ pub fn sign_in(latch: &Path) -> Result<String, Failure> {
         let message = "signing in to Plow by text needs a terminal".to_string();
         return Err(Failure::new(FAILED, message).next("plow setup"));
     }
-    by_text(latch)
+    by_text(latch, input, out)
 }
 
 /// latch's sign-in by text: the machine's name once the owner has texted
-/// the code.
-fn by_text(latch: &Path) -> Result<String, Failure> {
+/// the code. When another of the owner's machines holds this one's name,
+/// the person answers on `input` whether this Mac replaces it or takes
+/// another name, and the login goes on with the code already texted.
+fn by_text(
+    latch: &Path,
+    input: &mut dyn BufRead,
+    mut out: &mut dyn Write,
+) -> Result<String, Failure> {
+    let mut args = Vec::new();
+    let ended = loop {
+        let ended = login(latch, &args)?;
+        let Some(taken) = ended["error"]["existing_name"].as_str() else {
+            break ended;
+        };
+        // Replacing signs that Mac out, and two Macs may share a name: only
+        // an explicit yes replaces it.
+        let question =
+            format!("  A Mac named {taken} is already on your account. Replace it? [y/N] ");
+        let answer = ask(input, &mut out, &question)?.to_lowercase();
+        let replace = matches!(answer.as_str(), "y" | "yes");
+        let name = match replace {
+            true => taken.to_string(),
+            false => loop {
+                let name = ask(input, &mut out, "  Another name for this Mac: ")?;
+                if !name.is_empty() {
+                    break name;
+                }
+            },
+        };
+        args = vec!["--name".into(), name];
+        if replace {
+            args.push("--replace".into());
+        }
+    };
+    if ended["type"] != "verified" {
+        // latch's own way out where it gives one.
+        let error = &ended["error"];
+        let why = error["message"]
+            .as_str()
+            .unwrap_or("the sign-in by text did not finish");
+        let next = error["next"].as_str().unwrap_or("plow setup");
+        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(next));
+    }
+    let peer = &ended["peer"];
+    let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");
+    let name = name.ok_or_else(|| {
+        let message = "latch signed in, but not with your own Plow login".to_string();
+        Failure::new(FAILED, message).next("latch status --local")
+    })?;
+    signed_in(name);
+    Ok(name.to_string())
+}
+
+/// One `latch login --events` with the further `args`, showing the code to text when it
+/// gives one: its last event, `verified`, `expired` or `error`.
+fn login(latch: &Path, args: &[String]) -> Result<Value, Failure> {
     let mut login = crate::background::for_owner(latch)
         .args(["login", "--events"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         // Its failure is an `error` event too.
@@ -54,23 +114,7 @@ fn by_text(latch: &Path) -> Result<String, Failure> {
     }
     let _ = login.wait();
     drop(waiting);
-    if ended["type"] != "verified" {
-        // latch's own way out (another name, say) where it gives one.
-        let error = &ended["error"];
-        let why = error["message"]
-            .as_str()
-            .unwrap_or("the sign-in by text did not finish");
-        let next = error["next"].as_str().unwrap_or("plow setup");
-        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(next));
-    }
-    let peer = &ended["peer"];
-    let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");
-    let name = name.ok_or_else(|| {
-        let message = "latch signed in, but not with your own Plow login".to_string();
-        Failure::new(FAILED, message).next("latch status --local")
-    })?;
-    signed_in(name);
-    Ok(name.to_string())
+    Ok(ended)
 }
 
 /// Said with setup's other steps, on stdout: stderr is for its error.
@@ -142,7 +186,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let latch = fake_latch(dir.path(), "exit 9");
         fs::write(dir.path().join("owner"), "").unwrap();
-        assert_eq!(sign_in(&latch).unwrap(), "mac");
+        assert_eq!(
+            sign_in(&latch, &mut &b""[..], &mut Vec::new()).unwrap(),
+            "mac"
+        );
         assert_eq!(calls(dir.path()), "status --local\n");
     }
 
@@ -151,7 +198,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let verified = r#"echo '{"type":"verified","peer":{"name":"mac","kind":"device"}}'"#;
         let latch = fake_latch(dir.path(), &format!("{CODE}; {verified}"));
-        assert_eq!(by_text(&latch).unwrap(), "mac");
+        assert_eq!(
+            by_text(&latch, &mut &b""[..], &mut Vec::new()).unwrap(),
+            "mac"
+        );
         assert_eq!(calls(dir.path()), "login --events\n");
     }
 
@@ -160,9 +210,63 @@ mod tests {
     fn with_no_terminal_no_sign_in_by_text_starts() {
         assert!(!std::io::stderr().is_terminal(), "run it as nextest does");
         let dir = tempfile::tempdir().unwrap();
-        let failure = sign_in(&fake_latch(dir.path(), CODE)).unwrap_err();
+        let latch = fake_latch(dir.path(), CODE);
+        let failure = sign_in(&latch, &mut &b""[..], &mut Vec::new()).unwrap_err();
         assert!(failure.message.contains("needs a terminal"));
         assert_eq!(calls(dir.path()), "status --local\n");
+    }
+
+    /// latch's error when another of the owner's machines holds the name.
+    const TAKEN: &str = r#"echo '{"type":"error","error":{"code":"conflict","existing_name":"'"${4:-mac}"'","message":"that name is taken"}}'; exit 1"#;
+
+    /// A first `login --events` whose name is taken, then latch's answers to
+    /// whatever setup runs next, as the person answers `input`.
+    fn after_a_taken_name(input: &str) -> (Result<String, Failure>, String, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let verified = r#"echo '{"type":"verified","peer":{"name":"'"$4"'","kind":"device"}}'"#;
+        let events = format!(
+            "{CODE}; {TAKEN};;\n'login --events --name mac --replace') {verified};;\n\
+             'login --events --name taken') {TAKEN};;\n'login --events --name '*) {verified}"
+        );
+        let latch = fake_latch(dir.path(), &events);
+        let mut out = Vec::new();
+        let result = by_text(&latch, &mut input.as_bytes(), &mut out);
+        (result, calls(dir.path()), String::from_utf8(out).unwrap())
+    }
+
+    /// Replacing signs the other Mac out, and two Macs can share a name, so
+    /// only y or yes replaces it; Enter or any other answer asks for another
+    /// name, again while it is empty or taken too.
+    #[test]
+    fn only_an_explicit_yes_replaces_a_mac_of_the_same_name() {
+        let replace = "login --events --name mac --replace\n";
+        let rename = "login --events --name studio\n";
+        // The answers, the name signed in, latch's logins after the first,
+        // and how often another name is asked for.
+        let cases = [
+            ("y\n", "mac", replace, 0),
+            ("Yes\n", "mac", replace, 0),
+            ("\nstudio\n", "studio", rename, 1),
+            ("sure\nstudio\n", "studio", rename, 1),
+            ("yep\nstudio\n", "studio", rename, 1),
+            (
+                "n\n\ntaken\nn\nstudio\n",
+                "studio",
+                "login --events --name taken\nlogin --events --name studio\n",
+                3,
+            ),
+        ];
+        for (input, name, retries, asked) in cases {
+            let (result, calls, said) = after_a_taken_name(input);
+            assert_eq!(result.unwrap(), name, "{input:?}");
+            assert_eq!(calls, format!("login --events\n{retries}"), "{input:?}");
+            assert!(
+                said.contains("A Mac named mac is already on your account. Replace it? [y/N]"),
+                "{said}"
+            );
+            let another = said.matches("Another name for this Mac:").count();
+            assert_eq!(another, asked, "{said}");
+        }
     }
 
     /// An agent's credential in the environment logs latch in as that
@@ -176,7 +280,8 @@ mod tests {
             (agent, "not with your own"),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let failure = by_text(&fake_latch(dir.path(), events)).unwrap_err();
+            let latch = fake_latch(dir.path(), events);
+            let failure = by_text(&latch, &mut &b""[..], &mut Vec::new()).unwrap_err();
             assert!(failure.message.contains(expected), "{}", failure.message);
         }
     }
