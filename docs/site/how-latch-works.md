@@ -37,18 +37,19 @@ run.
 - **The agent cites your message.** When it acts on something you asked
   for, it passes `--intent CHAT/MESSAGE`, the ids of that message and its
   Plow chat, from any chat you share with it (your 1:1 or a group); a
-  Swarm message is cited as `--intent ROOM/EVENT`. The host reads
-  that message itself, with your later messages in its Plow chat or Swarm
-  room. The judge takes into account the later messages it can read there,
-  a “stop” included. A Swarm message in a thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
-  citation, someone else's message or a thread you closed with ✅ or ❌
-  gives no conversation, and only the
-  other two checks are asked; `latch vault create` is refused outright
+  Swarm message is cited as `--intent ROOM/EVENT`. The host reads that
+  message itself, with every later message in its Plow chat or Swarm room
+  (for a message in a Swarm thread, that thread's). Only when it reads them
+  all does the judge check the action against that conversation, a later
+  “stop” included. A missing citation, someone else's message, a thread you
+  closed with ✅ or ❌, or a history the host can't read in full gives no
+  conversation, and only the other two checks are asked; `latch vault create` is refused outright
   without one. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.
-- **A saved login fills only on its saved sites,** refused by code before
-  any model call anywhere else.
+- **A saved login fills only on its saved sites,** matched by domain (one
+  saved for `www.example.com` also fills on `login.example.com`), refused by
+  code before any model call anywhere else.
 - **It fails closed.** If the host can't judge a step, that step doesn't run.
   Earlier steps of a browser plan may already have acted.
 
@@ -78,7 +79,7 @@ show one (below).
 - A fill puts a value into a web page, and latch masks the fields it
   filled. A value the site displays elsewhere, such as a preview as it's
   typed, reaches the agent: see [Known limits](security.md#known-limits).
-- A saved login fills only on its own sites. A card waits in the page's
+- A saved login fills only on its own sites, matched by domain. A card waits in the page's
   fields, blank in screenshots, until the agent presses Pay itself, and an
   identity's values until the agent submits the form.
 - An agent can list the vault's items, with their titles and sites, but never
