@@ -40,15 +40,15 @@ makes it private (mode 600), and its folder too (mode 700) if it is missing.
 It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
 
-**3. Give the agent its credential.** Copy the file to the agent's home
-folder, or under `~/.latch` if that computer runs a host. There, load it and
-choose the agent's state folder, then follow the
-[agent install](index.md#install-on-an-agent), with its `PATH` step, and log
-in:
+**3. Give the agent its credential.** Copy the file to
+`~/.latch/agents/my-agent.env` on the agent's computer, unless it runs there
+already. Load it from there and choose the agent's state folder, then follow
+the [agent install](index.md#install-on-an-agent), with its `PATH` step, and
+log in:
 
 ```sh agent
 set -a
-. ~/my-agent.env
+. ~/.latch/agents/my-agent.env
 set +a
 export LATCH_STATE_DIR=~/latch-agent
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh --client-only
@@ -139,8 +139,8 @@ For what a host judges, and against what, see
 When an agent acts on something you asked for, it cites your message with
 `--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
 group), or `--intent ROOM/EVENT` from Swarm. The host reads
-that message and your later ones itself: when it can read them, a later
-“stop” wins. A task you give includes its ordinary steps, such as using a site's saved login there.
+that message and your later ones itself, and the judge takes into account
+the later ones it can read, a “stop” included. A task you give includes its ordinary steps, such as using a site's saved login there.
 An agent quoting you is not you.
 
 A Plow citation needs nothing more: the host reads it with its own Plow

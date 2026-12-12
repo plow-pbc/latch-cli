@@ -39,8 +39,8 @@ run.
   Plow chat, from any chat you share with it (your 1:1 or a group); a
   Swarm message is cited as `--intent ROOM/EVENT`. The host reads
   that message itself, with your later messages in its Plow chat or Swarm
-  room: a later “stop” wins, though only there and only when the host can
-  read them. A Swarm message in a thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
+  room. The judge takes into account the later messages it can read there,
+  a “stop” included. A Swarm message in a thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
   citation, someone else's message or a thread you closed with ✅ or ❌
   gives no conversation, and only the
   other two checks are asked; `latch vault create` is refused outright
