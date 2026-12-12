@@ -116,19 +116,16 @@ lowercase hex characters in `DIGEST`.
 
 ### Running with Docker Compose
 
-Use an existing Compose project whose service reads
+Register the agent with [steps 1 and 2](#your-own-agent) first. If the
+container reaches Plow at another address, add `--agent-api-url URL` when you
+register, such as `--agent-api-url http://host.docker.internal:18934` for a
+local stack. Point an existing Compose project's service at the file with
 `env_file: ${HOME}/.latch/agents/my-agent.env`. The file stays outside the
-project, so neither git nor the image build picks it up.
+project, so neither git nor the image build picks it up. Then start it:
 
 ```sh host
-latch agents new --own --name my-agent --line LINE --credential-file ~/.latch/agents/my-agent.env &&
 docker compose up --build -d
 ```
-
-If Compose fails, fix that failure and run Compose again: the agent already
-exists. If the container reaches Plow at another address, add
-`--agent-api-url URL` to the first command, such as
-`--agent-api-url http://host.docker.internal:18934` for a local stack.
 
 Removing the agent revokes its credential but doesn't delete the local file.
 After successful removal, delete the file explicitly when you no longer need
@@ -136,14 +133,10 @@ it.
 
 ## What an agent may do
 
-For what a host judges, and against what, see
+When an agent acts on something you asked for, it cites your message, from
+any chat you share with it or from Swarm. For what a host judges, and how it
+reads that message, see
 [How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
-When an agent acts on something you asked for, it cites your message with
-`--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
-group), or `--intent ROOM/EVENT` from Swarm. The host reads
-that message and your later ones itself, and the judge takes into account
-the later ones it can read, a “stop” included. A task you give includes its ordinary steps, such as using a site's saved login there.
-An agent quoting you is not you.
 
 A Plow citation needs nothing more: the host reads it with its own Plow
 login. For Swarm citations, the host reads your messages as you: sign it
