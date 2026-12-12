@@ -150,7 +150,11 @@ struct UpdateProgress: View {
                     .foregroundStyle(.secondary)
             }
         } else if let error = app.installUpdateError {
-            ErrorText(error: error, said: "Couldn't update.").foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Couldn't update.")
+                ErrorText(error: error, titled: true)
+            }
+            .foregroundStyle(.red)
         } else if app.updateInstalled {
             Text("Installed. Reopen Latch.").foregroundStyle(.secondary)
         }

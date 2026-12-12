@@ -8,6 +8,7 @@ nonisolated struct ErrorCopyTests {
     static let codes = ["host_unreachable", "host_offline", "host_stopped", "record_too_large", "host_outdated",
                         "serve_required", "other_version", "not_logged_in", "plow_unreachable", "plow_error",
                         "plow_denied", "gatekeeper_unavailable", "messages_not_installed",
+                        "releases_unreachable", "bad_download",
                         // The person's own input, and things removed elsewhere.
                         "rules_too_long", "bad_rules", "bad_item", "bad_values", "stdin_too_big",
                         "no_such_item", "bad_import", "file_too_large", "local_file", "bad_pick", "import_expired",

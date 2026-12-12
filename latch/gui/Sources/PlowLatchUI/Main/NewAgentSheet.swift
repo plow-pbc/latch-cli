@@ -134,7 +134,7 @@ private struct TextToStart: View {
                 }
                 Copyable(title: "Text", value: number) { app.copy(start.number) }
                 Copyable(title: "Message", value: picked.phrase) { app.copy(picked.phrase) }
-                Text("Scan the code with your phone's camera, or text this from your phone. Plow sets the agent up on a number of its own and texts you back.")
+                Text("Scan the code with your phone's camera, or text this from your phone. Plow texts you back, and then your agent texts you.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
