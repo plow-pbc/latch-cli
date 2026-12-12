@@ -42,6 +42,9 @@ nonisolated enum ErrorCopy {
         case "plow_denied": "Plow didn't accept this Mac's login for that."
         case "gatekeeper_unavailable": "The Gatekeeper couldn't judge this. Try again in a moment."
         case "messages_not_installed": "Latch's Messages reader is unavailable. Install Latch again, then try again."
+        // Updating and finishing the install.
+        case "releases_unreachable": "Latch couldn't download its update. Check your internet connection, then try again."
+        case "bad_download": "Latch's download arrived damaged, so nothing was installed. Try again."
         // The device rule.
         case "rules_too_long": "This is too long to save: what agents are always denied must fit within 8 KB. Shorten it, then save again."
         case "bad_rules": "Latch can't read what agents are always denied on \(name). Check Details."
