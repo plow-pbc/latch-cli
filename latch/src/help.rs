@@ -1187,7 +1187,7 @@ const ENTRIES: &[Entry] = &[
         connector: None,
         examples: &[
             ex(
-                "Make a 16-character login of letters and digits, for a site that refuses symbols",
+                "The owner, on the host, makes a 16-character login of letters and digits, for a site that refuses symbols",
                 &[
                     "vault",
                     "create",
@@ -1541,7 +1541,7 @@ const ENTRIES: &[Entry] = &[
         connector: None,
         examples: &[
             ex(
-                "What rule would have let a refused request through?",
+                "Which device-rule edit would have let a request the rule refused through?",
                 &["audit", "suggest", "RECORD"],
             ),
             ex(

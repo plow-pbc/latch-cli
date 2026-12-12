@@ -120,7 +120,7 @@ latch browser open --host my-mac https://example.com
 | `latch vault add` | Host | Add an item to the vault. Owner only.<br>Add a login with its password as JSON on stdin: `latch vault add --kind login --title Shop --site shop.example --field username=ada --stdin` |
 | `latch vault edit` | Host | Change an item's title, sites or fields, at its current revision. Owner only.<br>Change a login's password, given as JSON on stdin: `latch vault edit v1 --revision 2 --stdin` |
 | `latch vault link` | Host Agent | Add an item from your phone, through a one-time link.<br>An agent asks its owner for a login, then sends them the url: `latch vault --host mac link --kind login --title Shop --site shop.example --field username=owner@example.com` |
-| `latch vault create` | Host Agent | Save a new login with a strong password the host makes, to sign up for an account.<br>Make a 16-character login of letters and digits, for a site that refuses symbols: `latch vault create --kind login --title Bank --site bank.example --length 16 --no-symbols` |
+| `latch vault create` | Host Agent | Save a new login with a strong password the host makes, to sign up for an account.<br>The owner, on the host, makes a 16-character login of letters and digits, for a site that refuses symbols: `latch vault create --kind login --title Bank --site bank.example --length 16 --no-symbols` |
 | `latch vault link-state` | Host Agent | Whether a phone link is still pending, saved (with the new item's id) or expired; never a value.<br>Whether the owner has saved the login yet: `latch vault --host mac link-state l3f09a2c1` |
 | `latch vault remove` | Host | Remove an item at its current revision. Owner only.<br>Remove an item: `latch vault --host mac remove v3 --revision 1` |
 | `latch vault sync` | Host | Whether the owner's host HOST gets this vault. Owner only.<br>Copy the vault, secrets included, to a Pi, and keep it in sync: `latch vault sync pi --on` |
@@ -160,5 +160,5 @@ latch browser open --host my-mac https://example.com
 | `latch audit verify` | Host | Check every record's place in the chain, without the key. |
 | `latch audit rotate-key` | Host | Seal new records under a new key. |
 | `latch audit judge` | Host | Show what the gatekeeper asked Plow for one judgment, and the answer. Owner only.<br>See what the gatekeeper was asked and answered: `latch --pretty audit judge REQUEST` |
-| `latch audit suggest` | Host | Suggest the device-rule edit that would rule one judgment the other way. Owner only.<br>What rule would have let a refused request through? `latch audit suggest RECORD` |
+| `latch audit suggest` | Host | Suggest the device-rule edit that would rule one judgment the other way. Owner only.<br>Which device-rule edit would have let a request the rule refused through? `latch audit suggest RECORD` |
 | `latch audit shot` | Host | Save a browser screenshot an audit record names. Owner only.<br>Save the screenshot after a plan's first action: `latch audit shot ID 1 --output step-1.png` |

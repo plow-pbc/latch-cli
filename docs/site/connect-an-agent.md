@@ -1,9 +1,7 @@
 # Connect an agent
 
-Every agent needs its own Plow credential. Your hosts recognize the agent by
-it, and judge each of its requests as that agent's: for exfiltration,
-against the conversation of yours it cites, and against the host's device
-rule.
+Every agent needs its own Plow credential. Your hosts use it to identify the
+agent.
 
 > Never copy your own `~/.latch` folder, or its token, to an agent. A host
 > would take the agent's requests for yours.
@@ -114,12 +112,13 @@ lowercase hex characters in `DIGEST`.
 ### Running with Docker Compose
 
 Use an existing Compose project whose service reads
-`env_file: ./plow-credentials`. List `plow-credentials` in `.gitignore` and
-`.dockerignore` before building. Latch doesn't check either file. The
-destination folder must already exist.
+`env_file: ./plow-credentials`. Before building, list `plow-credentials` in
+`.gitignore` and in the build's ignore file: `.dockerignore`, or the
+Dockerfile's own ignore file (such as `Dockerfile.dockerignore`) if it has
+one, which Docker reads instead. Latch doesn't check either file.
 
 ```sh host
-latch agents new --own --name my-agent --line LINE --credential-file ./plow-credentials
+latch agents new --own --name my-agent --line LINE --credential-file ./plow-credentials &&
 docker compose up --build -d
 ```
 
@@ -134,10 +133,8 @@ it.
 
 ## What an agent may do
 
-Agents may look things up, open web pages, download files and write Gmail
-drafts without asking. Everything else is judged, and runs unless it
-clearly sends your data somewhere unrelated to the work, has nothing to do
-with what you've been saying to the agent, or your device rule denies it.
+For what a host judges, and against what, see
+[How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 When an agent acts on something you asked for, it cites your message with
 `--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
 group), or `--intent ROOM/EVENT` from Swarm. The host reads
@@ -156,7 +153,7 @@ latch agents map my-agent @my-agent:plow.co
 ```
 
 Each host also keeps a device rule: what agents are always denied there,
-whatever a message says (“Never pay anyone or delete my photos”); reads aren't judged. See
+whatever a message says (“Never pay anyone or delete my photos”), for judged actions only. See
 [How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 ## Built for agents
@@ -178,5 +175,5 @@ latch exec --host my-mac -- ls -la
 | 1 | Failed. | Read the error. |
 | 2 | The command is wrong, or it names no host. | Fix the command. |
 | 3 | The host couldn't be reached, or couldn't judge the request. | Retry later. A browser plan may have run some steps: read its `steps`. |
-| 4 | Refused. | Do what the refusal's `next` says. The refusal names the check. For `unconnected` or `exfiltration`, ask the owner in chat, then cite their answer. Otherwise don't retry. |
+| 4 | Refused. | Read the error. Follow `next` when present. |
 | 5 | Sent, but no answer came back. | Check what happened before you send it again. |

@@ -40,7 +40,7 @@ struct DeviceRuleBox: View {
                 .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.separator))
                 .overlay(alignment: .topLeading) {
                     if (draft?.text ?? app.savedRule(name)?.text ?? "").isEmpty {
-                        Text("Nothing is denied. For example: Never touch my tax returns.")
+                        Text("Nothing is denied. For example: Never delete my tax returns.")
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 13)
                             .padding(.vertical, 6)
