@@ -32,15 +32,14 @@ Latch lets an agent work on your computer without handing it the keys.
 - **The gatekeeper is a model,** and models make mistakes. Rules are judged,
   not guaranteed. `latch serve --deny-exec` is enforced in code.
 - **A page script can catch a filled value.** If an agent ran its own script
-  on a site, what it left behind can read a vault value filled there later in
-  the same browser session. The gatekeeper judges each script's whole source
-  before it runs, and one that reads form fields, listens to typing or sends
-  page data away needs your explicit OK. That judgment is a model's, so a
-  script that hides what it does may get through. A new session doesn't
-  start clean: with Chrome or Camoufox, an agent's sessions on a host keep
-  one browser profile, so what a script left for a site is still there in its
-  later sessions. The optional terminal-browser engine runs every session in
-  the owner's own browser profile, with the owner's logins.
+  on a site, what it left behind can read a vault value filled there later,
+  in that session or a later one: a new session doesn't start clean. With
+  Chrome or Camoufox, an agent's sessions on a host keep one browser profile;
+  the optional terminal-browser engine runs every session in the owner's own
+  browser profile, with the owner's logins. The gatekeeper judges each
+  script's whole source before it runs, and one that reads form fields,
+  listens to typing or sends page data away needs your explicit OK. That
+  judgment is a model's, so a script that hides what it does may get through.
 - **Latch masks only the fields it fills.** What a site displays elsewhere,
   such as a preview as you type or a confirmation that repeats your card
   number, is the site's, and your agent reads it as you would.
