@@ -1235,7 +1235,7 @@ pub enum AgentsAction {
     ///
     /// Plow's number and, for each kind, the text to send it, as a QR code's
     /// contents and an `sms:` link. Plow sets the agent up on a line of its
-    /// own and texts back its contact card
+    /// own; `agents card` saves that line's contact card
     StartByText,
     /// Plow's phone lines, and which are free for a new agent
     ///
