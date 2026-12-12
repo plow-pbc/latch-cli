@@ -40,14 +40,14 @@ makes it private (mode 600), and its folder too (mode 700) if it is missing.
 It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
 
-**3. Give the agent its credential.** On the agent's computer, unless you
-registered it there, make `~/.latch/agents` (mode 700), copy only
-`my-agent.env` into it and keep it mode 600. Then load it, choose the agent's
-state folder, follow the [agent install](index.md#install-on-an-agent) with
-its `PATH` step, and log in:
+**3. Give the agent its credential.** If the file isn't already in the
+agent's home, make the folder there with `mkdir -p -m 700 ~/.latch/agents`
+and copy only `my-agent.env` into it. Once it's in place, keep it private,
+load it, choose the agent's state folder, follow the
+[agent install](index.md#install-on-an-agent) with its `PATH` step, and log
+in:
 
 ```sh agent
-mkdir -p -m 700 ~/.latch/agents    # then copy my-agent.env into it
 chmod 600 ~/.latch/agents/my-agent.env
 set -a
 . ~/.latch/agents/my-agent.env
