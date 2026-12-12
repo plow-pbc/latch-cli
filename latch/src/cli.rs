@@ -1234,9 +1234,8 @@ pub enum AgentsAction {
     /// Show how to start a cloud agent by texting Plow
     ///
     /// Plow's number and, for each kind, the text to send it, as a QR code's
-    /// contents and an `sms:` link. Plow texts back a link to your new agent's
-    /// page, where you can save its contact card or start texting it. Your
-    /// agent then texts you from its own number
+    /// contents and an `sms:` link. Plow texts you back to say it's set up,
+    /// and your agent then texts you from its own number
     StartByText,
     /// Plow's phone lines, and which are free for a new agent
     ///

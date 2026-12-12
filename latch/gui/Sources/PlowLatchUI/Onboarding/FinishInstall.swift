@@ -10,7 +10,7 @@ struct FinishInstallSheet: View {
         VStack(alignment: .leading, spacing: 16) {
             if case let .failed(error)? = app.finishInstall {
                 Text("Latch Couldn't Finish Installing").font(.headline)
-                ErrorText(error: error, said: "Check your internet connection, then try again.")
+                ErrorText(error: error, titled: true)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()

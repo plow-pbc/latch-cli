@@ -181,7 +181,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "agents.start-by-text",
         runs_on: |_| RunsOn::Local,
-        output: "`number`: Plow's managed number, in E.164; `default`: the kind Plow offers without asking (an `id`, or null); `kinds`: each cloud agent's `id`, `name`, the `phrase` to text the number to start it, and the same as a QR code's contents (`smsto`) and an `sms:` link (`sms_link`). Plow texts back a link to your new agent's page, where you can save its contact card or start texting it. Your agent then texts you from its own number.",
+        output: "`number`: Plow's managed number, in E.164; `default`: the kind Plow offers without asking (an `id`, or null); `kinds`: each cloud agent's `id`, `name`, the `phrase` to text the number to start it, and the same as a QR code's contents (`smsto`) and an `sms:` link (`sms_link`).",
         effect: ReadOnly,
         owner_only: true,
         connector: None,
