@@ -1,7 +1,8 @@
 # How Latch works
 
-A host does your agents' work. Its gatekeeper checks each request, and its
-vault and audit log keep your secrets and a record of what happened.
+A host does your agents' work. Its gatekeeper judges the actions that
+matter (reads aren't judged), its vault holds your secrets and its audit log
+keeps a record of what happened.
 
 ## Hosts and agents
 
@@ -10,8 +11,8 @@ programs, copies files and drives a browser. It also holds your vault and the
 audit log.
 
 **An agent** logs in with its own Plow credential. It can send requests to
-your hosts. It can't change your device rule, read your vault's secrets or turn
-connectors on.
+your hosts. It can't change your device rule, get a vault value back from
+latch or turn connectors on.
 
 **Plow is the directory.** It says who each caller is and where your hosts
 are. A file's bytes and a program's output go straight between the two
@@ -38,8 +39,8 @@ run.
   Plow chat, from any chat you share with it (your 1:1 or a group); a
   Swarm message is cited as `--intent ROOM/EVENT`. The host reads
   that message itself, with your later messages in its Plow chat or Swarm
-  room: a later “stop” wins, though only there. A Swarm message in a
-  thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
+  room. The judge takes into account the later messages it can read there,
+  a “stop” included. A Swarm message in a thread sees only the later messages in that thread. A group you share with the agent counts too. A missing
   citation, someone else's message or a thread you closed with ✅ or ❌
   gives no conversation, and only the
   other two checks are asked; `latch vault create` is refused outright

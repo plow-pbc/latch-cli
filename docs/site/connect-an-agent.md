@@ -29,27 +29,32 @@ latch agents lines
 
 **2. Register the agent.** This tells Plow about an agent you run yourself
 (that's what `--own` means), on that line, and writes its credential to a new
-file that only you can read:
+file that only you can read, under `~/.latch`, which hosts keep from agents:
 
 ```sh host
-latch agents new --own --name my-agent --line LINE --credential-file my-agent.env
+latch agents new --own --name my-agent --line LINE --credential-file ~/.latch/agents/my-agent.env
 ```
 
-`LINE` is a line's number from `latch agents lines`. `my-agent.env` is a new
-file. Latch makes it private (mode 600), and its folder too (mode 700) if it
-is missing. It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
+`LINE` is a line's number from `latch agents lines`. The file is new. Latch
+makes it private (mode 600), and its folder too (mode 700) if it is missing.
+It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
 
-**3. Give the agent its credential.** Copy the file to the agent's home
-folder. There, load it and choose the agent's state folder before the
-[agent install](index.md#install-on-an-agent), then install and log in:
+**3. Give the agent its credential.** If the file isn't already in the
+agent's home, make the folder there with `mkdir -p -m 700 ~/.latch/agents`
+and copy only `my-agent.env` into it. Once it's in place, keep it private,
+load it, choose the agent's state folder, follow the
+[agent install](index.md#install-on-an-agent) with its `PATH` step, and log
+in:
 
 ```sh agent
+chmod 600 ~/.latch/agents/my-agent.env
 set -a
-. ~/my-agent.env
+. ~/.latch/agents/my-agent.env
 set +a
 export LATCH_STATE_DIR=~/latch-agent
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh --client-only
+export PATH="$HOME/.local/bin:$PATH"
 latch login
 ```
 
@@ -72,7 +77,7 @@ To revoke the agent, run `latch agents remove my-agent`.
 To move your agent to another phone line, run
 `latch agents move my-agent --line LINE`. Choose a free phone line where you
 have no open chat, by text or email. It keeps its credential, settings and
-rules, so `my-agent.env` keeps working. Its program keeps running; Plow
+rules, so its file keeps working. Its program keeps running; Plow
 doesn't restart it.
 
 Plow closes your chats on the line the agent leaves, email included, so its
@@ -99,7 +104,7 @@ lowercase hex characters in `DIGEST`.
 | `--token-file FILE`, for another account | `latch --state-dir DIR login`, then use `--state-dir DIR` on each command |
 | `lines` | `latch agents lines` |
 | `agents` | `latch agents`; for one agent, `latch agents show NAME` |
-| `mint LINE` | `latch agents new --own --name NAME --line LINE --credential-file ./plow-credentials` |
+| `mint LINE` | `latch agents new --own --name NAME --line LINE --credential-file ~/.latch/agents/NAME.env` |
 | `mint LINE --agent-api-base URL` | Add `--agent-api-url URL` to that command. |
 | `deploy exe:SLUG --line LINE` | `latch agents new --cloud exe:SLUG --name NAME --line LINE` |
 | `deploy REF --line LINE` | `latch agents new --image REF --name NAME --line LINE` |
@@ -112,13 +117,11 @@ lowercase hex characters in `DIGEST`.
 ### Running with Docker Compose
 
 Use an existing Compose project whose service reads
-`env_file: ./plow-credentials`. Before building, list `plow-credentials` in
-`.gitignore` and in the build's ignore file: `.dockerignore`, or the
-Dockerfile's own ignore file (such as `Dockerfile.dockerignore`) if it has
-one, which Docker reads instead. Latch doesn't check either file.
+`env_file: ${HOME}/.latch/agents/my-agent.env`. The file stays outside the
+project, so neither git nor the image build picks it up.
 
 ```sh host
-latch agents new --own --name my-agent --line LINE --credential-file ./plow-credentials &&
+latch agents new --own --name my-agent --line LINE --credential-file ~/.latch/agents/my-agent.env &&
 docker compose up --build -d
 ```
 
@@ -138,14 +141,15 @@ For what a host judges, and against what, see
 When an agent acts on something you asked for, it cites your message with
 `--intent CHAT/MESSAGE`, from any chat you share with it (your 1:1 or a
 group), or `--intent ROOM/EVENT` from Swarm. The host reads
-that message and your later ones itself: a later “stop” wins. A task you
-give includes its ordinary steps, such as using a site's saved login there.
+that message and your later ones itself, and the judge takes into account
+the later ones it can read, a “stop” included. A task you give includes its ordinary steps, such as using a site's saved login there.
 An agent quoting you is not you.
 
 A Plow citation needs nothing more: the host reads it with its own Plow
 login. For Swarm citations, the host reads your messages as you: sign it
 in to Swarm once (after signing in to Swarm in a browser), and tell it the
-agent's Swarm account:
+agent's Swarm account. Signing in needs the Swarm CLI, which a host looks
+for as it starts: install it first, or restart the host after:
 
 ```sh host
 latch swarm signin --company hq
