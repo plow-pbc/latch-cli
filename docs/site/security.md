@@ -14,9 +14,9 @@ Latch lets an agent work on your computer without handing it the keys.
   program can't read the host's state folder. It writes only to the folders
   the request names, its own temp folder and existing tool caches, and it has
   no network unless the request asks for it.
-- **Secrets stay on the host.** Vault values go into web pages, and latch
-  masks the fields it fills; what a site displays elsewhere is a known limit,
-  below. An agent can list the vault, but never read its secrets.
+- **Latch doesn't hand vault values to agents.** They go into web pages,
+  and latch masks the fields it fills; what a site displays elsewhere is a
+  known limit, below. An agent can list the vault, without its values.
 - **What an agent reads is data.** Messages and web pages can't give an agent
   permission, change a rule or change the sandbox.
 - **Every request is recorded** in a sealed audit log, which
