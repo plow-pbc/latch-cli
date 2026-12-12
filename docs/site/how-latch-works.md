@@ -48,9 +48,9 @@ run.
   you set one. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.
-- **A saved login fills only on its saved sites, over HTTPS,** matched by
-  domain (one saved for `www.example.com` also fills on
-  `login.example.com`), refused by code before any model call anywhere else.
+- **A saved login fills only on its saved sites,** matched by domain (one
+  saved for `www.example.com` also fills on `login.example.com`), and only
+  when the page and the field's frame both use HTTPS.
 - **It fails closed.** If the host can't judge a step, that step doesn't run.
   Earlier steps of a browser plan may already have acted.
 
