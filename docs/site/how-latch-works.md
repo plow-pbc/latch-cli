@@ -25,9 +25,9 @@ Before a host runs work that matters, its gatekeeper decides whether it may
 run.
 
 - **Some operations run unjudged,** such as reads (copying a file to the
-  agent, listing the vault), saving a Gmail draft, closing a browser session,
-  and browser plans made only of explicit scroll or Back steps (a goal like
-  "scroll down" is judged).
+  agent, listing the vault), creating, replying to or updating a Gmail draft,
+  closing a browser session, and browser plans made only of explicit scroll or
+  Back steps (a goal like "scroll down" is judged).
 - **Judged actions run unless the judge clearly finds** that one sends your
   data, files or secrets somewhere unrelated to the task, that your device
   rule denies it, or, when the host can read the conversation the agent
