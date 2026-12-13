@@ -110,6 +110,9 @@ private struct AgentRow: View {
             Monogram(agent: agent, size: 30)
             VStack(alignment: .leading, spacing: 1) {
                 Text(agent.displayName).lineLimit(1)
+                if let handle = agent.otherName {
+                    Text(handle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                }
                 if let phone = agent.phone {
                     Text(phone).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -118,7 +121,7 @@ private struct AgentRow: View {
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([agent.displayName, agent.phone].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([agent.displayName, agent.otherName, agent.phone].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -267,6 +270,12 @@ extension AgentsList.Agent {
         if let name = line?.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
         if !name.isEmpty { return name }
         return phone ?? line?.number ?? ""
+    }
+
+    /// Its handle, when it's titled by another name (its line's): Activity
+    /// names an agent by its handle, so the list shows both.
+    var otherName: String? {
+        name.isEmpty || name.caseInsensitiveCompare(displayName) == .orderedSame ? nil : name
     }
 
     /// Its line's number, when it's a phone number.

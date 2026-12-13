@@ -86,6 +86,19 @@ struct AgentsHubTests {
         #expect(agent.displayName == shown ?? PhoneNumber("+16505550136")?.formatted())
     }
 
+    // Activity names an agent by its handle, so a row titled by its line's
+    // name also shows the handle; a row titled by the handle doesn't repeat it.
+    @Test(arguments: [
+        (#"{"name":"Spruce","number":"+16505550136"}"#, "hazel", "hazel"),
+        (#"{"name":"Hazel","number":"+16505550136"}"#, "hazel", nil),
+        (#"{"name":null,"number":"+16505550136"}"#, "hazel", nil),
+        (#"{"name":null,"number":"+16505550136"}"#, "", nil),
+    ])
+    func aRowTitledByItsLineAlsoShowsTheHandleActivityNamesItBy(_ line: String, _ handle: String, _ shown: String?) throws {
+        let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"\#(handle)","kind":"cloud","line":\#(line)}"#)
+        #expect(agent.otherName == shown)
+    }
+
     @Test func phoneNumbersAreWrittenAsTheirRegionWritesThem() {
         #expect(PhoneNumber("+16505550136")?.formatted(region: "US") == "(650) 555-0136")
         #expect(PhoneNumber("+16505550136")?.formatted(region: "GB") == "+1 650-555-0136")
