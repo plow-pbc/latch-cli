@@ -5155,6 +5155,62 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         error["error"]["next"],
         format!("latch agents remove {AGENT_UID} --yes")
     );
+    // It says what keeps running: the session plow setup started, in the
+    // folder whose credential notes the agent's uid (a folder with no
+    // kitchen is one run by hand), stopped by kitchen's path where found.
+    let home = host.parent().unwrap();
+    let folder = home.join("Plow/agents/cypress");
+    fs::create_dir_all(folder.join(".plow")).unwrap();
+    fs::write(
+        folder.join(".plow/agent.env"),
+        format!("PLOW_AGENT_TOKEN=t\n# plow-agent-uid: {AGENT_UID}\n"),
+    )
+    .unwrap();
+    let empty = home.join("empty");
+    let spaced = home.join("kitchen bin");
+    fs::create_dir_all(&empty).unwrap();
+    let detail = |path: &Path| {
+        let output = latch(
+            &host,
+            &["agents", "remove", "Research bot"],
+            &[("PATH", path)],
+        );
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        assert_eq!(error["error"]["code"], "confirmation_required");
+        error["error"]["detail"].as_str().unwrap().to_string()
+    };
+    let stop = |command: &str| {
+        format!(
+            "Its credential stops working at once, its line is freed and its chats are closed. \
+             If the Claude Code session plow setup started for it is still running, stop it \
+             with: {command}"
+        )
+    };
+    assert_eq!(
+        detail(&empty),
+        "Its credential stops working at once, its line is freed and its chats are closed. \
+         The program you run for it keeps running until you stop it."
+    );
+    fs::write(folder.join(".kitchen.json"), "{}").unwrap();
+    assert_eq!(
+        detail(&empty),
+        stop("cd ~/Plow/agents/cypress && kitchen close")
+    );
+    for bin in [home.join(".local/bin"), spaced.clone()] {
+        fs::create_dir_all(&bin).unwrap();
+        fs::write(bin.join("kitchen"), "").unwrap();
+    }
+    assert_eq!(
+        detail(&empty),
+        stop("cd ~/Plow/agents/cypress && ~/.local/bin/kitchen close")
+    );
+    assert_eq!(
+        detail(&spaced),
+        stop(&format!(
+            "cd ~/Plow/agents/cypress && '{}' close",
+            spaced.join("kitchen").display()
+        ))
+    );
     assert_eq!(deletes(), 0);
     let (code, removed, _) = run(&["agents", "remove", "Research bot", "--yes"]);
     assert_eq!(code, Some(0), "{removed}");

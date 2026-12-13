@@ -28,6 +28,10 @@ struct AgentsHubTests {
             if let refuse { throw refuse }
             removed.withLock { $0.append(uid) }
         }
+        func agentRemoval(_ uid: String) async throws -> String {
+            if let refuse { throw refuse }
+            return "What removing \(uid) does."
+        }
     }
 
     private func app(_ client: TwinsClient) async throws -> AppModel {
@@ -58,6 +62,55 @@ struct AgentsHubTests {
         await app.removeAgent(try #require(app.agents?.first))
         #expect(app.agentRemoveError?.code == "outcome_unknown")
         #expect(app.agents?.count == 2)
+    }
+
+    // Remove… asks with what latch says removing the agent does, and
+    // removes nothing; a refusal to say is kept as a removal's is.
+    @Test func removeAsksWithWhatLatchSaysRemovingDoes() async throws {
+        let client = TwinsClient()
+        let app = try await app(client)
+        let agent = try #require(app.agents?.last)
+        await app.askToRemove(agent)
+        #expect(app.sheet == .confirm(.removeAgent(agent, detail: "What removing 00000000000000000000000000000002 does.")))
+        #expect(client.removals.isEmpty)
+        // A sheet opened while latch was asked stays.
+        app.sheet = .choosingExport(try #require(app.hosts.first))
+        await app.askToRemove(agent)
+        #expect(app.sheet == .choosingExport(try #require(app.hosts.first)))
+        app.sheet = nil
+        client.refuse = .failed(LatchFailure(code: "plow_unreachable", message: "Plow can't be reached"))
+        await app.askToRemove(agent)
+        #expect(app.sheet == nil)
+        #expect(app.agentRemoveError?.code == "plow_unreachable")
+    }
+
+    // latch is asked without --yes, so it says rather than removes, and its
+    // refusal's detail is the question's; any other refusal is the app's.
+    @Test(arguments: [true, false])
+    func theRemovalDetailIsLatchsConfirmationRefusal(_ asks: Bool) async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let latch = folder.appending(path: "latch")
+        let error = asks
+            ? #"{"error":{"detail":"It stops; cd ~/Plow/agents/cypress && kitchen close","code":"confirmation_required","message":"m","exit":2}}"#
+            : #"{"error":{"code":"not_logged_in","message":"log in first","exit":2}}"#
+        try """
+            #!/bin/sh
+            printf '%s\\n' "$@" > "\(folder.path)/argv"
+            echo '\(error)' >&2
+            exit 2
+            """.write(to: latch, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: latch.path)
+        let said = await AppModel.result { try await LiveLatchClient(executable: latch, stateDir: folder.path).agentRemoval("u1") }
+        if asks {
+            #expect(try said?.get() == "It stops; cd ~/Plow/agents/cypress && kitchen close")
+        } else {
+            guard case let .failure(error)? = said else { Issue.record("\(String(describing: said))"); return }
+            #expect(error.code == "not_logged_in")
+        }
+        let argv = try String(contentsOf: folder.appending(path: "argv"), encoding: .utf8).split(separator: "\n")
+        #expect(Array(argv.suffix(3)) == ["agents", "remove", "u1"])
     }
 
     // The one picked stays picked on a return to Agents; with none picked,

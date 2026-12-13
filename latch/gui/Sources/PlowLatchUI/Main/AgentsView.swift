@@ -187,7 +187,7 @@ struct AgentMenuItems: View {
         }
         Button("Copy Handle") { app.copy(agent.name) }
         Divider()
-        Button("Remove \(agent.displayName)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        Button("Remove \(agent.displayName)…", role: .destructive) { Task { await app.askToRemove(agent) } }
     }
 }
 
