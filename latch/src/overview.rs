@@ -125,14 +125,14 @@ pub fn run(state: &StateDir) -> Result<(), Failure> {
                 crate::cli::BUILD_CHANNEL,
             ),
         },
-        state_flag: (state.path != StateDir::new(crate::cli::default_state_dir())?.path).then(
-            || {
-                format!(
-                    " --state-dir {}",
-                    crate::login::shell_quoted(&state.path.display().to_string())
-                )
-            },
-        ),
+        state_flag: (state.path
+            != crate::cli::default_state_dir().map_or_else(StateDir::home, Ok)?)
+        .then(|| {
+            format!(
+                " --state-dir {}",
+                crate::login::shell_quoted(&state.path.display().to_string())
+            )
+        }),
         serve: crate::setup::start_args(state),
         host: Pending::Waiting,
         plow: config.is_some().then_some(Pending::Waiting),

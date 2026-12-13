@@ -251,7 +251,7 @@ impl Summary {
         let audit_records = fs::read_to_string(path.join(crate::audit::FILE))
             .ok()
             .map(|log| log.lines().count());
-        let default = StateDir::new(None)?.path;
+        let default = StateDir::home()?;
         Ok(Summary {
             state_dir: path.to_path_buf(),
             default_state_dir: default.canonicalize().unwrap_or(default) == path,
