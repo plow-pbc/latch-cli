@@ -1379,9 +1379,36 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     h.open(&format!("{site}/cart.html")).await;
     told.tell(|_| choose("click", Some("Proceed to checkout")));
     let steps = ["proceed to checkout -> path: checkout.html"];
-    let (code, details) = stop(h.send(plan(&steps, &site, &[], &[])).await);
-    println!("captcha: {code} {}", details["stop"]);
-    assert_eq!(code, "needs_owner");
+    let stopped = h
+        .send(plan(&steps, &site, &[], &[]))
+        .await
+        .expect_err("the plan should stop");
+    println!("captcha: {} {}", stopped.code, stopped.message);
+    assert_eq!(stopped.code, "needs_owner");
+    assert!(
+        stopped.message.contains("`handoff --reason captcha --ask`"),
+        "{}",
+        stopped.message
+    );
+
+    // The agent asks what to tell the owner, who may not be watching the
+    // host's dashboard: a line naming the host and the session, with
+    // nothing handed off yet.
+    let mut audit = serde_json::Map::new();
+    let (asked, _) = super::host_call(
+        &h.browsers,
+        super::CALLER.into(),
+        "handoff_ask",
+        &h.id,
+        &json!({"reason": "captcha"}),
+        None,
+        &mut audit,
+    )
+    .await
+    .unwrap();
+    println!("tell the owner: {}", asked["tell_owner"]);
+    assert_eq!(asked["handed_off"], false);
+    assert!(handoff::pending(&state).is_empty());
 
     // The agent hands the session to the owner, who acts in its window and
     // hands it back on the host.
@@ -1405,10 +1432,20 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     while handoff::pending(&state).is_empty() && started.elapsed().as_secs() < 20 {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
-    assert_eq!(handoff::pending(&state).len(), 1);
-    handoff::done(&state, None).unwrap();
+    let pending = handoff::pending(&state);
+    assert_eq!(pending.len(), 1);
+    let shown = handoff::line(&pending[0]);
+    println!("the owner sees: {shown}");
+    let hash = pending[0]["session"].as_str().unwrap();
+    let ask = handoff::ask("captcha", "studio", hash);
+    assert!(shown.starts_with(&ask), "{shown}");
+    assert_eq!(asked["tell_owner"], format!("{ask}; I'll continue after."));
+    println!("done: {}", handoff::done(&state, None).unwrap());
     let (handed, _) = waiting.await.unwrap().unwrap();
-    println!("handed back: {}", handed["handed_back"]);
+    println!(
+        "handed back: {} {} page: {}",
+        handed["handed_back"], handed["reason"], handed["page"]["url"]
+    );
     assert_eq!(handed["handed_back"], true);
 
     // What the owner did (the challenge passed), stood in for here; then a

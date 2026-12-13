@@ -69,15 +69,70 @@ pub fn no_screen(reason: &str) -> Failure {
     failure
 }
 
+/// What a handoff of session `hash` on `host` asks of the owner, in one
+/// line they can act on from wherever they read it: the agent sends it
+/// before it hands off, and the dashboard shows it.
+pub fn ask(reason: &str, host: &str, hash: &str) -> String {
+    let what = match reason {
+        "captcha" => "A CAPTCHA needs you",
+        "2fa" => "A sign-in code needs you",
+        _ => "A sign-in needs you",
+    };
+    let act = match reason {
+        "captcha" => "solve it",
+        "2fa" => "enter it",
+        _ => "finish it",
+    };
+    format!(
+        "{what} on {host}: {act} in the browser window latch brings forward there, then open Terminal on {host} and run `latch browser handoff done {hash}`"
+    )
+}
+
 /// The way on to the owner, for an agent told only the owner can go on: a
 /// handoff on a host with a `screen`, else the owner asked, as no one can
 /// act in this host's windows.
 pub fn to_owner(screen: bool, reason: &str) -> String {
     match (screen, reason) {
-        (true, _) => format!("hand off to the owner (`handoff --reason {reason}`)"),
+        (true, _) => format!(
+            "hand off to the owner: `handoff --reason {reason} --ask` answers the line to tell them (`tell_owner`); send it, then `handoff --reason {reason}`, which waits until they hand the session back"
+        ),
         (false, "2fa") => "this host has no screen for a handoff, so ask the owner for the code and type it as a literal step".into(),
         (false, _) => "this host has no screen for a handoff, so stop and tell the owner what the page needs".into(),
     }
+}
+
+/// The `--reason` a handoff names, if it is one.
+fn reason_of(args: &Value) -> Result<&str, Failure> {
+    let reason = args["reason"].as_str().unwrap_or_default();
+    if !REASONS.contains(&reason) {
+        return Err(Failure::new(
+            code::bad_arguments,
+            format!("--reason is one of {}", REASONS.join(", ")),
+        ));
+    }
+    Ok(reason)
+}
+
+/// `handoff --reason R --ask` (the `handoff_ask` command, which a host
+/// older than it refuses as unknown): the line to tell the owner before a
+/// handoff, with nothing handed off; `no_screen` on a host with no screen.
+pub(super) fn ask_run(
+    browsers: &Browsers,
+    entry: &Entry,
+    args: &Value,
+    audit: &mut Map<String, Value>,
+) -> Result<Value, Failure> {
+    let reason = reason_of(args)?;
+    audit.insert("reason".into(), json!(reason));
+    if !browsers.screen() {
+        return Err(no_screen(reason));
+    }
+    let line = ask(reason, browsers.name(), &entry.hash);
+    Ok(json!({
+        "handed_off": false,
+        "reason": reason,
+        "tell_owner": format!("{line}; I'll continue after."),
+    }))
 }
 
 /// `handoff --reason R [--within S]`: waits for the owner's `done`.
@@ -87,13 +142,7 @@ pub(super) async fn run(
     args: &Value,
     audit: &mut Map<String, Value>,
 ) -> Result<Value, Failure> {
-    let reason = args["reason"].as_str().unwrap_or_default();
-    if !REASONS.contains(&reason) {
-        return Err(Failure::new(
-            code::bad_arguments,
-            format!("--reason is one of {}", REASONS.join(", ")),
-        ));
-    }
+    let reason = reason_of(args)?;
     let within = args["within"].as_u64().unwrap_or(WITHIN);
     if !(1..=MAX_WITHIN).contains(&within) {
         return Err(Failure::new(
@@ -118,6 +167,7 @@ pub(super) async fn run(
     let file = folder(&browsers.state_dir()).join(format!("{}.json", entry.hash));
     let pending = json!({
         "session": entry.hash,
+        "host": browsers.name(),
         "caller": entry.owner_hint(),
         "reason": reason,
         "since": jiff::Timestamp::now().to_string(),
@@ -227,9 +277,12 @@ pub fn pending(state_dir: &Path) -> Vec<Value> {
 /// One dashboard line for a pending handoff.
 pub fn line(pending: &Value) -> String {
     format!(
-        "handoff pending: session {} ({}) for {} · `latch browser handoff done`",
-        pending["session"].as_str().unwrap_or_default(),
-        pending["reason"].as_str().unwrap_or_default(),
+        "{} (for {})",
+        ask(
+            pending["reason"].as_str().unwrap_or_default(),
+            pending["host"].as_str().unwrap_or("the host"),
+            pending["session"].as_str().unwrap_or_default(),
+        ),
         pending["caller"].as_str().unwrap_or_default(),
     )
 }
@@ -284,8 +337,7 @@ mod tests {
             ("aaaa", "2026-10-19T10:00:00Z"),
             ("bbbb", "2026-10-19T10:05:00Z"),
         ] {
-            let pending =
-                json!({"session": hash, "caller": "k1", "reason": "captcha", "since": since});
+            let pending = json!({"session": hash, "host": "studio", "caller": "k1", "reason": "captcha", "since": since});
             fs::write(
                 folder(dir.path()).join(format!("{hash}.json")),
                 pending.to_string(),
@@ -294,7 +346,7 @@ mod tests {
         }
         assert_eq!(
             line(&pending(dir.path())[0]),
-            "handoff pending: session aaaa (captcha) for k1 · `latch browser handoff done`"
+            "A CAPTCHA needs you on studio: solve it in the browser window latch brings forward there, then open Terminal on studio and run `latch browser handoff done aaaa` (for k1)"
         );
         let which = done(dir.path(), None).unwrap_err();
         assert_eq!(which.code, "which_handoff");
@@ -337,5 +389,15 @@ mod tests {
         assert!(!failure.message.contains("`handoff"), "{}", failure.message);
         assert!(to_owner(false, "2fa").contains("ask the owner for the code"));
         assert!(to_owner(true, "2fa").contains("`handoff --reason 2fa`"));
+        // With a screen, the agent asks for the owner's line first: a host
+        // with no screen answers that `ask` with `no_screen` before any
+        // window is promised.
+        assert!(
+            to_owner(true, "captcha").starts_with(
+                "hand off to the owner: `handoff --reason captcha --ask` answers the line to tell them"
+            ),
+            "{}",
+            to_owner(true, "captcha")
+        );
     }
 }

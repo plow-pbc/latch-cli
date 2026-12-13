@@ -244,7 +244,8 @@ impl Harness {
         origins: Vec<(String, String)>,
     ) -> Harness {
         let vault = Vault::new(state.to_path_buf());
-        let mut browsers = Browsers::new(state.to_path_buf(), vault, super::HEADLESS);
+        let mut browsers =
+            Browsers::new(state.to_path_buf(), vault, super::HEADLESS).named("studio");
         browsers.test = Some((latch(), origins));
         // The owner's screen is there, for a handoff.
         browsers.screen = Some(true);
