@@ -2,9 +2,9 @@
 //! read through Plow's API, and Plow's WebSocket ringing when to read again.
 //!
 //! The socket says which chat changed; only a changed chat is read, newest
-//! page first, back to its cursor. A reconnect marks every chat changed, so
-//! what came while the socket was down is read too, but for reactions:
-//! one added while the socket was down is never handed over.
+//! page first, back to what the agent had. Each connect marks every chat
+//! changed, so what came while the socket was down is read too, but for
+//! reactions: one added while the socket was down is never handed over.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use super::source::{Agent, Chat, Message, Sender, Source};
+use super::source::{Agent, Chat, Mark, Message, Sender, Source, Unread};
 use crate::api::{self, Client};
 use crate::auth::Sources;
 use crate::failure::{FAILED, Failure};
@@ -20,9 +20,13 @@ use crate::listen::{Event, Reaction, listen};
 
 /// How many of a chat's messages one read takes: Plow's largest page.
 const PAGE: u8 = 100;
-/// How long a chat left unread (a read failed, or a cursor couldn't be
-/// kept) waits before it is read again without a ring.
+/// How long a chat left unread (a read failed, or had messages) waits
+/// before it is read again without a ring.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How long after a connect every chat is read once more: Plow says
+/// `connected` just before the socket gets events, so one between is in
+/// neither the first read nor the socket.
+const SETTLED: Duration = Duration::from_secs(5);
 
 pub struct Live {
     sources: Sources,
@@ -109,6 +113,7 @@ impl Source for Live {
         Ok(Agent {
             uid: agent.uid.clone(),
             name: agent.name.clone(),
+            created_at: agent.created_at,
         })
     }
 
@@ -125,44 +130,31 @@ impl Source for Live {
         Ok(chats)
     }
 
-    async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
+    async fn unread(&self, chat: &str, mark: &Mark) -> Result<Option<Unread>, Failure> {
         let Some(ring) = self.changed.lock().unwrap().chats.get(chat).copied() else {
-            return Ok(Vec::new());
+            return Ok(None);
         };
         let client = self.client().await?;
-        // Newest first, page by page, back to the cursor. A cursor no longer
-        // in the chat's history leaves only the newest page.
-        let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
+        let (mut messages, mut newest, mut before) = (Vec::new(), None, None);
         loop {
             let page = client.read(chat, Some(PAGE), before.as_deref()).await?;
-            let at = cursor.and_then(|cursor| page.messages.iter().position(|m| m.uid == cursor));
-            messages.extend(page.messages.into_iter().take(at.unwrap_or(usize::MAX)));
-            if before.is_none() {
-                newest = messages.len();
-            }
-            match (at, page.next_before) {
-                (Some(_), _) => break,
-                (None, Some(next)) => before = Some(next),
-                (None, None) => {
-                    if cursor.is_some() {
-                        messages.truncate(newest);
-                    }
-                    break;
-                }
+            let read: Vec<Message> = page.messages.into_iter().map(message).collect();
+            let reached = mark.reached(&read);
+            messages.extend(read);
+            newest.get_or_insert(messages.len());
+            before = page.next_before;
+            if reached || before.is_none() {
+                break;
             }
         }
-        if messages.is_empty() {
+        let unread = mark.unread(messages, newest.unwrap_or_default());
+        if unread.messages.is_empty() {
             let mut changed = self.changed.lock().unwrap();
             if changed.chats.get(chat) == Some(&ring) {
                 changed.chats.remove(chat);
             }
         }
-        Ok(messages.into_iter().rev().map(message).collect())
-    }
-
-    async fn newest(&self, chat: &str) -> Result<Option<String>, Failure> {
-        let page = self.client().await?.read(chat, Some(1), None).await?;
-        Ok(page.messages.into_iter().next().map(|message| message.uid))
+        Ok(Some(unread))
     }
 
     /// Each quoting the start of the message it is on, when that is among
@@ -199,6 +191,7 @@ impl Source for Live {
                 direction: "inbound".into(),
                 body: quote,
                 sender: sender(reaction["actor"].clone()),
+                created_at: None,
                 attachments: Vec::new(),
                 reaction: Some(emoji.to_owned()),
             };
@@ -218,21 +211,33 @@ impl Source for Live {
     }
 
     async fn watch(&self) {
+        let connected = Notify::new();
+        let settled = async {
+            loop {
+                connected.notified().await;
+                tokio::time::sleep(SETTLED).await;
+                self.ring(None);
+            }
+        };
         // Until Plow refuses the credential for good; the API calls then
         // fail the same way, and receiving waits on them.
-        let _ = listen(&self.sources, Vec::new, |event| match event {
+        let receiving = listen(&self.sources, Vec::new, |event| match event {
             Event::Message(message) => self.ring(Some(message.chat_uid)),
             Event::Ready => {
                 self.client.lock().unwrap().take();
                 self.ring(None);
+                connected.notify_one();
             }
             Event::Gap { .. } => {}
             Event::Reaction(added) => {
                 self.reactions.lock().unwrap().push(added);
                 self.bell.notify_one();
             }
-        })
-        .await;
+        });
+        tokio::select! {
+            _ = receiving => {}
+            () = settled => {}
+        }
     }
 }
 
@@ -264,6 +269,7 @@ fn message(message: api::Message) -> Message {
         direction: message.direction,
         body: message.body,
         sender: sender(message.sender),
+        created_at: message.created_at.parse().ok(),
         attachments: message.attachments,
         reaction: None,
     }

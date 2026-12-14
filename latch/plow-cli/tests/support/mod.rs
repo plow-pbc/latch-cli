@@ -54,6 +54,8 @@ struct State {
     files: Vec<(String, Vec<u8>)>,
     /// `cht_1`'s trust and participants, once a test sets them.
     chat: Option<(bool, Value)>,
+    /// A second chat, listed first.
+    another: Option<String>,
     /// Whether the links Plow gave before `expire_links` have expired.
     expired: bool,
 }
@@ -111,6 +113,32 @@ impl Stub {
         let message = message(state.messages.len() + 1, "inbound", body, sender);
         state.messages.push(message.clone());
         message
+    }
+
+    /// Adds a message sent `at` (a whole second) to `cht_1`'s history where
+    /// Plow lists it: by when it was sent, however late it was stored.
+    pub fn sent(&self, direction: &str, body: &str, at: jiff::Timestamp) -> Value {
+        let mut state = self.state.lock().unwrap();
+        let sender = json!({"type": "member", "role": "owner", "display_name": "Pat"});
+        let mut message = message(state.messages.len() + 1, direction, body, sender);
+        message["created_at"] = json!(at.to_string());
+        let sent = |m: &Value| m["created_at"].as_str().unwrap().to_owned();
+        let place = (state.messages.iter()).position(|m| sent(m) > sent(&message));
+        let place = place.unwrap_or(state.messages.len());
+        state.messages.insert(place, message.clone());
+        message
+    }
+
+    /// Makes the agent one Plow made at `created_at`.
+    pub fn made(&self, created_at: &str) {
+        let agent = json!({"uid": AGENT, "name": "Aspen", "created_at": created_at});
+        let me = json!({"agent": agent, "line": {"uid": LINE}, "chats": []});
+        self.answer("GET", "/v1/agents/me", 200, me);
+    }
+
+    /// Lists `chat` before `cht_1`; `answer` gives its messages.
+    pub fn another_chat(&self, chat: &str) {
+        self.state.lock().unwrap().another = Some(chat.into());
     }
 
     /// Adds an inbound message from the owner to `cht_1`'s history with a
@@ -309,13 +337,17 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
                 let owner = json!({"type": "member", "role": "owner", "display_name": "Pat"});
                 (false, json!([owner]))
             });
+            let chats: Vec<Value> = (state.another.as_deref().into_iter().chain([CHAT]))
+                .map(|uid| {
+                    json!({
+                        "uid": uid, "object": "chat", "status": "active", "trusted": trusted,
+                        "participants": participants, "created_at": "2026-12-07T12:00:00Z",
+                    })
+                })
+                .collect();
             (
                 200,
-                json!({"object": "list", "data": [{
-                    "uid": CHAT, "object": "chat", "status": "active", "trusted": trusted,
-                    "participants": participants,
-                    "created_at": "2026-12-07T12:00:00Z",
-                }], "has_more": false, "url": "/v1/chats"}),
+                json!({"object": "list", "data": chats, "has_more": false, "url": "/v1/chats"}),
             )
         }
         ("GET", path) if path == messages => {

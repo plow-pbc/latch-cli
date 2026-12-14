@@ -11,7 +11,7 @@
 //! every chat of the agent; a server that finds the lock taken never
 //! receives.
 //!
-//! `<key>.json` keeps each chat's cursor (the last message handed over,
+//! `<key>.json` keeps the messages last handed over in each chat (each
 //! acknowledged), written only by the lock's holder: the next session to
 //! take the lock carries on where the last one stopped.
 
@@ -21,25 +21,39 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::source::{History, Mark};
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
-type Cursors = BTreeMap<String, Option<String>>;
+/// How many of a chat's messages are remembered: more than one page of
+/// Plow's, so each message on a page read back to a remembered one is known
+/// as handed over or not.
+const REMEMBERED: usize = 200;
 
-#[derive(Default, Serialize, Deserialize)]
+/// A chat in none of these is delivered from its first message.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 struct Record {
-    /// Each chat's cursor; none for a chat to deliver from its first message.
-    cursors: Cursors,
+    /// The last message an earlier plow, which kept only that, handed over
+    /// in each chat, until this one reads the chat.
+    cursors: BTreeMap<String, Option<String>>,
+    /// For each chat there was when the agent first received here, when its
+    /// history ends, until the chat is first read.
+    since: BTreeMap<String, Timestamp>,
+    /// The uids of each chat's messages last handed over or taken as
+    /// history, the latest last.
+    seen: BTreeMap<String, Vec<String>>,
 }
 
-/// The lock this server holds, and the agent's cursors.
+/// The lock this server holds, and the agent's record.
 struct Held {
     _lock: File,
     file: PathBuf,
-    cursors: Cursors,
+    record: Record,
 }
 
 pub struct Receiving {
@@ -116,7 +130,7 @@ impl Receiving {
         *self.held.lock().unwrap() = Some(Held {
             _lock: lock,
             file,
-            cursors: record.unwrap_or_default().cursors,
+            record: record.unwrap_or_default(),
         });
         Ok(fresh)
     }
@@ -126,32 +140,46 @@ impl Receiving {
         self.refused.lock().unwrap().clone()
     }
 
-    /// The chats' cursors; only once this server took the lock.
-    pub fn cursors(&self) -> Cursors {
+    /// What `chat` had handed over; only once this server took the lock.
+    pub fn mark(&self, chat: &str) -> Mark {
         let held = self.held.lock().unwrap();
-        held.as_ref().expect("the lock taken").cursors.clone()
+        let record = &held.as_ref().expect("the lock taken").record;
+        let history = match (record.cursors.get(chat), record.since.get(chat)) {
+            (Some(Some(last)), _) => History::Through(last.clone()),
+            (_, Some(since)) => History::Before(*since),
+            _ => History::Known,
+        };
+        Mark {
+            seen: record.seen.get(chat).cloned().unwrap_or_default(),
+            history,
+        }
     }
 
-    /// Keep `cursors` as the first record, whole, even with no chats.
-    pub fn begin(&self, cursors: Cursors) -> Result<(), Failure> {
-        let mut held = self.held.lock().unwrap();
-        let held = held.as_mut().expect("the lock taken");
-        let record = Record { cursors };
-        write(&held.file, &record)?;
-        held.cursors = record.cursors;
-        Ok(())
+    /// Keep the first record: each of `chats`' messages before `since` are
+    /// history.
+    pub fn begin(&self, chats: Vec<String>, since: Timestamp) -> Result<(), Failure> {
+        self.keep(|record| record.since = chats.into_iter().map(|chat| (chat, since)).collect())
     }
 
-    /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
-    /// where it was.
-    pub fn advance(&self, chat: &str, id: &str) -> Result<(), Failure> {
+    /// `chat` was read, and its messages `uids`, oldest first, are handed
+    /// over or history. What can't be written is as if never said.
+    pub fn saw(&self, chat: &str, uids: &[String]) -> Result<(), Failure> {
+        self.keep(|record| {
+            record.cursors.remove(chat);
+            record.since.remove(chat);
+            let seen = record.seen.entry(chat.into()).or_default();
+            seen.extend_from_slice(uids);
+            seen.drain(..seen.len().saturating_sub(REMEMBERED));
+        })
+    }
+
+    fn keep(&self, change: impl FnOnce(&mut Record)) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let held = held.as_mut().expect("the lock taken");
-        let mut cursors = held.cursors.clone();
-        cursors.insert(chat.into(), Some(id.to_owned()));
-        let record = Record { cursors };
+        let mut record = held.record.clone();
+        change(&mut record);
         write(&held.file, &record)?;
-        held.cursors = record.cursors;
+        held.record = record;
         Ok(())
     }
 }
@@ -280,14 +308,14 @@ mod tests {
     const BASE: &str = "https://api.plow.example/v1";
 
     #[test]
-    fn each_folder_has_its_own_lock_and_cursors() {
+    fn each_folder_has_its_own_lock_and_record() {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
         here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", "m1").unwrap();
+        here.saw("c1", &["m1".into()]).unwrap();
         let there = Receiving::new(home.path());
         there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
-        assert_eq!(there.cursors(), Cursors::new());
+        assert!(there.mark("c1").seen.is_empty());
 
         // Folders whose names only differ where a file name can't are apart.
         let dotted = Receiving::new(home.path());

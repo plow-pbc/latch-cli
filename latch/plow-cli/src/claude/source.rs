@@ -1,6 +1,7 @@
 //! Where the agent's chats and their messages come from: Plow chat (see
 //! `live`), or, in builds with the `test-source` feature, local files.
 
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use crate::api::Client;
@@ -11,6 +12,8 @@ use crate::failure::Failure;
 pub struct Agent {
     pub uid: String,
     pub name: String,
+    /// When Plow made it, if known.
+    pub created_at: Option<Timestamp>,
 }
 
 /// Plow's message record, as much of it as delivery reads.
@@ -22,6 +25,9 @@ pub struct Message {
     pub direction: String,
     pub body: String,
     pub sender: Sender,
+    /// When it was sent, not when Plow stored it.
+    #[serde(default)]
+    pub created_at: Option<Timestamp>,
     /// Plow's record of each file on the message.
     #[serde(default)]
     pub attachments: Vec<serde_json::Value>,
@@ -96,6 +102,66 @@ impl Chat {
     }
 }
 
+/// Which of a chat's messages the agent already had.
+pub struct Mark {
+    /// The uids of those last handed over or taken as history.
+    pub seen: Vec<String>,
+    pub history: History,
+}
+
+/// Which messages of a chat are history, never handed over.
+#[derive(PartialEq, Eq)]
+pub enum History {
+    /// The chat was read before: they are among `seen`.
+    Known,
+    /// The message with this uid, and every older one.
+    Through(String),
+    /// Those sent before this.
+    Before(Timestamp),
+}
+
+/// A chat's messages as a read found them, oldest first.
+pub struct Unread {
+    /// The uids of its history, when the mark didn't know them yet.
+    pub history: Vec<String>,
+    pub messages: Vec<Message>,
+}
+
+impl Mark {
+    fn ends_at(&self, message: &Message) -> bool {
+        match &self.history {
+            History::Known => false,
+            History::Through(last) => message.uid == *last,
+            History::Before(since) => message.created_at.is_some_and(|at| at < *since),
+        }
+    }
+
+    /// Whether `page`, newest first, reaches back to what the agent had, so
+    /// no older page is needed.
+    pub fn reached(&self, page: &[Message]) -> bool {
+        (page.iter()).any(|message| self.seen.contains(&message.uid) || self.ends_at(message))
+    }
+
+    /// What is unread of `messages`, newest first and whole pages, the
+    /// newest of them `page` long. A message is dated when it was sent, so
+    /// one Plow stored late can be older than one the agent had.
+    pub fn unread(&self, mut messages: Vec<Message>, page: usize) -> Unread {
+        let at = messages.iter().position(|message| self.ends_at(message));
+        let history = messages.split_off(match (at, &self.history) {
+            (Some(at), _) => at,
+            // Its last message is gone: only the newest page is new.
+            (None, History::Through(_)) => page,
+            (None, _) => messages.len(),
+        });
+        messages.retain(|message| !self.seen.contains(&message.uid));
+        messages.reverse();
+        Unread {
+            history: history.into_iter().rev().map(|m| m.uid).collect(),
+            messages,
+        }
+    }
+}
+
 pub trait Source: Send + Sync + 'static {
     /// The API base the agent is reached through, part of what receiving is
     /// kept under.
@@ -106,19 +172,16 @@ pub trait Source: Send + Sync + 'static {
     /// The agent's chats.
     fn chats(&self) -> impl Future<Output = Result<Vec<Chat>, Failure>> + Send;
 
-    /// The chat's messages after `cursor`, oldest first; all of them when
-    /// there is no cursor.
-    fn after(
+    /// The chat's messages the agent, with `mark`, hasn't had; none when
+    /// nothing may have changed there since it was last read.
+    fn unread(
         &self,
         chat: &str,
-        cursor: Option<&str>,
-    ) -> impl Future<Output = Result<Vec<Message>, Failure>> + Send;
-
-    /// The id of the chat's newest message.
-    fn newest(&self, chat: &str) -> impl Future<Output = Result<Option<String>, Failure>> + Send;
+        mark: &Mark,
+    ) -> impl Future<Output = Result<Option<Unread>, Failure>> + Send;
 
     /// The reactions added since last asked: Plow's event id for each, and
-    /// the message it is on, sender as who reacted. They keep no cursor.
+    /// the message it is on, sender as who reacted. None is remembered.
     fn reactions(&self) -> impl Future<Output = Vec<(String, Message)>> + Send {
         async { Vec::new() }
     }
@@ -164,7 +227,7 @@ pub mod dir {
     use std::path::PathBuf;
     use std::time::Duration;
 
-    use super::{Agent, Chat, Message, Source};
+    use super::{Agent, Chat, Mark, Message, Source, Unread};
     use crate::api::Client;
     use crate::failure::{FAILED, Failure, NOT_CONFIGURED};
 
@@ -203,6 +266,7 @@ pub mod dir {
             Ok(Agent {
                 uid: "agt_test".into(),
                 name: "test".into(),
+                created_at: None,
             })
         }
 
@@ -226,18 +290,11 @@ pub mod dir {
                 .collect())
         }
 
-        async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
+        async fn unread(&self, chat: &str, mark: &Mark) -> Result<Option<Unread>, Failure> {
             let mut messages = self.read(chat)?;
-            if let Some(at) =
-                cursor.and_then(|cursor| messages.iter().position(|m| m.uid == cursor))
-            {
-                messages.drain(..=at);
-            }
-            Ok(messages)
-        }
-
-        async fn newest(&self, chat: &str) -> Result<Option<String>, Failure> {
-            Ok(self.read(chat)?.pop().map(|m| m.uid))
+            messages.reverse();
+            let page = messages.len();
+            Ok(Some(mark.unread(messages, page)))
         }
 
         async fn changed(&self) {

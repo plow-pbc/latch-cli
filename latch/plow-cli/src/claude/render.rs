@@ -117,6 +117,7 @@ mod tests {
             uid: "msg_1".into(),
             chat_uid: "cht_1".into(),
             direction: "inbound".into(),
+            created_at: None,
             body: body.into(),
             sender: Sender {
                 kind: kind.into(),

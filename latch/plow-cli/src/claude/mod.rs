@@ -9,8 +9,8 @@
 //! inbound message, one at a time, to the plugin's module
 //! (`claude/plow/hooks/deliver.ts`), which takes it through the internal
 //! `inbox` tool, submits it as the plugin's prompt and acknowledges it once
-//! the prompt's turn starts. A chat's cursor moves only on that
-//! acknowledgement.
+//! the prompt's turn starts. A message counts as handed over only on
+//! that acknowledgement.
 
 mod inbox;
 mod install;

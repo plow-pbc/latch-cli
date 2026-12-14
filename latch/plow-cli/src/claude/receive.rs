@@ -1,21 +1,25 @@
 //! Once this server holds its folder's lock, hands the session each new
-//! inbound message of every chat, in order, one at a time, moving the chat's
-//! cursor once the plugin acknowledged it. Outbound messages move the
-//! cursor without a turn. A reaction someone adds is a turn too, past
-//! the cursor.
+//! inbound message of every chat, in order, one at a time, remembering it
+//! once the plugin acknowledged it. Outbound messages are remembered
+//! without a turn. A reaction someone adds is a turn too, not remembered.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
+
 use super::inbox::{Inbox, Turn};
 use super::receiving::Receiving;
 use super::render::{self, File};
-use super::source::{Message, Source};
+use super::source::{History, Message, Source};
 use crate::failure::Failure;
 
 /// After a source fails, how long until it is asked again.
 const RETRY: Duration = Duration::from_secs(5);
+/// An agent made longer ago than this may have received elsewhere, so its
+/// first session here starts from now.
+const NEW: SignedDuration = SignedDuration::from_hours(24);
 
 pub async fn run(
     source: Arc<impl Source>,
@@ -31,7 +35,17 @@ pub async fn run(
     // later, while no one received or before a waiting turn was taken, and
     // is delivered from its first message.
     if fresh {
-        until_ok(|| start_cursors(&*source, &receiving)).await;
+        // Every message a new agent was sent is unread; an older one's are
+        // history, read with read_chat.
+        let now = Timestamp::now();
+        let since = (agent.created_at)
+            .filter(|made| now.duration_since(*made) < NEW)
+            .unwrap_or(now);
+        until_ok(|| async {
+            let chats = source.chats().await?;
+            receiving.begin(chats.into_iter().map(|chat| chat.uid).collect(), since)
+        })
+        .await;
     }
     tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
 }
@@ -43,7 +57,6 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
         // Taken before the chats are, so each reaction's chat is among them,
         // and kept until they are.
         reactions.extend(source.reactions().await);
-        let cursors = receiving.cursors();
         let chats = match source.chats().await {
             Ok(chats) => chats,
             Err(_) => {
@@ -52,11 +65,18 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
             }
         };
         for chat in &chats {
-            let cursor = cursors.get(&chat.uid).cloned().flatten();
-            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
+            let mark = receiving.mark(&chat.uid);
+            let Ok(Some(unread)) = source.unread(&chat.uid, &mark).await else {
                 continue;
             };
-            for message in messages {
+            let saw = |uids: Vec<String>| {
+                until_ok(move || std::future::ready(receiving.saw(&chat.uid, &uids)))
+            };
+            // Before any message: from here on, what isn't remembered is new.
+            if mark.history != History::Known {
+                saw(unread.history).await;
+            }
+            for message in unread.messages {
                 if message.direction == "inbound" {
                     let files = save(source, &message, &receiving.files).await;
                     // The message's own identity, so a turn offered again,
@@ -67,9 +87,9 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
                     };
                     inbox.deliver(turn).await;
                 }
-                // Nothing later is offered until the cursor is kept: the
-                // plugin knows only the last turn it took.
-                until_ok(|| std::future::ready(receiving.advance(&chat.uid, &message.uid))).await;
+                // Nothing later is offered until this is kept: the plugin
+                // knows only the last turn it took.
+                saw(vec![message.uid]).await;
             }
         }
         // After the messages, so a reaction comes after the one it is on.
@@ -106,17 +126,6 @@ async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<Fil
         });
     }
     files
-}
-
-/// The first time the agent receives here, each chat starts after its newest
-/// message: what came before is history, read with read_chat.
-async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<(), Failure> {
-    let mut cursors = std::collections::BTreeMap::new();
-    for chat in source.chats().await? {
-        let newest = source.newest(&chat.uid).await?;
-        cursors.insert(chat.uid, newest);
-    }
-    receiving.begin(cursors)
 }
 
 /// What `attempt` gives once it succeeds, asked again after each failure.

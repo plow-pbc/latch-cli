@@ -931,6 +931,185 @@ mod tests {
         }
     }
 
+    /// `seconds` ago, to the second.
+    fn ago(seconds: i64) -> jiff::Timestamp {
+        jiff::Timestamp::from_second(jiff::Timestamp::now().as_second() - seconds).unwrap()
+    }
+
+    /// Nothing more comes, past the second read after a connect and the
+    /// read again after a message.
+    async fn nothing_more(agent: &mut Session) {
+        let (answer, failed) = agent.plugin(json!({"op": "next", "wait": 7})).await;
+        assert!(!failed, "{answer}");
+        assert_eq!(answer["turn"], Value::Null);
+    }
+
+    /// Until every message of `cht_1` there now was read.
+    async fn read(stub: &crate::claude::stub::Stub) {
+        connected(stub).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+
+    async fn takes(agent: &mut Session, bodies: &[&str]) {
+        for body in bodies {
+            let text = agent.take().await.expect(body);
+            assert!(text.contains(&format!(">{body}<")), "{body}: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn texts_sent_while_offline_or_reconnecting_arrive_once_with_live_ones() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.inbound("history");
+        let home = tempfile::tempdir().unwrap();
+        let first = Session::on(home.path(), live(&stub), false).await;
+        read(&stub).await;
+        first.end().await;
+
+        stub.inbound("offline 1");
+        stub.inbound("offline 2");
+        let mut next = Session::on(home.path(), live(&stub), false).await;
+        assert!(
+            next.offered().await["text"]
+                .as_str()
+                .unwrap()
+                .contains(">offline 1<")
+        );
+        // Live, while what was missed is still being handed over.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        stub.push(&stub.inbound("live"));
+        takes(&mut next, &["offline 1", "offline 2", "live"]).await;
+        nothing_more(&mut next).await;
+
+        stub.drop_sockets();
+        stub.inbound("reconnecting");
+        takes(&mut next, &["reconnecting"]).await;
+        nothing_more(&mut next).await;
+    }
+
+    /// With no record kept (nothing seeded one), what a new agent was sent
+    /// before its first connect is unread; what its chat held before the
+    /// agent was made is not.
+    #[tokio::test]
+    async fn a_new_agents_first_connect_gets_every_text_since_it_was_made() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.made(&ago(3600).to_string());
+        stub.sent("inbound", "for an earlier agent", ago(3700));
+        stub.sent("outbound", "Hey! I'm Aspen.", ago(3500));
+        let bodies: Vec<String> = (1..=120).map(|n| format!("number {n}")).collect();
+        for (body, at) in bodies.iter().zip(1..) {
+            stub.sent("inbound", body, ago(3000 - at));
+        }
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        let bodies: Vec<&str> = bodies.iter().map(String::as_str).collect();
+        takes(&mut agent, &bodies).await;
+        nothing_more(&mut agent).await;
+    }
+
+    #[tokio::test]
+    async fn an_older_agents_first_connect_starts_from_now() {
+        use crate::claude::stub::Stub;
+        for made in [ago(25 * 3600).to_string(), "no time".into()] {
+            let stub = Stub::start("");
+            stub.made(&made);
+            stub.sent("inbound", "history", ago(60));
+            let home = tempfile::tempdir().unwrap();
+            let mut agent = Session::on(home.path(), live(&stub), false).await;
+            read(&stub).await;
+            stub.push(&stub.sent("inbound", "new", ago(0)));
+            takes(&mut agent, &["new"]).await;
+            nothing_more(&mut agent).await;
+        }
+    }
+
+    /// Plow dates a text when it was sent: one it stores late is older than
+    /// what the agent already read or sent itself.
+    #[tokio::test]
+    async fn a_text_stored_late_arrives_though_the_agent_sent_something_since() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.sent("inbound", "history", ago(100));
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        read(&stub).await;
+        stub.push(&stub.sent("inbound", "question", ago(50)));
+        takes(&mut agent, &["question"]).await;
+        stub.push(&stub.sent("outbound", "my reply to it", ago(40)));
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        stub.push(&stub.sent("inbound", "late while live", ago(60)));
+        takes(&mut agent, &["late while live"]).await;
+        agent.end().await;
+
+        stub.sent("inbound", "late while offline", ago(55));
+        let mut next = Session::on(home.path(), live(&stub), false).await;
+        takes(&mut next, &["late while offline"]).await;
+        nothing_more(&mut next).await;
+    }
+
+    #[tokio::test]
+    async fn a_chat_that_cant_be_read_holds_back_no_other_and_is_read_once_it_can_be() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.made(&ago(3600).to_string());
+        stub.another_chat("cht_2");
+        let messages = "/v1/chats/cht_2/messages";
+        stub.answer("GET", messages, 500, json!({}));
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        stub.sent("inbound", "missed", ago(60));
+        takes(&mut agent, &["missed"]).await;
+        stub.push(&stub.sent("inbound", "live", ago(0)));
+        takes(&mut agent, &["live"]).await;
+
+        let mut waiting = stub.sent("outbound", "", ago(3700));
+        waiting["uid"] = json!("msg_of_2");
+        waiting["chat_uid"] = json!("cht_2");
+        waiting["direction"] = json!("inbound");
+        waiting["body"] = json!("in the other chat");
+        waiting["created_at"] = json!(ago(30).to_string());
+        let page = json!({"object": "list", "data": [waiting], "has_more": false});
+        stub.answer("GET", messages, 200, page);
+        takes(&mut agent, &["in the other chat"]).await;
+        nothing_more(&mut agent).await;
+    }
+
+    #[tokio::test]
+    async fn a_text_the_socket_missed_as_it_connected_arrives() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        read(&stub).await;
+        // Stored after the first read, and never sent to the socket.
+        stub.inbound("between");
+        takes(&mut agent, &["between"]).await;
+        nothing_more(&mut agent).await;
+    }
+
+    #[tokio::test]
+    async fn a_record_an_earlier_plow_kept_replays_nothing_and_loses_nothing() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.inbound("handed over 1");
+        stub.inbound("handed over 2");
+        let home = tempfile::tempdir().unwrap();
+        let first = Session::on(home.path(), live(&stub), false).await;
+        read(&stub).await;
+        first.end().await;
+        let kept = (fs::read_dir(home.path().join("claude/receive")).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .unwrap();
+        fs::write(&kept, r#"{"cursors":{"cht_1":"msg_2"}}"#).unwrap();
+        stub.inbound("offline");
+        let mut next = Session::on(home.path(), live(&stub), false).await;
+        takes(&mut next, &["offline"]).await;
+        nothing_more(&mut next).await;
+    }
+
     /// Without a credential, Plow's tools say so and the server keeps serving.
     #[tokio::test]
     async fn without_a_credential_the_tools_answer_no_credential() {
