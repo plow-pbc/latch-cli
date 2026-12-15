@@ -27,6 +27,9 @@ pub struct Agent {
     pub uid: String,
     pub name: String,
     pub line_uid: String,
+    /// When Plow made the agent, if it says.
+    #[serde(skip)]
+    pub created_at: Option<jiff::Timestamp>,
 }
 
 /// Plow's message record, with the fields plow passes on.
@@ -234,6 +237,8 @@ impl Client {
             uid: String,
             #[serde(default)]
             name: String,
+            #[serde(default)]
+            created_at: Option<String>,
         }
         let request = http
             .get(format!("{}/v1/agents/me", credential.api_base))
@@ -246,6 +251,7 @@ impl Client {
             uid: me.agent.uid,
             name: me.agent.name,
             line_uid: line.uid,
+            created_at: (me.agent.created_at).and_then(|at| at.parse().ok()),
         };
         let files = reqwest::Client::builder()
             .timeout(FILE_WITHIN)

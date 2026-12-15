@@ -8,13 +8,32 @@
 
 use std::path::PathBuf;
 
-use super::source::{Chat, Message, Participant};
+use super::source::{Began, Chat, Message, Participant};
 
 /// A file on a message, as delivery left it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum File {
     Saved(PathBuf),
     Unsaved { uid: String, why: String },
+}
+
+/// The note a session gets once receiving begins. `made`, when the agent
+/// was made, is given when it never received here before.
+pub fn began(began: &Began, made: Option<jiff::Timestamp>) -> String {
+    let time = |at: jiff::Timestamp| at.round(jiff::Unit::Second).unwrap_or(at);
+    let at = time(began.at);
+    let started = format!("this session started receiving texts at {at}. Texts sent before then");
+    let missed = match (began.stopped, made) {
+        (Some(heard), _) => format!(
+            "this session's connection to Plow dropped, so it wasn't receiving texts from {} until {at}. Texts sent then",
+            time(heard)
+        ),
+        (None, Some(made)) => format!("{started}, since the agent was created at {},", time(made)),
+        (None, None) => format!("{started}, while no session here received them,"),
+    };
+    format!(
+        "Plow: {missed} may not have been shown to you. Check your chats with list_chats and read_chat, and answer anything still open. A reply of yours in a chat doesn't mean you saw every text in it."
+    )
 }
 
 pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {

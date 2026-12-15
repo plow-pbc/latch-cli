@@ -529,6 +529,9 @@ async fn wait_for(events: &Mutex<Vec<Event>>, n: usize) -> Vec<Event> {
 fn uids(events: &[Event]) -> Vec<String> {
     let uid = |event: &Event| match event {
         Event::Message(message) => message.uid.clone(),
+        // Again: with when Plow was last heard from before.
+        Event::Ready { heard: Some(_) } => "Ready again".into(),
+        Event::Ready { heard: None } => "Ready".into(),
         other => format!("{other:?}"),
     };
     events.iter().map(uid).collect()
@@ -562,7 +565,7 @@ async fn it_receives_live_then_catches_up_after_a_dropped_socket_once_each() {
     stub.drop_sockets();
     stub.inbound("while down");
     let seen = wait_for(&events, 4).await;
-    assert_eq!(uids(&seen), ["Ready", "msg_2", "msg_3", "Ready"]);
+    assert_eq!(uids(&seen), ["Ready", "msg_2", "msg_3", "Ready again"]);
     receiving.abort();
 
     let requests = stub.requests();
@@ -630,7 +633,7 @@ async fn a_cursor_gone_from_history_is_a_gap() {
             Event::Gap {
                 chat_uid: CHAT.into()
             },
-            Event::Ready
+            Event::Ready { heard: None }
         ]
     );
 }

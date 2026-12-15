@@ -11,6 +11,14 @@ use crate::failure::Failure;
 pub struct Agent {
     pub uid: String,
     pub name: String,
+    pub created_at: Option<jiff::Timestamp>,
+}
+
+/// Receiving began at `at`: on this server's first connection, or on one
+/// after a drop, Plow last heard from at `stopped`.
+pub struct Began {
+    pub at: jiff::Timestamp,
+    pub stopped: Option<jiff::Timestamp>,
 }
 
 /// Plow's message record, as much of it as delivery reads.
@@ -123,6 +131,11 @@ pub trait Source: Send + Sync + 'static {
         async { Vec::new() }
     }
 
+    /// When receiving last began, if it did since last asked.
+    fn began(&self) -> Option<Began> {
+        None
+    }
+
     /// Returns once something new may have arrived.
     fn changed(&self) -> impl Future<Output = ()> + Send;
 
@@ -203,6 +216,7 @@ pub mod dir {
             Ok(Agent {
                 uid: "agt_test".into(),
                 name: "test".into(),
+                created_at: None,
             })
         }
 

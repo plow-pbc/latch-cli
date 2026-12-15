@@ -27,19 +27,36 @@ pub async fn run(
     let Ok(fresh) = receiving.take(folder, source.base(), &agent.uid) else {
         return;
     };
+    // When it was made, if the agent never received in this folder.
+    let made = receiving
+        .cursors()
+        .is_empty()
+        .then_some(agent.created_at)
+        .flatten();
     // Once kept, a record knows every chat there was: a chat it lacks came
     // later, while no one received or before a waiting turn was taken, and
     // is delivered from its first message.
     if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
-    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
+    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox, made));
 }
 
-/// Each new message of every chat, as it comes.
-async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
+/// Each new message of every chat, as it comes, after a note whenever
+/// receiving begins. `made`: when the agent, new here, was made.
+async fn deliver(
+    source: &impl Source,
+    receiving: &Receiving,
+    inbox: &Inbox,
+    made: Option<jiff::Timestamp>,
+) {
     let mut reactions = Vec::new();
     loop {
+        if let Some(began) = source.began() {
+            let id = format!("plow/began/{}", began.at);
+            let text = render::began(&began, made);
+            inbox.deliver(Turn { id, text }).await;
+        }
         // Taken before the chats are, so each reaction's chat is among them,
         // and kept until they are.
         reactions.extend(source.reactions().await);
