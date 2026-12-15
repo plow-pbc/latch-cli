@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::inbox::{Inbox, Turn};
 use super::receiving::Receiving;
 use super::render::{self, File};
-use super::source::{Message, Source};
+use super::source::{Began, Message, Source};
 use crate::failure::Failure;
 
 /// After a source fails, how long until it is asked again.
@@ -52,11 +52,7 @@ async fn deliver(
 ) {
     let mut reactions = Vec::new();
     loop {
-        if let Some(began) = source.began() {
-            let id = format!("plow/began/{}", began.at);
-            let text = render::began(&began, made);
-            inbox.deliver(Turn { id, text }).await;
-        }
+        tell(source, inbox, made).await;
         // Taken before the chats are, so each reaction's chat is among them,
         // and kept until they are.
         reactions.extend(source.reactions().await);
@@ -82,6 +78,7 @@ async fn deliver(
                         id: format!("{}/{}", message.chat_uid, message.uid),
                         text: render::prompt(&message, chat, &files),
                     };
+                    tell(source, inbox, made).await;
                     inbox.deliver(turn).await;
                 }
                 // Nothing later is offered until the cursor is kept: the
@@ -96,10 +93,24 @@ async fn deliver(
             };
             let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
             let text = render::prompt(&message, chat, &[]);
+            tell(source, inbox, made).await;
             inbox.deliver(Turn { id, text }).await;
         }
         source.changed().await;
     }
+}
+
+/// The note that receiving began, if it did since last told: ahead of the
+/// next turn, so a text it may have missed never comes before it. The start
+/// is timed now, once the cursors are kept.
+async fn tell(source: &impl Source, inbox: &Inbox, made: Option<jiff::Timestamp>) {
+    let (at, stopped) = match source.began() {
+        None => return,
+        Some(Began::Start) => (jiff::Timestamp::now(), None),
+        Some(Began::Again { at, heard }) => (at, Some(heard)),
+    };
+    let (id, text) = (format!("plow/began/{at}"), render::began(at, stopped, made));
+    inbox.deliver(Turn { id, text }).await;
 }
 
 /// Each file on `message`, saved in `folder`, or why it couldn't be: the

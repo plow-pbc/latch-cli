@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use super::source::{Agent, Began, Chat, Message, Sender, Source};
-use crate::api::{self, Client};
+use super::source::{Began, Chat, Message, Sender, Source};
+use crate::api::{self, Agent, Client};
 use crate::auth::Sources;
 use crate::failure::{FAILED, Failure};
 use crate::listen::{Event, Reaction, listen};
@@ -66,10 +66,7 @@ impl Live {
             }),
             reactions: Mutex::default(),
             // Due before the first delivery, ahead of any text it hands over.
-            began: Mutex::new(Some(Began {
-                at: jiff::Timestamp::now(),
-                stopped: None,
-            })),
+            began: Mutex::new(Some(Began::Start)),
         }
     }
 
@@ -115,13 +112,7 @@ impl Source for Live {
     }
 
     async fn agent(&self) -> Result<Agent, Failure> {
-        let client = self.client().await?;
-        let agent = client.agent();
-        Ok(Agent {
-            uid: agent.uid.clone(),
-            name: agent.name.clone(),
-            created_at: agent.created_at,
-        })
+        Ok(self.client().await?.agent().clone())
     }
 
     async fn chats(&self) -> Result<Vec<Chat>, Failure> {
@@ -241,8 +232,8 @@ impl Source for Live {
             Event::Ready { heard } => {
                 self.client.lock().unwrap().take();
                 let at = jiff::Timestamp::now();
-                if heard.is_some_and(|heard| at.duration_since(heard) >= QUIET) {
-                    *self.began.lock().unwrap() = Some(Began { at, stopped: heard });
+                if let Some(heard) = heard.filter(|heard| at.duration_since(*heard) >= QUIET) {
+                    *self.began.lock().unwrap() = Some(Began::Again { at, heard });
                 }
                 self.ring(None);
             }

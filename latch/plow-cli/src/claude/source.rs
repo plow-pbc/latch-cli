@@ -3,22 +3,17 @@
 
 use serde::Deserialize;
 
-use crate::api::Client;
+use crate::api::{Agent, Client};
 use crate::failure::Failure;
 
-/// The agent whose chats these are.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Agent {
-    pub uid: String,
-    pub name: String,
-    pub created_at: Option<jiff::Timestamp>,
-}
-
-/// Receiving began at `at`: at this server's start, or on a connection
-/// after a drop, Plow last heard from at `stopped`.
-pub struct Began {
-    pub at: jiff::Timestamp,
-    pub stopped: Option<jiff::Timestamp>,
+/// Receiving began: at this server's start, or on a connection at `at`
+/// after a drop, Plow last heard from at `heard`.
+pub enum Began {
+    Start,
+    Again {
+        at: jiff::Timestamp,
+        heard: jiff::Timestamp,
+    },
 }
 
 /// Plow's message record, as much of it as delivery reads.
@@ -216,6 +211,7 @@ pub mod dir {
             Ok(Agent {
                 uid: "agt_test".into(),
                 name: "test".into(),
+                line_uid: String::new(),
                 created_at: None,
             })
         }

@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use super::source::{Began, Chat, Message, Participant};
+use super::source::{Chat, Message, Participant};
 
 /// A file on a message, as delivery left it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,13 +17,18 @@ pub enum File {
     Unsaved { uid: String, why: String },
 }
 
-/// The note a session gets once receiving begins. `made`, when the agent
+/// The note a session gets once receiving begins at `at`, after Plow was
+/// last heard from at `stopped` if it began again. `made`, when the agent
 /// was made, is given when it never received here before.
-pub fn began(began: &Began, made: Option<jiff::Timestamp>) -> String {
+pub fn began(
+    at: jiff::Timestamp,
+    stopped: Option<jiff::Timestamp>,
+    made: Option<jiff::Timestamp>,
+) -> String {
     let time = |at: jiff::Timestamp| at.round(jiff::Unit::Second).unwrap_or(at);
-    let at = time(began.at);
+    let at = time(at);
     let started = format!("this session started receiving texts at {at}. Texts sent before then");
-    let missed = match (began.stopped, made) {
+    let missed = match (stopped, made) {
         (Some(heard), _) => format!(
             "this session's connection to Plow dropped, so it wasn't receiving texts from {} until {at}. Texts sent then",
             time(heard)

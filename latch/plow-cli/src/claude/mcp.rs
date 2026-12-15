@@ -963,6 +963,60 @@ mod tests {
         assert!(restart.ends_with(&old), "{restart}");
     }
 
+    /// The start note is timed once the cursors are kept: a text that came
+    /// while the server started, taken as history, is before that time.
+    #[tokio::test]
+    async fn the_start_note_is_timed_after_the_cursors_are_kept() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let source = live(&stub);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let sent = jiff::Timestamp::now().round(jiff::Unit::Second).unwrap();
+        stub.inbound("while it started");
+        let mut agent = Session::on(home.path(), source, false).await;
+        let note = agent.take().await.unwrap();
+        let rest = note.strip_prefix("Plow: this session started receiving texts at ");
+        let at = rest.and_then(|rest| rest.split_once('.')).unwrap().0;
+        assert!(at.parse::<jiff::Timestamp>().unwrap() >= sent, "{note}");
+    }
+
+    /// A reconnect while the start note waits for the plugin is told before
+    /// the texts it read back.
+    #[tokio::test]
+    async fn a_reconnect_while_the_start_note_waits_is_told_before_the_texts() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let stub = &stub;
+        let sockets = move |n: usize| async move {
+            while stub
+                .requests()
+                .iter()
+                .filter(|r| r.path.contains("/v1/ws?"))
+                .count()
+                < n
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            // Plow's connected frame, then Ready.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        };
+        let mut agent = Session::on(home.path(), live(stub), false).await;
+        let start = agent.offered().await;
+        sockets(1).await;
+        stub.drop_sockets();
+        stub.inbound("while it was down");
+        sockets(2).await;
+        agent.plugin(json!({"op": "ack", "id": start["id"]})).await;
+        let next = agent.take().await.unwrap();
+        assert!(
+            next.starts_with("Plow: this session's connection"),
+            "{next}"
+        );
+        assert!(agent.take().await.unwrap().contains(">while it was down<"));
+    }
+
     #[tokio::test]
     async fn every_message_after_the_cursor_arrives_however_many_came() {
         use crate::claude::stub::Stub;
