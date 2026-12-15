@@ -988,26 +988,14 @@ mod tests {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
-        let stub = &stub;
-        let sockets = move |n: usize| async move {
-            while stub
-                .requests()
-                .iter()
-                .filter(|r| r.path.contains("/v1/ws?"))
-                .count()
-                < n
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            // Plow's connected frame, then Ready.
-            tokio::time::sleep(Duration::from_millis(300)).await;
-        };
-        let mut agent = Session::on(home.path(), live(stub), false).await;
+        let source = live(&stub);
+        let ready = source.ready.clone();
+        let mut agent = Session::on(home.path(), source, false).await;
         let start = agent.offered().await;
-        sockets(1).await;
+        ready.notified().await;
         stub.drop_sockets();
         stub.inbound("while it was down");
-        sockets(2).await;
+        ready.notified().await;
         agent.plugin(json!({"op": "ack", "id": start["id"]})).await;
         let next = agent.take().await.unwrap();
         assert!(

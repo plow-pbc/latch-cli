@@ -40,6 +40,9 @@ pub struct Live {
     changed: Mutex<Changed>,
     reactions: Mutex<Vec<Reaction>>,
     began: Mutex<Option<Began>>,
+    /// Notified after each `Ready`, for tests to wait on.
+    #[cfg(test)]
+    pub ready: Arc<Notify>,
 }
 
 /// The chats to read: each with the number of the ring that marked it, so a
@@ -67,6 +70,8 @@ impl Live {
             reactions: Mutex::default(),
             // Due before the first delivery, ahead of any text it hands over.
             began: Mutex::new(Some(Began::Start)),
+            #[cfg(test)]
+            ready: Arc::default(),
         }
     }
 
@@ -236,6 +241,8 @@ impl Source for Live {
                     *self.began.lock().unwrap() = Some(Began::Again { at, heard });
                 }
                 self.ring(None);
+                #[cfg(test)]
+                self.ready.notify_one();
             }
             Event::Gap { .. } => {}
             Event::Reaction(added) => {
