@@ -3,14 +3,17 @@
 
 use serde::Deserialize;
 
-use crate::api::Client;
+use crate::api::{Agent, Client};
 use crate::failure::Failure;
 
-/// The agent whose chats these are.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Agent {
-    pub uid: String,
-    pub name: String,
+/// Receiving began: at this server's start, or on a connection at `at`
+/// after a drop, Plow last heard from at `heard`.
+pub enum Began {
+    Start,
+    Again {
+        at: jiff::Timestamp,
+        heard: jiff::Timestamp,
+    },
 }
 
 /// Plow's message record, as much of it as delivery reads.
@@ -123,6 +126,11 @@ pub trait Source: Send + Sync + 'static {
         async { Vec::new() }
     }
 
+    /// When receiving last began, if it did since last asked.
+    fn began(&self) -> Option<Began> {
+        None
+    }
+
     /// Returns once something new may have arrived.
     fn changed(&self) -> impl Future<Output = ()> + Send;
 
@@ -203,6 +211,8 @@ pub mod dir {
             Ok(Agent {
                 uid: "agt_test".into(),
                 name: "test".into(),
+                line_uid: String::new(),
+                created_at: None,
             })
         }
 

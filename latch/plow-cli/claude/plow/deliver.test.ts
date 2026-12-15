@@ -64,6 +64,17 @@ test('a turn handed out again after a reload is acknowledged, not submitted twic
   expect(seen.acked).toEqual(['t-1'])
 })
 
+test('a note that receiving began, taken between a turn and its offer again, does not make the turn go in twice', async ($, on) => {
+  const clock = mock.clock(on)
+  // The server restarted before t-1's ack kept its cursor: its note, then t-1 again.
+  const note = { id: 'plow/began/2026-12-15T01:46:00Z', text: 'Plow: this session started receiving' }
+  const seen = inbox(on, [{ id: 't-1', text: 'x' }, note, { id: 't-1', text: 'x' }])
+  await start($, on)
+  await clock.advance(2_000)
+  expect(seen.submitted).toEqual(['x', note.text])
+  expect(seen.acked).toEqual(['t-1', note.id, 't-1'])
+})
+
 test('a submit a hook drops is not acknowledged: the turn comes again and goes in', async ($, on) => {
   const clock = mock.clock(on)
   const seen = inbox(on, [{ id: 't-1', text: 'x' }], 1)

@@ -29,8 +29,8 @@ const HISTORY: u8 = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Event {
     /// Connected, with each watched chat's history read; again after every
-    /// reconnect.
-    Ready,
+    /// reconnect, with when an earlier connection last heard from Plow.
+    Ready { heard: Option<jiff::Timestamp> },
     /// A message in any of the agent's chats, the agent's own sends too.
     Message(Message),
     /// The chat's cursor is not in its newest history: what came between
@@ -138,7 +138,8 @@ async fn connected(
             None => on(Event::Gap { chat_uid: chat }),
         }
     }
-    on(Event::Ready);
+    on(Event::Ready { heard: seen.heard });
+    seen.heard = Some(jiff::Timestamp::now());
 
     let mut ping = tokio::time::interval(PING);
     ping.tick().await;
@@ -150,6 +151,7 @@ async fn connected(
                 Some(Err(err)) => return Err(unreachable(err)),
                 Some(Ok(frame)) => {
                     heard = true;
+                    seen.heard = Some(jiff::Timestamp::now());
                     match frame.as_text().and_then(|text| serde_json::from_str(text).ok()) {
                         Some(Frame::MessageReceived { data }) => seen.pass(data.message, on),
                         Some(Frame::ReactionAdded(added)) => on(Event::Reaction(added)),
@@ -203,13 +205,16 @@ fn tls() -> Result<Connector, tokio_websockets::Error> {
     Connector::new()
 }
 
-/// The uids already passed on.
+/// The uids already passed on, and when Plow was last heard from.
 #[derive(Default)]
-struct Seen(HashSet<String>);
+struct Seen {
+    uids: HashSet<String>,
+    heard: Option<jiff::Timestamp>,
+}
 
 impl Seen {
     fn pass(&mut self, message: Message, on: &mut impl FnMut(Event)) {
-        if self.0.insert(message.uid.clone()) {
+        if self.uids.insert(message.uid.clone()) {
             on(Event::Message(message));
         }
     }

@@ -32,6 +32,9 @@ const FIX = 'Check that plow is on the PATH this session was started with, then 
 // so it is the same however often it is offered. Shaped: a change of what is
 // kept declines an earlier version's value.
 const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-1' })
+// The last note that receiving began, kept apart: a new server's note, taken
+// before a message offered again, must not hide that message as taken.
+const lastNote = atom({ plugin: 'plow', key: 'last-note' } as const, null as string | null, { shape: 'last-1' })
 
 type Turn = { id: string; text: string }
 
@@ -109,7 +112,8 @@ export const register: Register = on => {
       if (!turn) return
       // A turn this session already took (its ack was lost, or this module
       // reloaded after recording it) is only acknowledged.
-      if ((await read($, last)) !== turn.id) {
+      const note = turn.id.startsWith('plow/began/')
+      if ((note ? await read($, lastNote) : await read($, last)) !== turn.id) {
         const submitted = await $.prompt.submit({ text: turn.text }).catch(error => ({ drop: String(error) }))
         if (submitted && typeof submitted === 'object' && 'drop' in submitted && submitted.drop !== undefined) {
           // Not taken: the server offers it again.
@@ -118,7 +122,8 @@ export const register: Register = on => {
         }
         // Recorded once taken: a reload before the record shows it twice,
         // never not at all.
-        await update($, last, () => turn.id).catch(() => undefined)
+        const record = note ? update($, lastNote, () => turn.id) : update($, last, () => turn.id)
+        await record.catch(() => undefined)
       }
       await call({ op: 'ack', id: turn.id })
     }

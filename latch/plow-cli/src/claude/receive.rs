@@ -11,7 +11,7 @@ use std::time::Duration;
 use super::inbox::{Inbox, Turn};
 use super::receiving::Receiving;
 use super::render::{self, File};
-use super::source::{Message, Source};
+use super::source::{Began, Message, Source};
 use crate::failure::Failure;
 
 /// After a source fails, how long until it is asked again.
@@ -27,19 +27,32 @@ pub async fn run(
     let Ok(fresh) = receiving.take(folder, source.base(), &agent.uid) else {
         return;
     };
+    // When it was made, if the agent never received in this folder.
+    let made = receiving
+        .cursors()
+        .is_empty()
+        .then_some(agent.created_at)
+        .flatten();
     // Once kept, a record knows every chat there was: a chat it lacks came
     // later, while no one received or before a waiting turn was taken, and
     // is delivered from its first message.
     if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
-    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox));
+    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox, made));
 }
 
-/// Each new message of every chat, as it comes.
-async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
+/// Each new message of every chat, as it comes, after a note whenever
+/// receiving begins. `made`: when the agent, new here, was made.
+async fn deliver(
+    source: &impl Source,
+    receiving: &Receiving,
+    inbox: &Inbox,
+    made: Option<jiff::Timestamp>,
+) {
     let mut reactions = Vec::new();
     loop {
+        tell(source, inbox, made).await;
         // Taken before the chats are, so each reaction's chat is among them,
         // and kept until they are.
         reactions.extend(source.reactions().await);
@@ -65,6 +78,7 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
                         id: format!("{}/{}", message.chat_uid, message.uid),
                         text: render::prompt(&message, chat, &files),
                     };
+                    tell(source, inbox, made).await;
                     inbox.deliver(turn).await;
                 }
                 // Nothing later is offered until the cursor is kept: the
@@ -79,10 +93,24 @@ async fn deliver(source: &impl Source, receiving: &Receiving, inbox: &Inbox) {
             };
             let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
             let text = render::prompt(&message, chat, &[]);
+            tell(source, inbox, made).await;
             inbox.deliver(Turn { id, text }).await;
         }
         source.changed().await;
     }
+}
+
+/// The note that receiving began, if it did since last told: ahead of the
+/// next turn, so a text it may have missed never comes before it. The start
+/// is timed now, once the cursors are kept.
+async fn tell(source: &impl Source, inbox: &Inbox, made: Option<jiff::Timestamp>) {
+    let (at, stopped) = match source.began() {
+        None => return,
+        Some(Began::Start) => (jiff::Timestamp::now(), None),
+        Some(Began::Again { at, heard }) => (at, Some(heard)),
+    };
+    let (id, text) = (format!("plow/began/{at}"), render::began(at, stopped, made));
+    inbox.deliver(Turn { id, text }).await;
 }
 
 /// Each file on `message`, saved in `folder`, or why it couldn't be: the

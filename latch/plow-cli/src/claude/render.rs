@@ -17,6 +17,30 @@ pub enum File {
     Unsaved { uid: String, why: String },
 }
 
+/// The note a session gets once receiving begins at `at`, after Plow was
+/// last heard from at `stopped` if it began again. `made`, when the agent
+/// was made, is given when it never received here before.
+pub fn began(
+    at: jiff::Timestamp,
+    stopped: Option<jiff::Timestamp>,
+    made: Option<jiff::Timestamp>,
+) -> String {
+    let time = |at: jiff::Timestamp| at.round(jiff::Unit::Second).unwrap_or(at);
+    let at = time(at);
+    let started = format!("this session started receiving texts at {at}. Texts sent before then");
+    let missed = match (stopped, made) {
+        (Some(heard), _) => format!(
+            "this session's connection to Plow dropped, so it wasn't receiving texts from {} until {at}. Texts sent then",
+            time(heard)
+        ),
+        (None, Some(made)) => format!("{started}, since the agent was created at {},", time(made)),
+        (None, None) => format!("{started}, while no session here received them,"),
+    };
+    format!(
+        "Plow: {missed} may not have been shown to you. Check your chats with list_chats and read_chat, and reply to what is still open and meant for you, following the usual rules for groups. A reply of yours in a chat doesn't mean you saw every text in it."
+    )
+}
+
 pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
     let sender = &message.sender;
     // Owner only when Plow says so: a member whose role in the chat is owner.

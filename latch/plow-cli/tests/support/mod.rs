@@ -302,7 +302,8 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
     match (method, path) {
         ("GET", "/v1/agents/me") => (
             200,
-            json!({"agent": {"uid": AGENT, "name": "Aspen"}, "line": {"uid": LINE}, "chats": []}),
+            json!({"agent": {"uid": AGENT, "name": "Aspen", "created_at": "2026-12-07T11:59:00.250Z"},
+                "line": {"uid": LINE}, "chats": []}),
         ),
         ("GET", "/v1/chats") => {
             let (trusted, participants) = state.chat.clone().unwrap_or_else(|| {

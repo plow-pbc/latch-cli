@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use tokio::sync::Notify;
 
-use super::source::{Agent, Chat, Message, Sender, Source};
-use crate::api::{self, Client};
+use super::source::{Began, Chat, Message, Sender, Source};
+use crate::api::{self, Agent, Client};
 use crate::auth::Sources;
 use crate::failure::{FAILED, Failure};
 use crate::listen::{Event, Reaction, listen};
@@ -23,6 +23,11 @@ const PAGE: u8 = 100;
 /// How long a chat left unread (a read failed, or a cursor couldn't be
 /// kept) waits before it is read again without a ring.
 const AGAIN: Duration = Duration::from_secs(5);
+/// How long Plow may go unheard across a reconnect before the session is
+/// told it may have missed texts (Plow answers a ping every 30 seconds).
+/// Tests see every reconnect.
+const QUIET: jiff::SignedDuration =
+    jiff::SignedDuration::from_secs(if cfg!(test) { 0 } else { 60 });
 
 pub struct Live {
     sources: Sources,
@@ -34,6 +39,10 @@ pub struct Live {
     bell: Notify,
     changed: Mutex<Changed>,
     reactions: Mutex<Vec<Reaction>>,
+    began: Mutex<Option<Began>>,
+    /// Notified after each `Ready`, for tests to wait on.
+    #[cfg(test)]
+    pub ready: Arc<Notify>,
 }
 
 /// The chats to read: each with the number of the ring that marked it, so a
@@ -59,6 +68,10 @@ impl Live {
                 rings: 0,
             }),
             reactions: Mutex::default(),
+            // Due before the first delivery, ahead of any text it hands over.
+            began: Mutex::new(Some(Began::Start)),
+            #[cfg(test)]
+            ready: Arc::default(),
         }
     }
 
@@ -104,12 +117,7 @@ impl Source for Live {
     }
 
     async fn agent(&self) -> Result<Agent, Failure> {
-        let client = self.client().await?;
-        let agent = client.agent();
-        Ok(Agent {
-            uid: agent.uid.clone(),
-            name: agent.name.clone(),
-        })
+        Ok(self.client().await?.agent().clone())
     }
 
     async fn chats(&self) -> Result<Vec<Chat>, Failure> {
@@ -207,6 +215,10 @@ impl Source for Live {
         turns
     }
 
+    fn began(&self) -> Option<Began> {
+        self.began.lock().unwrap().take()
+    }
+
     async fn changed(&self) {
         let unread = !self.changed.lock().unwrap().chats.is_empty();
         match unread {
@@ -222,9 +234,15 @@ impl Source for Live {
         // fail the same way, and receiving waits on them.
         let _ = listen(&self.sources, Vec::new, |event| match event {
             Event::Message(message) => self.ring(Some(message.chat_uid)),
-            Event::Ready => {
+            Event::Ready { heard } => {
                 self.client.lock().unwrap().take();
+                let at = jiff::Timestamp::now();
+                if let Some(heard) = heard.filter(|heard| at.duration_since(*heard) >= QUIET) {
+                    *self.began.lock().unwrap() = Some(Began::Again { at, heard });
+                }
                 self.ring(None);
+                #[cfg(test)]
+                self.ready.notify_one();
             }
             Event::Gap { .. } => {}
             Event::Reaction(added) => {

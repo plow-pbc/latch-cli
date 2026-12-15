@@ -572,10 +572,22 @@ mod tests {
         crate::claude::live::Live::new(sources)
     }
 
-    /// Until the receiving server's socket is open: its cursors are kept.
-    async fn connected(stub: &crate::claude::stub::Stub) {
-        let opened = || stub.requests().iter().any(|r| r.path.contains("/v1/ws?"));
-        while !opened() {
+    /// Until `agent` took the note that it began receiving, and the
+    /// receiving server's socket is ready: its cursors are kept.
+    async fn connected(stub: &crate::claude::stub::Stub, agent: &mut Session) {
+        let note = agent.take().await.unwrap();
+        assert!(note.starts_with("Plow: this session started"), "{note}");
+        ready(stub).await;
+    }
+
+    /// Until the socket is ready: the chats were listed again after it opened.
+    async fn ready(stub: &crate::claude::stub::Stub) {
+        let ready = || {
+            let requests = stub.requests();
+            let opened = requests.iter().position(|r| r.path.contains("/v1/ws?"));
+            opened.is_some_and(|at| requests[at..].iter().any(|r| r.path == "/v1/chats"))
+        };
+        while !ready() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -588,7 +600,7 @@ mod tests {
         stub.inbound("before this session");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
 
         // Codes and links keep their underscores both ways.
         let hello = stub.inbound("CODE_1#STATE_2 then a_");
@@ -677,7 +689,7 @@ mod tests {
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let send = json!({"chat": CHAT, "text": "Shall I book it?"});
         let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
         let message = &sent["message"]["uid"];
@@ -733,7 +745,7 @@ mod tests {
         );
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let hello = stub.inbound("Morning, all");
         stub.push(&hello);
         let text = agent.take().await.unwrap();
@@ -753,7 +765,7 @@ mod tests {
         let stub = Stub::start("/plow");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let photo = stub.inbound_file(Some("map.jpg"), b"jpg");
         let odd = stub.inbound_file(Some("notes.t xt\""), b"txt");
         let mut lost = stub.inbound_file(Some("scan.pdf"), b"pdf");
@@ -811,7 +823,7 @@ mod tests {
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let first = stub.inbound_file(Some("a.jpg"), b"a");
         stub.inbound_file(Some("b.jpg"), b"b");
         stub.push(&first);
@@ -836,7 +848,7 @@ mod tests {
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let typing = || {
             (stub.requests().iter())
                 .filter(|r| r.path == format!("/v1/chats/{CHAT}/typing"))
@@ -890,9 +902,10 @@ mod tests {
         });
         let mut agent =
             Session::on(home.path(), crate::claude::live::Live::new(sources), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         fs::write(&token, "two").unwrap();
         stub.drop_sockets();
+        agent.take().await.unwrap();
         // The reconnect reads every chat again, with the token it found.
         let read_with_two = || {
             (stub.requests().iter()).any(|r| {
@@ -912,6 +925,86 @@ mod tests {
         assert_eq!(last.authorization.as_deref(), Some("Bearer two"));
     }
 
+    /// Each time receiving begins, at start or after a drop, the session is
+    /// told what it may have missed, with the times it knows.
+    #[tokio::test]
+    async fn the_session_is_told_when_it_began_receiving_and_what_it_may_have_missed() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let tail = " may not have been shown to you. Check your chats with list_chats and read_chat, and reply to what is still open and meant for you, following the usual rules for groups. A reply of yours in a chat doesn't mean you saw every text in it.";
+        // A new agent, texted before its first session: the note comes first.
+        crate::claude::seed(home.path(), Path::new(FOLDER), &stub.base, "agt_1").unwrap();
+        stub.inbound("Are you there?");
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        let start = agent.take().await.unwrap();
+        println!("first start: {start}");
+        let new = format!(
+            ". Texts sent before then, since the agent was created at 2026-12-07T11:59:00Z,{tail}"
+        );
+        assert!(start.ends_with(&new), "{start}");
+        assert!(agent.take().await.unwrap().contains(">Are you there?<"));
+        ready(&stub).await;
+
+        stub.drop_sockets();
+        let again = agent.take().await.unwrap();
+        println!("reconnect: {again}");
+        let dropped =
+            "Plow: this session's connection to Plow dropped, so it wasn't receiving texts from 20";
+        assert!(again.starts_with(dropped), "{again}");
+        let then = format!("Z. Texts sent then{tail}");
+        assert!(again.ends_with(&then), "{again}");
+
+        agent.end().await;
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        let restart = agent.take().await.unwrap();
+        println!("restart: {restart}");
+        let old = format!(". Texts sent before then, while no session here received them,{tail}");
+        assert!(restart.ends_with(&old), "{restart}");
+    }
+
+    /// The start note is timed once the cursors are kept: a text that came
+    /// while the server started, taken as history, is before that time.
+    #[tokio::test]
+    async fn the_start_note_is_timed_after_the_cursors_are_kept() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let source = live(&stub);
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let sent = jiff::Timestamp::now().round(jiff::Unit::Second).unwrap();
+        stub.inbound("while it started");
+        let mut agent = Session::on(home.path(), source, false).await;
+        let note = agent.take().await.unwrap();
+        let rest = note.strip_prefix("Plow: this session started receiving texts at ");
+        let at = rest.and_then(|rest| rest.split_once('.')).unwrap().0;
+        assert!(at.parse::<jiff::Timestamp>().unwrap() >= sent, "{note}");
+    }
+
+    /// A reconnect while the start note waits for the plugin is told before
+    /// the texts it read back.
+    #[tokio::test]
+    async fn a_reconnect_while_the_start_note_waits_is_told_before_the_texts() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let source = live(&stub);
+        let ready = source.ready.clone();
+        let mut agent = Session::on(home.path(), source, false).await;
+        let start = agent.offered().await;
+        ready.notified().await;
+        stub.drop_sockets();
+        stub.inbound("while it was down");
+        ready.notified().await;
+        agent.plugin(json!({"op": "ack", "id": start["id"]})).await;
+        let next = agent.take().await.unwrap();
+        assert!(
+            next.starts_with("Plow: this session's connection"),
+            "{next}"
+        );
+        assert!(agent.take().await.unwrap().contains(">while it was down<"));
+    }
+
     #[tokio::test]
     async fn every_message_after_the_cursor_arrives_however_many_came() {
         use crate::claude::stub::Stub;
@@ -919,7 +1012,7 @@ mod tests {
         stub.inbound("seen");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub).await;
+        connected(&stub, &mut agent).await;
         let mut last = Value::Null;
         for n in 1..=101 {
             last = stub.inbound(&format!("number {n}"));
