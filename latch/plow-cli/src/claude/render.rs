@@ -37,7 +37,7 @@ pub fn began(
         (None, None) => format!("{started}, while no session here received them,"),
     };
     format!(
-        "Plow: {missed} may not have been shown to you. Check your chats with list_chats and read_chat, and answer anything still open. A reply of yours in a chat doesn't mean you saw every text in it."
+        "Plow: {missed} may not have been shown to you. Check your chats with list_chats and read_chat, and reply to what is still open and meant for you, following the usual rules for groups. A reply of yours in a chat doesn't mean you saw every text in it."
     )
 }
 
