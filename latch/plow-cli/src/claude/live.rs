@@ -65,7 +65,11 @@ impl Live {
                 rings: 0,
             }),
             reactions: Mutex::default(),
-            began: Mutex::default(),
+            // Due before the first delivery, ahead of any text it hands over.
+            began: Mutex::new(Some(Began {
+                at: jiff::Timestamp::now(),
+                stopped: None,
+            })),
         }
     }
 
@@ -237,7 +241,7 @@ impl Source for Live {
             Event::Ready { heard } => {
                 self.client.lock().unwrap().take();
                 let at = jiff::Timestamp::now();
-                if heard.is_none_or(|heard| at.duration_since(heard) >= QUIET) {
+                if heard.is_some_and(|heard| at.duration_since(heard) >= QUIET) {
                     *self.began.lock().unwrap() = Some(Began { at, stopped: heard });
                 }
                 self.ring(None);

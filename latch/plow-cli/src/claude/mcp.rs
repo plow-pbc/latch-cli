@@ -572,15 +572,24 @@ mod tests {
         crate::claude::live::Live::new(sources)
     }
 
-    /// Until the receiving server's socket is open: its cursors are kept,
-    /// and `agent` has taken the note that it began receiving.
+    /// Until `agent` took the note that it began receiving, and the
+    /// receiving server's socket is ready: its cursors are kept.
     async fn connected(stub: &crate::claude::stub::Stub, agent: &mut Session) {
-        let opened = || stub.requests().iter().any(|r| r.path.contains("/v1/ws?"));
-        while !opened() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
         let note = agent.take().await.unwrap();
         assert!(note.starts_with("Plow: this session started"), "{note}");
+        ready(stub).await;
+    }
+
+    /// Until the socket is ready: the chats were listed again after it opened.
+    async fn ready(stub: &crate::claude::stub::Stub) {
+        let ready = || {
+            let requests = stub.requests();
+            let opened = requests.iter().position(|r| r.path.contains("/v1/ws?"));
+            opened.is_some_and(|at| requests[at..].iter().any(|r| r.path == "/v1/chats"))
+        };
+        while !ready() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// Plow chat itself, as a stub Plow serves it to the agent `agt_1`.
@@ -924,6 +933,9 @@ mod tests {
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
         let tail = " may not have been shown to you. Check your chats with list_chats and read_chat, and answer anything still open. A reply of yours in a chat doesn't mean you saw every text in it.";
+        // A new agent, texted before its first session: the note comes first.
+        crate::claude::seed(home.path(), Path::new(FOLDER), &stub.base, "agt_1").unwrap();
+        stub.inbound("Are you there?");
         let mut agent = Session::on(home.path(), live(&stub), false).await;
         let start = agent.take().await.unwrap();
         println!("first start: {start}");
@@ -931,6 +943,8 @@ mod tests {
             ". Texts sent before then, since the agent was created at 2026-12-07T11:59:00Z,{tail}"
         );
         assert!(start.ends_with(&new), "{start}");
+        assert!(agent.take().await.unwrap().contains(">Are you there?<"));
+        ready(&stub).await;
 
         stub.drop_sockets();
         let again = agent.take().await.unwrap();

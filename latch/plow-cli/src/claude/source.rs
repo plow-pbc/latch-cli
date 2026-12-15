@@ -14,7 +14,7 @@ pub struct Agent {
     pub created_at: Option<jiff::Timestamp>,
 }
 
-/// Receiving began at `at`: on this server's first connection, or on one
+/// Receiving began at `at`: at this server's start, or on a connection
 /// after a drop, Plow last heard from at `stopped`.
 pub struct Began {
     pub at: jiff::Timestamp,
