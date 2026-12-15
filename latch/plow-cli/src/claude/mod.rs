@@ -12,6 +12,7 @@
 //! the prompt's turn starts. A message counts as handed over only on
 //! that acknowledgement.
 
+mod catchup;
 mod inbox;
 mod install;
 #[cfg_attr(feature = "test-source", allow(dead_code))]

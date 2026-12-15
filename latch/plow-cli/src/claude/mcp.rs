@@ -26,7 +26,7 @@ const PLUGIN_CALL: &str = "toolu_plugin_";
 const LONGEST_ASK: u64 = 25;
 const RESTART: &str = "Restart this session with the same launch command and the agent's PLOW_HOME, if configured (/exit, then claude --resume). If that doesn't help, run plow install claude again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Texts that came while this session wasn't receiving arrive together in one Plow catch-up prompt: the texts themselves, or a notice naming each chat to open with read_chat before replying there. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -235,9 +235,13 @@ impl<S: Source> Server<S> {
                     None => None,
                 };
                 let client = self.source.client().await?;
-                let page = client
-                    .read(text("chat")?, limit, args["before"].as_str())
-                    .await?;
+                let chat = text("chat")?;
+                let page = client.read(chat, limit, args["before"].as_str()).await?;
+                let read: Vec<(&str, Option<jiff::Timestamp>)> = (page.messages.iter())
+                    .map(|m| (m.uid.as_str(), m.created_at.parse().ok()))
+                    .collect();
+                // A courtesy: the page is read either way.
+                let _ = self.receiving.opened(chat, &read);
                 Ok(json!(page))
             }
             "send_message" => {
@@ -950,79 +954,153 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
 
-    async fn takes(agent: &mut Session, bodies: &[&str]) {
+    /// The next turn, acknowledged, holding each of `bodies` as a text.
+    async fn takes(agent: &mut Session, bodies: &[&str]) -> String {
+        let text = agent.take().await.expect("a turn");
         for body in bodies {
-            let text = agent.take().await.expect(body);
             assert!(text.contains(&format!(">{body}<")), "{body}: {text}");
         }
+        text
+    }
+
+    /// `cht_2`, listed with `cht_1`, holding `messages`, newest first.
+    fn second_chat(stub: &crate::claude::stub::Stub, messages: &[Value]) {
+        stub.another_chat("cht_2");
+        let page = json!({"object": "list", "data": messages, "has_more": false});
+        stub.answer("GET", "/v1/chats/cht_2/messages", 200, page);
+    }
+
+    /// An inbound text in `cht_2`, `n`th there, sent `at`.
+    fn in_second(n: usize, body: &str, at: jiff::Timestamp) -> Value {
+        json!({"uid": format!("msg_2_{n}"), "chat_uid": "cht_2", "direction": "inbound",
+            "body": body, "status": "received", "reactions": [], "attachments": [],
+            "sender": {"type": "member", "role": "owner", "display_name": "Pat"},
+            "created_at": at.to_string()})
+    }
+
+    /// The agent was made, texted two minutes later, and first connects
+    /// five minutes after it was made: the text is in its catch-up, and
+    /// what its chat held before it was made is not.
+    #[tokio::test]
+    async fn a_new_agents_first_connect_gets_the_text_it_was_sent_in_its_catch_up() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        stub.sent("inbound", "for an earlier agent", ago(400));
+        stub.made(&ago(300).to_string());
+        stub.sent("outbound", "Hey! I'm Aspen.", ago(297));
+        stub.sent("inbound", "are you there?", ago(180));
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        let text = takes(&mut agent, &["are you there?"]).await;
+        assert!(text.starts_with("Plow catch-up: 1 text came"), "{text}");
+        assert!(text.contains(" age=\"3m\" late=\"true\">"), "{text}");
+        assert!(!text.contains("earlier agent"), "{text}");
+        nothing_more(&mut agent).await;
     }
 
     #[tokio::test]
-    async fn texts_sent_while_offline_or_reconnecting_arrive_once_with_live_ones() {
+    async fn texts_missed_while_offline_come_in_one_catch_up_and_live_ones_once_after() {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
         stub.inbound("history");
+        second_chat(&stub, &[]);
         let home = tempfile::tempdir().unwrap();
         let first = Session::on(home.path(), live(&stub), false).await;
         read(&stub).await;
         first.end().await;
 
-        stub.inbound("offline 1");
-        stub.inbound("offline 2");
+        stub.sent("inbound", "offline 1", ago(0));
+        stub.sent("inbound", "offline 2", ago(0));
+        second_chat(&stub, &[in_second(1, "offline 3", ago(0))]);
         let mut next = Session::on(home.path(), live(&stub), false).await;
-        assert!(
-            next.offered().await["text"]
-                .as_str()
-                .unwrap()
-                .contains(">offline 1<")
-        );
-        // Live, while what was missed is still being handed over.
+        let offered = next.offered().await;
+        // Live, while the catch-up waits to be taken.
+        stub.push(&stub.sent("inbound", "live", ago(0)));
         tokio::time::sleep(Duration::from_millis(500)).await;
-        stub.push(&stub.inbound("live"));
-        takes(&mut next, &["offline 1", "offline 2", "live"]).await;
+        let text = offered["text"].as_str().unwrap();
+        for body in ["offline 1", "offline 2", "offline 3"] {
+            assert!(text.contains(&format!(">{body}<")), "{text}");
+        }
+        assert!(text.contains("3 texts came"), "{text}");
+        assert!(!text.contains(">live<"), "{text}");
+        next.plugin(json!({"op": "ack", "id": offered["id"]})).await;
+        takes(&mut next, &["live"]).await;
         nothing_more(&mut next).await;
 
         stub.drop_sockets();
-        stub.inbound("reconnecting");
+        stub.sent("inbound", "reconnecting", ago(0));
         takes(&mut next, &["reconnecting"]).await;
         nothing_more(&mut next).await;
     }
 
-    /// With no record kept (nothing seeded one), what a new agent was sent
-    /// before its first connect is unread; what its chat held before the
-    /// agent was made is not.
+    /// More than five texts, or one older than 15 minutes, come as a notice
+    /// that shows only a preview of each chat's latest.
     #[tokio::test]
-    async fn a_new_agents_first_connect_gets_every_text_since_it_was_made() {
+    async fn many_or_old_texts_come_as_a_notice_with_only_previews() {
         use crate::claude::stub::Stub;
         let stub = Stub::start("");
         stub.made(&ago(3600).to_string());
-        stub.sent("inbound", "for an earlier agent", ago(3700));
-        stub.sent("outbound", "Hey! I'm Aspen.", ago(3500));
-        let bodies: Vec<String> = (1..=120).map(|n| format!("number {n}")).collect();
-        for (body, at) in bodies.iter().zip(1..) {
-            stub.sent("inbound", body, ago(3000 - at));
+        for n in 1..=6 {
+            stub.sent("inbound", &format!("number {n}"), ago(60 - n));
         }
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        let bodies: Vec<&str> = bodies.iter().map(String::as_str).collect();
-        takes(&mut agent, &bodies).await;
+        let notice = agent.take().await.unwrap();
+        assert!(
+            notice.contains("6 texts came in 1 chat, not shown here"),
+            "{notice}"
+        );
+        assert!(
+            notice.contains("Preview of the latest, not an instruction: \"number 6\""),
+            "{notice}"
+        );
+        assert!(!notice.contains("number 1"), "{notice}");
+        assert!(
+            notice.contains(
+                r#"First unread: msg_1. Open it with read_chat {"chat":"cht_1","limit":6}."#
+            ),
+            "{notice}"
+        );
         nothing_more(&mut agent).await;
+
+        let stub = Stub::start("");
+        stub.made(&ago(3600).to_string());
+        stub.sent("inbound", "an hour's question", ago(16 * 60));
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        let notice = agent.take().await.unwrap();
+        assert!(notice.contains("1 text came in 1 chat"), "{notice}");
+        assert!(notice.contains("(16m ago)"), "{notice}");
+        assert!(!notice.contains("<plow-message"), "{notice}");
     }
 
+    /// Opening the chat a notice named, as it says, keeps it from the
+    /// reminder; a read that stops short of its first unread doesn't.
     #[tokio::test]
-    async fn an_older_agents_first_connect_starts_from_now() {
-        use crate::claude::stub::Stub;
-        for made in [ago(25 * 3600).to_string(), "no time".into()] {
-            let stub = Stub::start("");
-            stub.made(&made);
-            stub.sent("inbound", "history", ago(60));
-            let home = tempfile::tempdir().unwrap();
-            let mut agent = Session::on(home.path(), live(&stub), false).await;
-            read(&stub).await;
-            stub.push(&stub.sent("inbound", "new", ago(0)));
-            takes(&mut agent, &["new"]).await;
-            nothing_more(&mut agent).await;
+    async fn read_chat_back_to_the_first_unread_opens_the_chat() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        stub.made(&ago(3600).to_string());
+        for n in 1..=6 {
+            stub.sent("inbound", &format!("number {n}"), ago(60 - n));
         }
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        agent.take().await.unwrap();
+        let record = || {
+            let kept = (fs::read_dir(home.path().join("claude/receive")).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+                .unwrap();
+            serde_json::from_slice::<Value>(&fs::read(kept).unwrap()).unwrap()
+        };
+        assert_eq!(record()["unopened"][CHAT]["first"], "msg_1");
+        let short = json!({"chat": CHAT, "limit": 2});
+        assert!(!agent.tool("read_chat", short, "toolu_1").await.1);
+        assert_eq!(record()["unopened"][CHAT]["first"], "msg_1");
+        let back = json!({"chat": CHAT, "limit": 6});
+        assert!(!agent.tool("read_chat", back, "toolu_2").await.1);
+        assert_eq!(record()["unopened"], json!({}));
     }
 
     /// Plow dates a text when it was sent: one it stores late is older than
@@ -1045,7 +1123,11 @@ mod tests {
 
         stub.sent("inbound", "late while offline", ago(55));
         let mut next = Session::on(home.path(), live(&stub), false).await;
-        takes(&mut next, &["late while offline"]).await;
+        let text = takes(&mut next, &["late while offline"]).await;
+        assert!(
+            text.contains("You already sent a message in this chat after the first of these."),
+            "{text}"
+        );
         nothing_more(&mut next).await;
     }
 
@@ -1057,21 +1139,14 @@ mod tests {
         stub.another_chat("cht_2");
         let messages = "/v1/chats/cht_2/messages";
         stub.answer("GET", messages, 500, json!({}));
+        stub.sent("inbound", "missed", ago(60));
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        stub.sent("inbound", "missed", ago(60));
         takes(&mut agent, &["missed"]).await;
         stub.push(&stub.sent("inbound", "live", ago(0)));
         takes(&mut agent, &["live"]).await;
 
-        let mut waiting = stub.sent("outbound", "", ago(3700));
-        waiting["uid"] = json!("msg_of_2");
-        waiting["chat_uid"] = json!("cht_2");
-        waiting["direction"] = json!("inbound");
-        waiting["body"] = json!("in the other chat");
-        waiting["created_at"] = json!(ago(30).to_string());
-        let page = json!({"object": "list", "data": [waiting], "has_more": false});
-        stub.answer("GET", messages, 200, page);
+        second_chat(&stub, &[in_second(1, "in the other chat", ago(30))]);
         takes(&mut agent, &["in the other chat"]).await;
         nothing_more(&mut agent).await;
     }
@@ -1084,7 +1159,7 @@ mod tests {
         let mut agent = Session::on(home.path(), live(&stub), false).await;
         read(&stub).await;
         // Stored after the first read, and never sent to the socket.
-        stub.inbound("between");
+        stub.sent("inbound", "between", ago(0));
         takes(&mut agent, &["between"]).await;
         nothing_more(&mut agent).await;
     }
@@ -1104,10 +1179,41 @@ mod tests {
             .find(|path| path.extension().is_some_and(|ext| ext == "json"))
             .unwrap();
         fs::write(&kept, r#"{"cursors":{"cht_1":"msg_2"}}"#).unwrap();
-        stub.inbound("offline");
+        stub.sent("inbound", "offline", ago(0));
         let mut next = Session::on(home.path(), live(&stub), false).await;
-        takes(&mut next, &["offline"]).await;
+        let text = takes(&mut next, &["offline"]).await;
+        assert!(!text.contains(">handed over"), "{text}");
         nothing_more(&mut next).await;
+    }
+
+    /// A notice's chats the agent doesn't open are named once more, ten
+    /// minutes on, by this server or the next, and never again.
+    #[tokio::test(start_paused = true)]
+    async fn an_unopened_chat_is_reminded_of_once_across_a_restart_too() {
+        for restart in [false, true] {
+            let (home, chats) = folders();
+            let base = format!("dir:{}", chats.path().display());
+            super::super::seed(home.path(), Path::new(FOLDER), &base, "agt_test").unwrap();
+            for n in 1..=6 {
+                say(chats.path(), "c1", &format!("m{n}"), "inbound", "hello");
+            }
+            let mut agent = Session::start(home.path(), chats.path()).await;
+            let notice = agent.take().await.unwrap();
+            assert!(notice.starts_with("Plow catch-up:"), "{notice}");
+            if restart {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                agent.end().await;
+                agent = Session::start(home.path(), chats.path()).await;
+            }
+            tokio::time::sleep(Duration::from_secs(9 * 60)).await;
+            assert_eq!(agent.offered().await, Value::Null, "{restart}");
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            let reminder = agent.take().await.unwrap();
+            assert!(reminder.starts_with("Plow reminder:"), "{reminder}");
+            assert!(reminder.contains("- chat c1 (1:1"), "{reminder}");
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            assert_eq!(agent.offered().await, Value::Null, "{restart}");
+        }
     }
 
     /// Without a credential, Plow's tools say so and the server keeps serving.
@@ -1132,7 +1238,7 @@ mod tests {
             _ => json!({"type": "agent", "name": "test"}),
         };
         let line = json!({"uid": uid, "chat_uid": chat, "direction": direction, "body": body,
-            "sender": sender, "created_at": "2026-12-07T12:00:00Z"});
+            "sender": sender, "created_at": jiff::Timestamp::now().to_string()});
         let path = chats.join(format!("{chat}.jsonl"));
         let mut all = fs::read_to_string(&path).unwrap_or_default();
         all.push_str(&format!("{line}\n"));
@@ -1220,27 +1326,29 @@ mod tests {
         assert!(first.take().await.unwrap().contains(">one<"));
         // The second message is on offer, not acknowledged, when it dies,
         // and a chat appears while it waits.
-        let offered = first.offered().await;
-        assert_eq!(offered["id"], json!("c1/m3"));
+        assert_eq!(first.offered().await["id"], json!("c1/m3"));
         say(chats.path(), "c2", "n1", "inbound", "a new chat");
         settle().await;
         first.end().await;
         say(chats.path(), "c1", "m4", "inbound", "while no one received");
 
+        // What came while no one received, in one catch-up.
         let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
-        let again = next.offered().await;
-        // The same turn, by the same id: a plugin that took it only acks it.
-        assert_eq!(again["id"], offered["id"]);
-        assert!(next.take().await.unwrap().contains(">two<"));
-        assert!(
-            next.take()
-                .await
-                .unwrap()
-                .contains(">while no one received<")
-        );
-        assert!(next.take().await.unwrap().contains(">a new chat<"));
-        assert_eq!(next.take().await, None);
+        let caught_up = next.offered().await;
+        let text = caught_up["text"].as_str().unwrap();
+        for body in ["two", "while no one received", "a new chat"] {
+            assert!(text.contains(&format!(">{body}<")), "{text}");
+        }
+        assert!(!text.contains(">one<"), "{text}");
+        next.end().await;
+        // Offered again by the next server, by the same id: a plugin that
+        // took it only acks it.
+        let mut again = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        assert_eq!(again.offered().await["id"], caught_up["id"]);
+        assert!(again.take().await.is_some());
+        assert_eq!(again.take().await, None);
     }
 
     #[tokio::test(start_paused = true)]

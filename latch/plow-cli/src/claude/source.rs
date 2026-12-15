@@ -28,6 +28,10 @@ pub struct Message {
     /// When it was sent, not when Plow stored it.
     #[serde(default)]
     pub created_at: Option<Timestamp>,
+    /// Plow's `mentions`: each tag in it, `is_me` when it is this agent's
+    /// line; none when Plow doesn't know who it tags.
+    #[serde(default)]
+    pub mentions: Option<Vec<serde_json::Value>>,
     /// Plow's record of each file on the message.
     #[serde(default)]
     pub attachments: Vec<serde_json::Value>,
@@ -125,6 +129,16 @@ pub struct Unread {
     /// The uids of its history, when the mark didn't know them yet.
     pub history: Vec<String>,
     pub messages: Vec<Message>,
+    /// Every message read past the history, newest first.
+    pub listed: Vec<Listed>,
+}
+
+/// A message's place in its chat.
+pub struct Listed {
+    pub uid: String,
+    pub outbound: bool,
+    /// Already handed over, or history.
+    pub seen: bool,
 }
 
 impl Mark {
@@ -153,11 +167,19 @@ impl Mark {
             (None, History::Through(_)) => page,
             (None, _) => messages.len(),
         });
+        let listed = (messages.iter())
+            .map(|message| Listed {
+                uid: message.uid.clone(),
+                outbound: message.direction == "outbound",
+                seen: self.seen.contains(&message.uid),
+            })
+            .collect();
         messages.retain(|message| !self.seen.contains(&message.uid));
         messages.reverse();
         Unread {
             history: history.into_iter().rev().map(|m| m.uid).collect(),
             messages,
+            listed,
         }
     }
 }
@@ -179,6 +201,15 @@ pub trait Source: Send + Sync + 'static {
         chat: &str,
         mark: &Mark,
     ) -> impl Future<Output = Result<Option<Unread>, Failure>> + Send;
+
+    /// Whether what is read next is read because the source connected,
+    /// since last asked: what it finds came while nothing received.
+    fn sweeping(&self) -> bool;
+
+    /// Whether the message `uid` came live, as it arrived.
+    fn heard(&self, _uid: &str) -> bool {
+        false
+    }
 
     /// The reactions added since last asked: Plow's event id for each, and
     /// the message it is on, sender as who reacted. None is remembered.
@@ -225,6 +256,7 @@ pub mod dir {
     //! first. A message arrives by appending its line.
 
     use std::path::PathBuf;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
 
     use super::{Agent, Chat, Mark, Message, Source, Unread};
@@ -234,12 +266,18 @@ pub mod dir {
     pub struct Dir {
         folder: PathBuf,
         base: String,
+        /// Until first read: what the folder holds came while none received.
+        sweep: AtomicBool,
     }
 
     impl Dir {
         pub fn new(folder: PathBuf) -> Dir {
             let base = format!("dir:{}", folder.display());
-            Dir { folder, base }
+            Dir {
+                folder,
+                base,
+                sweep: AtomicBool::new(true),
+            }
         }
 
         fn read(&self, chat: &str) -> Result<Vec<Message>, Failure> {
@@ -295,6 +333,10 @@ pub mod dir {
             messages.reverse();
             let page = messages.len();
             Ok(Some(mark.unread(messages, page)))
+        }
+
+        fn sweeping(&self) -> bool {
+            self.sweep.swap(false, Ordering::SeqCst)
         }
 
         async fn changed(&self) {

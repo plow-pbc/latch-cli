@@ -609,7 +609,15 @@ esac
         let records: Vec<_> = records
             .map(|entry| fs::read_to_string(entry.path()).unwrap())
             .collect();
-        assert_eq!(records, [r#"{"cursors":{}}"#]);
+        assert_eq!(records.len(), 1);
+        let record: serde_json::Value = serde_json::from_str(&records[0]).unwrap();
+        let chats = record.as_object().unwrap().values();
+        assert!(
+            chats
+                .into_iter()
+                .all(|known| *known == serde_json::json!({})),
+            "{record}"
+        );
         let creates = creates(dir.path());
         assert_eq!(creates.len(), 4);
         assert!(creates.iter().all(|create| *create == creates[0]));

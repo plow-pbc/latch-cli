@@ -52,6 +52,9 @@ pub struct Message {
     /// Every reaction on the message now, each with its `actor`.
     #[serde(default)]
     pub reactions: Vec<Value>,
+    /// Who the message tags; none when Plow doesn't know.
+    #[serde(default, skip_serializing)]
+    pub mentions: Option<Vec<Value>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -18,8 +18,14 @@ pub enum File {
 }
 
 pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
+    let reaction = message.reaction.is_some();
+    format!("{}{}", tag(message, chat, files, ""), ask(chat, reaction))
+}
+
+/// Who sent `message`, as the tag's `from`: owner only when Plow says so,
+/// a member whose role in the chat is owner. Then their name, if known.
+pub fn sender(message: &Message) -> (&str, Option<&str>) {
     let sender = &message.sender;
-    // Owner only when Plow says so: a member whose role in the chat is owner.
     let from = match (sender.kind.as_str(), sender.role.as_deref()) {
         ("member", Some("owner")) => "owner",
         (kind, _) => kind,
@@ -28,27 +34,28 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
         .line
         .as_ref()
         .and_then(|line| line.display_name.as_deref());
-    let name = match sender.name.as_deref().or(line) {
+    (from, sender.name.as_deref().or(line))
+}
+
+/// The message's tag, with `extra` attributes, then a line for each file
+/// that wasn't saved.
+pub fn tag(message: &Message, chat: &Chat, files: &[File], extra: &str) -> String {
+    let (from, name) = sender(message);
+    let name = match name {
         Some(name) => format!(" name=\"{}\"", escape(name)),
         None => String::new(),
     };
-    let (group, ask) = match chat.is_group() {
-        true => (
-            format!(
-                " group=\"true\" trusted=\"{}\" members=\"{}\"",
-                chat.trusted,
-                escape(&members(chat))
-            ),
-            "This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use",
+    let group = match chat.is_group() {
+        true => format!(
+            " group=\"true\" trusted=\"{}\" members=\"{}\"",
+            chat.trusted,
+            escape(&members(chat))
         ),
-        false => (String::new(), "Reply with"),
+        false => String::new(),
     };
-    let (reaction, ask) = match &message.reaction {
-        Some(emoji) => (
-            format!(" reaction=\"{}\"", escape(emoji)),
-            "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use",
-        ),
-        None => (String::new(), ask),
+    let reaction = match &message.reaction {
+        Some(emoji) => format!(" reaction=\"{}\"", escape(emoji)),
+        None => String::new(),
     };
     let saved: Vec<String> = (files.iter())
         .filter_map(|file| match file {
@@ -70,18 +77,35 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
             File::Saved(_) => None,
         })
         .collect();
-    let chat = escape(&message.chat_uid);
     format!(
-        "<plow-message chat=\"{chat}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}>{}</plow-message>\n{unsaved}{ask} send_message (chat {chat}); text written here is not sent.\nIf you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message.",
+        "<plow-message chat=\"{}\" message=\"{}\" from=\"{}\"{name}{group}{file}{reaction}{extra}>{}</plow-message>\n{unsaved}",
+        escape(&message.chat_uid),
         escape(&message.uid),
         escape(from),
         message.body.replace('<', "&lt;").replace('>', "&gt;"),
     )
 }
 
+/// How to answer in `chat`, since the sender never sees the session.
+pub fn ask(chat: &Chat, reaction: bool) -> String {
+    let ask = match (reaction, chat.is_group()) {
+        (true, _) => {
+            "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use"
+        }
+        (false, true) => {
+            "This is a group: reply only if this message asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use"
+        }
+        (false, false) => "Reply with",
+    };
+    let chat = escape(&chat.uid);
+    format!(
+        "{ask} send_message (chat {chat}); text written here is not sent.\nIf you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
+    )
+}
+
 /// Who else is in the chat: each person by name, the owner marked, then each
 /// other agent.
-fn members(chat: &Chat) -> String {
+pub fn members(chat: &Chat) -> String {
     let named = (chat.participants.iter()).filter_map(|participant| match participant {
         Participant::Member { display_name, role } => {
             let name = display_name.as_deref().unwrap_or("someone");
@@ -99,7 +123,7 @@ fn members(chat: &Chat) -> String {
     named.collect::<Vec<_>>().join(", ")
 }
 
-fn escape(value: &str) -> String {
+pub fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('"', "&quot;")
@@ -118,6 +142,7 @@ mod tests {
             chat_uid: "cht_1".into(),
             direction: "inbound".into(),
             created_at: None,
+            mentions: None,
             body: body.into(),
             sender: Sender {
                 kind: kind.into(),

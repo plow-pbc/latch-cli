@@ -81,7 +81,8 @@ versions and on the rows above: `clap`, `serde`, `serde_json`, `tokio`,
 `reqwest` (Plow's chat API), `tokio-websockets` (Plow's WebSocket, here over
 `wss://` with its `rustls-platform-verifier` feature, the system's roots as
 reqwest uses them), `futures-util` and `tempfile` (each file of the Claude
-Code plugin, and the receiver's cursor record, replaced whole). One more, pulled 2026-12-07:
+Code plugin, and the receiver's record of what it handed over, replaced whole),
+`jiff` (when a text was sent, against when the agent was made). One more, pulled 2026-12-07:
 
 | Crate | Used for | Downloads (all / 90 d) | Stars | Owner | Version (released) | License |
 |---|---|---|---|---|---|---|

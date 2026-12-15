@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::catchup::Unopened;
 use super::source::{History, Mark};
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
@@ -47,6 +48,8 @@ struct Record {
     /// The uids of each chat's messages last handed over or taken as
     /// history, the latest last.
     seen: BTreeMap<String, Vec<String>>,
+    /// The chats a catch-up named that the agent hasn't opened.
+    unopened: BTreeMap<String, Unopened>,
 }
 
 /// The lock this server holds, and the agent's record.
@@ -167,9 +170,76 @@ impl Receiving {
         self.keep(|record| {
             record.cursors.remove(chat);
             record.since.remove(chat);
-            let seen = record.seen.entry(chat.into()).or_default();
-            seen.extend_from_slice(uids);
-            seen.drain(..seen.len().saturating_sub(REMEMBERED));
+            remember(record, chat, uids);
+        })
+    }
+
+    /// A catch-up was taken: the uids in `seen` are handed over, and the
+    /// chats in `unopened` wait to be opened.
+    pub fn caught_up(
+        &self,
+        seen: &[(String, Vec<String>)],
+        unopened: &[(String, Unopened)],
+    ) -> Result<(), Failure> {
+        self.keep(|record| {
+            for (chat, uids) in seen {
+                remember(record, chat, uids);
+            }
+            for (chat, entry) in unopened {
+                // A chat named again is unopened from its earlier first.
+                let first = record
+                    .unopened
+                    .remove(chat)
+                    .map(|old| (old.first, old.sent));
+                let mut entry = entry.clone();
+                if let Some((uid, sent)) = first {
+                    (entry.first, entry.sent) = (uid, sent);
+                }
+                record.unopened.insert(chat.clone(), entry);
+            }
+        })
+    }
+
+    /// The agent read `page` of `chat`, each message by its uid and when it
+    /// was sent: one reaching back to its first unread opens it.
+    pub fn opened(&self, chat: &str, page: &[(&str, Option<Timestamp>)]) -> Result<(), Failure> {
+        let opens = {
+            let held = self.held.lock().unwrap();
+            let entry = held
+                .as_ref()
+                .and_then(|held| held.record.unopened.get(chat));
+            entry.is_some_and(|entry| {
+                (page.iter()).any(|(uid, sent)| {
+                    *uid == entry.first
+                        || (sent.is_some() && entry.sent.is_some() && *sent < entry.sent)
+                })
+            })
+        };
+        match opens {
+            true => self.keep(|record| drop(record.unopened.remove(chat))),
+            false => Ok(()),
+        }
+    }
+
+    /// The chats still unopened, and when the first was noticed.
+    pub fn unopened(&self) -> Vec<(String, Unopened)> {
+        let held = self.held.lock().unwrap();
+        let record = &held.as_ref().expect("the lock taken").record;
+        record.unopened.clone().into_iter().collect()
+    }
+
+    /// The reminder of `chats` was taken: none is reminded of again.
+    pub fn reminded(&self, chats: &[(String, Unopened)]) -> Result<(), Failure> {
+        self.keep(|record| {
+            for (chat, entry) in chats {
+                if record
+                    .unopened
+                    .get(chat)
+                    .is_some_and(|now| now.noticed == entry.noticed)
+                {
+                    record.unopened.remove(chat);
+                }
+            }
         })
     }
 
@@ -182,6 +252,12 @@ impl Receiving {
         held.record = record;
         Ok(())
     }
+}
+
+fn remember(record: &mut Record, chat: &str, uids: &[String]) {
+    let seen = record.seen.entry(chat.into()).or_default();
+    seen.extend_from_slice(uids);
+    seen.drain(..seen.len().saturating_sub(REMEMBERED));
 }
 
 fn in_use() -> Failure {

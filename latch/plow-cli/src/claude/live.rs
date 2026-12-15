@@ -6,7 +6,7 @@
 //! changed, so what came while the socket was down is read too, but for
 //! reactions: one added while the socket was down is never handed over.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -38,12 +38,16 @@ pub struct Live {
     bell: Notify,
     changed: Mutex<Changed>,
     reactions: Mutex<Vec<Reaction>>,
+    /// The messages the socket brought.
+    heard: Mutex<HashSet<String>>,
 }
 
 /// The chats to read: each with the number of the ring that marked it, so a
 /// read that raced a newer ring keeps the mark.
 struct Changed {
     every: bool,
+    /// Set with `every` by a connect, until asked.
+    sweep: bool,
     chats: HashMap<String, u64>,
     rings: u64,
 }
@@ -59,10 +63,12 @@ impl Live {
             bell: Notify::new(),
             changed: Mutex::new(Changed {
                 every: true,
+                sweep: true,
                 chats: HashMap::new(),
                 rings: 0,
             }),
             reactions: Mutex::default(),
+            heard: Mutex::default(),
         }
     }
 
@@ -74,7 +80,7 @@ impl Live {
             Some(chat) => {
                 changed.chats.insert(chat, ring);
             }
-            None => changed.every = true,
+            None => (changed.every, changed.sweep) = (true, true),
         }
         drop(changed);
         self.bell.notify_one();
@@ -192,12 +198,21 @@ impl Source for Live {
                 body: quote,
                 sender: sender(reaction["actor"].clone()),
                 created_at: None,
+                mentions: None,
                 attachments: Vec::new(),
                 reaction: Some(emoji.to_owned()),
             };
             turns.push((event_id, message));
         }
         turns
+    }
+
+    fn sweeping(&self) -> bool {
+        std::mem::take(&mut self.changed.lock().unwrap().sweep)
+    }
+
+    fn heard(&self, uid: &str) -> bool {
+        self.heard.lock().unwrap().contains(uid)
     }
 
     async fn changed(&self) {
@@ -222,7 +237,10 @@ impl Source for Live {
         // Until Plow refuses the credential for good; the API calls then
         // fail the same way, and receiving waits on them.
         let receiving = listen(&self.sources, Vec::new, |event| match event {
-            Event::Message(message) => self.ring(Some(message.chat_uid)),
+            Event::Message(message) => {
+                self.heard.lock().unwrap().insert(message.uid);
+                self.ring(Some(message.chat_uid));
+            }
             Event::Ready => {
                 self.client.lock().unwrap().take();
                 self.ring(None);
@@ -270,6 +288,7 @@ fn message(message: api::Message) -> Message {
         body: message.body,
         sender: sender(message.sender),
         created_at: message.created_at.parse().ok(),
+        mentions: message.mentions,
         attachments: message.attachments,
         reaction: None,
     }
