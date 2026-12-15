@@ -576,10 +576,17 @@ mod tests {
         crate::claude::live::Live::new(sources)
     }
 
-    /// Until the receiving server's socket is open: its cursors are kept.
+    /// Until the receiving server's socket is open and `cht_1` was read
+    /// after it: what comes later isn't what that read found missed.
     async fn connected(stub: &crate::claude::stub::Stub) {
-        let opened = || stub.requests().iter().any(|r| r.path.contains("/v1/ws?"));
-        while !opened() {
+        let read = || {
+            let requests = stub.requests();
+            let opened = requests.iter().position(|r| r.path.contains("/v1/ws?"));
+            opened.is_some_and(|at| {
+                (requests[at..].iter()).any(|r| r.path.starts_with("/v1/chats/cht_1/messages"))
+            })
+        };
+        while !read() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     }
@@ -948,12 +955,6 @@ mod tests {
         assert_eq!(answer["turn"], Value::Null);
     }
 
-    /// Until every message of `cht_1` there now was read.
-    async fn read(stub: &crate::claude::stub::Stub) {
-        connected(stub).await;
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
-
     /// The next turn, acknowledged, holding each of `bodies` as a text.
     async fn takes(agent: &mut Session, bodies: &[&str]) -> String {
         let text = agent.take().await.expect("a turn");
@@ -1006,7 +1007,7 @@ mod tests {
         second_chat(&stub, &[]);
         let home = tempfile::tempdir().unwrap();
         let first = Session::on(home.path(), live(&stub), false).await;
-        read(&stub).await;
+        connected(&stub).await;
         first.end().await;
 
         stub.sent("inbound", "offline 1", ago(0));
@@ -1112,7 +1113,7 @@ mod tests {
         stub.sent("inbound", "history", ago(100));
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        read(&stub).await;
+        connected(&stub).await;
         stub.push(&stub.sent("inbound", "question", ago(50)));
         takes(&mut agent, &["question"]).await;
         stub.push(&stub.sent("outbound", "my reply to it", ago(40)));
@@ -1157,7 +1158,7 @@ mod tests {
         let stub = Stub::start("");
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
-        read(&stub).await;
+        connected(&stub).await;
         // Stored after the first read, and never sent to the socket.
         stub.sent("inbound", "between", ago(0));
         takes(&mut agent, &["between"]).await;
@@ -1172,7 +1173,7 @@ mod tests {
         stub.inbound("handed over 2");
         let home = tempfile::tempdir().unwrap();
         let first = Session::on(home.path(), live(&stub), false).await;
-        read(&stub).await;
+        connected(&stub).await;
         first.end().await;
         let kept = (fs::read_dir(home.path().join("claude/receive")).unwrap())
             .map(|entry| entry.unwrap().path())
