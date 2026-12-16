@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -593,57 +593,41 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// A line with each number as `#`.
-fn shape(line: &str) -> String {
-    let mut shaped = String::new();
+/// A line's words: its text between its numbers.
+fn shape(line: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if !c.is_ascii_digit() {
-            shaped.push(c);
+            words.last_mut().expect("one at least").push(c);
             continue;
         }
-        shaped.push('#');
         while chars
             .next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
             .is_some()
         {}
+        words.push(String::new());
     }
-    shaped
-}
-
-/// A line the page updates on its own, such as a live quote: its place
-/// among the reviewed lines, and its words, which bind it there.
-#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
-pub struct Live {
-    at: usize,
-    shape: String,
-}
-
-impl Live {
-    pub fn new(at: usize, line: &str) -> Self {
-        Live {
-            at,
-            shape: shape(line),
-        }
-    }
+    words
 }
 
 /// A reviewed context (`Core::review`) hashed: the document, the element's
 /// identity and what it acts on, the page title and the lines around it
-/// (a `live` line by its words alone, in its place), with `fields` the whole text of the
+/// (those at `live` by their words alone), with `fields` the whole text of the
 /// fields it submits too. A confirmation, and an action judged on that
 /// context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool, live: &[Live]) -> String {
+pub fn fingerprint(reviewed: &Value, fields: bool, live: &[usize]) -> String {
     let lines: Vec<Value> = reviewed["lines"]
         .as_array()
         .into_iter()
         .flatten()
         .enumerate()
         .map(|(at, line)| {
-            let shaped = shape(line.as_str().unwrap_or_default());
-            live.iter()
-                .find(|live| live.at == at && live.shape == shaped)
-                .map_or_else(|| line.clone(), |live| json!(live))
+            if live.contains(&at) {
+                json!(shape(line.as_str().unwrap_or_default()))
+            } else {
+                line.clone()
+            }
         })
         .collect();
     let bound = json!([
@@ -684,22 +668,20 @@ mod tests {
 
     #[test]
     fn a_live_line_is_bound_in_its_place_by_its_words() {
-        let page = |quote: &str, price: &str| json!({"lines": [format!("Nasdaq: Bid {quote}"), "Price $10.00", format!("Price {price}")]});
+        let page = |quote: &str, price: &str| json!({"lines": [format!("Nasdaq: Bid {quote} • Recipient #"), "Price $10.00", format!("Price {price}")]});
         let issued = page("$412.35", "$10.00");
-        let live = [Live::new(0, "Nasdaq: Bid $412.35")];
-        let print = fingerprint(&issued, false, &live);
+        let print = fingerprint(&issued, false, &[0]);
         assert_eq!(
-            fingerprint(&page("$1,009.80", "$10.00"), false, &live),
+            fingerprint(&page("$1,009.80", "$10.00"), false, &[0]),
             print
         );
         for changed in [
-            json!({"lines": ["NYSE: Bid $412.35", "Price $10.00", "Price $10.00"]}),
+            json!({"lines": ["NYSE: Bid $412.35 • Recipient #", "Price $10.00", "Price $10.00"]}),
+            json!({"lines": ["Nasdaq: Bid $412.35 • Recipient 42", "Price $10.00", "Price $10.00"]}),
             // A steady line shaped like the live one.
             page("$412.35", "$100.00"),
-            // The live line moved: bound whole where it is now.
-            json!({"lines": ["Price $10.00", "Nasdaq: Bid $412.35", "Price $10.00"]}),
         ] {
-            assert_ne!(fingerprint(&changed, false, &live), print, "{changed}");
+            assert_ne!(fingerprint(&changed, false, &[0]), print, "{changed}");
         }
     }
 

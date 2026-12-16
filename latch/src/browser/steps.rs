@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, Live, fingerprint, strings};
+use super::core::{Action, Guard, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -73,8 +73,8 @@ pub struct Confirmation {
     /// around it and the fields it submits, hashed: any change makes the
     /// confirmation stale.
     fingerprint: String,
-    /// The lines bound by their words and the numbers that held.
-    live: Vec<Live>,
+    /// The places of the lines bound by their words alone.
+    live: Vec<usize>,
     used: bool,
 }
 
@@ -799,10 +799,8 @@ impl Run<'_> {
         let live = judged
             .map_err(|_| model_unavailable(&self.model, "a click or Enter"))?
             .into_iter()
-            .zip(&lines)
             .enumerate()
-            .filter(|(_, (p, _))| *p >= LIVE_P)
-            .map(|(at, (_, line))| Live::new(at, line))
+            .filter_map(|(at, p)| (p >= LIVE_P).then_some(at))
             .collect();
         let id = self.issue(kind, &reviewed, live);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
@@ -836,7 +834,7 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<Live>) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<usize>) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
