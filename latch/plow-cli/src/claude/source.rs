@@ -63,6 +63,8 @@ pub struct Chat {
 pub enum Participant {
     Member {
         #[serde(default)]
+        uid: Option<String>,
+        #[serde(default)]
         display_name: Option<String>,
         /// `owner` or `member`.
         #[serde(default)]
@@ -74,6 +76,12 @@ pub enum Participant {
         relationship: Option<String>,
         #[serde(default)]
         line: Option<Line>,
+        /// What the agent is called; Plow falls back to its line's name.
+        #[serde(default)]
+        name: Option<String>,
+        /// The member the agent works for.
+        #[serde(default)]
+        represents_participant_uid: Option<String>,
     },
     #[serde(other)]
     Other,

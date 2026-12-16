@@ -275,8 +275,8 @@ final class AppModel {
             // the page says less, so a failed read isn't shown.
             let readKinds = refresh || agentKinds == nil
             async let kinds: Void = readKinds ? refreshAgentKinds() : ()
-            let readTeams = refresh || teams == nil
-            async let teams: Void = readTeams ? refreshTeams() : ()
+            // A team can stop or start outside the app, as in Terminal.
+            async let teams: Void = refreshTeams()
             if refresh { await refreshAgents() } else {
                 if agents == nil, await !refreshAgentList() { return }
                 // Each host's standing it doesn't have yet, as when a visit
@@ -822,16 +822,17 @@ final class AppModel {
     /// row); else the first.
     var shownRow: TeamRow? {
         let rows = rows
-        return rows.first { $0.id == selectedRow || $0.team?.id == selectedRow } ?? rows.first
+        return selectedRow.flatMap { id in rows.first { $0.id == id || $0.team?.id == id } } ?? rows.first
     }
 
     /// Agent Teams' rows: the account's agents in Plow's order, each with
-    /// the team on this Mac whose lead it is, then the teams with no agent,
-    /// by name.
+    /// the team on this Mac whose lead it is (of several, the one this app
+    /// gave it, else the lowest kitchen id), then the other teams, by name.
     var rows: [TeamRow] {
-        let teams = teams ?? []
+        let teams = teams ?? [], leads = teamLeads
         let agentRows = (agents ?? []).map { agent in
-            TeamRow.account(agent, teams.first { teamLeads[$0.id] == agent.uid || $0.agentUID == agent.uid })
+            func rank(_ team: Team) -> (Int, String) { (leads[team.id] == agent.uid ? 0 : 1, team.id) }
+            return TeamRow.account(agent, teams.filter { leads[$0.id] == agent.uid || $0.agentUID == agent.uid }.min { rank($0) < rank($1) })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -852,7 +853,8 @@ final class AppModel {
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
         case let .success(listed)?: (teams, teamsError) = (listed, nil)
-        case let .failure(error)?: teamsError = error
+        // What kitchen said before may no longer hold, as after a stop.
+        case let .failure(error)?: (teams, teamsError) = (nil, error)
         }
     }
 
@@ -873,7 +875,7 @@ final class AppModel {
         guard let kitchen else { return }
         let command = team.attachCommand ?? "kitchen attach --kitchen-id='\(team.id)'"
         do {
-            open(try Kitchen.terminalScript(command, program: try kitchen.program(), team: team.id))
+            open(try kitchen.terminalScript(command, team: team.id))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }
@@ -1351,7 +1353,7 @@ final class AppModel {
         guard let host = try await client.setupStatus().step("host") else { return }
         switch host.state {
         case "needed": if let args = host.args { try await client.perform(args) }
-        case "blocked": throw LatchError.unreachable("Latch can't start on this Mac right now.", detail: host.reason)
+        case "blocked": throw LatchError.unreachable("Plow can't start on this Mac right now.", detail: host.reason)
         default: break
         }
     }

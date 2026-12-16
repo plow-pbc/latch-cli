@@ -1,8 +1,8 @@
 name: promote
 # Publishing a release's draft makes it the newest: this writes
 # releases.plow.co/latch-cli/install.sh, the stable copies of its universal
-# macOS disk image (Plow-Latch.dmg, and Plow-Latch-Intel.dmg, which older
-# links name), then latest.json (which names the newest release), signed, last, and has
+# macOS disk image (Plow.dmg, and Plow-Latch.dmg and Plow-Latch-Intel.dmg,
+# which older links name), then latest.json (which names the newest release), signed, last, and has
 # CloudFront drop its copies of install.sh and latest.json. The
 # release's own files were uploaded by the release workflow and are not
 # touched. Publishing the draft is the approval. It runs in the release
@@ -82,7 +82,7 @@ jobs:
       - name: Promote
         run: |
           aws s3 cp install.sh "$RELEASES/install.sh" --cache-control no-cache --content-type text/x-shellscript
-          for stable in Plow-Latch.dmg Plow-Latch-Intel.dmg; do
+          for stable in Plow.dmg Plow-Latch.dmg Plow-Latch-Intel.dmg; do
             aws s3 cp "$DMG" "$RELEASES/$stable" \
               --cache-control no-cache --content-type application/x-apple-diskimage
           done

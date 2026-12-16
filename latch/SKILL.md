@@ -104,7 +104,8 @@ as `latch status` lists it. Branch on
 With a login the owner saved: `open` the site's sign-in page, `observe`,
 then `latch browser --session ID fill --field username=eN --field
 password=eN --press eN` with no `--item`: latch uses the login saved for
-that site. When several are (`which_item` lists them), add `--item vN`.
+that site. When several are (`which_item` lists them), `latch vault list
+--site SITE` shows each one's username; add `--item vN`.
 `--item` takes an id, never a title. A form that asks for the password
 twice (a sign-up's confirm box) takes both boxes in one field:
 `--field password=eN,eN`. A code asked for a digit a box takes its first
@@ -113,9 +114,9 @@ box: `--field otp=eN`.
 The vault holds the owner's logins, cards, identities and notes. To find
 one, narrow the list rather than reading all of it: `latch vault list
 --site shop.example` (the items saved for that site), `--kind card`, or
-`--search WORD` (in titles and sites). It shows each item's id, kind,
-title and sites, never a value, at most 50 at a time; `more` says when
-some are left out.
+`--search WORD` (in titles and sites, not usernames). It shows each
+item's id, kind, title, sites and a login's username, never a secret
+value, at most 50 at a time; `more` says when some are left out.
 
 When no login is saved for the site, ask the owner for one with a phone
 link; never ask for a password in chat:

@@ -40,6 +40,8 @@ nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
     /// Where kitchen is, for Terminal to run it by.
     var program: @Sendable () throws -> URL
+    /// Where Terminal's scripts are written.
+    var scripts = FileManager.default.temporaryDirectory
 
     private struct Listed: Decodable { var kitchens: [Team] }
 
@@ -127,47 +129,54 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
-    /// Where installers put programs, then the app's PATH (a LaunchServices
-    /// launch has a minimal one).
-    private static var path: String {
+    /// Where installers put programs, then `environment`'s PATH (a
+    /// LaunchServices launch has a minimal one).
+    private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         let home = NSHomeDirectory()
         return ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                ProcessInfo.processInfo.environment["PATH"] ?? ""].joined(separator: ":")
+                environment["PATH"] ?? ""].joined(separator: ":")
     }
 
     /// The program (kitchen, plow) found first on `path`.
     private static func locate(_ program: String) throws -> URL {
-        guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
+        guard let found = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("\(program.capitalized), which runs teams, isn't installed on this Mac.")
+            throw LatchError.unreachable("Plow couldn't find \(program.capitalized) on this Mac.")
         }
         return found
     }
 
-    /// The program `locate` finds, run with `path` and without what would
-    /// make kitchen act for another kitchen.
+    /// The app's environment for kitchen and plow: `path`, and none of the
+    /// Plow credentials, latch state folder or kitchen it may have been
+    /// started inside, as `plow setup` runs them.
+    static func environment(_ inherited: [String: String]) -> [String: String] {
+        var environment = inherited.filter { key, _ in
+            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
+        }
+        environment["PATH"] = path(inherited)
+        return environment
+    }
+
+    /// The program `locate` finds, run in `environment` with what the run adds.
     static let live = Kitchen(run: { run in
         let program = try locate(run.program)
-        var environment = ProcessInfo.processInfo.environment
-        environment["KITCHEN_INSTANCE"] = nil
-        environment["PATH"] = path
-        environment.merge(run.environment) { _, given in given }
+        let environment = environment(ProcessInfo.processInfo.environment).merging(run.environment) { _, given in given }
         do {
             return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment,
                                           directory: run.folder.map { URL(filePath: $0) }).output()
         } catch let LatchError.unreachable(_, detail) {
-            // kitchen's errors are a line of text on stderr, which the
-            // process gives as the detail.
-            throw LatchError.unreachable("\(run.program.capitalized) couldn't do that.", detail: detail)
+            // kitchen's and plow's errors are a line of text on stderr, which
+            // the process gives as the detail; the notice's title says what failed.
+            throw LatchError.unreachable("", detail: detail)
         }
     }, program: { try locate("kitchen") })
 
     /// A script Terminal runs on opening it: `command`, a team's attach
     /// command, with its bare `kitchen` as `program`, since Terminal's
     /// PATH may not have it. It removes itself once started.
-    static func terminalScript(_ command: String, program: URL, team: String) throws -> URL {
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(team).command")
-        let quoted = "'" + program.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    func terminalScript(_ command: String, team: String) throws -> URL {
+        let file = scripts.appending(path: "\(team).command")
+        let quoted = "'" + (try program()).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
         let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
         try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)

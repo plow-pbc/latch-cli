@@ -51,11 +51,13 @@ final class TeamActionsTests {
         }
     }
 
-    let folder = FileManager.default.temporaryDirectory.appending(path: "teams-\(UUID().uuidString.prefix(8))").path
+    let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams-\(UUID().uuidString.prefix(8))").standardized.path
     let latch = Latch(), runner = Runner()
     var opened: [URL] = []
     lazy var app: AppModel = {
-        let app = AppModel(client: latch, kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        var kitchen = runner.kitchen
+        kitchen.scripts = URL(filePath: folder)
+        let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.open = { [unowned self] in opened.append($0) }
         return app
     }()
@@ -65,7 +67,6 @@ final class TeamActionsTests {
     /// The script Terminal was given, read once.
     private func terminal() throws -> String {
         let script = try #require(opened.last)
-        defer { try? FileManager.default.removeItem(at: script) }
         return try String(contentsOf: script, encoding: .utf8)
     }
 
@@ -124,6 +125,19 @@ final class TeamActionsTests {
         #expect(sheet.error == nil)
         #expect(latch.said.isEmpty)
         #expect(runner.runs.first == ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: "\(folder)/Plow/agents/research"))
+    }
+
+    // Of teams whose leads speak as one agent, the one this app gave it
+    // joins its row, though another has a lower kitchen id.
+    @Test func theTeamThisAppGaveAnAgentJoinsItsRow() async throws {
+        for id in ["t1", "t5"] {
+            try FileManager.default.createDirectory(atPath: "\(folder)/\(id)/.plow", withIntermediateDirectories: true)
+            try "# plow-agent-uid: a9\n".write(toFile: "\(folder)/\(id)/.plow/agent.env", atomically: true, encoding: .utf8)
+            runner.add(#"{"attach_command":null,"cwd":"\#(folder)/\#(id)","id":"\#(id)","name":"\#(id)","running":false}"#)
+        }
+        try await app.giveLine(latch.lines[0], to: Team(id: "t5", name: "t5", cwd: "\(folder)/t5", running: false))
+        await app.refreshTeams()
+        #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t5"], [nil, "t1"]])
     }
 
     @Test func closeClosesTheTeamAndRemovesItsAgent() async throws {

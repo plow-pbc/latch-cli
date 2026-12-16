@@ -47,7 +47,7 @@ or later.
 1. **Log in to Plow.** Text the code it shows from your phone.
 2. **Optional: connect Google.**
 3. **Optional, Mac only: turn on Messages and Contacts.** Grant Full Disk
-   Access to Plow Latch.
+   Access to Plow.
 4. **Say what agents are always denied** on this host ("Never delete my tax
    returns"), or nothing. It applies only to judged actions: it can't stop an
    agent reading or copying a file. `latch setup` asks; the

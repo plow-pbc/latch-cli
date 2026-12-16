@@ -14,7 +14,7 @@ struct VaultView: View {
                     ContentUnavailableView {
                         Label("\(host.name) is offline", systemImage: "wifi.slash")
                     } description: {
-                        Text("Its vault is kept on \(host.name). Start Latch there to see and change it.")
+                        Text("Its vault is kept on \(host.name). Start Plow there to see and change it.")
                     }
                 } else {
                     HostVault(host: host).id(host.id)
@@ -547,7 +547,7 @@ struct VaultItemSheet: View {
 
     private var siteNote: String {
         switch editor.kind {
-        case .login: "Latch fills it only on this website (separate several with commas)."
+        case .login: "Plow fills it only on this website (separate several with commas)."
         case .card, .identity: "Leave empty to let it fill on any site you send an agent to."
         case .note: "A note isn't tied to a site."
         }
@@ -560,7 +560,7 @@ struct VaultItemSheet: View {
             SecureField(title, text: value(entry.label),
                         prompt: Text(editor.saved(entry.label) ? "Saved · type to replace"
                                      : entry.label == "totp" ? "Optional · setup key, not a 6-digit code" : ""))
-                .help(entry.label == "totp" ? "The setup key or QR link from the site's two-factor settings. Latch makes the codes at sign-in." : "")
+                .help(entry.label == "totp" ? "The setup key or QR link from the site's two-factor settings. Plow makes the codes at sign-in." : "")
         } else {
             TextField(title, text: value(entry.label))
         }

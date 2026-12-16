@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the app asks of latch: the only type that knows a CLI exists.
+/// Everything the app asks of latch.
 nonisolated protocol LatchClient: Sendable {
     /// The state folder every run is given.
     var stateDir: String { get }
@@ -155,7 +155,7 @@ nonisolated struct LiveLatchClient: LatchClient {
         do {
             return try AuditPage.parse(data)
         } catch {
-            throw LatchError.unreachable("Latch returned an unreadable response.")
+            throw LatchError.unreachable("Plow returned an unreadable response.")
         }
     }
 
@@ -222,7 +222,7 @@ nonisolated struct LiveLatchClient: LatchClient {
 
     func rulesTry(message: String, action: String) async throws -> Ruling {
         let tried = try decode(RulesTry.self, try await run(["rules", "try", "--draft", "-", "--message", message, action], input: Data()))
-        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Latch returned an unreadable response.") }
+        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Plow returned an unreadable response.") }
         return ruling
     }
 
@@ -393,7 +393,7 @@ nonisolated private struct AgentLines: Decodable { var lines: [AgentLine] }
 nonisolated private struct NewAgentAnswer: Decodable { var agent: AgentsList.Agent }
 nonisolated private struct ImportPreviewAnswer: Decodable { var preview: ImportPreview }
 
-nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Latch") throws -> T {
+nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Plow") throws -> T {
     do {
         return try LatchJSON.decoder.decode(type, from: data)
     } catch {
