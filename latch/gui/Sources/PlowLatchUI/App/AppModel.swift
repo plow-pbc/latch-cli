@@ -828,16 +828,12 @@ final class AppModel {
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            TeamRow(agent: agent, team: agent.setupFolder(home: home).flatMap { folder in teams.first { $0.cwd == folder } })
+            TeamRow(agent: agent, team: teams.first { $0.agentUID == agent.uid })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return agentRows + alone.map { TeamRow(agent: nil, team: $0) }
     }
-
-    /// This user's home folder, under which `plow setup` keeps its agents'
-    /// teams.
-    var home = NSHomeDirectory()
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
@@ -871,9 +867,9 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
-        guard let command = team.attachCommand else { return }
+        guard let command = team.attachCommand, let kitchen else { return }
         do {
-            open(try Kitchen.terminalScript(command, team: team.id))
+            open(try Kitchen.terminalScript(command, program: try kitchen.program(), team: team.id))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }
