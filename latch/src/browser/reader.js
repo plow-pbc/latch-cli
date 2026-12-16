@@ -737,8 +737,8 @@
       const text = f.localName === 'select' ? item.value || ''
         : f.isContentEditable ? f.innerText : f.value || '';
       // A choice is bound by the value it submits too: two options may share a label.
-      const value = f.localName === 'select' ? { value: f.value } : {};
-      return text.trim() ? { label, text, ...value } : { label, state: 'empty' };
+      const value = f.localName === 'select' ? { value: [...f.selectedOptions].map((o) => o.value) } : {};
+      return text.trim() ? { label, text, ...value } : { label, state: 'empty', ...value };
     });
   };
   // A click is judged with the element's state (a collapsed section, an
