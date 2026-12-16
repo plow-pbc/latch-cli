@@ -45,7 +45,7 @@ as `latch status` lists it. Branch on
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
 - Your login lives in a state folder: `--state-dir DIR`, else
-  `$LATCH_STATE_DIR`, else `~/.latch`. Where `HOME` is not your home,
+  `$LATCH_STATE_DIR`, else `~/.latch` if it exists, else `~/.plow/latch`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
 - Never copy or borrow a device login (a machine's state folder or its
   token) onto another machine to act from there: hosts would take that
@@ -69,7 +69,7 @@ as `latch status` lists it. Branch on
   readable host path here, the destination a plain argument; `latch file
   put` writes only its judged destination. Exec and file need no
   shared-folder setup.
-- Hidden for both: `~/.latch`, the host's own state directory, the one
+- Hidden for both: `~/.latch`, `~/.plow/latch`, the host's own state directory, the one
   `LATCH_STATE_DIR` names, and on macOS `~/Library` except
   `~/Library/Caches`, `~/Library/CloudStorage` and iCloud Drive
   (`~/Library/Mobile Documents/com~apple~CloudDocs`). Other home files,

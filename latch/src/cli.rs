@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 
 /// Defaults baked in when latch is built with these variables set, for a
 /// local build that keeps its own state and talks to one Plow. Flags still
-/// override them. Unset, latch uses `~/.latch`, and only a release build has
+/// override them. Unset, latch uses its home's default (`state::default_in`), and only a release build has
 /// a default Plow (`default_api_url`).
 pub const BUILD_STATE_DIR: Option<&str> = option_env!("LATCH_BUILD_STATE_DIR");
 /// Names the state folder when `--state-dir` does not, over this build's
@@ -17,7 +17,7 @@ pub const BUILD_STATE_DIR: Option<&str> = option_env!("LATCH_BUILD_STATE_DIR");
 pub const STATE_DIR_ENV: &str = "LATCH_STATE_DIR";
 
 /// The state folder latch uses without `--state-dir`: `LATCH_STATE_DIR`,
-/// else this build's default; `None` for `~/.latch`.
+/// else this build's default; `None` for the home's default.
 pub fn default_state_dir() -> Option<PathBuf> {
     std::env::var_os(STATE_DIR_ENV)
         .filter(|dir| !dir.is_empty())
@@ -59,7 +59,7 @@ pub fn version() -> &'static str {
             String::from_utf8_lossy(crate::wire::ALPN),
         );
         if BUILD_STATE_DIR.is_some() || BUILD_API_URL.is_some() {
-            let dir = BUILD_STATE_DIR.unwrap_or("~/.latch");
+            let dir = BUILD_STATE_DIR.unwrap_or("default");
             let url = BUILD_API_URL.unwrap_or("none");
             about.push_str(&format!("; state {dir}, Plow {url}"));
             if let Some(name) = BUILD_NAME_SUFFIX
@@ -174,7 +174,7 @@ read `do --history R` first, and never resend it.";
     disable_help_subcommand = true
 )]
 pub struct Cli {
-    /// Directory of this latch instance: its key, Plow credential and config (else LATCH_STATE_DIR, else ~/.latch unless this build has another default)
+    /// Directory of this latch instance: its key, Plow credential and config (else LATCH_STATE_DIR, else ~/.latch if it exists, else ~/.plow/latch, unless this build has another default)
     #[arg(long, global = true, value_name = "DIR", env = STATE_DIR_ENV, default_value = BUILD_STATE_DIR)]
     pub state_dir: Option<PathBuf>,
 

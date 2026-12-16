@@ -199,7 +199,7 @@ the link the installer checks is `~/.local/bin/latch`. The installer:
 
 So on macOS the app is replaced as a unit and the binary is never copied
 anywhere else. Every install and update also writes these outside the
-bundle, into the state folder (`~/.latch`, or `--state-dir`):
+bundle, into the state folder (`~/.latch` if it exists, else `~/.plow/latch`, or `--state-dir`):
 
 - gog, `plugins/gog/<version>/`;
 - the Messages reader, `plugins/messages/<latch version>/latch-messages`: a

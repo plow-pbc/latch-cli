@@ -490,6 +490,30 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     assert_eq!(unset["login"], Value::Null, "{unset}");
 }
 
+/// With no folder named, a new home keeps state in `~/.plow/latch`, a home
+/// with `~/.latch` keeps using it, and `LATCH_STATE_DIR` wins over both.
+#[test]
+fn a_new_home_keeps_state_in_plow_latch_and_an_earlier_latch_folder_stays() {
+    let dir = test_dir();
+    let home = dir.path().canonicalize().unwrap();
+    let state_dir = |named: Option<&Path>| {
+        let mut command = latch_process();
+        command.env("HOME", &home).env_remove("LATCH_STATE_DIR");
+        if let Some(named) = named {
+            command.env("LATCH_STATE_DIR", named);
+        }
+        let output = command.args(["status", "--local"]).output().unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        let found = serde_json::from_slice::<Value>(&output.stdout).unwrap();
+        PathBuf::from(found["state_dir"].as_str().unwrap())
+    };
+    assert_eq!(state_dir(None), home.join(".plow/latch"));
+    fs::create_dir(home.join(".latch")).unwrap();
+    assert_eq!(state_dir(None), home.join(".latch"));
+    let named = home.join("named");
+    assert_eq!(state_dir(Some(&named)), named);
+}
+
 #[test]
 fn an_agent_plow_no_longer_lists_registers_again_before_calling() {
     // After a rotation Plow forgets the agent's key until it registers again.

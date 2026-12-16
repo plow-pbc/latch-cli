@@ -435,7 +435,7 @@ class BinaryInstall(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=parent) as directory:
                 root = Path(directory)
                 home = root / "home"
-                state = home / ".latch"
+                state = home / ".plow/latch"
                 called, asked = root / "called", root / "asked"
                 setup = root / "setup"
                 setup.mkdir()
@@ -523,7 +523,7 @@ class BinaryInstall(unittest.TestCase):
                 return [run for run in runs if run.endswith(" login")], result
 
             logins, _ = install("person")
-            self.assertEqual(logins, [f"--state-dir {root / 'person/.latch'} login"])
+            self.assertEqual(logins, [f"--state-dir {root / 'person/.plow/latch'} login"])
             logins, said = install("image", terminal=False)
             self.assertEqual(logins, [])
             self.assertIn("next: run `latch login` to log in", said.stdout)
