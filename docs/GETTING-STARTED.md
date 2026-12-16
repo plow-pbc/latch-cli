@@ -38,7 +38,7 @@ SHA-256 tool, which most systems have, and on Linux OpenSSL 3.
 | What | Where |
 |---|---|
 | The `latch` command | `~/.local/bin/latch` |
-| The Plow app (Mac only) | `/Applications/Plow.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
+| The Plow Latch app (Mac only) | `/Applications/Plow Latch.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
 | Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` |
 | Camoufox, the browser a host drives for agents (about 1 GB on a Mac, 1.5 GB on Linux) | `~/.latch/plugins/camoufox/` |
 | The tool a host runs for Gmail and Calendar | `~/.latch/plugins/gog/` |
@@ -59,7 +59,7 @@ For any other shell, it prints the line to add yourself.
 
 | macOS | What happens |
 |---|---|
-| 26 or later | The installer opens the Plow app, which takes you through setup. |
+| 26 or later | The installer opens the Plow Latch app, which takes you through setup. |
 | 15 to 25 | Setup runs in the terminal. The app's window needs macOS 26. |
 | 13 or 14 | Setup runs in the terminal. Google doesn't work: it needs macOS 15. |
 | 12 or earlier | Not supported. The installer stops and installs nothing. |
@@ -114,7 +114,7 @@ each is skipped once done, so you can run setup again at any time:
    the next step. With Google on, setup asks whether to add another account
    (`latch plugins enable google --add-account`); Enter moves on.
 3. **On a Mac, turn on Messages and Contacts.** These need Full Disk Access
-   for the Plow app.
+   for the Plow Latch app.
 4. **Set the device rule**, when there is none yet: it asks “Always
    deny:” for anything agents must never do on this machine, whatever you
    tell them (`latch rules set TEXT`). Enter leaves it empty: nothing

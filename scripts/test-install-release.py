@@ -156,7 +156,7 @@ fi
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
                 if SYSTEM == "Darwin":
-                    app = tarfile.TarInfo(f"{folder}/Plow.app/Contents/MacOS/latch")
+                    app = tarfile.TarInfo(f"{folder}/Plow Latch.app/Contents/MacOS/latch")
                     app.type, app.linkname = tarfile.SYMTYPE, os.environ["LATCH_RELEASE_LATCH"]
                     tar.addfile(app)
             digest = "0" * 64 if corrupt else hashlib.sha256(archive.read_bytes()).hexdigest()

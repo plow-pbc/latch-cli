@@ -16,7 +16,7 @@ nonisolated protocol LatchClient: Sendable {
     func rulesShow(host: String?) async throws -> RulesShow
     /// `latch setup --status`: what's set up, read from the state folder.
     func setupStatus() async throws -> SetupStatus
-    /// The same, with `--check-access`: whether Plow has Full Disk
+    /// The same, with `--check-access`: whether Plow Latch has Full Disk
     /// Access, which takes a moment.
     func setupStatusCheckingAccess() async throws -> SetupStatus
     /// `latch rules set --file -`: a host's device rule, the text on stdin,

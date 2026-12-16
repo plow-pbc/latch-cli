@@ -1,4 +1,4 @@
-//! The Mac app's window. Plow.app's executable is latch itself; when
+//! The Mac app's window. Plow Latch.app's executable is latch itself; when
 //! LaunchServices opens the app (Finder, the Dock, `open`, a login item),
 //! latch loads the Swift interface from the bundle's Contents/Frameworks
 //! (`latch/gui/`) and hands it the main thread. Every other run is the CLI,

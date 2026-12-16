@@ -5,7 +5,7 @@
 #
 # A first install (no login in the state directory yet) at a terminal ends
 # by running `latch setup` (log in, connect Google, and so on), or, when it
-# installs Plow.app on macOS 26 or later, by opening the app, whose
+# installs Plow Latch.app on macOS 26 or later, by opening the app, whose
 # window does the same; --non-interactive, or no terminal, leaves that for
 # later. An upgrade never runs either: setup could start a host the upgrade
 # did not mean to. On macOS it refuses anything before macOS 13.
@@ -30,22 +30,21 @@
 # protocol) is left for its owner to stop; the install says how, and goes
 # on.
 #
-# On macOS a release's latch is inside Plow.app (the `latch` beside
+# On macOS a release's latch is inside Plow Latch.app (the `latch` beside
 # this script leads into it). Then the whole app goes to /Applications, for
 # every account on the Mac, when this user can write there and no other
 # user's copy is there; otherwise to ~/Applications, this user's own. It
 # replaces an older one at the same path, so it keeps its identity and its
 # Full Disk Access, and ~/.local/bin/latch becomes a link to the latch
-# inside it. Another app by the same name (another bundle id) is never
-# quit, moved or removed: the app goes in the other folder, and with no
-# other folder the install stops before anything changes. This user's other
-# copies from an earlier install, in the other folder or under the app's
-# former name (Plow Latch.app) in either, are removed once the new one is in
-# place, so only one app has latch's bundle id; "Start when you log in", if
-# it was on for such a copy, is turned on again for the new one, and a
-# window open from it is quit first and the new one opened in its place.
-# $LATCH_APPLICATIONS names a folder to use in place of /Applications
-# (tests and dev installs, which never touch the real one).
+# inside it. Another app by the same name (another bundle id, such as the
+# older Plow Latch app) is never quit, moved or removed: the app goes in the
+# other folder, and with no other folder the install stops before anything
+# changes. This user's copy in the other folder, from an earlier install,
+# is removed once the new one is in place, so only one app has latch's
+# bundle id; "Start when you log in", if it was on for that copy, is turned
+# on again for the new one, and a window open from it is quit first and the
+# new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
+# /Applications (tests and dev installs, which never touch the real one).
 #
 # It also installs gog, the Google CLI a host runs for `latch google`: the
 # release pinned in src/google/pin.json next to this script (the pin latch
@@ -109,7 +108,7 @@ quit_windows() {
     for pid in $pids; do kill -0 "$pid" 2>/dev/null && open_still=1; done
     if [ -z "$open_still" ]; then
       reopen=1
-      say "quit Plow's window that ran from $1"
+      say "quit Latch's window that ran from $1"
       return 0
     fi
     sleep 1
@@ -119,13 +118,6 @@ quit_windows() {
 
 # The bundle id of the app at $1, or nothing if it has none.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
-
-# Whether $1 is this user's other copy of the app being installed, or what a
-# run cut short left of one: never the one installed, another user's, or
-# another app's.
-other_copy() {
-  [ "$1" != "$installed" ] && { [ ! -e "$1" ] || { [ -O "$1" ] && [ "$(bundle_id "$1")" = "$ours" ]; }; }
-}
 
 usage="usage: sh install-binary.sh [--bin-dir DIR] [--state-dir DIR] [--browser chrome|camoufox]... [--no-browser] [--client-only] [--no-login] [--non-interactive] [--no-modify-path] [path/to/latch]"
 # HOME=/ (a container's root) gives /.local/bin, not //.local/bin.
@@ -259,31 +251,29 @@ if [ -n "$app" ]; then
   if [ -e "$installed" ] && [ "$(bundle_id "$installed")" != "$ours" ]; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
-  # This user's other copies: the one in the other folder (the same path
-  # when both folders are one, as for a user whose HOME is /), and one under
-  # the app's former name in either folder.
+  # This user's copy in the other folder, never another user's or another
+  # app's (and none when both folders are one, as for a user whose HOME is /).
   if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  former="Plow Latch.app"
+  if [ "$other" = "$installed" ] || { [ -e "$other" ] && { [ ! -O "$other" ] ||
+    [ "$(bundle_id "$other")" != "$ours" ]; }; }; then
+    other=""
+  fi
   old="$installed/Contents/MacOS/$(basename "$inner")"
-  for copy in "$other" "$shared/$former" "$own/$former"; do
-    if [ ! -x "$old" ] && other_copy "$copy"; then
-      old="$copy/Contents/MacOS/$(basename "$inner")"
-    fi
-  done
+  if [ ! -x "$old" ] && [ -n "$other" ]; then
+    old="$other/Contents/MacOS/$(basename "$inner")"
+  fi
 fi
 # Whether the install replaces the latch there. On macOS the whole app
 # counts: a new window with the same latch is a new app. cksum, unlike cmp,
 # is on every system.
 replace=1
-# Whether this user has another copy to remove: its host is stopped first,
-# as for a replaced one.
+# Whether this user has a copy in the other folder to remove: its host is
+# stopped first, as for a replaced one.
 moving=""
 if [ -n "$app" ]; then
-  for copy in "$other" "$shared/$former" "$own/$former"; do
-    if [ -d "$copy" ] && other_copy "$copy"; then
-      moving=1
-    fi
-  done
+  if [ -n "$other" ] && [ -d "$other" ]; then
+    moving=1
+  fi
   if [ -d "$installed" ] && diff -rq "$app" "$installed" >/dev/null 2>&1; then
     replace=""
   fi
@@ -308,7 +298,7 @@ on_exit() {
     say "the host on $state_dir is stopped; start once with: $restart_host (plus any --deny-exec or --headless-browsers flags you need)" >&2
   fi
   if [ "$ended" -ne 0 ] && [ -n "$reopen" ]; then
-    say "Plow's window was quit for the install; open Plow again" >&2
+    say "Latch's window was quit for the install; open Latch again" >&2
   fi
 }
 trap on_exit EXIT
@@ -367,7 +357,7 @@ if [ -n "$app" ]; then
     # until it is opened again: it is quit here, after the host is stopped,
     # and opened again from the new app (step 9).
     if ! quit_windows "$installed"; then
-      say "Plow's window did not quit; quit it and open Plow again to see the new version"
+      say "Latch's window did not quit; quit it and open Latch again to see the new version"
     fi
     # Copied beside the old one first. The old one then moves aside, not
     # away, until the new one has its path: if that fails, the old one goes
@@ -402,30 +392,28 @@ if [ -n "$app" ]; then
     mv -f "$dest.tmp" "$dest"
     say "linked $dest to $link"
   fi
-  # The other copies go, with what a run cut short left beside them, unless
-  # a host this latch could not stop may run from one. macOS keeps "Start
-  # when you log in" for the copy it was turned on in, so the new copy turns
-  # it on again once that one is gone (step 8). A window open from that copy
-  # runs its latch by path, which would be gone: it is quit first, and the
-  # new copy's window opened in its place (step 9).
-  for copy in "$other" "$shared/$former" "$own/$former"; do
-    other_copy "$copy" || continue
-    [ -e "$copy" ] || [ -e "$copy.new" ] || [ -e "$copy.old" ] || continue
+  # The copy in the other folder goes, with what a run cut short left
+  # beside it, unless a host this latch could not stop may run from it.
+  # macOS keeps "Start when you log in" for the copy it was turned on in, so
+  # the new copy turns it on again once that one is gone (step 8). A window
+  # open from that copy runs its latch by path, which would be gone: it is
+  # quit first, and the new copy's window opened in its place (step 9).
+  if [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
     login_item=""
     case "$("$link" login-item 2>/dev/null)" in
       *'"login_item":"enabled"'*) login_item=1 ;;
     esac
     if [ -n "$left_running" ]; then
-      say "left $copy in place, since a host from another latch version may run from it; remove it once that host is stopped"
-    elif ! quit_windows "$copy"; then
-      say "left $copy in place, since Plow's window from it did not quit; quit it, then remove $copy"
-    elif rm -rf "$copy" "$copy.new" "$copy.old" 2>/dev/null; then
-      say "removed $copy; $installed replaces it (relink any link to latch other than $dest)"
+      say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
+    elif ! quit_windows "$other"; then
+      say "left $other in place, since Latch's window from it did not quit; quit it, then remove $other"
+    elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
+      say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
       [ -n "$login_item" ] && login_again=1
     else
-      say "could not remove $copy; remove it, so only one copy of the app is left"
+      say "could not remove $other; remove it, so only one $name is left"
     fi
-  done
+  fi
 elif [ -z "$replace" ]; then
   say "latch already installed at $dest"
 else
@@ -651,7 +639,7 @@ fi
 if [ -n "$login_again" ]; then
   case "$("$link" login-item --again 2>/dev/null)" in
     *'"login_item":"enabled"'*) say "Start when you log in now starts latch from $installed" ;;
-    *) say "could not turn Start when you log in on again for $installed; turn it on in Plow's window" ;;
+    *) say "could not turn Start when you log in on again for $installed; turn it on in Latch's window" ;;
   esac
 fi
 
@@ -660,9 +648,9 @@ fi
 # need not be the one this install was given.
 if [ -n "$reopen" ]; then
   if open "$installed"; then
-    say "opened Plow's window again from $installed"
+    say "opened Latch's window again from $installed"
   else
-    say "could not open $installed; open Plow again"
+    say "could not open $installed; open Latch again"
   fi
   reopen=""
 fi
@@ -692,7 +680,7 @@ first_install=""
 # What this macOS can't run, said before setup.
 if [ -n "${macos:-}" ] && [ -z "$client_only" ]; then
   [ "$macos" -ge 15 ] || say "macOS $macos_version: Google accounts (gog) need macOS 15 or later and won't work on this Mac"
-  [ "$macos" -ge 26 ] || say "macOS $macos_version: Plow's window needs macOS 26 or later; set up in Terminal with \`latch setup\`"
+  [ "$macos" -ge 26 ] || say "macOS $macos_version: Latch's window needs macOS 26 or later; set up in Terminal with \`latch setup\`"
 fi
 
 # On a first install at a terminal, `latch setup` takes it from here,

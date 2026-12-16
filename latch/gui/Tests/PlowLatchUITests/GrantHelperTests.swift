@@ -62,13 +62,13 @@ struct GrantHelperTests {
     }
 
     @Test func theDragCarriesTheAppItself() {
-        let bundle = URL(filePath: "/Applications/Plow.app")
+        let bundle = URL(filePath: "/Applications/Plow Latch.app")
         let item = GrantHelper.dragItem(for: bundle)
         #expect((item.item as? NSURL) == bundle as NSURL)
     }
 
     @Test func theHelperNamesTheAppAsTheFinderDoes() {
-        #expect(GrantHelper(bundle: URL(filePath: "/Users/me/Applications/Plow.app")).name == "Plow")
+        #expect(GrantHelper(bundle: URL(filePath: "/Users/me/Applications/Plow Latch.app")).name == "Plow Latch")
     }
 
     private func window(pid: pid_t, _ bounds: CGRect, layer: Int = 0) -> [String: Any] {

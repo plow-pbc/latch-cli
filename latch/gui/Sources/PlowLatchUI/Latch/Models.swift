@@ -439,7 +439,7 @@ nonisolated struct SetupStatus: Decodable, Equatable {
         /// Google's: those of them Google wants the owner to sign in with
         /// again, when there are some.
         var needsSignIn: [String]?
-        /// Messages' and Contacts', when asked: whether Plow has Full
+        /// Messages' and Contacts', when asked: whether Plow Latch has Full
         /// Disk Access (`granted`, `not_granted` or `unknown`).
         var access: String?
     }

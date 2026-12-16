@@ -348,14 +348,11 @@ fn installations() -> Vec<PathBuf> {
             Some(PathBuf::from(shared)),
             home.map(|home| home.join("Applications")),
         ];
-        // The app's name, and the one it had before (Plow Latch.app),
-        // which an older install still has.
-        let apps = ["Plow.app", "Plow Latch.app"];
         found.extend(
             folders
                 .into_iter()
                 .flatten()
-                .flat_map(|folder| apps.map(|app| folder.join(app).join("Contents/MacOS/latch"))),
+                .map(|folder| folder.join("Plow Latch.app/Contents/MacOS/latch")),
         );
     }
     found
@@ -523,7 +520,7 @@ async fn install(
     }
     let setup = unpacked.path().join(&name);
     if let Some(signer) = source.signer {
-        signer.check(&setup.join("Plow.app")).await?;
+        signer.check(&setup.join("Plow Latch.app")).await?;
     }
     let dir = state.path.canonicalize().unwrap_or(state.path.clone());
     let (out, err) = crate::trace::output(&log)?;

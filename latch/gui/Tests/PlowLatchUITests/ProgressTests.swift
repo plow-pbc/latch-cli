@@ -375,7 +375,7 @@ struct ClosingTests {
     }
 
     @Test func leavingContactsAndMessagesStopsItsChecks() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
+        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow Latch.app",
                                       settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let client = ScriptedClient { _ in throw LatchError.failed(notGranted) }
         let reply = Gate()
@@ -399,7 +399,7 @@ struct ClosingTests {
     }
 
     @Test func theHelperFloatsUntilAccessLands() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
+        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow Latch.app",
                                       settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let calls = Mutex(0)
         let client = ScriptedClient { _ in
@@ -422,7 +422,7 @@ struct ClosingTests {
         await waitUntil { client.enabled.count == 3 }
         #expect(flow.messages.isNeeded && flow.contacts.isNeeded)
         #expect(opened == [URL(string: notGranted.settings!)!])
-        #expect(guided == [URL(filePath: "/Applications/Plow.app")])
+        #expect(guided == [URL(filePath: "/Applications/Plow Latch.app")])
         #expect(guide.calls.isEmpty)
         granted.open()
         await flow.accessTask?.value
@@ -434,7 +434,7 @@ struct ClosingTests {
     }
 
     @Test func leavingContactsAndMessagesTakesTheHelperAway() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
+        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow Latch.app",
                                       settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let client = ScriptedClient { _ in throw LatchError.failed(notGranted) }
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
@@ -480,7 +480,7 @@ struct ClosingTests {
     /// checked once: both wait for access until `granted` says so.
     private func accessFlow(attached: Bool, granted: @escaping @Sendable () -> Bool = { false }) async -> (ScriptedClient, AppModel, Onboarding) {
         let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access; restart the host",
-                                      grant: "/Applications/Plow.app", settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+                                      grant: "/Applications/Plow Latch.app", settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let client = ScriptedClient { _ in
             if granted() { return nil }
             throw LatchError.failed(notGranted)

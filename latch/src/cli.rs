@@ -268,7 +268,7 @@ pub enum Command {
     Dashboard,
     /// The host's diagnostics (serve.log)
     Logs(FollowArgs),
-    /// Open the Plow app this latch belongs to (macOS)
+    /// Open the Plow Latch app this latch belongs to (macOS)
     ///
     /// The app picks its state folder itself
     App,
@@ -349,7 +349,7 @@ pub struct SetupArgs {
     /// command that does it. Changes nothing and needs no terminal or host
     #[arg(long)]
     pub status: bool,
-    /// With --status, on a Mac: also check whether Plow has Full Disk
+    /// With --status, on a Mac: also check whether Plow Latch has Full Disk
     /// Access, as the host would, for the Messages and Contacts steps'
     /// `access`. Turns nothing on and saves nothing; takes a second or two
     #[arg(long, requires = "status")]

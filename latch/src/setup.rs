@@ -509,7 +509,7 @@ pub struct Step {
     /// with again, when there are any.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs_sign_in: Option<Vec<String>>,
-    /// Messages' and Contacts', with `--check-access`: whether Plow
+    /// Messages' and Contacts', with `--check-access`: whether Plow Latch
     /// has Full Disk Access (`granted`, `not_granted` or `unknown`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub access: Option<&'static str>,
@@ -659,7 +659,7 @@ pub async fn status(state: &StateDir, check_access: bool) -> Result<Status, Fail
     Ok(Status { steps })
 }
 
-/// Whether Plow has Full Disk Access, as the host would see it: one
+/// Whether Plow Latch has Full Disk Access, as the host would see it: one
 /// check, on the Messages folder, for Messages and Contacts alike. Nothing
 /// is turned on or saved, and nothing is written in the state folder.
 #[cfg(target_os = "macos")]
@@ -795,7 +795,7 @@ impl Step {
 /// says what to do there.
 #[cfg(target_os = "macos")]
 fn show_grant(error: &Value) {
-    let grant = error["grant"].as_str().unwrap_or("Plow.app");
+    let grant = error["grant"].as_str().unwrap_or("Plow Latch.app");
     let settings = error["settings"]
         .as_str()
         .unwrap_or(crate::messages::access::SETTINGS);

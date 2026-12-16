@@ -5,7 +5,7 @@
 # primary action, as its button would, but no button, focus or keyboard is
 # involved, so this is not a click test.
 #
-#   hooks.sh build [--window]   the test app, .dev/hooks/Plow Hooks.app
+#   hooks.sh build [--window]   the test app, .dev/hooks/Plow Latch Hooks.app
 #   hooks.sh open [--fixture SPEC]
 #                               opens it on a fresh .dev/tests/hooks/state;
 #                               with a fixture, on made-up data instead of
@@ -34,7 +34,7 @@ gui=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$gui/../.." && pwd)
 id=co.plow.latch.hooks
 dir="$root/.dev/hooks"
-app="$dir/Plow Hooks.app"
+app="$dir/Plow Latch Hooks.app"
 state="$root/.dev/tests/hooks/state"
 exe="$app/Contents/MacOS/latch"
 die() { echo "hooks.sh: $*" >&2; exit 1; }
@@ -69,7 +69,7 @@ build)
   (cd "$gui/.." && cargo build --locked --quiet)
   "$gui/build.sh" --test-hooks >/dev/null
   version=$(sed -n 's/^version = "\([^"]*\)"/\1/p' "$gui/../Cargo.toml" | head -1)
-  sh "$root/scripts/macos-app-bundle.sh" --id "$id" --name "Plow Hooks" "$version" \
+  sh "$root/scripts/macos-app-bundle.sh" --id "$id" --name "Plow Latch Hooks" "$version" \
     "${CARGO_TARGET_DIR:-$gui/../target}/debug/latch" "$app"
   # Never left where a real bundle would pick it up.
   rm -f "$gui/dist/libPlowLatchUI.dylib"

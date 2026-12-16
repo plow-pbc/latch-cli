@@ -76,7 +76,7 @@ case "$*" in
     case $answer in
       ok) touch "$STUB/enabled-$name"; result="{\"plugin\":\"$name\",\"state\":\"enabled\"}"
         if [ -n "$events" ]; then echo "{\"type\":\"result\",\"result\":$result}"; else echo "$result"; fi ;;
-      not_granted) fail '{"code":"needs_setup","message":"no Full Disk Access","access":"not_granted","grant":"/Applications/Plow.app","settings":"x-apple.systempreferences:test"}' ;;
+      not_granted) fail '{"code":"needs_setup","message":"no Full Disk Access","access":"not_granted","grant":"/Applications/Plow Latch.app","settings":"x-apple.systempreferences:test"}' ;;
       stopped) exit 0 ;;
       unavailable) fail "{\"code\":\"unavailable\",\"message\":\"$name is unavailable on this host\"}" ;;
       *) fail '{"code":"google_not_connected","message":"Plow has no Google account"}' ;;
@@ -423,7 +423,7 @@ fn messages_and_contacts_are_confirmed_once_granted() {
     let (code, shown) = stub.setup("\ny\n");
     assert_eq!(code, Some(0), "{shown}");
     assert!(
-        shown.contains("Turn on Full Disk Access for /Applications/Plow.app"),
+        shown.contains("Turn on Full Disk Access for /Applications/Plow Latch.app"),
         "{shown}"
     );
     assert!(
@@ -436,7 +436,7 @@ fn messages_and_contacts_are_confirmed_once_granted() {
     );
     assert_eq!(
         stub.read("opened"),
-        "x-apple.systempreferences:test\n-R /Applications/Plow.app\n"
+        "x-apple.systempreferences:test\n-R /Applications/Plow Latch.app\n"
     );
     let calls = stub.read("calls");
     assert_eq!(

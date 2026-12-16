@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wraps a macOS latch binary in Plow.app: Contents/MacOS/latch, its
+# Wraps a macOS latch binary in Plow Latch.app: Contents/MacOS/latch, its
 # executable; the app's window, latch/gui's library (gui/build.sh), in
 # Contents/Frameworks, which latch loads when the app is opened (src/gui.rs);
 # the icon, with LICENSE, NOTICE and the license texts NOTICE names; the
@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 while [ $# -gt 3 ]; do
   case "$1" in
     --id) LATCH_BUNDLE_ID=$2; shift 2 ;;
-    --name) LATCH_APP_NAME=$2; shift 2 ;;
+    --name) LATCH_APP_NAME=$2 LATCH_DISPLAY_NAME=$2; shift 2 ;;
     *) echo "$usage" >&2; exit 1 ;;
   esac
 done
@@ -53,9 +53,9 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 	<key>CFBundleIdentifier</key>
 	<string>$LATCH_BUNDLE_ID</string>
 	<key>CFBundleName</key>
-	<string>$LATCH_APP_NAME</string>
+	<string>$LATCH_DISPLAY_NAME</string>
 	<key>CFBundleDisplayName</key>
-	<string>$LATCH_APP_NAME</string>
+	<string>$LATCH_DISPLAY_NAME</string>
 	<key>CFBundleExecutable</key>
 	<string>latch</string>
 	<key>CFBundleIconFile</key>

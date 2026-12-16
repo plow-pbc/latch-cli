@@ -403,10 +403,10 @@ async fn messages_show_contact_names_only_while_contacts_is_enabled() {
 #[cfg(target_os = "macos")]
 #[test]
 fn full_disk_access_is_granted_to_the_app_the_latch_is_inside() {
-    let inside = Path::new("/Applications/Plow.app/Contents/MacOS/latch");
+    let inside = Path::new("/Applications/Plow Latch.app/Contents/MacOS/latch");
     assert_eq!(
         crate::plugins::host::grantee(inside),
-        Path::new("/Applications/Plow.app")
+        Path::new("/Applications/Plow Latch.app")
     );
     let bare = Path::new("/usr/local/bin/latch");
     assert_eq!(crate::plugins::host::grantee(bare), bare);

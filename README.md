@@ -16,7 +16,7 @@ need a [Plow](https://plow.co) account.
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh
 ```
 
-- On a Mac, this installs the Plow app and the `latch` command.
+- On a Mac, this installs the Plow Latch app and the `latch` command.
 - On Linux, it installs the `latch` command.
 - `latch` goes in `~/.local/bin`. If that folder isn't on your `PATH`, the
   installer adds it in your shell's login profile and prints the line for
@@ -31,7 +31,7 @@ latch --version
 ## First run
 
 The first install starts setup for you. On macOS 26 or later it opens the
-Plow app instead, which takes you through the same steps but the
+Plow Latch app instead, which takes you through the same steps but the
 device rule, which you set in the app's Rules. To run setup again at any
 time:
 
@@ -85,7 +85,7 @@ Agents learn how to use Latch from `latch skill`.
 Apache-2.0: see [LICENSE](LICENSE) and [latch/NOTICE](latch/NOTICE).
 Copyright 2026 The Plow Collective, Inc. Code adapted from other projects
 keeps its own license, named in NOTICE beside its text (`latch/LICENSE-*`).
-Release archives and Plow.app carry LICENSE, NOTICE and those texts.
+Release archives and Plow Latch.app carry LICENSE, NOTICE and those texts.
 
 "Plow" and the Plow logo are trademarks of The Plow Collective, Inc. The
 license grants no trademark rights.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble a binary (on macOS, Plow.app) and the files
+# Assemble a binary (on macOS, Plow Latch.app) and the files
 # install-binary.sh reads, without browser downloads.
 set -eu
 [ "$#" -eq 3 ] || { echo 'usage: package-release.sh VERSION TARGET BINARY' >&2; exit 1; }
@@ -13,16 +13,13 @@ cd "$(dirname "$0")/.."
 out="dist/latch-$version-$target"
 mkdir -p "$out/src/google"
 case "$target" in
-  # macOS ships Plow.app, ad-hoc signed until the release signs it;
-  # `latch` beside install-binary.sh leads into it. `latch update` before
-  # the app was renamed checks the signature of the archive's Plow
-  # Latch.app, so that name leads to it too.
+  # macOS ships Plow Latch.app, ad-hoc signed until the release signs it;
+  # `latch` beside install-binary.sh leads into it.
   *-apple-darwin)
     . latch/macos/identity.sh
     sh scripts/macos-app-bundle.sh "$version" "$binary" "$out/$LATCH_APP_NAME.app"
     sh scripts/macos-sign-app.sh "$out/$LATCH_APP_NAME.app"
     ln -sf "$LATCH_APP_NAME.app/Contents/MacOS/latch" "$out/latch"
-    ln -sf "$LATCH_APP_NAME.app" "$out/Plow Latch.app"
     ;;
   *) cp "$binary" "$out/latch" ;;
 esac

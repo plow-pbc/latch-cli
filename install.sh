@@ -69,7 +69,7 @@ setup="$tmp/unpacked/latch-$version-$target"
 # unpacked only once both check out.
 if [ "$(uname -s)" = Darwin ]; then
   tar -xzf "release/$archive" -C unpacked
-  app="$setup/Plow.app"
+  app="$setup/Plow Latch.app"
   codesign --verify --deep --strict \
     -R='anchor apple generic and identifier "co.plow.latch.cli" and certificate leaf[subject.OU] = "3559PD337Z"' "$app" &&
     spctl --assess --type execute "$app" ||
@@ -116,7 +116,7 @@ else
   echo 'Binary defaults to ~/.local/bin (override with --bin-dir); gog uses ~/.latch/plugins (override with --state-dir).'
 fi
 if [ "$(uname -s)" = Darwin ]; then
-  echo 'On macOS latch lives in /Applications/Plow.app (~/Applications if you cannot write /Applications); ~/.local/bin/latch links to it.'
+  echo 'On macOS latch lives in /Applications/Plow Latch.app (~/Applications if you cannot write /Applications); ~/.local/bin/latch links to it.'
 fi
 [ -n "$client_only" ] || echo 'Linux hosting needs bubblewrap/user namespaces; setup may ask for sudo.'
 sh "$setup/install-binary.sh" "$@" "$setup/latch"
