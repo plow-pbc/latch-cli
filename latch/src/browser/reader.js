@@ -736,7 +736,9 @@
       if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
       const text = f.localName === 'select' ? item.value || ''
         : f.isContentEditable ? f.innerText : f.value || '';
-      return text.trim() ? { label, text } : { label, state: 'empty' };
+      // A choice is bound by the value it submits too: two options may share a label.
+      const value = f.localName === 'select' ? { value: f.value } : {};
+      return text.trim() ? { label, text, ...value } : { label, state: 'empty' };
     });
   };
   // A click is judged with the element's state (a collapsed section, an
