@@ -122,7 +122,7 @@ bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plis
 usage="usage: sh install-binary.sh [--bin-dir DIR] [--state-dir DIR] [--browser chrome|camoufox]... [--no-browser] [--client-only] [--no-login] [--non-interactive] [--no-modify-path] [path/to/latch]"
 # HOME=/ (a container's root) gives /.local/bin, not //.local/bin.
 bin_dir="${HOME%/}/.local/bin"
-state_dir=${LATCH_STATE_DIR:-"${HOME%/}/.latch"}
+state_dir=${LATCH_STATE_DIR:-}
 browsers=""
 no_browser=""
 client_only=""
@@ -138,7 +138,7 @@ while [ $# -gt 0 ]; do
       printf '%s\n' "$usage" '' \
         'Without a binary path, installs the latch next to this script.' \
         'Options may appear before or after the binary path.' \
-        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch.' \
+        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch if it exists or with --client-only, else ~/.plow/host.' \
         'The browser engine defaults to Camoufox; --browser chrome|camoufox' \
         'names the engines instead (repeat it for both), --no-browser installs none.' \
         '--client-only installs latch alone, for a machine that only asks hosts;' \
@@ -193,6 +193,12 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
+# As latch picks it: an existing ~/.latch, else ~/.plow/host for a host. A
+# client-only install keeps ~/.latch, where Plow's plugin looks for its mark.
+if [ -z "$state_dir" ]; then
+  state_dir="${HOME%/}/.latch"
+  [ -e "$state_dir" ] || [ -n "$client_only" ] || state_dir="${HOME%/}/.plow/host"
+fi
 if [ -n "$client_only" ]; then
   [ -z "$browsers" ] || die "--client-only installs no browser, so --browser can't be given"
 elif [ -n "$no_browser" ]; then

@@ -39,7 +39,7 @@ SHA-256 tool, which most systems have, and on Linux OpenSSL 3.
 |---|---|
 | The `latch` command | `~/.local/bin/latch` |
 | The Plow Latch app (Mac only) | `/Applications/Plow Latch.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
-| Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` |
+| Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` where it already exists, else `~/.plow/host` |
 | Camoufox, the browser a host drives for agents (about 1 GB on a Mac, 1.5 GB on Linux) | `~/.latch/plugins/camoufox/` |
 | The tool a host runs for Gmail and Calendar | `~/.latch/plugins/gog/` |
 

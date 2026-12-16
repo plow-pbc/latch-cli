@@ -1594,8 +1594,8 @@ const SERVE_HELP: &str = "\
 What callers can reach (each exec and file call is judged):
   Read: your home folder and system files (programs, libraries, developer
   tools and certificates). No shared-folder setup is needed.
-  Hidden: ~/.latch, this host's state directory, and on macOS ~/Library
-  except ~/Library/Caches, ~/Library/CloudStorage and iCloud Drive
+  Hidden: ~/.latch, ~/.plow/host, this host's state directory, and on
+  macOS ~/Library except ~/Library/Caches, ~/Library/CloudStorage and iCloud Drive
   (~/Library/Mobile Documents/com~apple~CloudDocs). Other home content,
   including credential dotfiles such as ~/.ssh, is readable: the
   gatekeeper judges the requested use.
