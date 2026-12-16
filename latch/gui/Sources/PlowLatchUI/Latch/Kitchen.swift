@@ -90,8 +90,8 @@ nonisolated struct Kitchen: Sendable {
                                           environment: environment(ProcessInfo.processInfo.environment)).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's errors are a line of text on stderr, which the
-            // process gives as the detail.
-            throw LatchError.unreachable("Kitchen couldn't do that.", detail: detail)
+            // process gives as the detail; the notice's title says what failed.
+            throw LatchError.unreachable("", detail: detail)
         }
     }, program: locate)
 

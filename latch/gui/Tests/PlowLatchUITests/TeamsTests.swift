@@ -28,7 +28,7 @@ struct TeamsTests {
         /// Runs as each `ls` does; `ls` fails if it throws.
         var listing: @Sendable () async throws -> Void = {}
         var runs: [[String]] { ran.withLock { $0 } }
-        let folder = FileManager.default.temporaryDirectory.appending(path: "teams \(UUID().uuidString)")
+        let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams \(UUID().uuidString)").standardized
         var program: URL { folder.appending(path: "bin/kitchen") }
 
         init() throws {

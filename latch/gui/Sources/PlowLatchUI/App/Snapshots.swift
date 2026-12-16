@@ -786,7 +786,7 @@ package enum SnapshotRunner {
                 ("15-teams-start-failed", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                     app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(
-                        "Kitchen couldn't do that.", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                        "", detail: "exit 1: ERR_KITCHEN tmux not found"))
                 }),
             ]
             for (name, agents, stage) in screens where wanted(output.appending(path: "\(name)-\(mode).png")) {
