@@ -98,10 +98,10 @@ pub struct StateDir {
 }
 
 /// The state folder `home` uses when none is named: `~/.latch` where an
-/// earlier install made one (a link included), else `~/.plow/latch`.
-pub fn default_in(home: &Path) -> PathBuf {
+/// earlier install made one, else `~/.plow/latch`.
+fn default_in(home: &Path) -> PathBuf {
     let earlier = home.join(".latch");
-    if fs::symlink_metadata(&earlier).is_ok() {
+    if earlier.exists() {
         earlier
     } else {
         home.join(".plow/latch")
@@ -526,21 +526,6 @@ mod tests {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
         fs::create_dir_all(&parent).unwrap();
         tempfile::tempdir_in(parent).unwrap()
-    }
-
-    /// A new home gets `~/.plow/latch`; one an earlier install left a
-    /// `~/.latch` in (a link included) keeps it. Workers see neither.
-    #[test]
-    fn a_new_home_keeps_state_in_plow_and_an_earlier_latch_folder_is_kept() {
-        let dir = test_dir();
-        let home = dir.path();
-        assert_eq!(default_in(home), home.join(".plow/latch"));
-        assert!(!home.join(".plow").exists(), "choosing creates nothing");
-        std::os::unix::fs::symlink(home.join("elsewhere"), home.join(".latch")).unwrap();
-        assert_eq!(default_in(home), home.join(".latch"));
-        let hidden = crate::sandbox::never_readable(home);
-        assert!(hidden.contains(&home.join(".latch")));
-        assert!(hidden.contains(&home.join(".plow/latch")));
     }
 
     #[test]

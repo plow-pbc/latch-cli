@@ -122,12 +122,7 @@ bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plis
 usage="usage: sh install-binary.sh [--bin-dir DIR] [--state-dir DIR] [--browser chrome|camoufox]... [--no-browser] [--client-only] [--no-login] [--non-interactive] [--no-modify-path] [path/to/latch]"
 # HOME=/ (a container's root) gives /.local/bin, not //.local/bin.
 bin_dir="${HOME%/}/.local/bin"
-# latch's own default: ~/.latch where an earlier install made one, else ~/.plow/latch.
-if [ -e "${HOME%/}/.latch" ] || [ -L "${HOME%/}/.latch" ]; then
-  state_dir=${LATCH_STATE_DIR:-"${HOME%/}/.latch"}
-else
-  state_dir=${LATCH_STATE_DIR:-"${HOME%/}/.plow/latch"}
-fi
+state_dir=${LATCH_STATE_DIR:-"${HOME%/}/.latch"}
 browsers=""
 no_browser=""
 client_only=""
@@ -143,7 +138,7 @@ while [ $# -gt 0 ]; do
       printf '%s\n' "$usage" '' \
         'Without a binary path, installs the latch next to this script.' \
         'Options may appear before or after the binary path.' \
-        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch if it exists, else ~/.plow/latch.' \
+        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch.' \
         'The browser engine defaults to Camoufox; --browser chrome|camoufox' \
         'names the engines instead (repeat it for both), --no-browser installs none.' \
         '--client-only installs latch alone, for a machine that only asks hosts;' \

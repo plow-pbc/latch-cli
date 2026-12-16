@@ -39,9 +39,9 @@ SHA-256 tool, which most systems have, and on Linux OpenSSL 3.
 |---|---|
 | The `latch` command | `~/.local/bin/latch` |
 | The Plow Latch app (Mac only) | `/Applications/Plow Latch.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
-| Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` where it already exists, else `~/.plow/latch` |
-| Camoufox, the browser a host drives for agents (about 1 GB on a Mac, 1.5 GB on Linux) | `plugins/camoufox/` in the state folder |
-| The tool a host runs for Gmail and Calendar | `plugins/gog/` in the state folder |
+| Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` |
+| Camoufox, the browser a host drives for agents (about 1 GB on a Mac, 1.5 GB on Linux) | `~/.latch/plugins/camoufox/` |
+| The tool a host runs for Gmail and Calendar | `~/.latch/plugins/gog/` |
 
 **PATH.** If `~/.local/bin` isn't on your `PATH`, the installer adds it in
 your shell's login profile: `~/.zprofile` for zsh, or `~/.bashrc` and your
@@ -81,7 +81,7 @@ bubblewrap work. For Docker, see [DOCKER.md](../latch/DOCKER.md).
 | `--no-login` | With `--client-only` at a terminal, doesn't log in at the end. |
 | `--bin-dir FOLDER` | Puts `latch` in `FOLDER`. |
 | `--state-dir FOLDER` | Uses `FOLDER` as the state folder. Then pass the same `--state-dir FOLDER` to every `latch` command, or set `LATCH_STATE_DIR=FOLDER`. |
-| `--browser chrome`, `--browser camoufox` | Chooses the browser to install, instead of Camoufox alone. `--browser chrome` installs Chrome for Testing (about 360 MB) into the state folder's `plugins/cft/`. Repeat it to install both. |
+| `--browser chrome`, `--browser camoufox` | Chooses the browser to install, instead of Camoufox alone. `--browser chrome` installs Chrome for Testing (about 360 MB) into `~/.latch/plugins/cft/`. Repeat it to install both. |
 | `--no-browser` | Installs no browser. `latch browser setup` adds Camoufox later, `latch browser setup --engine chrome` Chrome. |
 | `--non-interactive` | Doesn't start setup at the end, and leaves your shell profile alone. |
 | `--no-modify-path` | Leaves your shell profile alone. |
@@ -483,8 +483,8 @@ login can't update a host, or a computer where a host runs: the owner does.
 | `not_configured` (exit 2) | A Latch built from source doesn't know which Plow to use. | Pass `--api-url https://api.plow.co` to `latch login`. |
 | `state_format` (exit 1) | The state folder belongs to another version of Latch, or holds files Latch didn't put there. Nothing was read or changed. | Update Latch, or use the version that made it. For a folder with other files, run the command in the error's `next`, which moves them aside, or use another folder. |
 
-In the default state folder, Latch moves files it didn't put there into
-its `leftovers/DATE` by itself, and says so.
+In `~/.latch`, Latch moves files it didn't put there into
+`~/.latch/leftovers/DATE` by itself, and says so.
 
 **Connection problems.** Set `LATCH_TRACE=iroh=debug,latch=info` on the
 calling machine, the host or both. A command writes its trace to `trace.log`

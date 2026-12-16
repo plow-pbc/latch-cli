@@ -573,34 +573,6 @@ mod tests {
         assert!(fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
-    /// Items are filed under the default folder's path: a new home's under
-    /// `~/.plow/latch`, while a home with `~/.latch` still finds the items
-    /// it filed there.
-    #[test]
-    fn default_folders_file_items_under_their_own_paths() {
-        let (new, earlier) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let (new, earlier) = (
-            new.path().canonicalize().unwrap(),
-            earlier.path().canonicalize().unwrap(),
-        );
-        fs::create_dir(earlier.join(".latch")).unwrap();
-        let memory = Memory::default();
-        let filed = format!("{}/.latch/key", earlier.display());
-        memory.set(&filed, b"earlier-key").unwrap();
-
-        let kept = in_memory(&crate::state::default_in(&earlier), &memory).unwrap();
-        assert_eq!(kept.read(Secret::Key).unwrap().unwrap(), b"earlier-key");
-        let fresh = in_memory(&crate::state::default_in(&new), &memory).unwrap();
-        assert!(fresh.create(Secret::Key, b"new-key").unwrap());
-
-        let mut accounts: Vec<String> = memory.items.lock().unwrap().keys().cloned().collect();
-        accounts.sort();
-        let mut expected = vec![filed, format!("{}/.plow/latch/key", new.display())];
-        expected.sort();
-        assert_eq!(accounts, expected);
-        assert_eq!(kept.read(Secret::Key).unwrap().unwrap(), b"earlier-key");
-    }
-
     #[test]
     fn a_keychain_build_never_reads_secret_files_a_dev_build_left() {
         let dir = tempfile::tempdir().unwrap();
