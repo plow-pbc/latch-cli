@@ -35,7 +35,7 @@ enum Confirmation: Equatable {
     var question: String {
         switch self {
         case .startHosting: "Start hosting on this Mac?"
-        case .stopHost: "Stop Latch on this Mac?"
+        case .stopHost: "Stop Plow on this Mac?"
         case let .removeAgent(agent): "Remove \(agent.displayName)?"
         case let .removeVaultItem(item, host): "Remove “\(item.title)” from \(host.name)?"
         case let .removeDevice(device): "Remove “\(device.name)” from your account?"
@@ -44,7 +44,7 @@ enum Confirmation: Equatable {
 
     var detail: String {
         switch self {
-        case .startHosting: "Latch runs in the background, and your agents can reach this Mac, judged by the gatekeeper."
+        case .startHosting: "Plow runs in the background, and your agents can reach this Mac, judged by the gatekeeper."
         case .stopHost: "Your agents can't reach this Mac until you start it again."
         case let .removeAgent(agent):
             "Its credential stops working at once, its phone line is freed and its chats are closed."

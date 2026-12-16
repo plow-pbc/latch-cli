@@ -139,7 +139,7 @@ fn missing(why: String) -> Failure {
         code::app_broken,
         format!("the app's window could not load ({why})"),
     );
-    failure.next = Some("reinstall Latch".into());
+    failure.next = Some("reinstall Plow".into());
     failure
 }
 
@@ -189,10 +189,10 @@ fn too_old() {
             response: *mut usize,
         ) -> i32;
     }
-    let header = CFString::new("Latch's window needs macOS 26 or later.");
+    let header = CFString::new("Plow's window needs macOS 26 or later.");
     // An app dragged from the disk image has no `latch` command yet.
     let message = CFString::new(
-        "On this Mac, set up Latch in Terminal instead: run `latch setup`. If Terminal has no \
+        "On this Mac, set up Plow in Terminal instead: run `latch setup`. If Terminal has no \
          `latch` command, install it first:\n\ncurl -fsSLO \
          https://releases.plow.co/latch-cli/install.sh && sh install.sh",
     );

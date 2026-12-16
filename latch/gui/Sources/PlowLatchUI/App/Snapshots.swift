@@ -466,7 +466,7 @@ package enum SnapshotRunner {
             for (name, status, progress) in mains {
                 let app = AppModel(client: FakeLatchClient(), still: true)
                 app.stage(status: try status.map { try Fixtures.decode($0) },
-                          error: status == nil ? .unreachable("Latch couldn't start.", detail: "The file “latch” doesn't exist.") : nil)
+                          error: status == nil ? .unreachable("Plow couldn't start.", detail: "The file “latch” doesn't exist.") : nil)
                 app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
                 _ = app.stage(.done, progress: progress)
                 try await renderWindow(app, size: mainSize, dark: dark,

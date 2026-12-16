@@ -765,7 +765,7 @@ struct ClosingTests {
         #expect(flow.step == .start)
         #expect(loginItem.isEmpty)
         #expect(client.performed.isEmpty)
-        #expect(flow.startError?.message == "Latch can't start on this Mac right now.")
+        #expect(flow.startError?.message == "Plow can't start on this Mac right now.")
         #expect(flow.startError?.details?.hasPrefix("a host from another latch version (pid 4242)") == true)
     }
 

@@ -27,7 +27,7 @@ latch logs -f
 
 ## Something else
 
-**Messages or Contacts not working?** Grant Full Disk Access to Plow Latch in
+**Messages or Contacts not working?** Grant Full Disk Access to Plow in
 System Settings, then restart the host.
 
 **Google not working on macOS 13 or 14?** Google needs macOS 15 or later.
