@@ -170,16 +170,16 @@ impl Model {
         }
     }
 
-    /// For each of the lines around an action that can't be undone, the
-    /// chance it states a term of the action, in calls of [`MAX_QUESTIONS`].
+    /// Which of the lines around an action that can't be undone state a
+    /// term of it, at [`TERM_P`] or above, in calls of [`MAX_QUESTIONS`].
     pub async fn terms(
         &mut self,
         title: &str,
         action: &str,
         lines: &[String],
-    ) -> Result<Vec<f64>, String> {
+    ) -> Result<Vec<bool>, String> {
         let state = json!({"page": {"title": title}, "action": action, "lines_near": lines});
-        let mut chances = Vec::with_capacity(lines.len());
+        let mut terms = Vec::with_capacity(lines.len());
         for batch in lines.chunks(MAX_QUESTIONS) {
             let questions = batch
                 .iter()
@@ -199,12 +199,12 @@ impl Model {
                 .await?;
             for n in 0..batch.len() {
                 match answers.get(&format!("term{n}")) {
-                    Some(Answer::Yes(p)) => chances.push(*p),
+                    Some(Answer::Yes(p)) => terms.push(*p >= TERM_P),
                     _ => return Err("no answer came back".into()),
                 }
             }
         }
-        Ok(chances)
+        Ok(terms)
     }
 }
 

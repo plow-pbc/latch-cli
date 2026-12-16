@@ -672,6 +672,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let place = find(&page, "button", "Place order");
     let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
     tokio::time::sleep(Duration::from_millis(1000)).await;
+    let ad = "document.getElementById('ad').textContent = 'Sponsored: Refer a friend'";
+    h.call("eval", json!({"script": ad})).await;
     let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
     assert_eq!(bought["steps"][0]["outcome"], "dispatched");
     assert_eq!(bought["page"]["title"], "Order · Shop");

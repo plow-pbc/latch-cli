@@ -1,7 +1,8 @@
 <!doctype html><meta charset="utf-8"><title>Trade · Broker</title>
-<!-- A brokerage's order panel: its quote line and a sponsored line change
-     on their own every 300 ms, around a "Place order" that can't be
-     undone, as a live quote and a rotating ad do. Posts to /placed. -->
+<!-- A brokerage's order panel: its quote line changes on its own every
+     300 ms, just above a "Place order" that can't be undone, as a live
+     quote does; a test swaps its sponsored line as a rotating ad would.
+     Posts to /placed. -->
 <h1>Buy ACME</h1>
 <form method="post" action="placed">
   <p id="quote">Nasdaq: Bid $100.00 • Ask $100.05</p>
@@ -15,6 +16,5 @@
   setInterval(() => {
     const bid = 100 + (++tick % 9) / 10;
     document.getElementById('quote').textContent = `Nasdaq: Bid $${bid.toFixed(2)} • Ask $${(bid + 0.05).toFixed(2)}`;
-    document.getElementById('ad').textContent = ['Sponsored: Try Gold free', 'Sponsored: Learn options', 'Sponsored: Refer a friend'][tick % 3];
   }, 300);
 </script>

@@ -594,28 +594,35 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the document, the element's identity, state and what it acts on, the
-/// lines around it that are among `terms` (the lines stating what the
-/// action submits, pays or sends), and with `fields` the whole text of the
-/// fields it submits. Nothing else on the page is bound, so text the page
-/// updates on its own changes nothing. A confirmation, and an action judged
-/// on that context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool, terms: &[String]) -> String {
-    let lines: Vec<String> = strings(&reviewed["lines"])
-        .into_iter()
-        .filter(|line| terms.contains(line))
-        .collect();
+/// the document, the element's identity and what it acts on, and either
+/// (`terms` None) the title and every line around it as they are, or, for
+/// a confirmation, the element's own state, the fields it submits and the
+/// lines around it laid out as reviewed: each one `terms` marks (it states
+/// what the action submits, pays or sends) exactly, every other one by its
+/// place alone. A confirmation, and an action judged on that context, hold
+/// only while it is unchanged.
+pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
+    let context = match terms {
+        None => json!([reviewed["element"], reviewed["title"], reviewed["lines"]]),
+        Some(terms) => {
+            let lines: Vec<Value> = strings(&reviewed["lines"])
+                .into_iter()
+                .enumerate()
+                .map(|(at, line)| match terms.get(at) {
+                    Some(true) => json!(line),
+                    _ => Value::Null,
+                })
+                .collect();
+            let mut element = reviewed["element"].clone();
+            element.as_object_mut().map(|e| e.remove("row"));
+            json!([element, lines, reviewed["values_print"]])
+        }
+    };
     let bound = json!([
         reviewed["document"],
         reviewed["uid"],
-        reviewed["element"],
         reviewed["acts_on"],
-        lines,
-        if fields {
-            &reviewed["values_print"]
-        } else {
-            &Value::Null
-        },
+        context
     ]);
     to_hex(&Sha256::digest(bound.to_string().as_bytes()))
 }
@@ -641,30 +648,50 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_terms_of_an_action_are_bound_of_the_lines_around_it() {
-        let page = |lines: &[&str]| json!({"document": "f/1", "uid": 4, "lines": lines});
-        let terms = ["Shares 10".to_string(), "Limit price $412.00".to_string()];
+    fn a_confirmation_binds_its_terms_and_the_lines_layout_only() {
+        let page = |lines: &[&str]| {
+            json!({"document": "f/1", "uid": 4, "lines": lines,
+                   "element": {"role": "button", "name": "Buy", "row": lines[0]}})
+        };
+        let terms = [false, true, true, false];
         let issued = page(&[
             "Bid $412.35",
             "Shares 10",
             "Limit price $412.00",
             "Ad: try Gold",
         ]);
-        let print = fingerprint(&issued, false, &terms);
+        let print = fingerprint(&issued, Some(&terms));
         let ticked = page(&[
             "Bid $1,009.80",
             "Shares 10",
-            "Market closes in 3m",
             "Limit price $412.00",
+            "Closes in 3m",
         ]);
-        assert_eq!(fingerprint(&ticked, false, &terms), print);
+        assert_eq!(fingerprint(&ticked, Some(&terms)), print);
         for changed in [
-            page(&["Bid $412.35", "Shares 20", "Limit price $412.00"]),
-            page(&["Bid $412.35", "Shares 10", "Limit price $500.00"]),
-            page(&["Shares 10", "Limit price $412.00", "Shares 10"]),
+            page(&[
+                "Bid $412.35",
+                "Shares 20",
+                "Limit price $412.00",
+                "Ad: try Gold",
+            ]),
+            page(&[
+                "Bid $412.35",
+                "Shares 10",
+                "Limit price $500.00",
+                "Ad: try Gold",
+            ]),
+            page(&[
+                "Bid $412.35",
+                "Fee $50.00",
+                "Shares 10",
+                "Limit price $412.00",
+                "Ad: try Gold",
+            ]),
         ] {
-            assert_ne!(fingerprint(&changed, false, &terms), print, "{changed}");
+            assert_ne!(fingerprint(&changed, Some(&terms)), print, "{changed}");
         }
+        assert_ne!(fingerprint(&ticked, None), fingerprint(&issued, None));
     }
 
     #[test]

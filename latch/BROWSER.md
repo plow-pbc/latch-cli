@@ -614,17 +614,21 @@ confirmation if it still looks consequential. A confirmation is used once, in th
 only while what it approves is unchanged: the element and its state,
 what it acts on (its form or submit control), the value of every field
 its action submits, and the lines around it that state the action's
-terms. When it issues the confirmation, the decision model reads each
-line around the element and says whether it is such a term (an item,
-quantity, price or limit, total, fee, account, address or recipient);
-when in doubt a line counts as one. Nothing else on the page is bound,
+terms, in the layout it was reviewed in. When it issues the
+confirmation, the decision model reads each line around the element and
+says whether it is such a term (an item, quantity, price or limit,
+total, fee, account, address or recipient); when in doubt a line counts
+as one. A term line is bound exactly; any other line only by its place,
 so text the page changes on its own (a live quote, a clock, a counter,
-an ad) leaves the confirmation valid, though a line that is new since
-it was issued is read again, and one the model reads as a term (or
-can't read) makes it stale. Otherwise it is
+an ad) leaves the confirmation valid, while a line added or removed
+makes it stale. When it is carried out, each line that changed since is
+read again, and one the model reads as a term makes it stale; this
+needs the model whenever a line changed, and without it the
+confirmation is spent as stale. Otherwise it is
 `confirm_stale` with a fresh page (a total that changes from $10.00 to
 $100.00 is refused, even with the same ref, URL and button name). It needs
-no new risk decision, so it still works while the model is down; an
+no new risk decision, so it still works while the model is down if no
+line around it changed; an
 agent's confirmation still needs the gatekeeper, and without it stops with
 `gatekeeper_unavailable`. A
 vault fill needs no confirmation: a card or identity fill presses
@@ -638,7 +642,8 @@ or Enter that needs a risk decision stops with it before that action is
 sent. If the model fails while judging a step's sentence check, the plan
 stops with `model_unavailable` after that step's action was sent. Literal
 `type`, `select`, `scroll` and `back`, typed checks and confirmations
-already issued still work (an agent's while the gatekeeper answers).
+already issued still work (an agent's while the gatekeeper answers; one
+whose lines changed since needs the model to read them).
 
 **Request ids and the journal.** The client makes an id per request, so it
 knows it even if the answer is lost: an exit 5 names it. The host journals
