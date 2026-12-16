@@ -4,12 +4,13 @@ import Testing
 @testable import PlowLatchUI
 
 /// A latch whose `update --check` says a newer build is published, and
-/// whose `update` answers as scripted; it counts both.
+/// whose `update` and `clis` answer as scripted; it counts them.
 final class UpdatingClient: LatchClient, @unchecked Sendable {
     private let counted = Mutex<[String]>([])
     var calls: [String] { counted.withLock { $0 } }
     var check = Fixtures.updateAvailable
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
+    var cliResult: Result<Clis, LatchError> = .success(Clis(clis: []))
 
     func updateCheck() async throws -> UpdateCheck {
         counted.withLock { $0.append("update --check") }
@@ -18,6 +19,10 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
     func update(tag: String?) async throws -> UpdateResult {
         counted.withLock { $0.append((["update"] + (tag.map { [$0] } ?? [])).joined(separator: " ")) }
         return try installs.get()
+    }
+    func clis() async throws -> Clis {
+        counted.withLock { $0.append("clis") }
+        return try cliResult.get()
     }
 }
 
@@ -36,18 +41,6 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
         let result = try installs.get()
         finished.withLock { $0 = true }
         return result
-    }
-}
-
-/// A latch whose `clis` answers as scripted; it counts them.
-final class ClisClient: LatchClient, @unchecked Sendable {
-    private let counted = Mutex(0)
-    var calls: Int { counted.withLock { $0 } }
-    var answer: Result<Clis, LatchError> = .success(Clis(clis: []))
-
-    func clis() async throws -> Clis {
-        counted.withLock { $0 += 1 }
-        return try answer.get()
     }
 }
 
@@ -108,17 +101,17 @@ struct UpdateTests {
     /// kitchen and plow that couldn't be installed say why, and Retry asks
     /// latch again.
     @Test func aFailedCliInstallSaysWhyAndCanBeTriedAgain() async throws {
-        let client = ClisClient()
+        let client = UpdatingClient()
         let offline = LatchFailure(code: "releases_unreachable", message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json")
-        client.answer = .failure(.failed(offline))
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        client.cliResult = .failure(.failed(offline))
+        let app = app(client)
         await app.ensureClis()
         #expect(app.clis == .failed(.failed(offline)))
 
         let installed: Clis = try Fixtures.decode(Fixtures.clis)
-        client.answer = .success(installed)
+        client.cliResult = .success(installed)
         await app.ensureClis()
-        #expect(app.clis == .done(installed) && client.calls == 2)
+        #expect(app.clis == .done(installed) && client.calls == ["clis", "clis"])
     }
 
     /// The first status that says the install is unfinished has the app

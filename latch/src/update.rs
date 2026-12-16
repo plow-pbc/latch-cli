@@ -175,6 +175,30 @@ impl Source {
             .map_err(|why| refused(&why))
     }
 
+    /// `folder/file`, once release `tag`'s signed `folder/SHA256SUMS` lists
+    /// it with its digest.
+    async fn download(&self, folder: &str, tag: &str, file: &str) -> Result<Vec<u8>, Failure> {
+        let sums = self
+            .signed(&format!("{folder}/SHA256SUMS"), |_| Ok(tag.into()))
+            .await?;
+        let bytes = self.get(&format!("{folder}/{file}")).await?;
+        let listed = String::from_utf8_lossy(&sums)
+            .lines()
+            .find_map(|line| {
+                let (hash, name) = line.split_once("  ")?;
+                (name == file).then(|| hash.to_string())
+            })
+            .ok_or_else(|| {
+                let message = format!("{tag}'s SHA256SUMS does not list {file}");
+                Failure::new(code::bad_release, message)
+            })?;
+        if to_hex(&Sha256::digest(&bytes)) != listed {
+            let message = format!("the downloaded {file} is not the one {tag}'s SHA256SUMS lists");
+            return Err(Failure::new(code::bad_download, message));
+        }
+        Ok(bytes)
+    }
+
     /// The newest release, as the signed `latest.json` names it.
     async fn latest(&self) -> Result<Release, Failure> {
         let parse = |bytes: &[u8]| {
@@ -495,28 +519,9 @@ async fn install(
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
-    let sums_path = format!("{folder}/SHA256SUMS");
-    let sums = source
-        .signed(&sums_path, |_| Ok(release.tag.clone()))
+    let archive = source
+        .download(&folder, &release.tag, &format!("{name}.tar.gz"))
         .await?;
-    let archive = source.get(&format!("{folder}/{name}.tar.gz")).await?;
-    let listed = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once("  ")?;
-            (file == format!("{name}.tar.gz")).then(|| hash.to_string())
-        })
-        .ok_or_else(|| {
-            let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
-            Failure::new(code::bad_release, message)
-        })?;
-    if to_hex(&Sha256::digest(&archive)) != listed {
-        let message = format!(
-            "the downloaded {name}.tar.gz is not the one {}'s SHA256SUMS lists; nothing was installed",
-            release.tag
-        );
-        return Err(Failure::new(code::bad_download, message));
-    }
     let unpacked = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
     let path = unpacked.path().join(format!("{name}.tar.gz"));
     std::fs::write(&path, &archive).map_err(|err| io_failure(&path.display().to_string(), err))?;

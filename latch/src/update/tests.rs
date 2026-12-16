@@ -919,10 +919,7 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     std::fs::create_dir_all(&home).unwrap();
     let plow = cli(&world, clis::Cli::plow());
     let answer = plow.ensure(&world.state, &home).await.unwrap();
-    assert_eq!(
-        answer,
-        json!({"name": "plow", "path": bin.join("plow"), "build": 15})
-    );
+    assert_eq!(answer, json!({"name": "plow", "build": 15}));
     let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
     assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n");
 
@@ -966,5 +963,24 @@ async fn an_installer_its_release_does_not_list_is_not_run() {
     );
     let failure = plow.ensure(&world.state, &home).await.unwrap_err();
     assert_eq!(failure.code, "bad_download", "{}", failure.message);
+    assert!(!home.join("plow-installer").exists());
+}
+
+/// A release whose signed SHA256SUMS leaves its install.sh out is a bad
+/// release, as one that leaves its archive out is.
+#[tokio::test]
+async fn an_installer_its_release_omits_is_a_bad_release() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let plow = cli(&world, clis::Cli::plow());
+    let sums = b"0000  other.sh\n".to_vec();
+    world.put(
+        "releases/plow-v0.1.0-15/SHA256SUMS.minisig",
+        world.key.sign(&sums, "plow plow-v0.1.0-15"),
+    );
+    world.put("releases/plow-v0.1.0-15/SHA256SUMS", sums);
+    let failure = plow.ensure(&world.state, &home).await.unwrap_err();
+    assert_eq!(failure.code, "bad_release", "{}", failure.message);
     assert!(!home.join("plow-installer").exists());
 }

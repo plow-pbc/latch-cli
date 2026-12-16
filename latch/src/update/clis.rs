@@ -10,11 +10,10 @@ use std::process::Stdio;
 
 use minisign_verify::PublicKey;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{Source, io_failure};
 use crate::failure::{Failure, code};
-use crate::state::{StateDir, to_hex};
+use crate::state::StateDir;
 
 /// A program's releases under its source's URL: `latest`, its `latest.json`,
 /// and each release's files in `folder/<tag>/`, the signatures among them.
@@ -96,7 +95,7 @@ impl Cli {
             }
         }
         let build = build(&path).await?;
-        Ok(json!({"name": name, "path": path, "build": build}))
+        Ok(json!({"name": name, "build": build}))
     }
 
     /// The newest release's tag, as its `latest.json` names it, signed as
@@ -122,17 +121,7 @@ impl Cli {
     /// Runs release `tag`'s install.sh, once its signed `SHA256SUMS` lists it.
     async fn install(&self, state: &StateDir, home: &Path, tag: &str) -> Result<(), Failure> {
         let folder = format!("{}/{tag}", self.folder);
-        let sums_path = format!("{folder}/SHA256SUMS");
-        let sums = self.source.signed(&sums_path, |_| Ok(tag.into())).await?;
-        let script = self.source.get(&format!("{folder}/install.sh")).await?;
-        let listed = format!("{}  install.sh", to_hex(&Sha256::digest(&script)));
-        if !String::from_utf8_lossy(&sums)
-            .lines()
-            .any(|line| line == listed)
-        {
-            let message = format!("{tag}'s install.sh is not the one its SHA256SUMS lists");
-            return Err(Failure::new(code::bad_download, message));
-        }
+        let script = self.source.download(&folder, tag, "install.sh").await?;
         let dir = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
         let path = dir.path().join("install.sh");
         std::fs::write(&path, &script).map_err(|err| io_failure("install.sh", err))?;
