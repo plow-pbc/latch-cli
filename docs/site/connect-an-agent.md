@@ -29,7 +29,7 @@ latch agents lines
 
 **2. Register the agent.** This tells Plow about an agent you run yourself
 (that's what `--own` means), on that line, and writes its credential to a new
-file that only you can read, under `~/.plow/host`, which hosts keep from agents:
+file that only you can read, under `~/.plow/host` (`~/.latch` on older installs), which hosts keep from agents:
 
 ```sh host
 latch agents new --own --name my-agent --line LINE --credential-file ~/.plow/host/agents/my-agent.env

@@ -129,7 +129,6 @@ client_only=""
 no_login=""
 non_interactive=""
 modify_path=1
-state_given=${LATCH_STATE_DIR:+1}
 src="$(dirname "$0")/latch"
 given_src=""
 while [ $# -gt 0 ]; do
@@ -154,7 +153,6 @@ while [ $# -gt 0 ]; do
     --state-dir)
       [ $# -ge 2 ] && [ -n "$2" ] || die "$usage"
       state_dir=$2
-      state_given=1
       shift 2
       ;;
     --browser)
@@ -195,7 +193,8 @@ while [ $# -gt 0 ]; do
 done
 # As latch picks it: an existing ~/.latch, else ~/.plow/host for a host. A
 # client-only install keeps ~/.latch, where Plow's plugin looks for its mark.
-if [ -z "$state_dir" ]; then
+state_given=${state_dir:+1}
+if [ -z "$state_given" ]; then
   state_dir="${HOME%/}/.latch"
   [ -e "$state_dir" ] || [ -n "$client_only" ] || state_dir="${HOME%/}/.plow/host"
 fi
