@@ -104,19 +104,44 @@ pub fn prompt(message: &Message, chat: &Chat, files: &[File]) -> String {
 }
 
 /// Who else is in the chat: each person by name, the owner marked, then each
-/// other agent.
+/// other agent, with whose it is.
 fn members(chat: &Chat) -> String {
+    let person = |uid: &str| {
+        chat.participants
+            .iter()
+            .find_map(|participant| match participant {
+                Participant::Member {
+                    uid: Some(member),
+                    display_name,
+                    ..
+                } if member == uid => Some(display_name.as_deref().unwrap_or("someone")),
+                _ => None,
+            })
+    };
     let named = (chat.participants.iter()).filter_map(|participant| match participant {
-        Participant::Member { display_name, role } => {
+        Participant::Member {
+            display_name, role, ..
+        } => {
             let name = display_name.as_deref().unwrap_or("someone");
             Some(match role.as_deref() {
                 Some("owner") => format!("{name} (owner)"),
                 _ => name.to_owned(),
             })
         }
-        Participant::Agent { relationship, line } if relationship.as_deref() != Some("self") => {
-            let name = line.as_ref().and_then(|line| line.display_name.as_deref());
-            Some(format!("{} (agent)", name.unwrap_or("another")))
+        Participant::Agent {
+            relationship,
+            line,
+            name,
+            represents_participant_uid,
+        } if relationship.as_deref() != Some("self") => {
+            let line = line.as_ref().and_then(|line| line.display_name.as_deref());
+            let name = name.as_deref().or(line).unwrap_or("another");
+            Some(
+                match represents_participant_uid.as_deref().and_then(person) {
+                    Some(owner) => format!("{name} (agent, {owner}'s)"),
+                    None => format!("{name} (agent)"),
+                },
+            )
         }
         _ => None,
     });
@@ -155,6 +180,7 @@ mod tests {
 
     fn member(name: &str, role: &str) -> Participant {
         Participant::Member {
+            uid: Some(format!("cp_{name}")),
             display_name: Some(name.into()),
             role: Some(role.into()),
         }
@@ -166,6 +192,8 @@ mod tests {
             line: Some(Line {
                 display_name: name.map(str::to_owned),
             }),
+            name: None,
+            represents_participant_uid: None,
         }
     }
 
@@ -240,6 +268,36 @@ mod tests {
         let text = prompt(&message("member", Some("owner"), "Ann", "hi"), &agents, &[]);
         assert!(
             text.contains(" group=\"true\" trusted=\"false\" members=\"Ann (owner), Cedar (agent), another (agent)\">"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_groups_other_agents_are_named_with_whose_they_are() {
+        let works_for =
+            |relationship: &str, line: &str, name: Option<&str>, owner: &str| Participant::Agent {
+                relationship: Some(relationship.into()),
+                line: Some(Line {
+                    display_name: Some(line.into()),
+                }),
+                name: name.map(str::to_owned),
+                represents_participant_uid: Some(format!("cp_{owner}")),
+            };
+        let room = chat(
+            true,
+            vec![
+                works_for("self", "Willow", None, "Sam"),
+                member("Sam", "owner"),
+                member("Dan", "member"),
+                works_for("peer", "Cedar", Some("Spruce"), "Sam"),
+                works_for("peer", "Ash", None, "Dan"),
+            ],
+        );
+        let text = prompt(&message("member", Some("owner"), "Sam", "hi"), &room, &[]);
+        assert!(
+            text.contains(
+                " members=\"Sam (owner), Dan, Spruce (agent, Sam's), Ash (agent, Dan's)\">"
+            ),
             "{text}"
         );
     }
