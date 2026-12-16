@@ -1,14 +1,13 @@
 <!doctype html><meta charset="utf-8"><title>Trade · Broker</title>
 <!-- A brokerage's order panel: its quote line updates on its own every
      300 ms, just above a "Place order" that can't be undone, as a live
-     quote does. "Change to 20 shares" changes the order. Posts to /placed. -->
+     quote does. Posts to /placed. -->
 <h1>Buy ACME</h1>
 <form method="post" action="placed">
   <p id="quote">Nasdaq: Bid $100.00 • Ask $100.05</p>
   <p><label for="shares">Shares</label> <input id="shares" name="shares" value="10"></p>
   <p><button>Place order</button></p>
 </form>
-<p><button type="button" onclick="document.getElementById('shares').value = '20'">Change to 20 shares</button></p>
 <script>
   let tick = 0;
   setInterval(() => {

@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, Live, fingerprint, live_lines};
+use super::core::{Action, Guard, Live, fingerprint, live_lines, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -59,11 +59,13 @@ const WAIT_POLL: Duration = Duration::from_millis(250);
 /// `wait`'s default and largest deadline, in seconds.
 const WAIT_WITHIN: f64 = 10.0;
 const MAX_WAIT: f64 = 120.0;
-/// How long after its review a confirmation's context is read again, to
-/// find the lines that change on their own.
-const LIVE_WITHIN: Duration = Duration::from_secs(2);
+/// How many times, and how far apart, a confirmation's context is read
+/// again before it is issued, to find the lines that change on their own.
+const LIVE_READS: usize = 6;
+const LIVE_EVERY: Duration = Duration::from_millis(400);
 
 /// An issued confirmation: what it lets through, and what it is bound to.
+#[derive(Clone)]
 pub struct Confirmation {
     id: String,
     kind: Confirms,
@@ -80,6 +82,7 @@ pub struct Confirmation {
     used: bool,
 }
 
+#[derive(Clone)]
 enum Confirms {
     Click,
     /// Keys that activate: `press` Enter or Space, or `type` text with a
@@ -751,7 +754,6 @@ impl Run<'_> {
     /// then the action, made only if that is still what the page shows, or a
     /// confirmation in its place.
     async fn risky(&mut self, n: usize, literal: &Literal, enter: bool) -> Result<(), Failure> {
-        let began = Instant::now();
         let reviewed = self.review(literal, enter).await?;
         if !self.model.is_on() {
             return Err(model_unavailable(&self.model, "a click or Enter"));
@@ -789,12 +791,12 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        tokio::time::sleep(LIVE_WITHIN.saturating_sub(began.elapsed())).await;
-        let live = match self.review(literal, enter).await {
-            Ok(again) => live_lines(&reviewed, &again),
-            Err(_) => Vec::new(),
-        };
-        let id = self.issue(kind, &reviewed, live);
+        let mut reads = vec![reviewed.clone()];
+        for _ in 0..LIVE_READS {
+            tokio::time::sleep(LIVE_EVERY).await;
+            reads.push(self.review(literal, enter).await?);
+        }
+        let id = self.issue(kind, &reviewed, live_lines(&reads));
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
@@ -860,22 +862,9 @@ impl Run<'_> {
         let taken = {
             let mut all = self.entry.confirmations.lock().expect("confirmations lock");
             all.iter_mut().find(|c| c.id == id).map(|c| {
-                let was_used = c.used;
+                let taken = c.clone();
                 c.used = true;
-                let kind = match &c.kind {
-                    Confirms::Click => Confirms::Click,
-                    Confirms::Keys(op, text) => Confirms::Keys(*op, text.clone()),
-                };
-                (
-                    was_used,
-                    kind,
-                    c.snapshot.clone(),
-                    c.target.clone(),
-                    c.document.clone(),
-                    c.uid.clone(),
-                    c.fingerprint.clone(),
-                    c.live.clone(),
-                )
+                taken
             })
         };
         let stale = |why: &str| {
@@ -886,7 +875,18 @@ impl Run<'_> {
             failure.details = json!({"confirmation": id});
             failure
         };
-        let Some((used, kind, snapshot, target, document, uid, print, live)) = taken else {
+        let Some(Confirmation {
+            kind,
+            snapshot,
+            target,
+            document,
+            uid,
+            fingerprint: print,
+            live,
+            used,
+            ..
+        }) = taken
+        else {
             return Err(stale("does not exist in this session"));
         };
         self.audit.insert("confirmation".into(), json!(id));
@@ -918,9 +918,7 @@ impl Run<'_> {
             return Err(stale("is for an element no longer on the page"));
         }
         if fingerprint(&reviewed, true, &live) != print {
-            return Err(stale(
-                "no longer matches the page: the element, its fields or the lines around it changed",
-            ));
+            return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
         if let Some(gate) = self
@@ -942,9 +940,7 @@ impl Run<'_> {
             .await;
         match sent {
             Err(failure) if failure.code == "context_changed" => {
-                return Err(stale(
-                    "no longer matches the page: the element, its fields or the lines around it changed",
-                ));
+                return Err(stale("no longer matches the page or the fields it submits"));
             }
             sent => sent?,
         }
@@ -1401,15 +1397,6 @@ fn action_of(op: Op) -> Action {
         Op::Back => Action::Back,
         Op::Fill => unreachable!("a fill is no act"),
     }
-}
-
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|line| line.as_str().map(str::to_string))
-        .collect()
 }
 
 /// A check as the worker's typed condition.
