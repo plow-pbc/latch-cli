@@ -780,9 +780,6 @@ package enum SnapshotRunner {
                 ("15-teams-agent-with-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "e1f0d2c3b4a5968778695a4b3c2d1e0f"
                 }),
-                ("15-teams-running-team-picked", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams); app.selectedRow = "a9b26a9500cb2138"
-                }),
                 ("15-teams-stopped-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                 }),
@@ -791,11 +788,6 @@ package enum SnapshotRunner {
                     app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(
                         "Kitchen couldn't do that.", detail: "exit 1: ERR_KITCHEN tmux not found"))
                 }),
-                ("15-teams-kitchen-missing", Fixtures.trio, { app in
-                    app.stage(teams: nil, error: .unreachable("Kitchen, which runs teams, isn't installed on this Mac.",
-                                                              detail: "Looked in /Users/morgan/.local/bin:/usr/bin:/bin"))
-                }),
-                ("15-teams-only", #"{"agents":[],"host":null}"#, { $0.stage(teams: Fixtures.teams) }),
             ]
             for (name, agents, stage) in screens where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(agents)

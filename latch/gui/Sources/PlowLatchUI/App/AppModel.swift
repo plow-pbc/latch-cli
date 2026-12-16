@@ -839,20 +839,6 @@ final class AppModel {
     /// teams.
     var home = NSHomeDirectory()
 
-    /// A row's action, on a person's click.
-    func perform(_ action: RowAction, on row: TeamRow) {
-        switch (action, row.agent, row.team) {
-        case let (.message, agent?, _): if let sms = agent.number?.sms { open(sms) }
-        case let (.copyPhone, agent?, _): if let number = agent.line?.number { copy(number) }
-        case let (.copyHandle, agent?, _): copy(agent.name)
-        case let (.removeAgent, agent?, _): ask(.removeAgent(agent))
-        case let (.start, _, team?): Task { await setRunning(team, true) }
-        case let (.stop, _, team?): Task { await setRunning(team, false) }
-        case let (.openInTerminal, _, team?): openInTerminal(team)
-        default: break
-        }
-    }
-
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
@@ -893,11 +879,8 @@ final class AppModel {
         }
     }
 
-    /// For snapshots: as `kitchen ls` said, or its error.
-    func stage(teams: [Team]?, error: LatchError? = nil) {
-        self.teams = teams
-        teamsError = error
-    }
+    /// For snapshots: as `kitchen ls` said.
+    func stage(teams: [Team]) { self.teams = teams }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.
     private(set) var agentKinds: [String: String]?
