@@ -6,7 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
@@ -593,28 +593,49 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// A line with each number as `#`: what binds a line that changes on its
-/// own, such as a live quote or a countdown.
-pub fn shape(line: &str) -> String {
-    let mut shaped = String::new();
+/// A line split at its numbers: its words with each number as `#`, and
+/// the numbers.
+fn split(line: &str) -> (String, Vec<String>) {
+    let mut shape = String::new();
+    let mut numbers = Vec::new();
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if !c.is_ascii_digit() {
-            shaped.push(c);
+            shape.push(c);
             continue;
         }
-        shaped.push('#');
-        while chars
-            .next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
-            .is_some()
-        {}
+        let mut number = c.to_string();
+        while let Some(c) = chars.next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ',')) {
+            number.push(c);
+        }
+        shape.push('#');
+        numbers.push(number);
     }
-    shaped
+    (shape, numbers)
 }
 
-/// The shapes of the lines that changed only in their numbers between two
-/// reviews of one context with nothing done in between: its live lines.
-pub fn live_lines(before: &Value, after: &Value) -> Vec<String> {
+/// A line that changes on its own, such as a live quote: its shape, and
+/// its numbers, `None` for each that changed.
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
+pub struct Live {
+    shape: String,
+    numbers: Vec<Option<String>>,
+}
+
+impl Live {
+    fn holds(&self, (shape, numbers): &(String, Vec<String>)) -> bool {
+        *shape == self.shape
+            && self
+                .numbers
+                .iter()
+                .zip(numbers)
+                .all(|(kept, number)| kept.as_ref().is_none_or(|kept| kept == number))
+    }
+}
+
+/// The lines that changed only in some of their numbers between two
+/// reviews of one context with nothing done in between.
+pub fn live_lines(before: &Value, after: &Value) -> Vec<Live> {
     let lines = |reviewed: &Value| -> Vec<String> {
         reviewed["lines"]
             .as_array()
@@ -623,28 +644,42 @@ pub fn live_lines(before: &Value, after: &Value) -> Vec<String> {
             .filter_map(|line| line.as_str().map(str::to_string))
             .collect()
     };
-    let now = lines(after);
-    lines(before)
-        .into_iter()
+    let (was, now) = (lines(before), lines(after));
+    let changed: Vec<_> = now
+        .iter()
+        .filter(|l| !was.contains(l))
+        .map(|l| split(l))
+        .collect();
+    was.iter()
         .filter(|line| !now.contains(line))
-        .map(|line| shape(&line))
-        .filter(|shaped| now.iter().any(|line| shape(line) == *shaped))
+        .filter_map(|line| {
+            let (shape, numbers) = split(line);
+            let (_, later) = changed.iter().find(|(s, _)| *s == shape)?;
+            let numbers = numbers
+                .into_iter()
+                .zip(later)
+                .map(|(number, later)| (number == *later).then_some(number))
+                .collect();
+            Some(Live { shape, numbers })
+        })
         .collect()
 }
 
 /// A reviewed context (`Core::review`) hashed: the document, the element's
 /// identity and what it acts on, the page title and the lines around it
-/// (a `live` line by its shape alone), with `fields` the whole text of the
+/// (a `live` line by its words and the numbers that held), with `fields` the whole text of the
 /// fields it submits too. A confirmation, and an action judged on that
 /// context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool, live: &[String]) -> String {
+pub fn fingerprint(reviewed: &Value, fields: bool, live: &[Live]) -> String {
     let lines: Vec<Value> = reviewed["lines"]
         .as_array()
         .into_iter()
         .flatten()
-        .map(|line| match line.as_str().map(shape) {
-            Some(shaped) if live.contains(&shaped) => json!(shaped),
-            _ => line.clone(),
+        .map(|line| {
+            let parts = split(line.as_str().unwrap_or_default());
+            live.iter()
+                .find(|live| live.holds(&parts))
+                .map_or_else(|| line.clone(), |live| json!(live))
         })
         .collect();
     let bound = json!([
@@ -684,20 +719,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_live_line_is_bound_by_its_shape_and_every_other_line_whole() {
+    fn a_live_line_is_bound_by_its_words_and_the_numbers_that_held() {
         let at = |quote: &str, shares: &str| {
             json!({"document": "f/1", "uid": 4, "element": {"role": "button", "name": "Buy"},
                    "lines": [quote, format!("Shares {shares}"), "Buy"]})
         };
-        let issued = at("Nasdaq: Bid $412.35 • Ask $412.40", "10");
-        let ticked = at("Nasdaq: Bid $1,009.80 • Ask $1,010.05", "10");
+        let issued = at("Buy 10 AAPL • Bid $412.35 • Ask $412.40", "10");
+        let ticked = at("Buy 10 AAPL • Bid $1,009.80 • Ask $1,010.05", "10");
         let live = live_lines(&issued, &ticked);
-        assert_eq!(live, ["Nasdaq: Bid $# • Ask $#"]);
         let print = fingerprint(&issued, false, &live);
         assert_eq!(fingerprint(&ticked, false, &live), print);
         for changed in [
-            at("Nasdaq: Bid $412.35 • Ask $412.40", "20"),
-            at("NYSE: Bid $412.35 • Ask $412.40", "10"),
+            at("Buy 10 AAPL • Bid $412.35 • Ask $412.40", "20"),
+            at("Buy 20 AAPL • Bid $412.35 • Ask $412.40", "10"),
+            at("Buy 10 TSLA • Bid $412.35 • Ask $412.40", "10"),
         ] {
             assert_ne!(fingerprint(&changed, false, &live), print);
         }

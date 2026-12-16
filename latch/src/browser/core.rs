@@ -23,7 +23,7 @@ use super::driver::{Driver, Event, Frame};
 mod fill;
 mod look;
 use crate::failure::{Failure, code};
-pub use look::{Condition, fingerprint, live_lines};
+pub use look::{Condition, Live, fingerprint, live_lines};
 
 /// The most elements one snapshot lists, across all frames.
 pub const MAX_ELEMENTS: usize = 200;
@@ -232,9 +232,9 @@ pub struct Guard {
     /// Whether the fingerprint holds the text of the fields it submits.
     #[serde(default)]
     pub fields: bool,
-    /// The shapes of the lines it binds by shape alone (`look::live_lines`).
+    /// The lines it binds by their words and the numbers that held.
     #[serde(default)]
-    pub live: Vec<String>,
+    pub live: Vec<Live>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]

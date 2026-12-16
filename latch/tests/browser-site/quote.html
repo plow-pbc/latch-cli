@@ -5,10 +5,10 @@
 <h1>Buy ACME</h1>
 <form method="post" action="placed">
   <p id="quote">Nasdaq: Bid $100.00 • Ask $100.05</p>
-  <p>Shares <span id="shares">10</span></p>
+  <p><label for="shares">Shares</label> <input id="shares" name="shares" value="10"></p>
   <p><button>Place order</button></p>
 </form>
-<p><button type="button" onclick="document.getElementById('shares').textContent = '20'">Change to 20 shares</button></p>
+<p><button type="button" onclick="document.getElementById('shares').value = '20'">Change to 20 shares</button></p>
 <script>
   let tick = 0;
   setInterval(() => {

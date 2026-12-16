@@ -36,7 +36,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, fingerprint, live_lines};
+use super::core::{Action, Guard, Live, fingerprint, live_lines};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -71,11 +71,12 @@ pub struct Confirmation {
     target: String,
     document: String,
     uid: Value,
-    /// The reviewed element, what it acts on, the page title and the lines
-    /// around it, hashed: any change makes the confirmation stale.
+    /// The reviewed element, what it acts on, the page title, the lines
+    /// around it and the fields it submits, hashed: any change makes the
+    /// confirmation stale.
     fingerprint: String,
-    /// The lines bound by their shape alone (`look::live_lines`).
-    live: Vec<String>,
+    /// The lines bound by their words and the numbers that held.
+    live: Vec<Live>,
     used: bool,
 }
 
@@ -816,7 +817,8 @@ impl Run<'_> {
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
         let (reviewed, _) = call(
             self.entry,
-            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter}),
+            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
+                   "fields": true}),
             self.audit,
         )
         .await?;
@@ -824,7 +826,7 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<String>) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<Live>) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
@@ -839,7 +841,7 @@ impl Run<'_> {
                 .unwrap_or_default()
                 .to_string(),
             uid: reviewed["uid"].clone(),
-            fingerprint: fingerprint(reviewed, false, &live),
+            fingerprint: fingerprint(reviewed, true, &live),
             live,
             used: false,
         };
@@ -905,19 +907,8 @@ impl Run<'_> {
             },
         };
         let enter = presses_enter(&literal);
-        // An agent's confirmation is judged, with the fields it submits.
-        let gate = self
-            .gate
-            .filter(|gate| matches!(gate.caller, Caller::Agent { .. }));
-        let reviewed = call(
-            self.entry,
-            json!({"op": "review", "snapshot": snapshot, "target": target, "enter": enter,
-                   "fields": gate.is_some()}),
-            self.audit,
-        )
-        .await;
-        let reviewed = match reviewed {
-            Ok((reviewed, _)) => reviewed,
+        let reviewed = match self.review(&literal, enter).await {
+            Ok(reviewed) => reviewed,
             Err(failure) if failure.code == "stale_snapshot" => {
                 return Err(stale("is for a page that has changed"));
             }
@@ -926,30 +917,25 @@ impl Run<'_> {
         if reviewed["document"] != document.as_str() || reviewed["uid"] != uid {
             return Err(stale("is for an element no longer on the page"));
         }
-        if fingerprint(&reviewed, false, &live) != print {
+        if fingerprint(&reviewed, true, &live) != print {
             return Err(stale(
-                "no longer matches the page: the element or the lines around it changed",
+                "no longer matches the page: the element, its fields or the lines around it changed",
             ));
         }
-        // What the judge saw is what is sent: a field changed since sends
-        // nothing.
-        let guard = match gate {
-            Some(gate) => {
-                self.judge_confirmed(gate, n, id, &literal, &reviewed)
-                    .await?;
-                Guard {
-                    fingerprint: fingerprint(&reviewed, true, &live),
-                    enter,
-                    fields: true,
-                    live,
-                }
-            }
-            None => Guard {
-                fingerprint: print,
-                enter,
-                fields: false,
-                live,
-            },
+        // An agent's confirmation is judged, with the fields it submits.
+        if let Some(gate) = self
+            .gate
+            .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
+        {
+            self.judge_confirmed(gate, n, id, &literal, &reviewed)
+                .await?;
+        }
+        // What was confirmed is what is sent: a change since sends nothing.
+        let guard = Guard {
+            fingerprint: print,
+            enter,
+            fields: true,
+            live,
         };
         let sent = self
             .dispatch(n, &literal, None, Some(id), Some(guard))
