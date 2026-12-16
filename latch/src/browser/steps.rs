@@ -1640,6 +1640,7 @@ mod tests {
         for changed in [
             bound(["Total $100.00", "Bid $1.00"], "ACME $1.00"),
             bound(["Total $10.00", "Fee $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Bi d $1.00"], "ACME $1.00"),
             bound(["Total $10.00", "Bid $1.00"], "OTHER $1.00"),
         ] {
             assert_ne!(issued, changed);

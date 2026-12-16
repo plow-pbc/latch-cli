@@ -604,9 +604,11 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 /// is unchanged.
 pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
     let words = |text: &str| {
-        text.chars()
-            .filter(|c| c.is_alphabetic())
-            .collect::<String>()
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.join(" ")
     };
     let context = match terms {
         None => json!([reviewed["title"], reviewed["lines"]]),
