@@ -134,6 +134,15 @@ impl World {
             .insert(path.to_string(), bytes);
     }
 
+    /// `folder/SHA256SUMS`, signed with `comment`.
+    fn put_sums(&self, folder: &str, sums: String, comment: &str) {
+        self.put(
+            &format!("{folder}/SHA256SUMS.minisig"),
+            self.key.sign(sums.as_bytes(), comment),
+        );
+        self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
+    }
+
     /// Where the stand-in install-binary.sh writes its arguments.
     fn installed(&self) -> PathBuf {
         self.dir.path().join("installed")
@@ -173,12 +182,7 @@ impl World {
         );
         let folder = format!("releases/{}", release.tag);
         self.put(&format!("{folder}/{name}.tar.gz"), archive);
-        self.put(
-            &format!("{folder}/SHA256SUMS.minisig"),
-            self.key
-                .sign(sums.as_bytes(), &format!("latch {}", release.tag)),
-        );
-        self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
+        self.put_sums(&folder, sums, &format!("latch {}", release.tag));
         release
     }
 
@@ -385,11 +389,7 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
         name.rsplit('/').next().unwrap()
     );
     world.put(&name, garbage);
-    world.put(
-        "releases/v0.1.0-1329/SHA256SUMS.minisig",
-        world.key.sign(sums.as_bytes(), "latch v0.1.0-1329"),
-    );
-    world.put("releases/v0.1.0-1329/SHA256SUMS", sums.into_bytes());
+    world.put_sums("releases/v0.1.0-1329", sums, "latch v0.1.0-1329");
     let before = world.trace_log().len();
     let failure = update(&world.state, &world.source(), Some(1328), None, None, false)
         .await
@@ -894,11 +894,7 @@ fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
     let comment = format!("{name} {tag}");
     let folder = format!("{}/{tag}", cli.folder);
     world.put(&format!("{folder}/install.sh"), script.into_bytes());
-    world.put(
-        &format!("{folder}/SHA256SUMS.minisig"),
-        world.key.sign(sums.as_bytes(), &comment),
-    );
-    world.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
+    world.put_sums(&folder, sums, &comment);
     let latest = format!("{{\"tag\":\"{tag}\"}}").into_bytes();
     world.put(
         &format!("{folder}/latest.json.minisig"),
@@ -948,39 +944,36 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     std::fs::remove_file(home.join("plow-installer")).unwrap();
     assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
     assert!(!home.join("plow-installer").exists());
+
+    // A release from before plow numbered its builds is installed over; a
+    // local build is kept.
+    let unnumbered = "#!/bin/sh\necho '{\"version\":\"0.1.0 (commit 1a2b)\"}'\n";
+    std::fs::write(bin.join("plow"), unnumbered).unwrap();
+    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
+    std::fs::remove_file(home.join("plow-installer")).unwrap();
+    let local = "#!/bin/sh\necho '{\"version\":\"0.1.0 (commit 1a2b, local build)\"}'\n";
+    std::fs::write(bin.join("plow"), local).unwrap();
+    assert_eq!(
+        plow.ensure(&world.state, &home).await.unwrap()["build"],
+        Value::Null
+    );
+    assert!(!home.join("plow-installer").exists());
 }
 
-/// An install.sh that the signed SHA256SUMS does not list never runs.
+/// An install.sh its release's signed SHA256SUMS lists with another digest,
+/// or leaves out, never runs.
 #[tokio::test]
-async fn an_installer_its_release_does_not_list_is_not_run() {
+async fn an_unverified_installer_never_runs() {
     let world = World::new();
     let home = world.dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let plow = cli(&world, clis::Cli::plow());
-    world.put(
-        "releases/plow-v0.1.0-15/install.sh",
-        b"#!/bin/sh\necho changed > \"$HOME/plow-installer\"\n".to_vec(),
-    );
-    let failure = plow.ensure(&world.state, &home).await.unwrap_err();
-    assert_eq!(failure.code, "bad_download", "{}", failure.message);
-    assert!(!home.join("plow-installer").exists());
-}
-
-/// A release whose signed SHA256SUMS leaves its install.sh out is a bad
-/// release, as one that leaves its archive out is.
-#[tokio::test]
-async fn an_installer_its_release_omits_is_a_bad_release() {
-    let world = World::new();
-    let home = world.dir.path().join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let plow = cli(&world, clis::Cli::plow());
-    let sums = b"0000  other.sh\n".to_vec();
-    world.put(
-        "releases/plow-v0.1.0-15/SHA256SUMS.minisig",
-        world.key.sign(&sums, "plow plow-v0.1.0-15"),
-    );
-    world.put("releases/plow-v0.1.0-15/SHA256SUMS", sums);
-    let failure = plow.ensure(&world.state, &home).await.unwrap_err();
-    assert_eq!(failure.code, "bad_release", "{}", failure.message);
-    assert!(!home.join("plow-installer").exists());
+    let digest = to_hex(&Sha256::digest(b"another installer"));
+    for (file, expected) in [("install.sh", "bad_download"), ("other.sh", "bad_release")] {
+        let sums = format!("{digest}  {file}\n");
+        world.put_sums("releases/plow-v0.1.0-15", sums, "plow plow-v0.1.0-15");
+        let failure = plow.ensure(&world.state, &home).await.unwrap_err();
+        assert_eq!(failure.code, expected, "{}", failure.message);
+        assert!(!home.join("plow-installer").exists());
+    }
 }

@@ -157,8 +157,10 @@ async fn run(
 }
 
 /// The build number `program --version` gives, as `kitchen 0.1.0 (37)` or
-/// plow's `{"version": "0.1.0 (15): …"}`; none for a local build. One that
-/// can't say its version fails.
+/// plow's `{"version": "0.1.0 (15): …"}`; none for a local build, which
+/// says `local`. A release from before plow numbered its builds (`0.1.0
+/// (commit …)`) is build 0, older than any. One that can't say its version
+/// fails.
 async fn build(program: &Path) -> Result<Option<u64>, Failure> {
     let what = format!("{} --version", program.display());
     let out = tokio::process::Command::new(program)
@@ -174,7 +176,7 @@ async fn build(program: &Path) -> Result<Option<u64>, Failure> {
         let (_, after) = text.split_once('(')?;
         after.split_once(')')?.0.parse().ok()
     };
-    Ok(number(&text))
+    Ok(number(&text).or((!text.contains("local")).then_some(0)))
 }
 
 /// A release tag's build number, `v0.1.0-37` or `plow-v0.1.0-15`.
