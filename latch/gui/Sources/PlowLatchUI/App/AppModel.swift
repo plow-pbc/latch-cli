@@ -677,8 +677,7 @@ final class AppModel {
 
     private(set) var clis: ClisState?
 
-    /// `latch clis`, at launch and again on Check Now or Retry; nothing
-    /// else waits on it.
+    /// `latch clis`, at launch and again on Retry; nothing else waits on it.
     func ensureClis() async {
         guard !still, clis != .running else { return }
         clis = .running

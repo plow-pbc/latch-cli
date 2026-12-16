@@ -14,11 +14,8 @@ struct AppSettingsView: View {
                 HStack {
                     LabeledContent("Latch", value: updateText)
                     if app.updateAvailable, !app.updateInstalled { InstallUpdateButton() }
-                    Button(app.checkingUpdate ? "Checking…" : "Check Now") {
-                        Task { await app.checkForUpdate() }
-                        Task { await app.ensureClis() }
-                    }
-                    .disabled(app.checkingUpdate || app.installingUpdate)
+                    Button(app.checkingUpdate ? "Checking…" : "Check Now") { Task { await app.checkForUpdate() } }
+                        .disabled(app.checkingUpdate || app.installingUpdate)
                 }
                 HStack {
                     LabeledContent("kitchen and plow", value: clisText)

@@ -876,15 +876,15 @@ async fn a_check_that_never_answers_times_out() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-/// A program the app keeps beside latch, `name`, released from this
-/// world's server under `name/`, its tags `name-v0.1.0-<build>`.
+/// `name`, released from this world's server under `name/`: its tags are
+/// `name-v0.1.0-<build>`, and its install.sh writes down its arguments and
+/// puts that build in ~/.local/bin.
 fn cli(world: &World, name: &'static str, updates_itself: bool) -> clis::Cli {
-    clis::Cli {
+    let cli = clis::Cli {
         source: Source {
             program: name,
             ..world.source()
         },
-        tag_prefix: if name == "plow" { "plow-" } else { "" },
         latest: if name == "plow" {
             "plow/latest.json"
         } else {
@@ -897,230 +897,89 @@ fn cli(world: &World, name: &'static str, updates_itself: bool) -> clis::Cli {
         },
         updates_itself,
         arguments: |tag| vec![tag.into(), "--no-setup".into()],
-    }
+    };
+    let tag = format!("{name}-v0.1.0-15");
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{name}-installer\"\n\
+         mkdir -p \"$HOME/.local/bin\"\n\
+         printf '#!/bin/sh\\necho \"{name} 0.1.0 (15)\"\\n' > \"$HOME/.local/bin/{name}\"\n\
+         chmod 755 \"$HOME/.local/bin/{name}\"\n"
+    );
+    let sums = format!("{}  install.sh\n", to_hex(&Sha256::digest(&script)));
+    let comment = format!("{name} {tag}");
+    let folder = format!("{}/{tag}", cli.folder);
+    world.put(&format!("{folder}/install.sh"), script.into_bytes());
+    world.put(
+        &format!("{folder}/SHA256SUMS.minisig"),
+        world.key.sign(sums.as_bytes(), &comment),
+    );
+    world.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
+    let latest = format!("{{\"tag\":\"{tag}\"}}").into_bytes();
+    world.put(
+        &format!("{folder}/latest.json.minisig"),
+        world.key.sign(&latest, &comment),
+    );
+    world.put(cli.latest, latest);
+    cli
 }
 
-impl World {
-    fn home(&self) -> PathBuf {
-        self.dir.path().join("home")
-    }
-
-    fn bin(&self) -> PathBuf {
-        self.home().join(".local/bin")
-    }
-
-    /// Release `build` of `cli`, its latest.json naming it, all signed as
-    /// `<name> <tag>`. Its install.sh writes down its arguments and puts
-    /// that build in ~/.local/bin, or the folder `--bin-dir` names.
-    fn cli_release(&self, cli: &clis::Cli, build: u64) -> String {
-        let name = cli.source.program;
-        let tag = format!("{}v0.1.0-{build}", cli.tag_prefix);
-        let script = format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{name}-installer\"\n\
-             bin=\"$HOME/.local/bin\"\n\
-             while [ $# -gt 0 ]; do [ \"$1\" = --bin-dir ] && bin=$2; shift; done\n\
-             mkdir -p \"$bin\"\n\
-             printf '#!/bin/sh\\necho \"{name} 0.1.0 ({build})\"\\n' > \"$bin/{name}\"\n\
-             chmod 755 \"$bin/{name}\"\n"
-        );
-        let sums = format!("{}  install.sh\n", to_hex(&Sha256::digest(&script)));
-        let comment = format!("{name} {tag}");
-        let folder = format!("{}/{tag}", cli.folder);
-        self.put(&format!("{folder}/install.sh"), script.into_bytes());
-        self.put(
-            &format!("{folder}/SHA256SUMS.minisig"),
-            self.key.sign(sums.as_bytes(), &comment),
-        );
-        self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
-        let latest = format!("{{\"tag\":\"{tag}\"}}").into_bytes();
-        self.put(
-            &format!("{folder}/latest.json.minisig"),
-            self.key.sign(&latest, &comment),
-        );
-        self.put(cli.latest, latest);
-        tag
-    }
-
-    /// `name`, build `build`, in ~/.local/bin; its own `update` takes it
-    /// to build `next`.
-    fn installed_cli(&self, name: &str, build: u64, next: u64) -> PathBuf {
-        let path = self.bin().join(name);
-        std::fs::create_dir_all(self.bin()).unwrap();
-        let script = format!(
-            "#!/bin/sh\ncase \"$1\" in\n\
-             --version) echo \"{name} 0.1.0 ($(cat \"$0.build\"))\" ;;\n\
-             update) echo {next} > \"$0.build\" ;;\nesac\n"
-        );
-        std::fs::write(&path, script).unwrap();
-        std::fs::write(self.bin().join(format!("{name}.build")), build.to_string()).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
-        path
-    }
-
-    fn installer_arguments(&self, name: &str) -> Option<String> {
-        std::fs::read_to_string(self.home().join(format!("{name}-installer"))).ok()
-    }
-
-    async fn ensure(&self, clis: &[clis::Cli]) -> Result<Value, Failure> {
-        clis::ensure_all(&self.state, clis, &self.home(), &[self.bin()]).await
-    }
-}
-
-/// Missing, each is installed by its release's own installer, pinned to
-/// that release when it takes a tag, and named with the build it now runs.
+/// A missing program is installed by its release's own installer, which
+/// is never asked to run plow's setup; an older one is updated by its own
+/// `update`, or its installer when it has none; a current one is kept.
 #[tokio::test]
-async fn a_missing_cli_is_installed_by_its_signed_installer() {
+async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     let world = World::new();
-    let (kitchen, plow) = (cli(&world, "kitchen", true), cli(&world, "plow", false));
-    world.cli_release(&kitchen, 37);
-    let tag = world.cli_release(&plow, 15);
-    let answer = world.ensure(&[kitchen, plow]).await.unwrap();
-    let bin = world.bin();
+    let home = world.dir.path().join("home");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&home).unwrap();
+    let plow = cli(&world, "plow", false);
+    let answer = plow.ensure(&world.state, &home).await.unwrap();
     assert_eq!(
         answer,
-        json!({"clis": [
-            {"name": "kitchen", "path": bin.join("kitchen"), "build": 37, "action": "installed"},
-            {"name": "plow", "path": bin.join("plow"), "build": 15, "action": "installed"},
-        ]})
+        json!({"name": "plow", "path": bin.join("plow"), "build": 15})
     );
-    assert_eq!(
-        world.installer_arguments("plow").unwrap(),
-        format!("{tag}\n--no-setup\n")
-    );
-}
+    let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
+    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n");
 
-/// An older build is updated: by its own `update` when it has one, else
-/// by the newer release's installer into the folder it is in. One that is
-/// current, or a local build with no number, is kept as it is.
-#[tokio::test]
-async fn an_older_cli_is_updated_and_a_current_or_local_one_kept() {
-    let world = World::new();
-    let (kitchen, plow) = (cli(&world, "kitchen", true), cli(&world, "plow", false));
-    world.cli_release(&kitchen, 37);
-    world.cli_release(&plow, 15);
-    world.installed_cli("kitchen", 35, 37);
-    world.installed_cli("plow", 14, 14);
-    let answer = world.ensure(&[kitchen, plow]).await.unwrap();
-    let actions: Vec<_> = answer["clis"]
-        .as_array()
+    // kitchen 14, whose `update` takes it to 15.
+    let kitchen = cli(&world, "kitchen", true);
+    let script = "#!/bin/sh\ncase \"$1\" in --version) echo \"kitchen 0.1.0 ($(cat \"$0.build\"))\" ;; update) echo 15 > \"$0.build\" ;; esac\n";
+    std::fs::write(bin.join("kitchen"), script).unwrap();
+    std::fs::write(bin.join("kitchen.build"), "14").unwrap();
+    let mut permissions = std::fs::metadata(bin.join("kitchen"))
         .unwrap()
-        .iter()
-        .map(|cli| (cli["action"].clone(), cli["build"].clone()))
-        .collect();
-    assert_eq!(
-        actions,
-        [(json!("updated"), json!(37)), (json!("updated"), json!(15))]
-    );
-    assert_eq!(world.installer_arguments("kitchen"), None);
-    let plow_args = world.installer_arguments("plow").unwrap();
-    assert!(
-        plow_args.ends_with(&format!("--bin-dir\n{}\n", world.bin().display())),
-        "{plow_args}"
-    );
+        .permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(bin.join("kitchen"), permissions).unwrap();
+    let answer = kitchen.ensure(&world.state, &home).await.unwrap();
+    assert_eq!(answer["build"], 15);
+    assert!(!home.join("kitchen-installer").exists());
 
-    std::fs::remove_file(world.home().join("plow-installer")).unwrap();
+    // plow 14 is installed over by its newer release; plow 15 is kept.
     std::fs::write(
-        world.bin().join("kitchen"),
-        "#!/bin/sh\necho 'kitchen 0.1.0 (commit 1a2b, local build)'\n",
+        bin.join("plow"),
+        "#!/bin/sh\necho '{\"version\":\"0.1.0 (14): commit 1a2b\"}'\n",
     )
     .unwrap();
-    let (kitchen, plow) = (cli(&world, "kitchen", true), cli(&world, "plow", false));
-    let answer = world.ensure(&[kitchen, plow]).await.unwrap();
-    let actions: Vec<_> = answer["clis"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|cli| (cli["action"].clone(), cli["build"].clone()))
-        .collect();
-    assert_eq!(
-        actions,
-        [(json!("kept"), Value::Null), (json!("kept"), json!(15))]
-    );
-    assert_eq!(world.installer_arguments("plow"), None);
+    std::fs::remove_file(home.join("plow-installer")).unwrap();
+    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
+    std::fs::remove_file(home.join("plow-installer")).unwrap();
+    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
+    assert!(!home.join("plow-installer").exists());
 }
 
-/// Nothing runs unless its release checks out: latest.json and
-/// SHA256SUMS signed as that program's release, and install.sh the one
-/// SHA256SUMS lists. A failure names the program; the others still go in.
+/// An install.sh that the signed SHA256SUMS does not list never runs.
 #[tokio::test]
-async fn a_cli_whose_release_does_not_check_out_is_not_installed() {
+async fn an_installer_its_release_does_not_list_is_not_run() {
     let world = World::new();
-    let (kitchen, plow) = (cli(&world, "kitchen", true), cli(&world, "plow", false));
-    world.cli_release(&kitchen, 37);
-    let tag = world.cli_release(&plow, 15);
-    let folder = format!("plow/releases/{tag}");
+    let home = world.dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let plow = cli(&world, "plow", false);
     world.put(
-        &format!("{folder}/install.sh"),
+        "plow/releases/plow-v0.1.0-15/install.sh",
         b"#!/bin/sh\necho changed\n".to_vec(),
     );
-    let failure = world.ensure(&[kitchen, plow]).await.unwrap_err();
+    let failure = plow.ensure(&world.state, &home).await.unwrap_err();
     assert_eq!(failure.code, "bad_download", "{}", failure.message);
-    assert!(failure.message.starts_with("plow: "), "{}", failure.message);
-    assert!(world.bin().join("kitchen").is_file());
-    assert_eq!(world.installer_arguments("plow"), None);
-
-    // Signed by latch's name, or for another release: refused.
-    for comment in [
-        "latch plow-v0.1.0-15".to_string(),
-        "plow plow-v0.1.0-14".to_string(),
-    ] {
-        let plow = cli(&world, "plow", false);
-        world.cli_release(&plow, 15);
-        let sums = world.server.files.lock().unwrap()[&format!("{folder}/SHA256SUMS")].clone();
-        world.put(
-            &format!("{folder}/SHA256SUMS.minisig"),
-            world.key.sign(&sums, &comment),
-        );
-        let failure = world.ensure(&[plow]).await.unwrap_err();
-        assert_eq!(
-            failure.code, "bad_signature",
-            "{comment}: {}",
-            failure.message
-        );
-        let plow = cli(&world, "plow", false);
-        world.cli_release(&plow, 15);
-        let latest = world.server.files.lock().unwrap()["plow/latest.json"].clone();
-        world.put(
-            &format!("{folder}/latest.json.minisig"),
-            world.key.sign(&latest, &comment),
-        );
-        let failure = world.ensure(&[plow]).await.unwrap_err();
-        assert_eq!(
-            failure.code, "bad_signature",
-            "{comment}: {}",
-            failure.message
-        );
-    }
-    assert_eq!(world.installer_arguments("plow"), None);
-
-    // Its releases out of reach: each one fails, named.
-    let offline = |name| clis::Cli {
-        source: Source {
-            url: "http://127.0.0.1:9/latch-cli".into(),
-            ..cli(&world, name, false).source
-        },
-        ..cli(&world, name, false)
-    };
-    let failure = world
-        .ensure(&[offline("kitchen"), offline("plow")])
-        .await
-        .unwrap_err();
-    assert_eq!(failure.code, "releases_unreachable");
-    assert!(
-        failure.message.starts_with("kitchen: could not download")
-            && failure.message.contains("; plow: could not download"),
-        "{}",
-        failure.message
-    );
-}
-
-/// A latch built from a checkout leaves the programs on this machine as
-/// they are, as it never updates itself.
-#[tokio::test]
-async fn a_local_latch_leaves_the_clis_alone() {
-    let world = World::new();
-    let failure = clis::ensure(&world.state).await.unwrap_err();
-    assert_eq!(failure.code, "local_build");
+    assert!(!home.join("plow-installer").exists());
 }

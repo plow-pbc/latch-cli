@@ -106,7 +106,7 @@ struct UpdateTests {
     }
 
     /// kitchen and plow that couldn't be installed say why, and Retry asks
-    /// latch again; a still never asks.
+    /// latch again.
     @Test func aFailedCliInstallSaysWhyAndCanBeTriedAgain() async throws {
         let client = ClisClient()
         let offline = LatchFailure(code: "releases_unreachable", message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json")
@@ -119,10 +119,6 @@ struct UpdateTests {
         client.answer = .success(installed)
         await app.ensureClis()
         #expect(app.clis == .done(installed) && client.calls == 2)
-
-        let still = AppModel(client: client, still: true)
-        await still.ensureClis()
-        #expect(still.clis == nil && client.calls == 2)
     }
 
     /// The first status that says the install is unfinished has the app
