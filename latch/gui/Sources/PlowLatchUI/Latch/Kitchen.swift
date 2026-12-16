@@ -10,12 +10,13 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The shell command that shows its lead in a terminal; nil while it's
     /// stopped or has no session to show.
     var attachCommand: String?
-    /// The agent its lead speaks as, when `plow setup` made its folder.
+    /// The agent its lead speaks as, for a folder, wherever it is, with
+    /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
 
     /// The uid on the `# plow-agent-uid:` line of the folder's
-    /// `.plow/agent.env`, which `plow setup` writes; no other line of it
-    /// (its token) is kept.
+    /// `.plow/agent.env`, which latch writes with the credential; no other
+    /// line of it (its token) is kept.
     static func agentUID(in folder: String) async -> String? {
         let mark = "# plow-agent-uid: "
         let lines = URL(filePath: folder).appending(path: ".plow/agent.env").lines
@@ -45,13 +46,7 @@ nonisolated struct Kitchen: Sendable {
     /// `kitchen ls`: every team on this Mac, running or not, each with
     /// the agent its lead speaks as.
     func teams() async throws -> [Team] {
-        let data = try await run(ToolRun(arguments: ["ls"]))
-        var teams: [Team]
-        do {
-            teams = try LatchJSON.decoder.decode(Listed.self, from: data).kitchens
-        } catch {
-            throw LatchError.unreachable("Kitchen returned an unreadable response.")
-        }
+        var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
         for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: teams[i].cwd) }
         return teams
     }
@@ -86,11 +81,7 @@ nonisolated struct Kitchen: Sendable {
     func writePlugin(in folder: String) async throws -> String {
         let data = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only"],
                                          environment: ["PLOW_HOME": "\(folder)/.plow"]))
-        do {
-            return try LatchJSON.decoder.decode(Plugin.self, from: data).pluginDir
-        } catch {
-            throw LatchError.unreachable("plow returned an unreadable response.")
-        }
+        return try decode(Plugin.self, data, program: "plow").pluginDir
     }
 
     /// The folder's `.kitchen.json`, as `plow setup` writes it: the lead

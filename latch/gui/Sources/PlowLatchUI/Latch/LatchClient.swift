@@ -393,10 +393,10 @@ nonisolated private struct AgentLines: Decodable { var lines: [AgentLine] }
 nonisolated private struct NewAgentAnswer: Decodable { var agent: AgentsList.Agent }
 nonisolated private struct ImportPreviewAnswer: Decodable { var preview: ImportPreview }
 
-nonisolated private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Latch") throws -> T {
     do {
         return try LatchJSON.decoder.decode(type, from: data)
     } catch {
-        throw LatchError.unreachable("Latch returned an unreadable response.")
+        throw LatchError.unreachable("\(program) returned an unreadable response.")
     }
 }

@@ -818,10 +818,11 @@ final class AppModel {
     /// The row Agent Teams shows, by its id, kept for a return to it.
     var selectedRow: String?
 
-    /// The one picked, while it's listed; else the first.
+    /// The one picked, while it's listed (a team picked, in its agent's
+    /// row); else the first.
     var shownRow: TeamRow? {
         let rows = rows
-        return rows.first { $0.id == selectedRow } ?? rows.first
+        return rows.first { $0.id == selectedRow || $0.team?.id == selectedRow } ?? rows.first
     }
 
     /// Agent Teams' rows: the account's agents in Plow's order, each with
@@ -830,11 +831,11 @@ final class AppModel {
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            TeamRow(agent: agent, team: teams.first { teamLeads[$0.id] == agent.uid || $0.agentUID == agent.uid })
+            TeamRow.account(agent, teams.first { teamLeads[$0.id] == agent.uid || $0.agentUID == agent.uid })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return agentRows + alone.map { TeamRow(agent: nil, team: $0) }
+        return agentRows + alone.map(TeamRow.local)
     }
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
@@ -860,11 +861,11 @@ final class AppModel {
     func setRunning(_ team: Team, _ running: Bool) async {
         guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
         let done = await Self.result({ running ? try await kitchen.start(team) : try await kitchen.stop(team) })
-        teamsBusy.remove(team.id)
         if case let .failure(error)? = done {
             teamFailure = TeamFailure(title: running ? "Couldn't start \(team.name)" : "Couldn't stop \(team.name)", error: error)
         }
         await refreshTeams()
+        teamsBusy.remove(team.id)
     }
 
     /// Terminal, showing a running team's lead.
