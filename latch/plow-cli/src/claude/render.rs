@@ -273,36 +273,6 @@ mod tests {
     }
 
     #[test]
-    fn a_groups_other_agents_are_named_with_whose_they_are() {
-        let works_for =
-            |relationship: &str, line: &str, name: Option<&str>, owner: &str| Participant::Agent {
-                relationship: Some(relationship.into()),
-                line: Some(Line {
-                    display_name: Some(line.into()),
-                }),
-                name: name.map(str::to_owned),
-                represents_participant_uid: Some(format!("cp_{owner}")),
-            };
-        let room = chat(
-            true,
-            vec![
-                works_for("self", "Willow", None, "Sam"),
-                member("Sam", "owner"),
-                member("Dan", "member"),
-                works_for("peer", "Cedar", Some("Spruce"), "Sam"),
-                works_for("peer", "Ash", None, "Dan"),
-            ],
-        );
-        let text = prompt(&message("member", Some("owner"), "Sam", "hi"), &room, &[]);
-        assert!(
-            text.contains(
-                " members=\"Sam (owner), Dan, Spruce (agent, Sam's), Ash (agent, Dan's)\">"
-            ),
-            "{text}"
-        );
-    }
-
-    #[test]
     fn its_saved_files_are_in_the_tag_and_an_unsaved_one_named_after_it() {
         let files = [
             File::Saved("/h/files/att_1.jpg".into()),

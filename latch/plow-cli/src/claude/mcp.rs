@@ -737,10 +737,13 @@ mod tests {
         stub.chat(
             true,
             json!([
-                {"type": "member", "role": "owner", "display_name": "Pat"},
-                {"type": "member", "role": "member", "display_name": "Lee"},
+                {"type": "member", "uid": "cp_pat", "role": "owner", "display_name": "Pat"},
+                {"type": "member", "uid": "cp_lee", "role": "member", "display_name": "Lee"},
                 {"type": "agent", "relationship": "self", "line": {"uid": LINE, "display_name": "Aspen"}},
                 {"type": "agent", "relationship": "peer", "line": {"uid": "ln_2", "display_name": "Cedar"}},
+                // Each other agent is named with whose it is: its own name over its line's.
+                {"type": "agent", "relationship": "peer", "name": "Spruce", "line": {"display_name": "Willow"}, "represents_participant_uid": "cp_pat"},
+                {"type": "agent", "relationship": "peer", "line": {"display_name": "Ash"}, "represents_participant_uid": "cp_lee"},
             ]),
         );
         let home = tempfile::tempdir().unwrap();
@@ -751,7 +754,7 @@ mod tests {
         let text = agent.take().await.unwrap();
         assert!(
             text.starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" group=\"true\" trusted=\"true\" members=\"Pat (owner), Lee, Cedar (agent)\">Morning, all</plow-message>\nThis is a group: reply only if"
+                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" group=\"true\" trusted=\"true\" members=\"Pat (owner), Lee, Cedar (agent), Spruce (agent, Pat's), Ash (agent, Lee's)\">Morning, all</plow-message>\nThis is a group: reply only if"
             )),
             "{text}"
         );
