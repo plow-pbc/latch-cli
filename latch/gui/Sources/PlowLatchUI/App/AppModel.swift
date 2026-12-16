@@ -827,10 +827,30 @@ final class AppModel {
     /// by name.
     var rows: [TeamRow] {
         let teams = teams ?? []
-        let agentRows = (agents ?? []).map { agent in TeamRow(agent: agent, team: teams.first { $0.lead == agent.uid }) }
+        let agentRows = (agents ?? []).map { agent in
+            TeamRow(agent: agent, team: agent.setupFolder(home: home).flatMap { folder in teams.first { $0.cwd == folder } })
+        }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return agentRows + alone.map { TeamRow(agent: nil, team: $0) }
+    }
+
+    /// This user's home folder, under which `plow setup` keeps its agents'
+    /// teams.
+    var home = NSHomeDirectory()
+
+    /// A row's action, on a person's click.
+    func perform(_ action: RowAction, on row: TeamRow) {
+        switch (action, row.agent, row.team) {
+        case let (.message, agent?, _): if let sms = agent.number?.sms { open(sms) }
+        case let (.copyPhone, agent?, _): if let number = agent.line?.number { copy(number) }
+        case let (.copyHandle, agent?, _): copy(agent.name)
+        case let (.removeAgent, agent?, _): ask(.removeAgent(agent))
+        case let (.start, _, team?): Task { await setRunning(team, true) }
+        case let (.stop, _, team?): Task { await setRunning(team, false) }
+        case let (.openInTerminal, _, team?): openInTerminal(team)
+        default: break
+        }
     }
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.

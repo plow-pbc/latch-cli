@@ -3,10 +3,28 @@ import SwiftUI
 /// One row of Agent Teams: an account's agent, a team on this Mac, or a
 /// team and the agent its lead speaks as, as one.
 struct TeamRow: Identifiable, Equatable {
-    var agent: AgentsList.Agent?
-    var team: Team?
+    var agent: AgentsList.Agent? = nil
+    var team: Team? = nil
 
     var id: String { agent?.uid ?? team?.id ?? "" }
+}
+
+/// What can be done to a row: its agent's account actions, and its
+/// team's.
+enum RowAction: Hashable {
+    case message, copyPhone, copyHandle, removeAgent
+    case start, stop, openInTerminal
+}
+
+extension TeamRow {
+    /// Its team's actions, then its agent's.
+    var actions: [RowAction] { (team?.actions ?? []) + (agent?.actions ?? []) }
+}
+
+extension Team {
+    /// Start when stopped; when running, Stop, after Open in Terminal if
+    /// kitchen gave a command that shows its lead.
+    var actions: [RowAction] { running ? (attachCommand == nil ? [] : [.openInTerminal]) + [.stop] : [.start] }
 }
 
 /// A team action that failed, as Agent Teams says it.
@@ -130,9 +148,7 @@ private struct RowList: View {
         }
         .contextMenu(forSelectionType: TeamRow.ID.self) { ids in
             if ids.count == 1, let row = rows.first(where: { ids.contains($0.id) }) {
-                if let team = row.team { TeamMenuItems(team: team) }
-                if row.team != nil, row.agent != nil { Divider() }
-                if let agent = row.agent { AgentMenuItems(agent: agent) }
+                ActionItems(row: row, actions: row.actions.filter { $0 != .message })
             }
         }
     }
@@ -232,34 +248,35 @@ private struct TeamActions: View {
         HStack {
             if app.teamsBusy.contains(team.id) {
                 ProgressView().controlSize(.small)
-            } else if team.running {
-                if team.attachCommand != nil {
-                    Button("Open in Terminal") { app.openInTerminal(team) }
-                        .help("Show \(team.name)'s lead in Terminal")
-                }
-                Button("Stop") { Task { await app.setRunning(team, false) } }
-                    .help("Stop \(team.name), keeping its conversations and queued work")
             } else {
-                Button("Start") { Task { await app.setRunning(team, true) } }
-                    .help("Start \(team.name) in the background, with its conversations and queued work")
+                ActionItems(row: TeamRow(team: team), actions: team.actions)
             }
         }
     }
 }
 
-/// A team's actions, for a row's context menu.
-struct TeamMenuItems: View {
-    var team: Team
+/// Buttons, or menu items, for a row's actions.
+struct ActionItems: View {
+    var row: TeamRow
+    var actions: [RowAction]
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if team.running {
-            if team.attachCommand != nil {
-                Button("Open in Terminal") { app.openInTerminal(team) }
-            }
-            Button("Stop") { Task { await app.setRunning(team, false) } }
-        } else {
-            Button("Start") { Task { await app.setRunning(team, true) } }
+        ForEach(actions, id: \.self) { action in
+            if action == .removeAgent { Divider() }
+            Button(title(action), role: action == .removeAgent ? .destructive : nil) { app.perform(action, on: row) }
+        }
+    }
+
+    private func title(_ action: RowAction) -> String {
+        switch action {
+        case .message: "Message"
+        case .copyPhone: "Copy Phone Number"
+        case .copyHandle: "Copy Handle"
+        case .removeAgent: "Remove \(row.agent?.displayName ?? "")…"
+        case .start: "Start"
+        case .stop: "Stop"
+        case .openInTerminal: "Open in Terminal"
         }
     }
 }
@@ -306,8 +323,8 @@ struct AgentDetail: View {
                     Text(agent.kindName(kinds: app.agentKinds)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
-                if let sms = agent.number?.sms {
-                    Button("Message") { app.open(sms) }
+                if agent.actions.contains(.message) {
+                    Button("Message") { app.perform(.message, on: TeamRow(agent: agent)) }
                         .buttonStyle(.borderedProminent)
                         .help("Message \(agent.displayName) in Messages")
                 }
@@ -346,18 +363,12 @@ struct AgentDetail: View {
     }
 }
 
-/// The ⋯ menu's items, which a row's context menu shares.
+/// The ⋯ menu's items.
 struct AgentMenuItems: View {
     var agent: AgentsList.Agent
-    @Environment(AppModel.self) private var app
 
     var body: some View {
-        if let number = agent.line?.number, agent.number != nil {
-            Button("Copy Phone Number") { app.copy(number) }
-        }
-        Button("Copy Handle") { app.copy(agent.name) }
-        Divider()
-        Button("Remove \(agent.displayName)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        ActionItems(row: TeamRow(agent: agent), actions: agent.actions.filter { $0 != .message })
     }
 }
 
@@ -431,6 +442,18 @@ struct Monogram: View {
 }
 
 extension AgentsList.Agent {
+    /// Message when its line is a phone number, Copy Phone Number, Copy
+    /// Handle and Remove.
+    var actions: [RowAction] { (number == nil ? [] : [.message, .copyPhone]) + [.copyHandle, .removeAgent] }
+
+    /// The folder `plow setup` keeps its own agent's team in, named after
+    /// the agent; nil for a cloud agent.
+    func setupFolder(home: String) -> String? {
+        guard kind != "cloud" else { return nil }
+        let slug = name.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+        return slug.isEmpty ? nil : "\(home)/Plow/agents/\(slug)"
+    }
+
     /// The name people know it by: its line's name in Plow, else its
     /// handle, else its number.
     var displayName: String {

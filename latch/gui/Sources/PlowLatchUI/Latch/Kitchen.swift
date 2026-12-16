@@ -10,11 +10,6 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The shell command that shows its lead in a terminal; nil while it's
     /// stopped or has no session to show.
     var attachCommand: String?
-    /// The uid of the account's agent its lead speaks as; nil for a team
-    /// with no agent, or none known. `kitchen ls` doesn't say.
-    var lead: String?
-
-    private enum CodingKeys: String, CodingKey { case id, name, cwd, running, attachCommand }
 }
 
 /// Everything the app asks of kitchen, through `run`: kitchen's arguments,
@@ -36,9 +31,9 @@ nonisolated struct Kitchen: Sendable {
 
     /// Starts a stopped team in the background, back with its saved
     /// conversations and queued work; it returns once the lead starts, not
-    /// once it's ready, so Claude's first-run screens wait for an attach.
+    /// once it's ready, so a question Claude asks waits for Open in Terminal.
     func start(_ team: Team) async throws {
-        _ = try await run(["open", "--kitchen-id", team.id, "--detach", "--no-wait", "--resume"])
+        _ = try await run(["open", "--kitchen-id", team.id, "--resume", "--detach", "--no-wait"])
     }
 
     /// Stops a team, keeping its conversations and queued work for `start`.
@@ -55,7 +50,7 @@ nonisolated struct Kitchen: Sendable {
 
     /// The kitchen found in those folders, then the app's PATH, run with
     /// that PATH and without what would make it act for another kitchen or
-    /// agent: argv only, never a shell.
+    /// agent.
     static let live = Kitchen { arguments in
         let inherited = ProcessInfo.processInfo.environment
         let dirs = installed(home: NSHomeDirectory())
@@ -69,8 +64,13 @@ nonisolated struct Kitchen: Sendable {
         let dropped = ["KITCHEN_INSTANCE", "LATCH_STATE_DIR", "PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL"]
         var environment = inherited.filter { !dropped.contains($0.key) }
         environment["PATH"] = path
+        return try await process(kitchen, arguments, environment: environment)
+    }
+
+    /// Runs the kitchen at `executable`: argv only, never a shell.
+    static func process(_ executable: URL, _ arguments: [String], environment: [String: String]) async throws -> Data {
         do {
-            return try await LatchProcess(executable: kitchen, arguments: arguments, environment: environment).output()
+            return try await LatchProcess(executable: executable, arguments: arguments, environment: environment).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's errors are a line of text on stderr, which the
             // process gives as the detail.

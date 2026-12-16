@@ -7,11 +7,20 @@ import Testing
 /// agents, and Start, Stop and Open in Terminal running the right kitchen.
 @MainActor
 struct TeamsTests {
-    /// scout and Willow, as `latch agents` lists them.
-    struct TwoAgents: LatchClient {
+    nonisolated static let scout = "00000000000000000000000000000001", willow = "00000000000000000000000000000009", robin = "0000000000000000000000000000000r"
+
+    /// scout (your own, with no team), Willow (a cloud agent) and Robin
+    /// (your own, whose team `plow setup` made), as `latch agents` lists them.
+    struct Agents: LatchClient {
         let stateDir = "/s"
         func agents(host: String?) async throws -> AgentsList {
-            try Fixtures.decode(#"{"agents":[{"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","uid":"00000000000000000000000000000001"},{"kind":"cloud","line":{"name":"Willow","number":"+15550000003"},"name":"willow","uid":"00000000000000000000000000000009"}]}"#)
+            try Fixtures.decode(#"""
+                {"agents":[
+                  {"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","uid":"\#(scout)"},
+                  {"kind":"cloud","line":{"name":"Willow","number":"+15550000003"},"name":"willow","uid":"\#(willow)"},
+                  {"kind":"own","line":{"name":"Robin","number":"+15550000004"},"name":"Robin","uid":"\#(robin)"}
+                ]}
+                """#)
         }
     }
 
@@ -24,7 +33,7 @@ struct TeamsTests {
             {
               "kitchens": [
                 {"attach_command": null, "cwd": "/Users/me/zeta", "id": "03eb48c3c0faff01", "name": "zeta", "running": false},
-                {"attach_command": "kitchen attach --kitchen-id='4e63597996af1ff7'", "cwd": "/Users/me/agents/scout", "id": "4e63597996af1ff7", "name": "scout-team", "running": true},
+                {"attach_command": "kitchen attach --kitchen-id='4e63597996af1ff7'", "cwd": "/Users/me/Plow/agents/robin", "id": "4e63597996af1ff7", "name": "kitchen-agents-agents-robin", "running": true},
                 {"attach_command": null, "cwd": "/Users/me/alpha", "id": "8d8f4cde4edd8b7c", "name": "alpha", "running": true}
               ]
             }
@@ -42,34 +51,64 @@ struct TeamsTests {
     }
 
     private func app(_ runner: Runner) async -> AppModel {
-        let app = AppModel(client: TwoAgents(), kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        let app = AppModel(client: Agents(), kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.home = "/Users/me"
         await app.enter(.account(.agents))
         return app
     }
+
+    private func row(_ app: AppModel, _ id: String) throws -> TeamRow { try #require(app.rows.first { $0.id == id }) }
 
     @Test func kitchenListsEveryTeamWithItsFolderStateAndAttachCommand() async throws {
         let runner = Runner()
         let app = await app(runner)
         #expect(runner.runs == [["ls"]])
         let teams = try #require(app.teams)
-        #expect(teams.map(\.name) == ["zeta", "scout-team", "alpha"])
-        #expect(teams[1] == Team(id: "4e63597996af1ff7", name: "scout-team", cwd: "/Users/me/agents/scout", running: true,
+        #expect(teams.map(\.name) == ["zeta", "kitchen-agents-agents-robin", "alpha"])
+        #expect(teams[1] == Team(id: "4e63597996af1ff7", name: "kitchen-agents-agents-robin", cwd: "/Users/me/Plow/agents/robin", running: true,
                                  attachCommand: "kitchen attach --kitchen-id='4e63597996af1ff7'"))
         #expect(teams[0].attachCommand == nil && !teams[0].running)
     }
 
-    // An agent and the team whose lead it is are one row; the agents come
-    // first in Plow's order, then the teams with no agent, by name.
+    // An own agent and the team in the folder `plow setup` made for it are
+    // one row; the agents come first in Plow's order, then the teams with
+    // no agent, by name.
     @Test func aTeamWhoseLeadIsAnAgentIsOneRow() async throws {
+        let app = await app(Runner())
+        let rows = app.rows
+        #expect(rows.map { $0.agent?.name } == ["scout", "willow", "Robin", nil, nil])
+        #expect(rows.map { $0.team?.name } == [nil, nil, "kitchen-agents-agents-robin", "alpha", "zeta"])
+        #expect(rows.map(\.id) == [Self.scout, Self.willow, Self.robin, "8d8f4cde4edd8b7c", "03eb48c3c0faff01"])
+    }
+
+    // Your own agent with no team here, a cloud agent and an agent with its
+    // team each keep the account's actions on it, and each does what it
+    // did on Agents.
+    @Test(arguments: [TeamsTests.scout, TeamsTests.willow, TeamsTests.robin])
+    func everyAgentKeepsItsAccountActions(_ uid: String) async throws {
         let runner = Runner()
         let app = await app(runner)
-        var teams = try #require(app.teams)
-        teams[1].lead = "00000000000000000000000000000001"
-        app.stage(teams: teams)
-        let rows = app.rows
-        #expect(rows.map { $0.agent?.name } == ["scout", "willow", nil, nil])
-        #expect(rows.map { $0.team?.name } == ["scout-team", nil, "alpha", "zeta"])
-        #expect(rows.map(\.id) == ["00000000000000000000000000000001", "00000000000000000000000000000009", "8d8f4cde4edd8b7c", "03eb48c3c0faff01"])
+        var opened: [URL] = [], copied: [String] = []
+        app.open = { opened.append($0) }
+        app.copy = { copied.append($0) }
+        let row = try row(app, uid)
+        let agent = try #require(row.agent)
+        let account: [RowAction] = [.message, .copyPhone, .copyHandle, .removeAgent]
+        #expect(Array(row.actions.suffix(4)) == account)
+        for action in account { app.perform(action, on: row) }
+        #expect(opened == [try #require(agent.number?.sms)])
+        #expect(copied == [try #require(agent.line?.number), agent.name])
+        #expect(app.sheet == .confirm(.removeAgent(agent)))
+        #expect(runner.runs == [["ls"]])
+    }
+
+    // Start for a stopped team; Stop for a running one, with Open in
+    // Terminal only when kitchen gives it a command to attach with.
+    @Test func aTeamsActionsFollowItsState() async throws {
+        let app = await app(Runner())
+        #expect(try row(app, "03eb48c3c0faff01").actions == [.start])
+        #expect(try row(app, "8d8f4cde4edd8b7c").actions == [.stop])
+        #expect(try row(app, Self.robin).actions == [.openInTerminal, .stop, .message, .copyPhone, .copyHandle, .removeAgent])
     }
 
     // Start resumes the team by id in the background, returning once its
@@ -82,7 +121,7 @@ struct TeamsTests {
         await app.setRunning(teams[1], false)
         #expect(runner.runs == [
             ["ls"],
-            ["open", "--kitchen-id", "03eb48c3c0faff01", "--detach", "--no-wait", "--resume"], ["ls"],
+            ["open", "--kitchen-id", "03eb48c3c0faff01", "--resume", "--detach", "--no-wait"], ["ls"],
             ["suspend", "--kitchen-id", "4e63597996af1ff7"], ["ls"],
         ])
         #expect(app.teamFailure == nil)
@@ -104,7 +143,7 @@ struct TeamsTests {
         let app = await app(runner)
         #expect(app.teams == nil)
         #expect(app.teamsError == .unreachable("Kitchen returned an unreadable response."))
-        #expect(app.rows.map { $0.agent?.name } == ["scout", "willow"])
+        #expect(app.rows.map { $0.agent?.name } == ["scout", "willow", "Robin"])
     }
 
     // Open in Terminal opens a script that runs the team's attach command
@@ -115,10 +154,9 @@ struct TeamsTests {
         let app = await app(runner)
         var opened: [URL] = []
         app.open = { opened.append($0) }
-        let teams = try #require(app.teams)
-        app.openInTerminal(teams[2])
+        app.perform(.openInTerminal, on: try row(app, "8d8f4cde4edd8b7c"))
         #expect(opened.isEmpty)
-        app.openInTerminal(teams[1])
+        app.perform(.openInTerminal, on: try row(app, Self.robin))
         let script = try #require(opened.first)
         defer { try? FileManager.default.removeItem(at: script) }
         #expect(script.pathExtension == "command")
