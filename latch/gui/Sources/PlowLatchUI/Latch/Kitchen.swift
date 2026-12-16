@@ -87,8 +87,8 @@ nonisolated struct Kitchen: Sendable {
     /// The folder's `.kitchen.json`, as `plow setup` writes it: the lead
     /// gets plow's plugin and the agent's PLOW_HOME, so it speaks as the
     /// agent; teammates get plow turned off and a PLOW_HOME with no
-    /// credential. What the file already holds is kept, under these.
-    static func writeSettings(in folder: String, plugin: String) throws {
+    /// credential. What the file held (`settings(in:)`) is kept, under these.
+    static func writeSettings(in folder: String, plugin: String, over kept: [String: Any]) throws {
         func pinned(_ home: String) -> [String: Any] {
             ["PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""]
         }
@@ -101,14 +101,19 @@ nonisolated struct Kitchen: Sendable {
                                               "env": cooksEnv]]],
         ]
         let file = URL(filePath: folder).appending(path: ".kitchen.json")
-        var kept: [String: Any] = [:]
-        if let data = try? Data(contentsOf: file) {
-            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw LatchError.unreachable("\(file.path) isn't JSON. Fix or move it, then try again.")
-            }
-            kept = object
-        }
         try JSONSerialization.data(withJSONObject: merged(kept, ours), options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
+    }
+
+    /// The folder's `.kitchen.json`, or nothing if it has none; one that
+    /// can't be read, isn't a JSON object or is a link is an error.
+    static func settings(in folder: String) throws -> [String: Any] {
+        let file = URL(filePath: folder).appending(path: ".kitchen.json")
+        let unreadable = LatchError.unreachable("\(file.path) can't be read as settings. Fix or move it, then try again.")
+        let data: Data
+        do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return [:] } catch { throw unreadable }
+        guard (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw unreadable }
+        return object
     }
 
     /// `ours` laid over `kept`, object by object; a list gains what it lacks.

@@ -93,6 +93,8 @@ final class TeamActionsTests {
         #expect(settings.value(forKeyPath: "sous.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow")
         #expect(settings.value(forKeyPath: "cooks.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow/cooks")
         #expect((settings.value(forKeyPath: "cooks.claude.settings.enabledPlugins") as? [String: Bool])?["plow@plow"] == false)
+        // The credential's folder is ignored by git, as the folder may be a checkout.
+        #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
@@ -133,12 +135,24 @@ final class TeamActionsTests {
         #expect(app.teamFailure == nil)
     }
 
+    // Settings that can't be read stop a line before it's claimed, and
+    // are left as they were.
+    @Test func unreadableSettingsStopALineBeforeItsClaimed() async throws {
+        let team = "\(folder)/research"
+        try FileManager.default.createDirectory(atPath: team, withIntermediateDirectories: true)
+        try Data("{not json".utf8).write(to: URL(filePath: "\(team)/.kitchen.json"))
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: team, line: self.latch.lines[0]) }
+        #expect(latch.said.isEmpty && runner.runs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: "\(team)/.plow/agent.env"))
+        #expect(try String(contentsOfFile: "\(team)/.kitchen.json", encoding: .utf8) == "{not json")
+    }
+
     // What the folder's settings already held stays, under the team's own.
     @Test func settingsKeepWhatTheFolderHad() throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         try Data(#"{"sous":{"claude":{"pluginDirs":["/mine"],"model":"opus"}},"review":"knightwatch"}"#.utf8)
             .write(to: URL(filePath: "\(folder)/.kitchen.json"))
-        try Kitchen.writeSettings(in: folder, plugin: "/plow")
+        try Kitchen.writeSettings(in: folder, plugin: "/plow", over: Kitchen.settings(in: folder))
         let settings = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: "\(folder)/.kitchen.json"))) as? NSDictionary)
         #expect(settings.value(forKeyPath: "sous.claude.pluginDirs") as? [String] == ["/mine", "/plow"])
         #expect(settings.value(forKeyPath: "sous.claude.model") as? String == "opus")

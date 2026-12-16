@@ -928,11 +928,15 @@ final class AppModel {
     /// make the team's lead speak as it.
     private func giveAgent(on line: AgentLine, in folder: String) async throws -> AgentsList.Agent {
         guard let kitchen else { throw LatchError.unreachable("Kitchen isn't available.") }
+        // Read first: settings that can't be kept stop this before a line is claimed.
+        let kept = try Kitchen.settings(in: folder)
         let home = "\(folder)/.plow"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // The folder may be a git checkout: its credential is never committed.
+        try Data("*\n".utf8).write(to: URL(filePath: "\(home)/.gitignore"))
         let name = URL(filePath: folder).lastPathComponent
         let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: "\(home)/agent.env")
-        try Kitchen.writeSettings(in: folder, plugin: try await kitchen.writePlugin(in: folder))
+        try Kitchen.writeSettings(in: folder, plugin: try await kitchen.writePlugin(in: folder), over: kept)
         return agent
     }
 
