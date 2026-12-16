@@ -199,9 +199,8 @@ fn onepassword_item_json() {
         json!({"value": "drop-secret", "name": "username", "type": "P"}),
         json!({"value": "drop-secret", "name": "secret", "type": "P", "designation": "username"}),
     ] {
-        let mut misnamed: Value = serde_json::from_str(&onepassword_item(json!({}))).unwrap();
-        misnamed["details"]["fields"] = json!([secret]);
-        let parsed = parse_text(&misnamed.to_string());
+        let misnamed = onepassword_item(json!({"details": {"fields": [secret]}}));
+        let parsed = parse_text(&misnamed);
         let username = parsed
             .ok()
             .and_then(|p| login_of(&p.items[0]).username.clone());
