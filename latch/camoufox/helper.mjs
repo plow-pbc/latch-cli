@@ -361,6 +361,32 @@ const THROUGH_PROXY = {
   "media.peerconnection.ice.proxy_only": true,
 };
 
+/// The fingerprint's launch settings (`env`, its config in CAMOU_CONFIG_<n>
+/// chunks) with its window no larger than `screen`. Camoufox opens its window
+/// at the fingerprint's size, and on a smaller screen the window reaches past
+/// the screen's edge, where macOS never delivers input: Juggler then waits for
+/// that input forever, and every later click and key waits behind it. The
+/// profile keeps its fingerprint; only this launch's window is fitted.
+function fitted(env, screen) {
+  if (!screen) return env;
+  const chunks = Object.keys(env)
+    .filter((name) => name.startsWith("CAMOU_CONFIG_"))
+    .sort((a, b) => a.split("_").pop() - b.split("_").pop());
+  const config = JSON.parse(chunks.map((name) => env[name]).join(""));
+  for (const [side, size] of [["Width", screen.width], ["Height", screen.height]]) {
+    const over = config[`window.outer${side}`] - Math.floor(size);
+    if (over > 0) {
+      config[`window.outer${side}`] -= over;
+      config[`window.inner${side}`] -= over;
+    }
+  }
+  const settings = Object.fromEntries(Object.entries(env).filter(([name]) => !chunks.includes(name)));
+  // camoufox-js's own chunk size, under the limit on one variable's length.
+  const json = JSON.stringify(config);
+  for (let at = 0; at < json.length; at += 32767) settings[`CAMOU_CONFIG_${at / 32767 + 1}`] = json.slice(at, at + 32767);
+  return settings;
+}
+
 async function launch(params) {
   reader = params.reader;
   // The profile's fingerprint, made on its first launch: a site sees the
@@ -381,7 +407,7 @@ async function launch(params) {
   context = await firefox.launchPersistentContext(params.data, {
     executablePath: params.executable,
     headless: params.headless,
-    env: { ...identity.env, ...params.env },
+    env: { ...fitted(identity.env, params.screen), ...params.env },
     firefoxUserPrefs: {
       ...identity.prefs,
       ...BACKGROUND_TABS,
