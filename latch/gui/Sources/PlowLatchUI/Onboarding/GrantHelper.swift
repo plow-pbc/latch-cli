@@ -112,7 +112,7 @@ final class GrantHelper: GrantGuide {
     /// A cancelled drag's image slides home before the tile comes back.
     static let slideBack: Duration = .milliseconds(350)
 
-    /// The app to drag in, as the Finder names it.
+    /// The app to drag in, and its name as the Full Disk Access list shows it.
     let bundle: URL
     let name: String
     let icon: NSImage
@@ -138,7 +138,7 @@ final class GrantHelper: GrantGuide {
 
     init(bundle: URL, icon: NSImage? = nil) {
         self.bundle = bundle
-        name = bundle.deletingPathExtension().lastPathComponent
+        name = AppName.shown
         self.icon = icon ?? NSWorkspace.shared.icon(forFile: bundle.path)
     }
 

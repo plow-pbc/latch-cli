@@ -41,29 +41,29 @@ nonisolated struct ErrorCopyTests {
 
     @Test func theHostIsNamedOrCalledTheHost() {
         #expect(ErrorCopy.sentence(Self.failed("host_offline"), host: "pi-kitchen") ==
-            "pi-kitchen is offline, so nothing changed. Start Latch there, then try again.")
+            "pi-kitchen is offline, so nothing changed. Start Plow there, then try again.")
         #expect(ErrorCopy.sentence(Self.failed("host_offline")) ==
-            "The host is offline, so nothing changed. Start Latch there, then try again.")
-        #expect(ErrorCopy.sentence(Self.failed("host_unreachable")) == "Latch couldn't reach the host, so nothing changed. Try again.")
+            "The host is offline, so nothing changed. Start Plow there, then try again.")
+        #expect(ErrorCopy.sentence(Self.failed("host_unreachable")) == "Plow couldn't reach the host, so nothing changed. Try again.")
     }
 
     @Test func anUnknownCodeHasNoSentenceAndKeepsLatchsWordsForDetails() {
         let error = Self.failed("state_busy")
         #expect(ErrorCopy.sentence(error, host: "studio") == nil)
-        #expect(ErrorCopy.said(error) == "Latch couldn't do that.")
-        #expect(ErrorCopy.short(error, host: "studio") == "Latch couldn't do that.")
+        #expect(ErrorCopy.said(error) == "Plow couldn't do that.")
+        #expect(ErrorCopy.short(error, host: "studio") == "Plow couldn't do that.")
         #expect(error.details?.contains("latch serve") == true)
     }
 
     @Test func theAppsOwnErrorsSayTheirSentenceAndKeepTheirDetail() {
-        let error = LatchError.unreachable("Latch couldn't complete this step.", detail: "exit 101: thread 'main' panicked")
-        #expect(ErrorCopy.said(error) == "Latch couldn't complete this step.")
+        let error = LatchError.unreachable("Plow couldn't complete this step.", detail: "exit 101: thread 'main' panicked")
+        #expect(ErrorCopy.said(error) == "Plow couldn't complete this step.")
         #expect(error.details == "exit 101: thread 'main' panicked")
         #expect(LatchError.unreachable("This code expired.").details == nil)
     }
 
     @Test func activitySaysTheFactAloneOnOneLine() {
-        #expect(ErrorCopy.short(Self.failed("host_stopped"), host: "studio") == "Latch stopped on studio.")
+        #expect(ErrorCopy.short(Self.failed("host_stopped"), host: "studio") == "Plow stopped on studio.")
         #expect(ErrorCopy.short(Self.failed("record_too_large"), host: "studio") ==
             "Activity from studio stops at a record too large to send here.")
     }
@@ -81,7 +81,7 @@ nonisolated struct ErrorCopyTests {
     }
 
     @Test func thisMacIsCalledThisMac() {
-        #expect(ErrorCopy.sentence(Self.failed("bad_rules"), host: ErrorCopy.thisMac) == "Latch can't read what agents are always denied on this Mac. Check Details.")
-        #expect(ErrorCopy.sentence(Self.failed("host_outdated"), host: ErrorCopy.thisMac)?.hasPrefix("This Mac's Latch") == true)
+        #expect(ErrorCopy.sentence(Self.failed("bad_rules"), host: ErrorCopy.thisMac) == "Plow can't read what agents are always denied on this Mac. Check Details.")
+        #expect(ErrorCopy.sentence(Self.failed("host_outdated"), host: ErrorCopy.thisMac)?.hasPrefix("This Mac's Plow") == true)
     }
 }

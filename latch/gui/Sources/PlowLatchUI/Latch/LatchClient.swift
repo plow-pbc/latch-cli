@@ -150,7 +150,7 @@ nonisolated struct LiveLatchClient: LatchClient {
         do {
             return try AuditPage.parse(data)
         } catch {
-            throw LatchError.unreachable("Latch returned an unreadable response.")
+            throw LatchError.unreachable("Plow returned an unreadable response.")
         }
     }
 
@@ -217,7 +217,7 @@ nonisolated struct LiveLatchClient: LatchClient {
 
     func rulesTry(message: String, action: String) async throws -> Ruling {
         let tried = try decode(RulesTry.self, try await run(["rules", "try", "--draft", "-", "--message", message, action], input: Data()))
-        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Latch returned an unreadable response.") }
+        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Plow returned an unreadable response.") }
         return ruling
     }
 
@@ -377,7 +377,7 @@ nonisolated struct LiveLatchClient: LatchClient {
 nonisolated private struct VaultItemAnswer: Decodable { var item: VaultList.Item }
 nonisolated private struct ImportPreviewAnswer: Decodable { var preview: ImportPreview }
 
-nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Latch") throws -> T {
+nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Plow") throws -> T {
     do {
         return try LatchJSON.decoder.decode(type, from: data)
     } catch {

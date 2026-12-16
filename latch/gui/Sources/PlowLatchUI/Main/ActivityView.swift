@@ -163,7 +163,7 @@ private struct Unavailable: View {
                 Label("Can't reach \(host.name)", systemImage: "wifi.slash")
             } description: {
                 ErrorText(error: error, said: [ErrorCopy.fact(error, host: host.spoken).flatMap { error.code == "host_unreachable" ? nil : $0 },
-                                               "Latch tries again on its own while this screen is open."]
+                                               "Plow tries again on its own while this screen is open."]
                     .compactMap { $0 }.joined(separator: "\n"))
             }
         default:

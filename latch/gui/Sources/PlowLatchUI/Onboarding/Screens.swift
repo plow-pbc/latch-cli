@@ -294,7 +294,7 @@ struct PrivacyView: View {
     var flow: Onboarding
     private static let rows = [
         ("desktopcomputer", "Data stays on your Mac",
-         "Your messages, calendar, and logins live on your Mac. Agents reach them only through Latch, and every request is on the record."),
+         "Your messages, calendar, and logins live on your Mac. Agents reach them only through Plow, and every request is on the record."),
         ("slider.horizontal.3", "You stay in control", "Choose what your agents may never do on this Mac."),
         ("checkmark.shield", "The Plow gatekeeper checks every action",
          "Reads run freely. Anything else an agent does must follow a message of yours and respect what you've ruled out."),
@@ -409,7 +409,7 @@ struct GrantAccessView: View {
             }
             if let error = flow.restartError {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text(flow.app.status?.thisMachine.hosting.running == true ? "Latch couldn't restart." : "Latch is stopped. It couldn't start again.")
+                    Text(flow.app.status?.thisMachine.hosting.running == true ? "Plow couldn't restart." : "Plow is stopped. It couldn't start again.")
                     ErrorText(error: error, titled: true).foregroundStyle(Brand.clay)
                 }
                 HStack {
@@ -419,14 +419,14 @@ struct GrantAccessView: View {
                 }
             } else if flow.backgroundHostNeedsRestart {
                 HStack(spacing: 12) {
-                    Text("Turn on access, then restart Latch to apply it.").foregroundStyle(.secondary)
+                    Text("Turn on access, then restart Plow to apply it.").foregroundStyle(.secondary)
                     Spacer()
-                    Button(flow.restarting ? "Restarting…" : "Restart Latch") { Task { await flow.restartLatch() } }
+                    Button(flow.restarting ? "Restarting…" : "Restart Plow") { Task { await flow.restartLatch() } }
                         .disabled(flow.restarting)
                 }
             } else if flow.terminalHostNeedsRestart {
                 HStack(spacing: 12) {
-                    Text("Latch is running in a terminal. Turn on access, then restart it there.").foregroundStyle(.secondary)
+                    Text("Plow is running in a terminal. Turn on access, then restart it there.").foregroundStyle(.secondary)
                     Spacer()
                     Button("Check Again") { flow.checkAccess() }
                 }
@@ -499,7 +499,7 @@ struct GrantAccessView: View {
                     .disabled(!flow.canOpenGoogleSignInAgain)
             }
         case .unreachable:
-            googleProblem("Latch couldn't get an answer from Plow, so it can't tell whether Google is connected. Check your internet connection, then try again.")
+            googleProblem("This Mac couldn't get an answer from Plow, so it can't tell whether Google is connected. Check your internet connection, then try again.")
         case let .failed(why):
             googleProblem(why)
         }
@@ -541,9 +541,9 @@ struct StartView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             PlowMark().fill(Brand.volt, style: FillStyle(eoFill: true)).frame(width: 56, height: 56).accessibilityHidden(true)
-            ScreenHeader(title: "Start Latch", lead: "Choose when Latch runs on this Mac.")
+            ScreenHeader(title: "Start Plow", lead: "Choose when Plow runs on this Mac.")
             Panel {
-                toggle("Run Latch now", "arrow.clockwise", $flow.runInBackground)
+                toggle("Run Plow now", "arrow.clockwise", $flow.runInBackground)
                 if app.loginItemOffered {
                     Rectangle().fill(Brand.line).frame(height: 1)
                     toggle("Start when you log in", "clock", $flow.startAtLogin)
@@ -556,12 +556,12 @@ struct StartView: View {
             }
             KeepAwakeSwitch.Said(willRun: flow.runInBackground).foregroundStyle(Brand.muted)
             if app.loginItemOffered, !flow.runInBackground {
-                Text("Latch can start when you log in only if it runs now.").foregroundStyle(Brand.muted)
+                Text("Plow can start when you log in only if it runs now.").foregroundStyle(Brand.muted)
             }
             if let blocked = app.status?.thisMachine.hosting.blocked {
                 ErrorText(error: .failed(blocked)).foregroundStyle(Brand.clay).font(.callout)
             } else if app.status?.thisMachine.hosting.ready == true {
-                Text("Latch is already running on this Mac.").foregroundStyle(Brand.muted)
+                Text("Plow is already running on this Mac.").foregroundStyle(Brand.muted)
             }
             if flow.loginItemNeedsApproval {
                 // macOS waiting for the person, not a failure.
@@ -572,11 +572,11 @@ struct StartView: View {
             } else if let error = flow.startError {
                 ErrorText(error: error).foregroundStyle(Brand.clay).font(.callout)
             }
-            Text("Your Mac stays reachable while it's awake and Latch is running.").foregroundStyle(Brand.muted)
+            Text("Your Mac stays reachable while it's awake and Plow is running.").foregroundStyle(Brand.muted)
             // Starting the host can raise macOS's Local Network prompt: say so
             // before it appears, and what each answer means. It never gates.
             if flow.runInBackground, app.status?.thisMachine.hosting.ready != true {
-                Text("macOS may ask to let \(Text(AppName.shown).bold()) find devices on local networks. Allow it so your agents can connect directly and, when you ask them to, reach those devices. Without it, Latch still runs, but connections may be slower and tasks that need local devices may fail.")
+                Text("macOS may ask to let \(Text(AppName.shown).bold()) find devices on local networks. Allow it so your agents can connect directly and, when you ask them to, reach those devices. Without it, Plow still runs, but connections may be slower and tasks that need local devices may fail.")
                     .foregroundStyle(Brand.muted)
             }
             Spacer(minLength: 0)
@@ -643,9 +643,9 @@ private struct DoneButtonStyle: ButtonStyle {
 /// The app's name as macOS shows it (the Full Disk Access list, the
 /// Finder): the bundle's display name.
 enum AppName {
-    static var shown: String {
+    nonisolated static var shown: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
-            ?? "Plow Latch"
+            ?? "Plow"
     }
 }

@@ -196,7 +196,7 @@ struct HostSettingsTests {
     /// area says them in its own words.
     @Test func pluginsAreSaidWithoutCommandsOrAddresses() throws {
         let plugins: [Plugin] = try Fixtures.decode(Fixtures.studioPluginsSetUp)
-        #expect(plugins.map(PluginCopy.state) == ["On", "Needs Full Disk Access for Plow Latch, in System Settings", "Off"])
+        #expect(plugins.map(PluginCopy.state) == ["On", "Needs Full Disk Access for \(AppName.shown), in System Settings", "Off"])
         #expect(plugins.contains { $0.reason?.contains("`") == true })
         // Google saves needs_setup for any failed setup, not only a missing account.
         let google = Plugin(name: "google", state: "needs_setup", reason: "gog 0.45.0 is not installed at /s/plugins/gog/0.45.0/gog; run install.sh")
@@ -209,7 +209,7 @@ struct HostSettingsTests {
         ]
         #expect(refusals.map { PluginCopy.refusal(.failed($1), plugin: $0, on: true) } == [
             "Connect a Google account first, in Connections.",
-            "Needs Full Disk Access for Plow Latch, in System Settings.",
+            "Needs Full Disk Access for \(AppName.shown), in System Settings.",
             "Couldn't turn Contacts on.",
             "Couldn't turn Google on.",
         ])

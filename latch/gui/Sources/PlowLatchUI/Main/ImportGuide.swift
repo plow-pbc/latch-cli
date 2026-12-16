@@ -312,7 +312,7 @@ struct ImportGuideSheet: View {
                     Label(notice, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 if !importer.checkable {
-                    Label("\(guide.host.name)'s Latch can't check an import against its preview. Update Latch there, then import.",
+                    Label("\(guide.host.name)'s Plow can't check an import against its preview. Update Plow there, then import.",
                           systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
                 }
                 // One section per 1Password vault, in the export's order.
@@ -382,7 +382,7 @@ struct ImportGuideSheet: View {
                     leftBehind(guide.leftBehind(result), title: "What didn't come over, and why")
                     GroupBox {
                         VStack(alignment: .leading, spacing: 8) {
-                            Label("This file holds your passwords unencrypted. It may also hold attachments Latch didn't import — save anything you still need, then delete it.",
+                            Label("This file holds your passwords unencrypted. It may also hold attachments Plow didn't import — save anything you still need, then delete it.",
                                   systemImage: "exclamationmark.shield.fill")
                                 .font(.headline).fixedSize(horizontal: false, vertical: true)
                             Button("Show in Finder", systemImage: "folder") { app.reveal(importer.file) }
@@ -391,7 +391,7 @@ struct ImportGuideSheet: View {
                     }
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Missing a login?").font(.headline)
-                        Text("Latch can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
+                        Text("Plow can't import passkeys or sign-ins with Google or Apple. Add missing passwords with New Item.")
                             .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
