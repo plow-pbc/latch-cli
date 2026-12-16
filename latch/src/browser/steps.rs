@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, fingerprint, strings};
+use super::core::{Action, Guard, around, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -790,7 +790,7 @@ impl Run<'_> {
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
         let terms = self
-            .terms(&reviewed, &what, &lines)
+            .terms(&reviewed, &what, &around(&reviewed))
             .await
             .map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         let id = self.issue(kind, &reviewed, terms);
@@ -859,7 +859,7 @@ impl Run<'_> {
             uid: reviewed["uid"].clone(),
             fingerprint: fingerprint(reviewed, Some(&terms)),
             terms,
-            lines: strings(&reviewed["lines"]),
+            lines: around(reviewed),
             used: false,
         };
         self.entry
@@ -937,7 +937,7 @@ impl Run<'_> {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // A line that changed since it was issued must not now state a term.
-        let changed: Vec<String> = strings(&reviewed["lines"])
+        let changed: Vec<String> = around(&reviewed)
             .into_iter()
             .zip(&lines)
             .filter(|(now, was)| now != *was)

@@ -719,7 +719,8 @@
   // article or main part `around` is in, else its form; and its lines.
   const regionOf = (around) => around.closest('dialog, [role=dialog], section, article, main')
     || around.closest('form') || document.body;
-  const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  const allLinesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean);
+  const linesOf = (region) => allLinesOf(region).slice(0, 20);
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
@@ -752,8 +753,9 @@
     let around = el;
     if (enter) ({ actsOn, around } = enterOn(el));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
-    const lines = linesOf(regionOf(around));
-    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    const all = allLinesOf(regionOf(around));
+    const lines = all.slice(0, 20);
+    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines, line_count: all.length,
       submitted: fields ? submitted(el, around) : undefined, secret: secret(el) };
   };
 

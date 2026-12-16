@@ -193,6 +193,7 @@ impl<D: Driver> Core<D> {
             "element": read["element"],
             "acts_on": read["acts_on"],
             "lines": read["lines"],
+            "line_count": read["line_count"],
             "secret": read["secret"],
             "title": page["title"],
             "url": page["url"],
@@ -593,19 +594,31 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
+/// The lines a confirmation reads around its element: its row's text,
+/// then the lines of the part of the page it is in.
+pub fn around(reviewed: &Value) -> Vec<String> {
+    let row = reviewed["element"]["row"]
+        .as_str()
+        .filter(|row| !row.is_empty());
+    row.map(str::to_string)
+        .into_iter()
+        .chain(strings(&reviewed["lines"]))
+        .collect()
+}
+
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
 /// the document, the element's identity and what it acts on, and either
 /// (`terms` None) the title and every line around it as they are, or, for
 /// a confirmation, the element's own state, the fields it submits and the
-/// lines around it laid out as reviewed: each one `terms` marks (it states
-/// what the action submits, pays or sends) exactly, every other one by its
-/// place alone. A confirmation, and an action judged on that context, hold
+/// lines [`around`] it laid out as reviewed (with how many its part of the
+/// page has in all): each one `terms` marks (it states what the action
+/// submits, pays or sends) exactly, every other one by its place alone. A confirmation, and an action judged on that context, hold
 /// only while it is unchanged.
 pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
     let context = match terms {
         None => json!([reviewed["element"], reviewed["title"], reviewed["lines"]]),
         Some(terms) => {
-            let lines: Vec<Value> = strings(&reviewed["lines"])
+            let lines: Vec<Value> = around(reviewed)
                 .into_iter()
                 .enumerate()
                 .map(|(at, line)| match terms.get(at) {
@@ -615,7 +628,12 @@ pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
                 .collect();
             let mut element = reviewed["element"].clone();
             element.as_object_mut().map(|e| e.remove("row"));
-            json!([element, lines, reviewed["values_print"]])
+            json!([
+                element,
+                lines,
+                reviewed["line_count"],
+                reviewed["values_print"]
+            ])
         }
     };
     let bound = json!([
@@ -650,10 +668,11 @@ mod tests {
     #[test]
     fn a_confirmation_binds_its_terms_and_the_lines_layout_only() {
         let page = |lines: &[&str]| {
-            json!({"document": "f/1", "uid": 4, "lines": lines,
+            json!({"document": "f/1", "uid": 4, "lines": lines, "line_count": lines.len(),
                    "element": {"role": "button", "name": "Buy", "row": lines[0]}})
         };
-        let terms = [false, true, true, false];
+        // The row, the quote, holds the first place, its lines the rest.
+        let terms = [false, false, true, true, false];
         let issued = page(&[
             "Bid $412.35",
             "Shares 10",
@@ -691,6 +710,13 @@ mod tests {
         ] {
             assert_ne!(fingerprint(&changed, Some(&terms)), print, "{changed}");
         }
+        let mut more = issued.clone();
+        more["line_count"] = json!(30);
+        assert_ne!(
+            fingerprint(&more, Some(&terms)),
+            print,
+            "a line past the read ones"
+        );
         assert_ne!(fingerprint(&ticked, None), fingerprint(&issued, None));
     }
 
