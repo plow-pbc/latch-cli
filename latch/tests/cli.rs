@@ -4306,7 +4306,7 @@ fn an_agent_asks_for_a_login_by_phone_link_and_learns_only_its_state() {
     assert_eq!(code, Some(0), "{listed}");
     assert_eq!(
         listed["items"],
-        json!([{"item": "v1", "kind": "login", "title": "Shop (US)", "sites": ["shop.example"]}]),
+        json!([{"item": "v1", "kind": "login", "title": "Shop (US)", "username": "ada@shop.example", "sites": ["shop.example"]}]),
         "{listed}"
     );
 
