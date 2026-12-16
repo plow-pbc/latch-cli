@@ -695,6 +695,15 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
     assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
 
+    // So does a term that appears after it was issued.
+    let page = h.open(&format!("{site}/quote.html")).await;
+    let place = find(&page, "button", "Place order");
+    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+    let fee = "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))";
+    h.call("eval", json!({"script": fee})).await;
+    let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+    assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
+
     // A total is a term, even one the page changes on its own: the
     // confirmation stays bound to the total it showed.
     let page = h.open(&format!("{site}/order.html")).await;

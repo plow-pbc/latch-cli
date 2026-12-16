@@ -76,6 +76,8 @@ pub struct Confirmation {
     fingerprint: String,
     /// The lines around it it is bound to (`look::fingerprint`).
     terms: Vec<String>,
+    /// Every line around it when it was issued.
+    lines: Vec<String>,
     used: bool,
 }
 
@@ -852,6 +854,7 @@ impl Run<'_> {
             uid: reviewed["uid"].clone(),
             fingerprint: fingerprint(reviewed, true, &terms),
             terms,
+            lines: strings(&reviewed["lines"]),
             used: false,
         };
         self.entry
@@ -890,6 +893,7 @@ impl Run<'_> {
             uid,
             fingerprint: print,
             terms,
+            lines,
             used,
             ..
         }) = taken
@@ -926,6 +930,28 @@ impl Run<'_> {
         }
         if fingerprint(&reviewed, true, &terms) != print {
             return Err(stale("no longer matches the page or the fields it submits"));
+        }
+        // A line that is new since it was issued must not state a term.
+        let new: Vec<String> = strings(&reviewed["lines"])
+            .into_iter()
+            .filter(|line| !lines.contains(line))
+            .collect();
+        if !new.is_empty() {
+            let what = action_line(&reviewed, enter, literal.op == Op::Type);
+            let judged = self
+                .model
+                .terms(reviewed["title"].as_str().unwrap_or_default(), &what, &new)
+                .await;
+            record_model(&self.model, self.audit);
+            match judged {
+                Ok(chances) if chances.iter().all(|p| *p < TERM_P) => {}
+                Ok(_) => return Err(stale("no longer matches the page: a term of it changed")),
+                Err(_) => {
+                    return Err(stale(
+                        "is for a page whose text changed, and the decision model could not check it",
+                    ));
+                }
+            }
         }
         // An agent's confirmation is judged, with the fields it submits.
         if let Some(gate) = self

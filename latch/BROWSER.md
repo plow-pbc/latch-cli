@@ -619,7 +619,9 @@ line around the element and says whether it is such a term (an item,
 quantity, price or limit, total, fee, account, address or recipient);
 when in doubt a line counts as one. Nothing else on the page is bound,
 so text the page changes on its own (a live quote, a clock, a counter,
-an ad) leaves the confirmation valid. Otherwise it is
+an ad) leaves the confirmation valid, though a line that is new since
+it was issued is read again, and one the model reads as a term (or
+can't read) makes it stale. Otherwise it is
 `confirm_stale` with a fresh page (a total that changes from $10.00 to
 $100.00 is refused, even with the same ref, URL and button name). It needs
 no new risk decision, so it still works while the model is down; an
