@@ -119,7 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MenuBridge.shared.start()
         // Quick Look's files a crash left.
         QuickLookFiles.shared.removeAll()
-        guard let model = PlowLatchApp.model, model.store.load().finished else { return }
+        guard let model = PlowLatchApp.model else { return }
+        Task { await model.ensureClis() }
+        guard model.store.load().finished else { return }
         MainWindowController.open(model)
     }
 

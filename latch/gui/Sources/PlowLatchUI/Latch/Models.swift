@@ -340,6 +340,13 @@ nonisolated struct UpdateCheck: Decodable, Equatable {
     var latest: Release?
 }
 
+/// `latch clis`: kitchen and plow, installed and current, each with the
+/// build it runs; nil for a local build.
+nonisolated struct Clis: Decodable, Equatable {
+    struct Cli: Decodable, Equatable { var name: String; var build: Int? }
+    var clis: [Cli]
+}
+
 /// `latch update`: whether it installed a build; false when this one was
 /// already the newest.
 nonisolated struct UpdateResult: Decodable, Equatable {

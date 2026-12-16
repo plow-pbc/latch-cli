@@ -667,6 +667,28 @@ final class AppModel {
         await refreshStatus()
     }
 
+    /// kitchen and plow, which the app keeps installed and current beside
+    /// latch: while latch sees to them, what they are, or why it couldn't.
+    enum ClisState: Equatable {
+        case running
+        case done(Clis)
+        case failed(LatchError)
+    }
+
+    private(set) var clis: ClisState?
+
+    /// `latch clis`, at launch and again on Check Now or Retry; nothing
+    /// else waits on it.
+    func ensureClis() async {
+        guard !still, clis != .running else { return }
+        clis = .running
+        switch await Self.result({ try await self.client.clis() }) {
+        case let .success(found)?: clis = .done(found)
+        case let .failure(error)?: clis = .failed(error)
+        case nil: clis = nil
+        }
+    }
+
     /// Finishing an install `status --local` says is unfinished, as an
     /// app dragged from the disk image's is: while it runs, or how it failed.
     enum FinishInstall: Equatable {
@@ -855,6 +877,11 @@ final class AppModel {
         self.installingUpdate = installingUpdate
         installUpdateError = error
         updateInstalled = installed
+    }
+
+    /// For snapshots: kitchen and plow as latch last saw to them.
+    func stage(clis: ClisState) {
+        self.clis = clis
     }
 
     /// For snapshots: the app finishing its install, or how that failed.

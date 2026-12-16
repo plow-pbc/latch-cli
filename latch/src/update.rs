@@ -15,8 +15,11 @@
 //! looks, once a day, and the newer build shows up in
 //! `status --local` and on its dashboard.
 
+mod clis;
 #[cfg(test)]
 mod tests;
+
+pub use clis::ensure as ensure_clis;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -87,6 +90,8 @@ impl Release {
 /// Where releases come from, and what they must be signed with.
 pub struct Source {
     url: String,
+    /// The program its signatures must name.
+    program: &'static str,
     key: PublicKey,
     /// Who must have signed a macOS release's app; none elsewhere.
     signer: Option<Signer>,
@@ -103,6 +108,7 @@ impl Source {
     pub fn releases() -> Source {
         Source {
             url: RELEASES.to_string(),
+            program: "latch",
             key: PublicKey::from_base64(RELEASE_KEY).expect("the release key is valid"),
             signer: cfg!(target_os = "macos").then_some(APP_SIGNER),
         }
@@ -153,7 +159,8 @@ impl Source {
             signature => signature?,
         };
         let tag = tag(&bytes)?;
-        check_signature(&self.key, &bytes, &signature, &tag).map_err(|why| refused(&why))?;
+        check_signature(&self.key, self.program, &bytes, &signature, &tag)
+            .map_err(|why| refused(&why))?;
         Ok(bytes)
     }
 
@@ -183,12 +190,13 @@ impl Source {
 }
 
 /// Why `signature`, a `.minisig` file, does not sign `bytes` with `key` as
-/// release `tag` of latch. Its trusted comment, which the signature covers,
-/// must be exactly `latch <tag>`: the key also signs other programs'
-/// releases, and none of them, nor another latch release, may pass for this
-/// one.
+/// release `tag` of `program`. Its trusted comment, which the signature
+/// covers, must be exactly `<program> <tag>`: the key also signs other
+/// programs' releases, and none of them, nor another release, may pass for
+/// this one.
 fn check_signature(
     key: &PublicKey,
+    program: &str,
     bytes: &[u8],
     signature: &[u8],
     tag: &str,
@@ -198,10 +206,10 @@ fn check_signature(
         .and_then(|text| Signature::decode(text).ok())
         .ok_or("has a signature that cannot be read")?;
     key.verify(bytes, &signature, false)
-        .map_err(|_| "is not signed with latch's release key")?;
+        .map_err(|_| format!("is not signed with {program}'s release key"))?;
     let comment = signature.trusted_comment();
-    if comment != format!("latch {tag}") {
-        return Err(format!("is signed for {comment:?}, not latch {tag}"));
+    if comment != format!("{program} {tag}") {
+        return Err(format!("is signed for {comment:?}, not {program} {tag}"));
     }
     Ok(())
 }
@@ -222,8 +230,14 @@ pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> 
     };
     let mut signature = file.as_os_str().to_owned();
     signature.push(".minisig");
-    check_signature(&key, &read(file)?, &read(Path::new(&signature))?, tag)
-        .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
+    check_signature(
+        &key,
+        "latch",
+        &read(file)?,
+        &read(Path::new(&signature))?,
+        tag,
+    )
+    .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
     Ok(json!({ "verified": file }))
 }
 

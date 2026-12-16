@@ -93,6 +93,9 @@ nonisolated protocol LatchClient: Sendable {
     /// this window and opens it again on the new version; installing this
     /// very build again changes neither.
     func update(tag: String?) async throws -> UpdateResult
+    /// `latch clis`: kitchen and plow installed if missing, updated if a
+    /// newer release is out, each from its own signed releases.
+    func clis() async throws -> Clis
     /// How an update this app started and didn't see end failed, once: a
     /// window the installer quit, or one quit while it ran.
     func unseenUpdateFailure() async -> LatchError?
@@ -318,6 +321,10 @@ nonisolated struct LiveLatchClient: LatchClient {
                                                   out: folder.appending(path: "out.json"), err: folder.appending(path: "err.log"),
                                                   record: folder.appending(path: "pid"), within: updateWithin)
         return try decode(UpdateResult.self, out)
+    }
+
+    func clis() async throws -> Clis {
+        try decode(Clis.self, try await run(["clis"]))
     }
 
     func unseenUpdateFailure() async -> LatchError? {

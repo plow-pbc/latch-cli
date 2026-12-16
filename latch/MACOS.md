@@ -208,6 +208,18 @@ bundle, into the state folder (`~/.latch`, or `--state-dir`):
   the reader with Plow's Developer ID and notarizes it with the app;
 - the browser engines, `plugins/cft/` and `plugins/camoufox/`.
 
+The app also keeps `kitchen` and `plow` installed and current, each from its
+own signed releases, as `plow setup` does: on each launch, and on Settings'
+Check Now or Retry, it runs `latch clis` (internal, `src/update/clis.rs`).
+Each program's `latest.json` and its release's `SHA256SUMS` must be signed
+with that program's release key as `<program> <tag>`. One that is missing
+is installed into `~/.local/bin` by its release's `install.sh`, once the
+signed `SHA256SUMS` lists that script; an older kitchen is updated by
+`kitchen update`, which restarts the kitchens it runs, and an older plow by
+its newer release's `install.sh`. A local build of either is left as it is,
+and a latch built from a checkout changes neither. Settings shows the build
+of each, or why it couldn't, with Retry; nothing else in the app waits on it.
+
 ## Dev and CI builds
 
 `just build` makes a bare `.dev/bin/latch`, not an app, and so do `cargo

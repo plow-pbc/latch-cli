@@ -324,6 +324,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
     func devices() async throws -> DeviceList { try await read(Fixtures.devices) }
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try await read(Fixtures.updateCheck) }
+    func clis() async throws -> Clis { try await read(Fixtures.clis) }
     func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult {

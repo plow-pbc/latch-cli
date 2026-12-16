@@ -39,6 +39,18 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
     }
 }
 
+/// A latch whose `clis` answers as scripted; it counts them.
+final class ClisClient: LatchClient, @unchecked Sendable {
+    private let counted = Mutex(0)
+    var calls: Int { counted.withLock { $0 } }
+    var answer: Result<Clis, LatchError> = .success(Clis(clis: []))
+
+    func clis() async throws -> Clis {
+        counted.withLock { $0 += 1 }
+        return try answer.get()
+    }
+}
+
 @MainActor
 struct UpdateTests {
     private func app(_ client: UpdatingClient, preferences: UserDefaults? = nil) -> AppModel {
@@ -91,6 +103,26 @@ struct UpdateTests {
         // and it says to open Latch again.
         #expect(app.updateInstalled && !app.updateAvailable)
         #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
+    }
+
+    /// kitchen and plow that couldn't be installed say why, and Retry asks
+    /// latch again; a still never asks.
+    @Test func aFailedCliInstallSaysWhyAndCanBeTriedAgain() async throws {
+        let client = ClisClient()
+        let offline = LatchFailure(code: "releases_unreachable", message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json")
+        client.answer = .failure(.failed(offline))
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        await app.ensureClis()
+        #expect(app.clis == .failed(.failed(offline)))
+
+        let installed: Clis = try Fixtures.decode(Fixtures.clis)
+        client.answer = .success(installed)
+        await app.ensureClis()
+        #expect(app.clis == .done(installed) && client.calls == 2)
+
+        let still = AppModel(client: client, still: true)
+        await still.ensureClis()
+        #expect(still.clis == nil && client.calls == 2)
     }
 
     /// The first status that says the install is unfinished has the app
