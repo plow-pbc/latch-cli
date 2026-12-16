@@ -12,7 +12,7 @@ use minisign_verify::PublicKey;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{Source, check_signature, io_failure};
+use super::{Source, io_failure};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, to_hex};
 
@@ -37,37 +37,43 @@ pub async fn ensure(state: &StateDir) -> Result<Value, Failure> {
         return Err(Failure::new(code::local_build, message.into()));
     }
     let home = std::env::home_dir().unwrap_or_default();
-    let kitchen = Cli {
-        source: Source {
-            url: "https://github.com/plow-pbc/kitchen/releases".into(),
-            program: "kitchen",
-            key: PublicKey::from_base64("RWSedcUWMQFtSqUudjZcwrlSNZhdpiJg41KYmGVXvc9oR1B8+ww7f4eF")
-                .expect("kitchen's release key is valid"),
-            signer: None,
-        },
-        latest: "latest/download/latest.json",
-        folder: "download",
-        updates_itself: true,
-        arguments: |_| Vec::new(),
-    };
-    let plow = Cli {
-        source: Source {
-            program: "plow",
-            ..Source::releases()
-        },
-        latest: "plow/latest.json",
-        folder: "releases",
-        updates_itself: false,
-        arguments: |tag| vec![tag.into(), "--no-setup".into()],
-    };
     let mut clis = Vec::new();
-    for cli in [kitchen, plow] {
+    for cli in [Cli::kitchen(), Cli::plow()] {
         clis.push(cli.ensure(state, &home).await?);
     }
     Ok(json!({ "clis": clis }))
 }
 
 impl Cli {
+    pub(super) fn kitchen() -> Cli {
+        let key = "RWSedcUWMQFtSqUudjZcwrlSNZhdpiJg41KYmGVXvc9oR1B8+ww7f4eF";
+        Cli {
+            source: Source {
+                url: "https://github.com/plow-pbc/kitchen/releases".into(),
+                program: "kitchen",
+                key: PublicKey::from_base64(key).expect("kitchen's release key is valid"),
+                signer: None,
+            },
+            latest: "latest/download/latest.json",
+            folder: "download",
+            updates_itself: true,
+            arguments: |_| Vec::new(),
+        }
+    }
+
+    pub(super) fn plow() -> Cli {
+        Cli {
+            source: Source {
+                program: "plow",
+                ..Source::releases()
+            },
+            latest: "plow/latest.json",
+            folder: "releases",
+            updates_itself: false,
+            arguments: |tag| vec![tag.into(), "--no-setup".into()],
+        }
+    }
+
     /// It in `home`'s ~/.local/bin, installed or updated first if need be.
     pub(super) async fn ensure(&self, state: &StateDir, home: &Path) -> Result<Value, Failure> {
         let name = self.source.program;
@@ -76,7 +82,7 @@ impl Cli {
         let newest = build_in(&tag);
         if !path.is_file() {
             self.install(state, home, &tag).await?;
-        } else if build(&path).await.is_some_and(|build| Some(build) < newest) {
+        } else if super::newer(newest, build(&path).await?) {
             match self.updates_itself {
                 true => {
                     run(
@@ -89,7 +95,7 @@ impl Cli {
                 false => self.install(state, home, &tag).await?,
             }
         }
-        let build = build(&path).await;
+        let build = build(&path).await?;
         Ok(json!({"name": name, "path": path, "build": build}))
     }
 
@@ -107,43 +113,24 @@ impl Cli {
                 )
             })?;
         let signature = format!("{}/{tag}/latest.json.minisig", self.folder);
-        self.check(self.latest, &bytes, &signature, &tag).await?;
+        self.source
+            .check(self.latest, &bytes, &signature, &tag)
+            .await?;
         Ok(tag)
-    }
-
-    async fn check(
-        &self,
-        path: &str,
-        bytes: &[u8],
-        signature: &str,
-        tag: &str,
-    ) -> Result<(), Failure> {
-        let signature = self.source.get(signature).await?;
-        let Source {
-            key, program, url, ..
-        } = &self.source;
-        check_signature(key, program, bytes, &signature, tag).map_err(|why| {
-            let message = format!("{url}/{path} {why}; nothing was installed");
-            Failure::new(code::bad_signature, message)
-        })
     }
 
     /// Runs release `tag`'s install.sh, once its signed `SHA256SUMS` lists it.
     async fn install(&self, state: &StateDir, home: &Path, tag: &str) -> Result<(), Failure> {
         let folder = format!("{}/{tag}", self.folder);
         let sums_path = format!("{folder}/SHA256SUMS");
-        let sums = self.source.get(&sums_path).await?;
-        self.check(&sums_path, &sums, &format!("{sums_path}.minisig"), tag)
-            .await?;
+        let sums = self.source.signed(&sums_path, |_| Ok(tag.into())).await?;
         let script = self.source.get(&format!("{folder}/install.sh")).await?;
         let listed = format!("{}  install.sh", to_hex(&Sha256::digest(&script)));
         if !String::from_utf8_lossy(&sums)
             .lines()
             .any(|line| line == listed)
         {
-            let message = format!(
-                "{tag}'s install.sh is not the one its SHA256SUMS lists; nothing was installed"
-            );
+            let message = format!("{tag}'s install.sh is not the one its SHA256SUMS lists");
             return Err(Failure::new(code::bad_download, message));
         }
         let dir = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
@@ -181,16 +168,24 @@ async fn run(
 }
 
 /// The build number `program --version` gives, as `kitchen 0.1.0 (37)` or
-/// plow's `{"version": "0.1.0 (15): …"}`; none for a local build.
-async fn build(program: &Path) -> Option<u64> {
+/// plow's `{"version": "0.1.0 (15): …"}`; none for a local build. One that
+/// can't say its version fails.
+async fn build(program: &Path) -> Result<Option<u64>, Failure> {
+    let what = format!("{} --version", program.display());
     let out = tokio::process::Command::new(program)
         .arg("--version")
         .output()
         .await
-        .ok()?;
+        .map_err(|err| io_failure(&what, err))?;
+    if !out.status.success() {
+        return Err(Failure::new(code::tool_failed, format!("{what} failed")));
+    }
     let text = String::from_utf8_lossy(&out.stdout);
-    let (_, after) = text.split_once('(')?;
-    after.split_once(')')?.0.parse().ok()
+    let number = |text: &str| {
+        let (_, after) = text.split_once('(')?;
+        after.split_once(')')?.0.parse().ok()
+    };
+    Ok(number(&text))
 }
 
 /// A release tag's build number, `v0.1.0-37` or `plow-v0.1.0-15`.

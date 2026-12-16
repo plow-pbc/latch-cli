@@ -28,7 +28,7 @@ struct AppSettingsView: View {
                     Text("Couldn't check for updates. Try again in a moment.").foregroundStyle(.red)
                 }
                 UpdateProgress()
-                Toggle("Check automatically", isOn: checksForUpdates)
+                Toggle("Check for Latch updates automatically", isOn: checksForUpdates)
             }
             Section {
                 if let name = app.status?.loggedInAs {

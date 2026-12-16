@@ -876,29 +876,14 @@ async fn a_check_that_never_answers_times_out() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-/// `name`, released from this world's server under `name/`: its tags are
-/// `name-v0.1.0-<build>`, and its install.sh writes down its arguments and
-/// puts that build in ~/.local/bin.
-fn cli(world: &World, name: &'static str, updates_itself: bool) -> clis::Cli {
-    let cli = clis::Cli {
-        source: Source {
-            program: name,
-            ..world.source()
-        },
-        latest: if name == "plow" {
-            "plow/latest.json"
-        } else {
-            "kitchen/latest.json"
-        },
-        folder: if name == "plow" {
-            "plow/releases"
-        } else {
-            "kitchen/releases"
-        },
-        updates_itself,
-        arguments: |tag| vec![tag.into(), "--no-setup".into()],
-    };
-    let tag = format!("{name}-v0.1.0-15");
+/// `cli`, released from this world's server: release 15 at its own paths,
+/// signed with this world's key. Its install.sh writes down its arguments
+/// and puts build 15 in ~/.local/bin.
+fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
+    cli.source.url = world.server.url.clone();
+    cli.source.key = world.key.public();
+    let name = cli.source.program;
+    let tag = format!("{}v0.1.0-15", if name == "plow" { "plow-" } else { "" });
     let script = format!(
         "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{name}-installer\"\n\
          mkdir -p \"$HOME/.local/bin\"\n\
@@ -932,7 +917,7 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     let home = world.dir.path().join("home");
     let bin = home.join(".local/bin");
     std::fs::create_dir_all(&home).unwrap();
-    let plow = cli(&world, "plow", false);
+    let plow = cli(&world, clis::Cli::plow());
     let answer = plow.ensure(&world.state, &home).await.unwrap();
     assert_eq!(
         answer,
@@ -942,7 +927,7 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n");
 
     // kitchen 14, whose `update` takes it to 15.
-    let kitchen = cli(&world, "kitchen", true);
+    let kitchen = cli(&world, clis::Cli::kitchen());
     let script = "#!/bin/sh\ncase \"$1\" in --version) echo \"kitchen 0.1.0 ($(cat \"$0.build\"))\" ;; update) echo 15 > \"$0.build\" ;; esac\n";
     std::fs::write(bin.join("kitchen"), script).unwrap();
     std::fs::write(bin.join("kitchen.build"), "14").unwrap();
@@ -974,10 +959,10 @@ async fn an_installer_its_release_does_not_list_is_not_run() {
     let world = World::new();
     let home = world.dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    let plow = cli(&world, "plow", false);
+    let plow = cli(&world, clis::Cli::plow());
     world.put(
-        "plow/releases/plow-v0.1.0-15/install.sh",
-        b"#!/bin/sh\necho changed\n".to_vec(),
+        "releases/plow-v0.1.0-15/install.sh",
+        b"#!/bin/sh\necho changed > \"$HOME/plow-installer\"\n".to_vec(),
     );
     let failure = plow.ensure(&world.state, &home).await.unwrap_err();
     assert_eq!(failure.code, "bad_download", "{}", failure.message);

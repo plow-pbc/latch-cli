@@ -148,20 +148,31 @@ impl Source {
         tag: impl FnOnce(&[u8]) -> Result<String, Failure>,
     ) -> Result<Vec<u8>, Failure> {
         let bytes = self.get(path).await?;
-        let refused = |why: &str| {
-            let message = format!("{}/{path} {why}; nothing was installed", self.url);
-            Failure::new(code::bad_signature, message)
-        };
-        let signature = match self.get(&format!("{path}.minisig")).await {
+        let tag = tag(&bytes)?;
+        self.check(path, &bytes, &format!("{path}.minisig"), &tag)
+            .await?;
+        Ok(bytes)
+    }
+
+    /// Whether `bytes`, downloaded from `path`, are signed by the signature
+    /// at `signature` for release `tag` (see `check_signature`).
+    async fn check(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        signature: &str,
+        tag: &str,
+    ) -> Result<(), Failure> {
+        let refused =
+            |why: &str| Failure::new(code::bad_signature, format!("{}/{path} {why}", self.url));
+        let signature = match self.get(signature).await {
             Err(failure) if failure.code == "no_such_release" => {
                 return Err(refused("is not signed"));
             }
             signature => signature?,
         };
-        let tag = tag(&bytes)?;
-        check_signature(&self.key, self.program, &bytes, &signature, &tag)
-            .map_err(|why| refused(&why))?;
-        Ok(bytes)
+        check_signature(&self.key, self.program, bytes, &signature, tag)
+            .map_err(|why| refused(&why))
     }
 
     /// The newest release, as the signed `latest.json` names it.
