@@ -254,13 +254,17 @@ struct MainWindowTests {
         // The bar over the screen, as wide as before: the screen keeps its width.
         let bar = try #require(searchFields(in: window.contentView!.superview!).first?.superview)
         let content = bar.frame.width, inspector = split.splitViewItems[2]
-        split.toggleInspector(nil)
+        // Opened as a change of place opens it, at once: the toggle slides it
+        // open, and that slide, paced by the display, stalls while the
+        // displays sleep, leaving the window as narrow as it was.
+        app.inspecting.insert(.account(.activity))
         await waitUntil { !inspector.isCollapsed && window.frame.width == narrowest + inspector.minimumThickness }
         window.layoutIfNeeded()
         #expect(bar.frame.width == content)
         #expect(!NSScreen.screens.contains { $0.frame.intersects(window.frame) })
         split.toggleInspector(nil)
         await waitUntil { inspector.isCollapsed }
+        #expect(!app.inspecting.contains(.account(.activity)))
         #expect(window.frame.width == narrowest + inspector.minimumThickness)
     }
 
