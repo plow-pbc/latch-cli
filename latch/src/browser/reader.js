@@ -720,7 +720,6 @@
   const regionOf = (around) => around.closest('dialog, [role=dialog], section, article, main')
     || around.closest('form') || document.body;
   const allLinesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean);
-  const linesOf = (region) => allLinesOf(region).slice(0, 20);
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
