@@ -1,12 +1,15 @@
 import SwiftUI
 
-/// One row of Agent Teams: an account's agent, a team on this Mac, or a
-/// team and the agent its lead speaks as, as one.
-struct TeamRow: Identifiable, Equatable {
-    var agent: AgentsList.Agent?
-    var team: Team?
+/// One row of Agent Teams: an account's agent, with the team on this Mac
+/// whose lead speaks as it, or a team with no agent.
+enum TeamRow: Identifiable, Equatable {
+    case account(AgentsList.Agent, Team?)
+    case local(Team)
 
-    var id: String { agent?.uid ?? team?.id ?? "" }
+    var agent: AgentsList.Agent? { if case let .account(agent, _) = self { agent } else { nil } }
+    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
+    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
+    var name: String { switch self { case let .account(agent, _): agent.displayName; case let .local(team): team.name } }
 }
 
 /// What Agent Teams shows under its notices.
@@ -16,9 +19,9 @@ enum AgentsPage: Equatable {
 
     init(_ app: AppModel) {
         if let row = app.shownRow { self = .rows(row) }
-        else if app.agents == nil, app.agentsError == nil { self = .listing }
         // Its notices say what failed, each with Try Again.
         else if app.agentsError != nil || app.teamsError != nil { self = .failed }
+        else if app.agents == nil || (app.kitchen != nil && app.teams == nil) { self = .listing }
         else { self = .empty }
     }
 }
@@ -56,7 +59,10 @@ struct AgentsView: View {
                         RowList(rows: app.rows)
                             .frame(width: 240)
                         Divider()
-                        RowDetail(row: row).id(row.id)
+                        switch row {
+                        case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
+                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).id(row.id)
+                        }
                     }
                 case .listing:
                     ProgressView("Listing your agents and teams…")
@@ -147,7 +153,7 @@ private struct Row: View {
     var row: TeamRow
 
     var body: some View {
-        let name = row.agent?.displayName ?? row.team?.name ?? ""
+        let name = row.name
         let under = row.agent.map { $0.phone } ?? row.team.map { Self.folder($0) }
         HStack(spacing: 10) {
             if let agent = row.agent { Monogram(agent: agent, size: 30) } else { TeamMark(size: 30) }
@@ -166,30 +172,6 @@ private struct Row: View {
     }
 
     static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }
-}
-
-/// The row picked, in full: its agent, with its team if it has one, or
-/// its team.
-private struct RowDetail: View {
-    var row: TeamRow
-
-    var body: some View {
-        if let agent = row.agent {
-            AgentDetail(agent: agent, team: row.team)
-        } else if let team = row.team {
-            TeamDetail(team: team)
-        }
-    }
-}
-
-/// A team with no agent: where it is, and whether it's running.
-private struct TeamDetail: View {
-    var team: Team
-
-    var body: some View {
-        Form { TeamSection(team: team) }
-            .formStyle(.grouped)
-    }
 }
 
 /// A team's folder and state, with what can be done to it now.

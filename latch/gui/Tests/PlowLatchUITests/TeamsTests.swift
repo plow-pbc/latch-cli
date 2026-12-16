@@ -7,21 +7,16 @@ import Testing
 /// agents, and Start, Stop and Open in Terminal running the right kitchen.
 @MainActor
 struct TeamsTests {
-    /// Two of your own agents both named scout, and Willow (a cloud
-    /// agent); or latch's error.
+    /// Two of your own agents both named scout, and a cloud agent; or
+    /// what's given.
     struct Agents: LatchClient {
         let stateDir = "/s"
-        var error: LatchError?
-        func agents(host: String?) async throws -> AgentsList {
-            if let error { throw error }
-            return try Fixtures.decode(#"""
-                {"agents":[
-                  {"kind":"own","line":{"number":"+15550000002"},"name":"scout","uid":"u1"},
-                  {"kind":"cloud","line":{"name":"Willow","number":"+15550000003"},"name":"willow","uid":"u2"},
-                  {"kind":"own","line":{"number":"+15550000004"},"name":"scout","uid":"u3"}
-                ]}
-                """#)
-        }
+        var result: Result<AgentsList, LatchError> = .success(.init(agents: [
+            .init(uid: "u1", name: "scout", kind: "own"),
+            .init(uid: "u2", name: "willow", kind: "cloud"),
+            .init(uid: "u3", name: "scout", kind: "own"),
+        ]))
+        func agents(host: String?) async throws -> AgentsList { try result.get() }
     }
 
     /// A kitchen that records each run's arguments and answers `ls` as
@@ -30,6 +25,8 @@ struct TeamsTests {
     /// what it was asked.
     nonisolated final class Runner: @unchecked Sendable {
         private let ran = Mutex<[[String]]>([])
+        /// Runs as each `ls` does.
+        var listing: @Sendable () async -> Void = {}
         var runs: [[String]] { ran.withLock { $0 } }
         let folder = FileManager.default.temporaryDirectory.appending(path: "teams \(UUID().uuidString)")
         var program: URL { folder.appending(path: "bin/kitchen") }
@@ -58,13 +55,14 @@ struct TeamsTests {
         var kitchen: Kitchen {
             Kitchen(run: { arguments in
                 self.ran.withLock { $0.append(arguments) }
+                if arguments == ["ls"] { await self.listing() }
                 return Data((arguments == ["ls"] ? self.listed : "{}").utf8)
             }, program: { self.program })
         }
     }
 
-    private func app(_ runner: Runner, client: Agents = Agents()) async -> AppModel {
-        let app = AppModel(client: client, kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+    private func app(_ kitchen: Kitchen, client: Agents = Agents()) async -> AppModel {
+        let app = AppModel(client: client, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         await app.enter(.account(.agents))
         return app
     }
@@ -72,20 +70,26 @@ struct TeamsTests {
     // The team in the folder `plow setup` made for an agent is that
     // agent's row, by the uid its agent.env records, not by name; the
     // agents come first, then the teams with no agent.
+    // A team picked stays picked in its agent's row.
     @Test func aTeamWhoseLeadIsAnAgentIsOneRow() async throws {
-        let app = await app(try Runner())
+        let app = await app(try Runner().kitchen)
         #expect(app.rows.map { $0.agent?.uid } == ["u1", "u2", "u3", nil])
         #expect(app.rows.map { $0.team?.id } == [nil, nil, "k2", "k1"])
+        app.selectedRow = "k2"
+        #expect(app.shownRow?.id == "u3")
     }
 
     // Start resumes the team in the background; Stop suspends it. Each
-    // reads the teams again.
+    // reads the teams again, the team busy until it has.
     @Test func startAndStopRunKitchenOnTheTeamsIdThenListAgain() async throws {
         let runner = try Runner()
-        let app = await app(runner)
+        let app = await app(runner.kitchen)
         let teams = try #require(app.teams)
+        let busy = Mutex<[Set<String>]>([])
+        runner.listing = { let now = await app.teamsBusy; busy.withLock { $0.append(now) } }
         await app.setRunning(teams[0], true)
         await app.setRunning(teams[1], false)
+        #expect(busy.withLock { $0 } == [["k1"], ["k2"]])
         #expect(runner.runs == [
             ["ls"],
             ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
@@ -97,7 +101,7 @@ struct TeamsTests {
     // with the kitchen the app found, even on a PATH without it; a team
     // with none opens nothing.
     @Test func openInTerminalRunsTheTeamsAttachCommand() async throws {
-        let app = await app(try Runner())
+        let app = await app(try Runner().kitchen)
         var opened: [URL] = []
         app.open = { opened.append($0) }
         let teams = try #require(app.teams)
@@ -111,28 +115,21 @@ struct TeamsTests {
         #expect(!FileManager.default.fileExists(atPath: script.path))
     }
 
-    // With no agents read and no teams read, the page shows only its
-    // notices, each failure with its Try Again; so too with no agents and
-    // a failed teams read, rather than saying there are none.
-    @Test func failedReadsShowTheirNoticesNotAnEmptyPage() async throws {
+    // The page waits for both reads; with either failed, it shows only
+    // its notices, each with its Try Again, rather than saying there's
+    // nothing.
+    @Test func thePageWaitsForBothReadsAndShowsFailuresNotAnEmptyPage() async throws {
+        let none = Agents(result: .success(.init(agents: [])))
+        let pending = AppModel(client: none, kitchen: try Runner().kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        await pending.refreshAgentList()
+        #expect(AgentsPage(pending) == .listing)
         let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { URL(filePath: "/") })
-        func page(_ client: some LatchClient) async -> AgentsPage {
-            let app = AppModel(client: client, kitchen: failing, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
-            await app.enter(.account(.agents))
-            return AgentsPage(app)
-        }
-        #expect(await page(Agents(error: .unreachable("No latch."))) == .failed)
-        #expect(await page(NoAgents()) == .failed)
+        #expect(await AgentsPage(app(failing, client: Agents(result: .failure(.unreachable("No latch."))))) == .failed)
+        #expect(await AgentsPage(app(failing, client: none)) == .failed)
     }
 
     // New Agent's wait names the page the agent shows up on.
     @Test func newAgentSaysWhereTheAgentShowsUp() {
-        #expect(NewAgent.waiting == "It shows up in Agent Teams once Plow sets it up.")
+        #expect(NewAgent.waiting.contains(AccountPage.agents.title))
     }
-}
-
-/// An account with no agents.
-private struct NoAgents: LatchClient {
-    let stateDir = "/s"
-    func agents(host: String?) async throws -> AgentsList { try Fixtures.decode(#"{"agents":[]}"#) }
 }
