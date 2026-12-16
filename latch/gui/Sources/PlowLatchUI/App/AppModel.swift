@@ -830,16 +830,12 @@ final class AppModel {
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            TeamRow(agent: agent, team: teams.first { teamLeads[$0.id] == agent.uid || $0.cwd == agent.setupFolder(home: home) })
+            TeamRow(agent: agent, team: teams.first { teamLeads[$0.id] == agent.uid || $0.agentUID == agent.uid })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         return agentRows + alone.map { TeamRow(agent: nil, team: $0) }
     }
-
-    /// This user's home folder, under which `plow setup` keeps its agents'
-    /// teams.
-    var home = NSHomeDirectory()
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
@@ -873,9 +869,10 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
+        guard let kitchen else { return }
         let command = team.attachCommand ?? "kitchen attach --kitchen-id='\(team.id)'"
         do {
-            open(try Kitchen.terminalScript(command, team: team.id))
+            open(try Kitchen.terminalScript(command, program: try kitchen.program(), team: team.id))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }
@@ -885,7 +882,7 @@ final class AppModel {
     func stage(teams: [Team]) { self.teams = teams }
 
     /// The agent each team's lead speaks as, by team id, for the teams this
-    /// app gave a line; `plow setup`'s are found by their folder.
+    /// app gave a line; `plow setup`'s are found by their agent.env's uid.
     private(set) var teamLeads: [String: String] {
         didSet { preferences?.set(teamLeads, forKey: Self.teamLeadsKey) }
     }

@@ -349,8 +349,8 @@ nonisolated enum Fixtures {
         Team(id: "03eb48c3c0faff01", name: "research", cwd: "/Users/morgan/research", running: false),
         Team(id: "a9b26a9500cb2138", name: "site-main", cwd: "/Users/morgan/code/site", running: true,
              attachCommand: "kitchen attach --kitchen-id='a9b26a9500cb2138'"),
-        Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "\(NSHomeDirectory())/Plow/agents/grok-bot", running: true,
-             attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'"),
+        Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "/Users/morgan/Plow/agents/grok-bot", running: true,
+             attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#

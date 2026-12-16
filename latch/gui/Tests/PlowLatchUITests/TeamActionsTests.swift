@@ -37,7 +37,7 @@ final class TeamActionsTests {
         func add(_ team: String) { state.withLock { $0.teams.append(team) } }
 
         var kitchen: Kitchen {
-            Kitchen { run in
+            Kitchen(run: { run in
                 self.state.withLock { state in
                     state.runs.append(run)
                     if run.arguments == ["open", "--detach", "--no-wait"], let folder = run.folder {
@@ -47,7 +47,7 @@ final class TeamActionsTests {
                     if run.program == "plow" { return Data(#"{"plugin_dir":"\#(run.environment["PLOW_HOME"]!)/claude/plugin/plow"}"#.utf8) }
                     return Data("{}".utf8)
                 }
-            }
+            }, program: { URL(filePath: "/opt/kitchen") })
         }
     }
 
@@ -77,7 +77,7 @@ final class TeamActionsTests {
         try await app.newTeam(in: "\(folder)/research", line: nil)
         #expect(runner.runs == [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: "\(folder)/research"), ToolRun(arguments: ["ls"])])
         #expect(latch.said.isEmpty)
-        #expect(try terminal().hasSuffix("exec kitchen attach --kitchen-id='t9'\n"))
+        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
     // Its agent is made with its credential in the folder, plow's plugin is
@@ -94,7 +94,7 @@ final class TeamActionsTests {
         #expect(settings.value(forKeyPath: "cooks.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow/cooks")
         #expect((settings.value(forKeyPath: "cooks.claude.settings.enabledPlugins") as? [String: Bool])?["plow@plow"] == false)
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
-        #expect(try terminal().hasSuffix("exec kitchen attach --kitchen-id='t9'\n"))
+        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
     // A running team restarts to take up its line, then shows in Terminal.
@@ -105,7 +105,7 @@ final class TeamActionsTests {
         #expect(latch.said == ["new research ln_1 \(team.cwd)/.plow/agent.env"])
         #expect(runner.runs == [plowInstall, ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]),
                                 ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"]), ToolRun(arguments: ["ls"])])
-        #expect(try terminal().hasSuffix("exec kitchen attach --kitchen-id='t1'\n"))
+        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n"))
     }
 
     // No free line: the sheet says so and can't give one, and a new team

@@ -9,6 +9,20 @@ struct TeamRow: Identifiable, Equatable {
     var id: String { agent?.uid ?? team?.id ?? "" }
 }
 
+/// What Agent Teams shows under its notices.
+enum AgentsPage: Equatable {
+    case listing, failed, empty
+    case rows(TeamRow)
+
+    init(_ app: AppModel) {
+        if let row = app.shownRow { self = .rows(row) }
+        else if app.agents == nil, app.agentsError == nil { self = .listing }
+        // Its notices say what failed, each with Try Again.
+        else if app.agentsError != nil || app.teamsError != nil { self = .failed }
+        else { self = .empty }
+    }
+}
+
 /// A team action that failed, as Agent Teams says it.
 struct TeamFailure: Equatable {
     var title: String
@@ -38,36 +52,24 @@ struct AgentsView: View {
             .padding(.vertical, 10)
             Divider()
             Group {
-                let rows = app.rows
-                if app.agents == nil, app.agentsError == nil {
+                switch AgentsPage(app) {
+                case let .rows(row):
+                    HStack(spacing: 0) {
+                        RowList(rows: app.rows)
+                            .frame(width: 240)
+                        Divider()
+                        RowDetail(row: row).id(row.id)
+                    }
+                case .listing:
                     ProgressView("Listing your agents and teams…")
-                } else if app.agents == nil, rows.isEmpty, let error = app.agentsError {
-                    ContentUnavailableView {
-                        Label("Couldn't list your agents", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        ErrorText(error: error, titled: true)
-                    } actions: {
-                        Button("Try Again") { Task { await app.refreshAgents() } }
-                    }
-                } else {
-                    Group {
-                        if rows.isEmpty {
-                            ContentUnavailableView("No agents or teams yet", systemImage: "person.2",
-                                                   description: Text("This Mac's teams, and agents you create, run by Plow or by you, show up here."))
-                        } else {
-                            HStack(spacing: 0) {
-                                RowList(rows: rows)
-                                    .frame(width: 240)
-                                Divider()
-                                if let row = app.shownRow {
-                                    RowDetail(row: row).id(row.id)
-                                }
-                            }
-                        }
-                    }
-                    .safeAreaInset(edge: .top, spacing: 0) { Notices() }
+                case .failed:
+                    Color.clear
+                case .empty:
+                    ContentUnavailableView("No agents or teams yet", systemImage: "person.2",
+                                           description: Text("This Mac's teams, and agents you create, run by Plow or by you, show up here."))
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -80,7 +82,7 @@ private struct Notices: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if app.agents == nil, let error = app.agentsError {
+            if let error = app.agentsError {
                 Notice(title: "Couldn't list your agents", error: error, button: "Try Again") { Task { await app.refreshAgents() } }
             }
             if let error = app.teamsError {
@@ -413,14 +415,6 @@ struct Monogram: View {
 }
 
 extension AgentsList.Agent {
-    /// The folder `plow setup` keeps its own agent's team in, named after
-    /// the agent; nil for a cloud agent.
-    func setupFolder(home: String) -> String? {
-        guard kind != "cloud" else { return nil }
-        let slug = name.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: "-")
-        return slug.isEmpty ? nil : "\(home)/Plow/agents/\(slug)"
-    }
-
     /// The name people know it by: its line's name in Plow, else its
     /// handle, else its number.
     var displayName: String {

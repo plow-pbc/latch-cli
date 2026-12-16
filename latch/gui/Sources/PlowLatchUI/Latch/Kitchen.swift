@@ -10,6 +10,18 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The shell command that shows its lead in a terminal; nil while it's
     /// stopped or has no session to show.
     var attachCommand: String?
+    /// The agent its lead speaks as, when `plow setup` made its folder.
+    var agentUID: String? = nil
+
+    /// The uid on the `# plow-agent-uid:` line of the folder's
+    /// `.plow/agent.env`, which `plow setup` writes; no other line of it
+    /// (its token) is kept.
+    static func agentUID(in folder: String) async -> String? {
+        let mark = "# plow-agent-uid: "
+        let lines = URL(filePath: folder).appending(path: ".plow/agent.env").lines
+        let line = try? await lines.first { $0.hasPrefix(mark) }
+        return line.map { String($0.dropFirst(mark.count)) }
+    }
 }
 
 /// One run of a program teams need (kitchen, plow): its arguments, the
@@ -25,17 +37,23 @@ nonisolated struct ToolRun: Equatable, Sendable {
 /// each program's stdout, or its error as a `LatchError`.
 nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
+    /// Where kitchen is, for Terminal to run it by.
+    var program: @Sendable () throws -> URL
 
     private struct Listed: Decodable { var kitchens: [Team] }
 
-    /// `kitchen ls`: every team on this Mac, running or not.
+    /// `kitchen ls`: every team on this Mac, running or not, each with
+    /// the agent its lead speaks as.
     func teams() async throws -> [Team] {
         let data = try await run(ToolRun(arguments: ["ls"]))
+        var teams: [Team]
         do {
-            return try LatchJSON.decoder.decode(Listed.self, from: data).kitchens
+            teams = try LatchJSON.decoder.decode(Listed.self, from: data).kitchens
         } catch {
             throw LatchError.unreachable("Kitchen returned an unreadable response.")
         }
+        for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: teams[i].cwd) }
+        return teams
     }
 
     /// Starts a stopped team in the background, back with its saved
@@ -113,37 +131,49 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
-    /// The programs found where installers put them, then on the app's PATH
-    /// (a LaunchServices launch has a minimal one), run with that PATH and
-    /// without what would make kitchen act for another kitchen.
-    static let live = Kitchen { run in
+    /// Where installers put programs, then the app's PATH (a LaunchServices
+    /// launch has a minimal one).
+    private static var path: String {
+        let home = NSHomeDirectory()
+        return ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin",
+                ProcessInfo.processInfo.environment["PATH"] ?? ""].joined(separator: ":")
+    }
+
+    /// The program (kitchen, plow) found first on `path`.
+    private static func locate(_ program: String) throws -> URL {
+        guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
+            throw LatchError.unreachable("\(program.capitalized), which runs teams, isn't installed on this Mac.")
+        }
+        return found
+    }
+
+    /// The program `locate` finds, run with `path` and without what would
+    /// make kitchen act for another kitchen.
+    static let live = Kitchen(run: { run in
+        let program = try locate(run.program)
         var environment = ProcessInfo.processInfo.environment
         environment["KITCHEN_INSTANCE"] = nil
-        let home = NSHomeDirectory()
-        let path = ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? ""]
-            .joined(separator: ":")
         environment["PATH"] = path
         environment.merge(run.environment) { _, given in given }
-        let name = run.program.capitalized
-        guard let program = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: run.program) })
-            .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("\(name), which runs teams, isn't installed on this Mac.")
-        }
         do {
             return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment,
                                           directory: run.folder.map { URL(filePath: $0) }).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's errors are a line of text on stderr, which the
             // process gives as the detail.
-            throw LatchError.unreachable("\(name) couldn't do that.", detail: detail)
+            throw LatchError.unreachable("\(run.program.capitalized) couldn't do that.", detail: detail)
         }
-    }
+    }, program: { try locate("kitchen") })
 
     /// A script Terminal runs on opening it: `command`, a team's attach
-    /// command. It removes itself once started.
-    static func terminalScript(_ command: String, team: String) throws -> URL {
+    /// command, with its bare `kitchen` as `program`, since Terminal's
+    /// PATH may not have it. It removes itself once started.
+    static func terminalScript(_ command: String, program: URL, team: String) throws -> URL {
         let file = FileManager.default.temporaryDirectory.appending(path: "\(team).command")
-        try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(command)\n".utf8).write(to: file, options: .atomic)
+        let quoted = "'" + program.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
+        try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }
