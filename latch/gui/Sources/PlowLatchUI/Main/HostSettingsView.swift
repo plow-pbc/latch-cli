@@ -64,7 +64,7 @@ private struct HostSection: View {
                             .help("Stop Plow and start it again as it last ran")
                         Button("Stop…") { app.ask(.stopHost) }
                     } else {
-                        Button(app.startingHost ? "Starting…" : "Start Plow") { Task { await app.startHosting() } }
+                        Button(app.startingHost ? "Starting…" : "Start Hosting") { Task { await app.startHosting() } }
                             .disabled(app.startingHost)
                     }
                 }

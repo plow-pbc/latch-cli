@@ -392,10 +392,10 @@ private struct StartNeed: View {
 
     var body: some View {
         HStack(alignment: .top) {
-            Need(symbol: "pause.circle", text: "Plow isn't running on this Mac, so your agents can't reach it.",
-                 detail: lastError == nil ? "Start it to let them in again." : nil, error: lastError)
+            Need(symbol: "pause.circle", text: "This Mac isn't hosting, so your agents can't reach it.",
+                 error: lastError)
             Spacer(minLength: 12)
-            Button(app.startingHost ? "Starting…" : "Start Plow") { Task { await app.startHosting() } }
+            Button(app.startingHost ? "Starting…" : "Start Hosting") { Task { await app.startHosting() } }
                 .disabled(app.startingHost)
         }
         if let error = app.startHostError {
