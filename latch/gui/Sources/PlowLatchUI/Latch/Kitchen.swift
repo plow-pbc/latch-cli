@@ -66,7 +66,7 @@ nonisolated struct Kitchen: Sendable {
     private static func locate() throws -> URL {
         guard let kitchen = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: "kitchen") })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("Latch couldn't find Kitchen on this Mac.")
+            throw LatchError.unreachable("Plow couldn't find Kitchen on this Mac.")
         }
         return kitchen
     }
