@@ -25,10 +25,8 @@ struct TeamsTests {
     /// `program`, a stand-in that prints what it was asked.
     nonisolated final class Runner: @unchecked Sendable {
         private let ran = Mutex<[[String]]>([])
-        /// Runs as each `ls` does.
-        var listing: @Sendable () async -> Void = {}
-        /// Whether `ls` fails.
-        var listFails = false
+        /// Runs as each `ls` does; `ls` fails if it throws.
+        var listing: @Sendable () async throws -> Void = {}
         var runs: [[String]] { ran.withLock { $0 } }
         let folder = FileManager.default.temporaryDirectory.appending(path: "teams \(UUID().uuidString)")
         var program: URL { folder.appending(path: "bin/kitchen") }
@@ -60,9 +58,9 @@ struct TeamsTests {
         var kitchen: Kitchen {
             Kitchen(run: { arguments in
                 self.ran.withLock { $0.append(arguments) }
-                if arguments == ["ls"] { await self.listing() }
-                if arguments == ["ls"], self.listFails { throw LatchError.unreachable("No kitchen.") }
-                return Data((arguments == ["ls"] ? self.listed : "{}").utf8)
+                guard arguments == ["ls"] else { return Data("{}".utf8) }
+                try await self.listing()
+                return Data(self.listed.utf8)
             }, program: { self.program })
         }
     }
@@ -109,7 +107,7 @@ struct TeamsTests {
             ["suspend", "--kitchen-id", "k2"], ["ls"],
         ])
         // Stopped, but not read again: no team shows running.
-        runner.listFails = true
+        runner.listing = { throw LatchError.unreachable("No kitchen.") }
         await app.setRunning(teams[2], false)
         #expect(!app.rows.contains { $0.team?.running == true })
     }
