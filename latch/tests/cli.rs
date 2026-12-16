@@ -490,10 +490,10 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     assert_eq!(unset["login"], Value::Null, "{unset}");
 }
 
-/// With no folder named, a new home keeps state in `~/.plow/latch`, a home
+/// With no folder named, a new home keeps state in `~/.plow/host`, a home
 /// with `~/.latch` keeps using it, and `LATCH_STATE_DIR` wins over both.
 #[test]
-fn a_new_home_keeps_state_in_plow_latch_and_an_earlier_latch_folder_stays() {
+fn a_new_home_keeps_state_in_plow_host_and_an_earlier_latch_folder_stays() {
     let dir = test_dir();
     let home = dir.path().canonicalize().unwrap();
     let state_dir = |named: Option<&Path>| {
@@ -507,7 +507,7 @@ fn a_new_home_keeps_state_in_plow_latch_and_an_earlier_latch_folder_stays() {
         let found = serde_json::from_slice::<Value>(&output.stdout).unwrap();
         PathBuf::from(found["state_dir"].as_str().unwrap())
     };
-    assert_eq!(state_dir(None), home.join(".plow/latch"));
+    assert_eq!(state_dir(None), home.join(".plow/host"));
     fs::create_dir(home.join(".latch")).unwrap();
     assert_eq!(state_dir(None), home.join(".latch"));
     let named = home.join("named");

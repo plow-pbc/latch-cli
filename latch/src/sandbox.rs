@@ -73,7 +73,7 @@ pub const VISIBLE_IN_LIBRARY: &[&str] = &[
     "Mobile Documents/com~apple~CloudDocs",
 ];
 
-/// Latch's private state (`~/.latch`, `~/.plow/latch`, and the folder latch uses without
+/// Latch's private state (`~/.latch`, `~/.plow/host`, and the folder latch uses without
 /// `--state-dir` wherever it is), swarm's folder (`~/.swarm`, and
 /// `$SWARM_HOME`), whose sign-ins, the owner's own among them, hold
 /// credentials, and, on macOS, Library, less its `VISIBLE_IN_LIBRARY`
@@ -82,7 +82,7 @@ pub fn never_readable(home: &Path) -> Vec<PathBuf> {
     let swarm = std::env::var_os("SWARM_HOME")
         .filter(|dir| !dir.is_empty())
         .map(PathBuf::from);
-    [home.join(".latch"), home.join(".plow/latch")]
+    [home.join(".latch"), home.join(".plow/host")]
         .into_iter()
         .chain(crate::cli::default_state_dir())
         .chain([home.join(".swarm")])

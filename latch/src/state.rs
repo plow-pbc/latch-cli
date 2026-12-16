@@ -98,13 +98,13 @@ pub struct StateDir {
 }
 
 /// The state folder `home` uses when none is named: `~/.latch` where an
-/// earlier install made one, else `~/.plow/latch`.
+/// earlier install made one, else `~/.plow/host`.
 fn default_in(home: &Path) -> PathBuf {
     let earlier = home.join(".latch");
     if earlier.exists() {
         earlier
     } else {
-        home.join(".plow/latch")
+        home.join(".plow/host")
     }
 }
 

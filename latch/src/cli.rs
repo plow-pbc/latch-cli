@@ -9,7 +9,7 @@ use clap::{Args, Parser, Subcommand};
 
 /// Defaults baked in when latch is built with these variables set, for a
 /// local build that keeps its own state and talks to one Plow. Flags still
-/// override them. Unset, latch uses `~/.latch` if it exists, else `~/.plow/latch`, and only a release build has
+/// override them. Unset, latch uses `~/.latch` if it exists, else `~/.plow/host`, and only a release build has
 /// a default Plow (`default_api_url`).
 pub const BUILD_STATE_DIR: Option<&str> = option_env!("LATCH_BUILD_STATE_DIR");
 /// Names the state folder when `--state-dir` does not, over this build's
@@ -174,7 +174,7 @@ read `do --history R` first, and never resend it.";
     disable_help_subcommand = true
 )]
 pub struct Cli {
-    /// Directory of this latch instance: its key, Plow credential and config (else LATCH_STATE_DIR, else ~/.latch if it exists, else ~/.plow/latch, unless this build has another default)
+    /// Directory of this latch instance: its key, Plow credential and config (else LATCH_STATE_DIR, else ~/.latch if it exists, else ~/.plow/host, unless this build has another default)
     #[arg(long, global = true, value_name = "DIR", env = STATE_DIR_ENV, default_value = BUILD_STATE_DIR)]
     pub state_dir: Option<PathBuf>,
 
