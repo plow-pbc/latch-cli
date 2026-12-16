@@ -7,22 +7,22 @@ import Testing
 /// agents, and Start, Stop and Open in Terminal running the right kitchen.
 @MainActor
 struct TeamsTests {
-    /// Two of your own agents both named scout, and a cloud agent; or
-    /// what's given.
+    /// Two of your own agents both named scout, the first leading a team,
+    /// and a cloud agent; or what's given.
     struct Agents: LatchClient {
         let stateDir = "/s"
         var result: Result<AgentsList, LatchError> = .success(.init(agents: [
-            .init(uid: "u1", name: "scout", kind: "own"),
-            .init(uid: "u2", name: "willow", kind: "cloud"),
             .init(uid: "u3", name: "scout", kind: "own"),
+            .init(uid: "u2", name: "willow", kind: "cloud"),
+            .init(uid: "u1", name: "scout", kind: "own"),
         ]))
         func agents(host: String?) async throws -> AgentsList { try result.get() }
     }
 
     /// A kitchen that records each run's arguments and answers `ls` as
-    /// kitchen does: zeta, stopped, and k2 in the folder `plow setup` made
-    /// for the second scout, u3. It's at `program`, a stand-in that prints
-    /// what it was asked.
+    /// kitchen does: zeta, stopped; k2 in the folder `plow setup` made for
+    /// the scout u3; and k3, stopped, in a copy of that folder. It's at
+    /// `program`, a stand-in that prints what it was asked.
     nonisolated final class Runner: @unchecked Sendable {
         private let ran = Mutex<[[String]]>([])
         /// Runs as each `ls` does.
@@ -32,10 +32,12 @@ struct TeamsTests {
         var program: URL { folder.appending(path: "bin/kitchen") }
 
         init() throws {
-            let setup = folder.appending(path: "Plow/agents/scout/.plow")
-            try FileManager.default.createDirectory(at: setup, withIntermediateDirectories: true)
-            try "PLOW_API_BASE=https://plow.example\nPLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u3\n"
-                .write(to: setup.appending(path: "agent.env"), atomically: true, encoding: .utf8)
+            for name in ["scout", "scout-copy"] {
+                let setup = folder.appending(path: "Plow/agents/\(name)/.plow")
+                try FileManager.default.createDirectory(at: setup, withIntermediateDirectories: true)
+                try "PLOW_API_BASE=https://plow.example\nPLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u3\n"
+                    .write(to: setup.appending(path: "agent.env"), atomically: true, encoding: .utf8)
+            }
             try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
             try "#!/bin/sh\necho kitchen \"$@\"\n".write(to: program, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
@@ -47,6 +49,7 @@ struct TeamsTests {
             #"""
             {"kitchens": [
               {"attach_command": null, "cwd": "/nowhere/zeta", "id": "k1", "name": "zeta", "running": false},
+              {"attach_command": null, "cwd": "\#(folder.path)/Plow/agents/scout-copy", "id": "k3", "name": "scout-copy", "running": false},
               {"attach_command": "kitchen attach --kitchen-id='k2'", "cwd": "\#(folder.path)/Plow/agents/scout", "id": "k2", "name": "kitchen-agents-agents-scout", "running": true}
             ]}
             """#
@@ -68,13 +71,19 @@ struct TeamsTests {
     }
 
     // The team in the folder `plow setup` made for an agent is that
-    // agent's row, by the uid its agent.env records, not by name; the
-    // agents come first, then the teams with no agent.
-    // A team picked stays picked in its agent's row.
+    // agent's row, by the uid its agent.env records, not by name; of two
+    // with its uid, the lower kitchen id, the other its own row. The
+    // agents come first, then the teams with no agent. The first row
+    // shows until one is picked; a team picked stays picked in its
+    // agent's row. Coming back reads the teams again.
     @Test func aTeamWhoseLeadIsAnAgentIsOneRow() async throws {
-        let app = await app(try Runner().kitchen)
-        #expect(app.rows.map { $0.agent?.uid } == ["u1", "u2", "u3", nil])
-        #expect(app.rows.map { $0.team?.id } == [nil, nil, "k2", "k1"])
+        let runner = try Runner()
+        let app = await app(runner.kitchen)
+        #expect(app.rows.map { $0.agent?.uid } == ["u3", "u2", "u1", nil, nil])
+        #expect(app.rows.map { $0.team?.id } == ["k2", nil, nil, "k3", "k1"])
+        #expect(app.shownRow?.id == "u3")
+        await app.enter(.account(.agents))
+        #expect(runner.runs == [["ls"], ["ls"]])
         app.selectedRow = "k2"
         #expect(app.shownRow?.id == "u3")
     }
@@ -86,9 +95,9 @@ struct TeamsTests {
         let app = await app(runner.kitchen)
         let teams = try #require(app.teams)
         let busy = Mutex<[Set<String>]>([])
-        runner.listing = { let now = await app.teamsBusy; busy.withLock { $0.append(now) } }
+        runner.listing = { [weak app] in let now = await app?.teamsBusy; busy.withLock { $0.append(now ?? []) } }
         await app.setRunning(teams[0], true)
-        await app.setRunning(teams[1], false)
+        await app.setRunning(teams[2], false)
         #expect(busy.withLock { $0 } == [["k1"], ["k2"]])
         #expect(runner.runs == [
             ["ls"],
@@ -107,7 +116,7 @@ struct TeamsTests {
         let teams = try #require(app.teams)
         app.openInTerminal(teams[0])
         #expect(opened.isEmpty)
-        app.openInTerminal(teams[1])
+        app.openInTerminal(teams[2])
         let script = try #require(opened.first)
         defer { try? FileManager.default.removeItem(at: script) }
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()
@@ -126,6 +135,16 @@ struct TeamsTests {
         let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { URL(filePath: "/") })
         #expect(await AgentsPage(app(failing, client: Agents(result: .failure(.unreachable("No latch."))))) == .failed)
         #expect(await AgentsPage(app(failing, client: none)) == .failed)
+    }
+
+    // kitchen runs without the Plow credentials or the latch and kitchen
+    // the app may have been started inside.
+    @Test func kitchenRunsWithoutInheritedSessionCredentials() {
+        let inherited = ["HOME": "/Users/me", "PATH": "/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
+                         "PLOW_API_URL": "u", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k"]
+        let given = Kitchen.environment(inherited)
+        #expect(Set(given.keys) == ["HOME", "PATH"])
+        #expect(given["PATH"]?.hasSuffix(":/bin") == true)
     }
 
     // New Agent's wait names the page the agent shows up on.

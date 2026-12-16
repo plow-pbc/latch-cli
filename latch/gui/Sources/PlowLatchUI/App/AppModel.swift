@@ -273,8 +273,8 @@ final class AppModel {
             // the page says less, so a failed read isn't shown.
             let readKinds = refresh || agentKinds == nil
             async let kinds: Void = readKinds ? refreshAgentKinds() : ()
-            let readTeams = refresh || teams == nil
-            async let teams: Void = readTeams ? refreshTeams() : ()
+            // A team can stop or start outside the app, as in Terminal.
+            async let teams: Void = refreshTeams()
             if refresh { await refreshAgents() } else {
                 if agents == nil, await !refreshAgentList() { return }
                 // Each host's standing it doesn't have yet, as when a visit
@@ -820,16 +820,16 @@ final class AppModel {
     /// row); else the first.
     var shownRow: TeamRow? {
         let rows = rows
-        return rows.first { $0.id == selectedRow || $0.team?.id == selectedRow } ?? rows.first
+        return selectedRow.flatMap { id in rows.first { $0.id == id || $0.team?.id == id } } ?? rows.first
     }
 
     /// Agent Teams' rows: the account's agents in Plow's order, each with
-    /// the team on this Mac whose lead it is, then the teams with no agent,
-    /// by name.
+    /// the team on this Mac whose lead it is (of several, the lowest
+    /// kitchen id), then the other teams, by name.
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            TeamRow.account(agent, teams.first { $0.agentUID == agent.uid })
+            TeamRow.account(agent, teams.filter { $0.agentUID == agent.uid }.min { $0.id < $1.id })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }

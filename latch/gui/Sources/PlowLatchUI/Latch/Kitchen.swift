@@ -54,32 +54,40 @@ nonisolated struct Kitchen: Sendable {
         _ = try await run(["suspend", "--kitchen-id", team.id])
     }
 
-    /// Where installers put programs, then the app's PATH (a LaunchServices
-    /// launch has a minimal one).
-    private static var path: String {
+    /// Where installers put programs, then `environment`'s PATH (a
+    /// LaunchServices launch has a minimal one).
+    private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
         let home = NSHomeDirectory()
         return ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                ProcessInfo.processInfo.environment["PATH"] ?? ""].joined(separator: ":")
+                environment["PATH"] ?? ""].joined(separator: ":")
     }
 
     /// The kitchen found first on `path`.
     private static func locate() throws -> URL {
-        guard let kitchen = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: "kitchen") })
+        guard let kitchen = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: "kitchen") })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("Kitchen, which runs teams, isn't installed on this Mac.")
+            throw LatchError.unreachable("Latch couldn't find Kitchen on this Mac.")
         }
         return kitchen
     }
 
-    /// The kitchen `locate` finds, run with `path` and without what would
-    /// make it act for another kitchen.
+    /// The app's environment for kitchen: `path`, and none of the Plow
+    /// credentials, latch state folder or kitchen it may have been started
+    /// inside, as `plow setup` runs it.
+    static func environment(_ inherited: [String: String]) -> [String: String] {
+        var environment = inherited.filter { key, _ in
+            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
+        }
+        environment["PATH"] = path(inherited)
+        return environment
+    }
+
+    /// The kitchen `locate` finds, run in `environment`.
     static let live = Kitchen(run: { arguments in
         let kitchen = try locate()
-        var environment = ProcessInfo.processInfo.environment
-        environment["KITCHEN_INSTANCE"] = nil
-        environment["PATH"] = path
         do {
-            return try await LatchProcess(executable: kitchen, arguments: arguments, environment: environment).output()
+            return try await LatchProcess(executable: kitchen, arguments: arguments,
+                                          environment: environment(ProcessInfo.processInfo.environment)).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's errors are a line of text on stderr, which the
             // process gives as the detail.
