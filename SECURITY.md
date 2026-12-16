@@ -40,9 +40,8 @@ model up.
   or change a host's device rule or agent map, change its vault, or turn its connectors on and
   off. Agents are refused.
 - **An agent can list the vault, but never read its secrets.** `vault list`
-  shows an agent each item's id, title and saved sites, unjudged. No
-  username or secret
-  value reaches the agent.
+  shows an agent each item's id, title, a login's username and saved
+  sites, unjudged. No secret value reaches the agent.
 - **The gatekeeper is not a guarantee.** It is a model, and models make
   mistakes. The device rule is judged, not enforced. `latch serve --deny-exec` is
   enforced in code: no agent runs a program on that host.

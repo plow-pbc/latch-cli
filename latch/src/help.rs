@@ -1020,7 +1020,7 @@ const ENTRIES: &[Entry] = &[
             Ok(Some(_)) => RunsOn::Host,
             _ => RunsOn::Either,
         },
-        output: "`items`: for the owner, each item's metadata: id, kind, title, a login's username, sites, field labels, revision; for an agent, judged by the gatekeeper like its other work, each item's id, kind, title and saved sites, and `next`, how to use one. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
+        output: "`items`: for the owner, each item's metadata: id, kind, title, a login's username, sites, field labels, revision; for an agent, unjudged, each item's id, kind, title, a login's username and saved sites, and `next`, how to use one. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
         effect: ReadOnly,
         owner_only: false,
         connector: None,

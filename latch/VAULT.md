@@ -33,8 +33,8 @@ state folder or login is needed. Agents are refused with exit 4, but for
 back to the local vault.
 
 **An agent's `vault list --host NAME`** is a read, so it runs unjudged, and
-answers each item's id, title and saved sites only, never a username or a
-value. The owner's list is never judged.
+answers each item's id, title, a login's username and saved sites only,
+never a secret value. The owner's list is never judged.
 
 ```sh
 latch vault add --kind login --title Shop --site shop.example \
