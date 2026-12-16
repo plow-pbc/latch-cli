@@ -61,7 +61,7 @@ struct TeamsTests {
                 guard arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
                 return Data(self.listed.utf8)
-            }, program: { self.program })
+            }, program: { self.program }, scripts: folder)
         }
     }
 
@@ -124,7 +124,7 @@ struct TeamsTests {
         #expect(opened.isEmpty)
         app.openInTerminal(teams[2])
         let script = try #require(opened.first)
-        defer { try? FileManager.default.removeItem(at: script) }
+        #expect(script.path.contains("/.dev/tests/teams "))
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()
         #expect(String(decoding: ran, as: UTF8.self) == "kitchen attach --kitchen-id=k2\n")
         #expect(!FileManager.default.fileExists(atPath: script.path))

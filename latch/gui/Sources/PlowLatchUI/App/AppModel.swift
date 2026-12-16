@@ -871,7 +871,7 @@ final class AppModel {
     func openInTerminal(_ team: Team) {
         guard let command = team.attachCommand, let kitchen else { return }
         do {
-            open(try Kitchen.terminalScript(command, program: try kitchen.program(), team: team.id))
+            open(try kitchen.terminalScript(command, team: team.id))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }

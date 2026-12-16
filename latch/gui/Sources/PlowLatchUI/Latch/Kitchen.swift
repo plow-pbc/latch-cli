@@ -31,6 +31,8 @@ nonisolated struct Kitchen: Sendable {
     var run: @Sendable ([String]) async throws -> Data
     /// Where kitchen is, for Terminal to run it by.
     var program: @Sendable () throws -> URL
+    /// Where Terminal's scripts are written.
+    var scripts = FileManager.default.temporaryDirectory
 
     private struct Listed: Decodable { var kitchens: [Team] }
 
@@ -98,9 +100,9 @@ nonisolated struct Kitchen: Sendable {
     /// A script Terminal runs on opening it: `command`, a team's attach
     /// command, with its bare `kitchen` as `program`, since Terminal's
     /// PATH may not have it. It removes itself once started.
-    static func terminalScript(_ command: String, program: URL, team: String) throws -> URL {
-        let file = FileManager.default.temporaryDirectory.appending(path: "\(team).command")
-        let quoted = "'" + program.path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+    func terminalScript(_ command: String, team: String) throws -> URL {
+        let file = scripts.appending(path: "\(team).command")
+        let quoted = "'" + (try program()).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
         let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
         try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
