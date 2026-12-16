@@ -176,6 +176,10 @@ impl Provider for Fake {
                     let shown = fact.is_some_and(|line| state["lines"].to_string().contains(line));
                     Answer::Yes(if shown { 0.95 } else { 0.05 })
                 }
+                (id, Kind::YesNo) if id.starts_with("live") => {
+                    let line = question.instructions["line"].as_str().unwrap_or_default();
+                    Answer::Yes(if line.contains("Bid") { 0.95 } else { 0.05 })
+                }
                 ("risky", Kind::YesNo) => {
                     let action = state["action"].as_str().unwrap_or_default();
                     self.judged.lock().unwrap().push(action.to_string());
@@ -679,15 +683,18 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
     assert!(!h.text().await.contains("Order placed"));
 
-    // A total repriced once while the confirmation is issued is no live
-    // line: the confirmation stays bound to the total it showed.
+    // A total that changes on its own is no live line: the confirmation
+    // stays bound to the total it showed.
     let page = h.open(&format!("{site}/order.html")).await;
     let place = find(&page, "button", "Place order");
     let soon = find(&page, "button", "Reprice in a moment");
     h.act(ActAction::Click, &[&soon], None).await.unwrap();
     let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
     assert!(issued["lines"].to_string().contains("$10.00"));
-    assert!(h.text().await.contains("$100.00"));
+    let repriced = h
+        .call("wait", json!({"text": "$100.00", "within": 5}))
+        .await;
+    assert_eq!(repriced["met"], true);
     let repriced = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
     assert_eq!(refused(&repriced), (Exit::Denied, "confirm_stale"));
 

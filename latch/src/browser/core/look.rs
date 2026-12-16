@@ -593,92 +593,44 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// A line split at its numbers: its words with each number as `#`, and
-/// the numbers.
-fn split(line: &str) -> (String, Vec<String>) {
-    let mut shape = String::new();
-    let mut numbers = Vec::new();
+/// A line with each number as `#`.
+fn shape(line: &str) -> String {
+    let mut shaped = String::new();
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
         if !c.is_ascii_digit() {
-            shape.push(c);
+            shaped.push(c);
             continue;
         }
-        let mut number = c.to_string();
-        while let Some(c) = chars.next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ',')) {
-            number.push(c);
-        }
-        shape.push('#');
-        numbers.push(number);
+        shaped.push('#');
+        while chars
+            .next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+            .is_some()
+        {}
     }
-    (shape, numbers)
+    shaped
 }
 
-/// A line that changes on its own, such as a live quote: its place among
-/// the reviewed lines, its shape, and its numbers, `None` for each that
-/// changed.
+/// A line the page updates on its own, such as a live quote: its place
+/// among the reviewed lines, and its words, which bind it there.
 #[derive(Deserialize, Serialize, Clone, Debug, PartialEq)]
 pub struct Live {
     at: usize,
     shape: String,
-    numbers: Vec<Option<String>>,
 }
 
 impl Live {
-    fn holds(&self, (shape, numbers): &(String, Vec<String>)) -> bool {
-        *shape == self.shape
-            && self
-                .numbers
-                .iter()
-                .zip(numbers)
-                .all(|(kept, number)| kept.as_ref().is_none_or(|kept| kept == number))
+    pub fn new(at: usize, line: &str) -> Self {
+        Live {
+            at,
+            shape: shape(line),
+        }
     }
-}
-
-/// The lines that, across `reads` of one context with nothing done in
-/// between, kept their place and shape while some of their numbers showed
-/// three values or more. A number that changed once may be the page
-/// repricing what is ordered, so its line stays bound whole.
-pub fn live_lines(reads: &[Value]) -> Vec<Live> {
-    let reads: Vec<Vec<String>> = reads.iter().map(|read| strings(&read["lines"])).collect();
-    let first = reads.first().cloned().unwrap_or_default();
-    first
-        .iter()
-        .enumerate()
-        .filter_map(|(at, line)| {
-            let (shape, numbers) = split(line);
-            let parts: Vec<_> = reads
-                .iter()
-                .map(|lines| lines.get(at).map(|line| split(line)))
-                .collect::<Option<_>>()?;
-            if parts
-                .iter()
-                .any(|(s, n)| *s != shape || n.len() != numbers.len())
-            {
-                return None;
-            }
-            let numbers = (0..numbers.len())
-                .map(|k| {
-                    let mut values: Vec<&String> = parts.iter().map(|(_, n)| &n[k]).collect();
-                    values.sort();
-                    values.dedup();
-                    match values.len() {
-                        1 => Some(Some(values[0].clone())),
-                        2 => None,
-                        _ => Some(None),
-                    }
-                })
-                .collect::<Option<Vec<_>>>()?;
-            numbers
-                .contains(&None)
-                .then_some(Live { at, shape, numbers })
-        })
-        .collect()
 }
 
 /// A reviewed context (`Core::review`) hashed: the document, the element's
 /// identity and what it acts on, the page title and the lines around it
-/// (a `live` line by its words and the numbers that held, in its place), with `fields` the whole text of the
+/// (a `live` line by its words alone, in its place), with `fields` the whole text of the
 /// fields it submits too. A confirmation, and an action judged on that
 /// context, hold only while it is unchanged.
 pub fn fingerprint(reviewed: &Value, fields: bool, live: &[Live]) -> String {
@@ -688,9 +640,9 @@ pub fn fingerprint(reviewed: &Value, fields: bool, live: &[Live]) -> String {
         .flatten()
         .enumerate()
         .map(|(at, line)| {
-            let parts = split(line.as_str().unwrap_or_default());
+            let shaped = shape(line.as_str().unwrap_or_default());
             live.iter()
-                .find(|live| live.at == at && live.holds(&parts))
+                .find(|live| live.at == at && live.shape == shaped)
                 .map_or_else(|| line.clone(), |live| json!(live))
         })
         .collect();
@@ -731,36 +683,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_live_line_is_bound_in_its_place_by_its_words_and_the_numbers_that_held() {
-        let page = |quote: &str, price: &str, other: &str, total: &str| {
-            json!({"lines": [format!("Buy 10 {quote}"), format!("Price {price}"),
-                             format!("Price {other}"), format!("Total {total}")]})
-        };
-        let issued = page("AAPL • Bid $412.35", "$10.00", "$20.00", "$30.00");
-        let reads = [
-            issued.clone(),
-            page("AAPL • Bid $412.40", "$10.50", "$20.00", "$30.00"),
-            page("AAPL • Bid $1,009.80", "$11.00", "$20.00", "$300.00"),
-        ];
-        let live = live_lines(&reads);
-        let mixed =
-            |bid: &str, total: &str| json!({"lines": [format!("Bid {bid} • Total {total}")]});
-        let once = [mixed("$1", "$30"), mixed("$2", "$30"), mixed("$3", "$300")];
-        assert_eq!(
-            live_lines(&once),
-            [],
-            "a total that changed once binds its line"
-        );
+    fn a_live_line_is_bound_in_its_place_by_its_words() {
+        let page = |quote: &str, price: &str| json!({"lines": [format!("Nasdaq: Bid {quote}"), "Price $10.00", format!("Price {price}")]});
+        let issued = page("$412.35", "$10.00");
+        let live = [Live::new(0, "Nasdaq: Bid $412.35")];
         let print = fingerprint(&issued, false, &live);
-        let ticked = page("AAPL • Bid $3.10", "$9.00", "$20.00", "$30.00");
-        assert_eq!(fingerprint(&ticked, false, &live), print);
+        assert_eq!(
+            fingerprint(&page("$1,009.80", "$10.00"), false, &live),
+            print
+        );
         for changed in [
-            // A total that changed only once while it was read.
-            reads[2].clone(),
-            page("TSLA • Bid $412.35", "$10.00", "$20.00", "$30.00"),
-            json!({"lines": ["Buy 20 AAPL • Bid $412.35", "Price $10.00", "Price $20.00", "Total $30.00"]}),
-            // A steady line shaped like a live one.
-            page("AAPL • Bid $412.35", "$10.00", "$200.00", "$30.00"),
+            json!({"lines": ["NYSE: Bid $412.35", "Price $10.00", "Price $10.00"]}),
+            // A steady line shaped like the live one.
+            page("$412.35", "$100.00"),
+            // The live line moved: bound whole where it is now.
+            json!({"lines": ["Price $10.00", "Nasdaq: Bid $412.35", "Price $10.00"]}),
         ] {
             assert_ne!(fingerprint(&changed, false, &live), print, "{changed}");
         }

@@ -21,8 +21,8 @@
 //!
 //! **A confirmation** is used once, in the session and document it was
 //! issued in, and only while its element and the lines around it are
-//! unchanged, but for the numbers of a line that changed on its own while
-//! it was issued (a live quote): otherwise `confirm_stale`. It is carried out by
+//! unchanged, but for the numbers of a line the model reads as updating on
+//! its own (a live quote): otherwise `confirm_stale`. It is carried out by
 //! `do --confirm C` only, and never needs a new risk decision; a click sent
 //! any other way, on the same ref too, is judged again.
 //!
@@ -36,11 +36,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, Live, fingerprint, live_lines, strings};
+use super::core::{Action, Guard, Live, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
-use super::model::{self, CHECKABLE_P, RISKY_P};
+use super::model::{self, CHECKABLE_P, LIVE_P, RISKY_P};
 use super::plan::{Check, CheckKind, Literal, Op, Plan, Step};
 use super::session::Session;
 use crate::failure::{Code, Exit, Failure, code};
@@ -59,10 +59,6 @@ const WAIT_POLL: Duration = Duration::from_millis(250);
 /// `wait`'s default and largest deadline, in seconds.
 const WAIT_WITHIN: f64 = 10.0;
 const MAX_WAIT: f64 = 120.0;
-/// How many times, and how far apart, a confirmation's context is read
-/// again before it is issued, to find the lines that change on their own.
-const LIVE_READS: usize = 6;
-const LIVE_EVERY: Duration = Duration::from_millis(400);
 
 /// An issued confirmation: what it lets through, and what it is bound to.
 #[derive(Clone)]
@@ -791,12 +787,24 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let mut reads = vec![reviewed.clone()];
-        for _ in 0..LIVE_READS {
-            tokio::time::sleep(LIVE_EVERY).await;
-            reads.push(self.review(literal, enter).await?);
-        }
-        let id = self.issue(kind, &reviewed, live_lines(&reads));
+        let judged = self
+            .model
+            .live(
+                reviewed["title"].as_str().unwrap_or_default(),
+                &what,
+                &lines,
+            )
+            .await;
+        record_model(&self.model, self.audit);
+        let live = judged
+            .map_err(|_| model_unavailable(&self.model, "a click or Enter"))?
+            .into_iter()
+            .zip(&lines)
+            .enumerate()
+            .filter(|(_, (p, _))| *p >= LIVE_P)
+            .map(|(at, (_, line))| Live::new(at, line))
+            .collect();
+        let id = self.issue(kind, &reviewed, live);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {

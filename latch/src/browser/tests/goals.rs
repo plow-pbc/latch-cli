@@ -220,6 +220,7 @@ impl Provider for Told {
                             0.03
                         }
                     }
+                    id if id.starts_with("live") => 0.03,
                     _ => 0.95,
                 };
                 answers.insert(question.id.clone(), Answer::Yes(yes));
