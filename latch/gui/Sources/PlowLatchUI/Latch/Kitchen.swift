@@ -76,7 +76,7 @@ nonisolated struct Kitchen: Sendable {
     /// inside, as `plow setup` runs it.
     static func environment(_ inherited: [String: String]) -> [String: String] {
         var environment = inherited.filter { key, _ in
-            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
+            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
         }
         environment["PATH"] = path(inherited)
         return environment

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the app asks of latch: the only type that knows a CLI exists.
+/// Everything the app asks of latch.
 nonisolated protocol LatchClient: Sendable {
     /// The state folder every run is given.
     var stateDir: String { get }

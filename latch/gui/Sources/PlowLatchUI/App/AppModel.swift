@@ -850,7 +850,8 @@ final class AppModel {
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
         case let .success(listed)?: (teams, teamsError) = (listed, nil)
-        case let .failure(error)?: teamsError = error
+        // What kitchen said before may no longer hold, as after a stop.
+        case let .failure(error)?: (teams, teamsError) = (nil, error)
         }
     }
 

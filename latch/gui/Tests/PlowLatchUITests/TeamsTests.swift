@@ -27,6 +27,8 @@ struct TeamsTests {
         private let ran = Mutex<[[String]]>([])
         /// Runs as each `ls` does.
         var listing: @Sendable () async -> Void = {}
+        /// Whether `ls` fails.
+        var listFails = false
         var runs: [[String]] { ran.withLock { $0 } }
         let folder = FileManager.default.temporaryDirectory.appending(path: "teams \(UUID().uuidString)")
         var program: URL { folder.appending(path: "bin/kitchen") }
@@ -59,6 +61,7 @@ struct TeamsTests {
             Kitchen(run: { arguments in
                 self.ran.withLock { $0.append(arguments) }
                 if arguments == ["ls"] { await self.listing() }
+                if arguments == ["ls"], self.listFails { throw LatchError.unreachable("No kitchen.") }
                 return Data((arguments == ["ls"] ? self.listed : "{}").utf8)
             }, program: { self.program })
         }
@@ -85,6 +88,7 @@ struct TeamsTests {
         await app.enter(.account(.agents))
         #expect(runner.runs == [["ls"], ["ls"]])
         app.selectedRow = "k2"
+        app.stage(agents: .init(agents: try #require(app.agents).reversed()), standings: [:])
         #expect(app.shownRow?.id == "u3")
     }
 
@@ -104,6 +108,10 @@ struct TeamsTests {
             ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
             ["suspend", "--kitchen-id", "k2"], ["ls"],
         ])
+        // Stopped, but not read again: no team shows running.
+        runner.listFails = true
+        await app.setRunning(teams[2], false)
+        #expect(!app.rows.contains { $0.team?.running == true })
     }
 
     // Open in Terminal opens a script that runs the team's attach command
@@ -141,7 +149,7 @@ struct TeamsTests {
     // the app may have been started inside.
     @Test func kitchenRunsWithoutInheritedSessionCredentials() {
         let inherited = ["HOME": "/Users/me", "PATH": "/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
-                         "PLOW_API_URL": "u", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k"]
+                         "PLOW_API_URL": "u", "PLOW_HOME": "/h", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k"]
         let given = Kitchen.environment(inherited)
         #expect(Set(given.keys) == ["HOME", "PATH"])
         #expect(given["PATH"]?.hasSuffix(":/bin") == true)
