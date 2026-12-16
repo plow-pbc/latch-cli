@@ -92,7 +92,6 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
 
         super.init(window: window)
         window.delegate = self
-        window.title = "Plow"
         window.toolbarStyle = .unified
         // The only window of its kind: no tab bar, nor its menu items.
         window.tabbingMode = .disallowed

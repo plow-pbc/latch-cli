@@ -233,7 +233,7 @@ nonisolated enum PluginCopy {
 
     private static func needs(_ plugin: String) -> String {
         switch plugin {
-        case "messages", "contacts": "Needs Full Disk Access for Plow, in System Settings"
+        case "messages", "contacts": "Needs Full Disk Access for \(AppName.shown), in System Settings"
         default: "Needs setting up"
         }
     }

@@ -643,7 +643,7 @@ private struct DoneButtonStyle: ButtonStyle {
 /// The app's name as macOS shows it (the Full Disk Access list, the
 /// Finder): the bundle's display name.
 enum AppName {
-    static var shown: String {
+    nonisolated static var shown: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
             ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String
             ?? "Plow"

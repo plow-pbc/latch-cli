@@ -19,7 +19,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 while [ $# -gt 3 ]; do
   case "$1" in
     --id) LATCH_BUNDLE_ID=$2; shift 2 ;;
-    --name) LATCH_APP_NAME=$2 LATCH_DISPLAY_NAME=$2; shift 2 ;;
+    --name) LATCH_DISPLAY_NAME=$2; shift 2 ;;
     *) echo "$usage" >&2; exit 1 ;;
   esac
 done
