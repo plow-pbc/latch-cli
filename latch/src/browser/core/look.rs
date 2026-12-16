@@ -634,7 +634,8 @@ impl Live {
 }
 
 /// The lines that changed only in some of their numbers between two
-/// reviews of one context with nothing done in between.
+/// reviews of one context with nothing done in between, each paired in
+/// order with the next changed line of its shape.
 pub fn live_lines(before: &Value, after: &Value) -> Vec<Live> {
     let lines = |reviewed: &Value| -> Vec<String> {
         reviewed["lines"]
@@ -645,7 +646,7 @@ pub fn live_lines(before: &Value, after: &Value) -> Vec<Live> {
             .collect()
     };
     let (was, now) = (lines(before), lines(after));
-    let changed: Vec<_> = now
+    let mut changed: Vec<_> = now
         .iter()
         .filter(|l| !was.contains(l))
         .map(|l| split(l))
@@ -654,11 +655,12 @@ pub fn live_lines(before: &Value, after: &Value) -> Vec<Live> {
         .filter(|line| !now.contains(line))
         .filter_map(|line| {
             let (shape, numbers) = split(line);
-            let (_, later) = changed.iter().find(|(s, _)| *s == shape)?;
+            let at = changed.iter().position(|(s, _)| *s == shape)?;
+            let (_, later) = changed.remove(at);
             let numbers = numbers
                 .into_iter()
                 .zip(later)
-                .map(|(number, later)| (number == *later).then_some(number))
+                .map(|(number, later)| (number == later).then_some(number))
                 .collect();
             Some(Live { shape, numbers })
         })
@@ -739,6 +741,17 @@ mod tests {
         assert_ne!(
             fingerprint(&ticked, false, &[]),
             fingerprint(&issued, false, &[])
+        );
+
+        let rows = |a: &str, b: &str| json!({"lines": [a, b]});
+        let live = live_lines(
+            &rows("2 × ACME $10.00", "5 × ACME $20.00"),
+            &rows("2 × ACME $10.50", "5 × ACME $20.50"),
+        );
+        let print = fingerprint(&rows("2 × ACME $10.00", "5 × ACME $20.00"), false, &live);
+        assert_ne!(
+            fingerprint(&rows("5 × ACME $10.00", "2 × ACME $20.00"), false, &live),
+            print
         );
     }
 
