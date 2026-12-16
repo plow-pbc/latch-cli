@@ -125,6 +125,8 @@ struct Fake {
 }
 
 const FAKE_RISKY: [&str; 2] = ["Place order", "Pay $52.40"];
+/// Lines of the test site that are no term of any action: its quote and ad.
+const FAKE_NO_TERMS: [&str; 2] = ["Nasdaq:", "Sponsored:"];
 const FAKE_FACTS: [(&str, &str); 2] = [
     ("the draft was saved", "Draft saved"),
     ("the total is $100.00", "$100.00"),
@@ -176,9 +178,10 @@ impl Provider for Fake {
                     let shown = fact.is_some_and(|line| state["lines"].to_string().contains(line));
                     Answer::Yes(if shown { 0.95 } else { 0.05 })
                 }
-                (id, Kind::YesNo) if id.starts_with("live") => {
+                (id, Kind::YesNo) if id.starts_with("term") => {
                     let line = question.instructions["line"].as_str().unwrap_or_default();
-                    Answer::Yes(if line.contains("Bid") { 0.95 } else { 0.05 })
+                    let term = !FAKE_NO_TERMS.iter().any(|l| line.starts_with(l));
+                    Answer::Yes(if term { 0.95 } else { 0.05 })
                 }
                 ("risky", Kind::YesNo) => {
                     let action = state["action"].as_str().unwrap_or_default();
@@ -663,7 +666,7 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let text = h.text().await;
     assert!(text.contains("$100.00") && !text.contains("Order placed"));
 
-    // A quote line that updates on its own does not make it stale; a
+    // A quote and an ad that change on their own do not make it stale; a
     // change to the order does.
     let page = h.open(&format!("{site}/quote.html")).await;
     let place = find(&page, "button", "Place order");
@@ -692,8 +695,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
     assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
 
-    // A total that changes on its own is no live line: the confirmation
-    // stays bound to the total it showed.
+    // A total is a term, even one the page changes on its own: the
+    // confirmation stays bound to the total it showed.
     let page = h.open(&format!("{site}/order.html")).await;
     let place = find(&page, "button", "Place order");
     let soon = find(&page, "button", "Reprice in a moment");

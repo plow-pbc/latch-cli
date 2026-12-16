@@ -26,9 +26,9 @@ pub const NONE_P: f64 = 0.3;
 pub const CHECKABLE_P: f64 = 0.2;
 /// A click or Enter needs the agent's confirmation at this yes or above.
 pub const RISKY_P: f64 = 0.5;
-/// A line around a confirmed action is bound by its words alone, its
-/// numbers free, at this yes or above.
-pub const LIVE_P: f64 = 0.7;
+/// A line around a confirmed action is bound, as one of its terms, at this
+/// yes or above: when in doubt, a line is bound.
+pub const TERM_P: f64 = 0.3;
 
 /// The most questions Plow takes in one decision.
 const MAX_QUESTIONS: usize = 8;
@@ -171,9 +171,8 @@ impl Model {
     }
 
     /// For each of the lines around an action that can't be undone, the
-    /// chance its numbers are information the page updates on its own, in
-    /// calls of [`MAX_QUESTIONS`].
-    pub async fn live(
+    /// chance it states a term of the action, in calls of [`MAX_QUESTIONS`].
+    pub async fn terms(
         &mut self,
         title: &str,
         action: &str,
@@ -186,20 +185,20 @@ impl Model {
                 .iter()
                 .enumerate()
                 .map(|(n, line)| Question {
-                    id: format!("live{n}"),
+                    id: format!("term{n}"),
                     instructions: json!({
                         "rules": [RULES[0]],
                         "line": line,
-                        "question": format!("{LIVE_QUESTION} The action: {action}"),
+                        "question": format!("{TERM_QUESTION} The action: {action}"),
                     }),
                     kind: Kind::YesNo,
                 })
                 .collect();
             let answers = self
-                .ask("live", &ACTION_SENT, state.clone(), questions)
+                .ask("terms", &ACTION_SENT, state.clone(), questions)
                 .await?;
             for n in 0..batch.len() {
-                match answers.get(&format!("live{n}")) {
+                match answers.get(&format!("term{n}")) {
                     Some(Answer::Yes(p)) => chances.push(*p),
                     _ => return Err("no answer came back".into()),
                 }
@@ -209,8 +208,8 @@ impl Model {
     }
 }
 
-/// Whether a line's numbers may change after the action is confirmed.
-const LIVE_QUESTION: &str = "Is every number in this line information the page updates on its own, such as a market quote, a bid or ask, a ticker, a clock or a countdown, and none of them a term of what the action submits or pays, such as an item, a quantity, a price or limit someone set, a total, a fee or a recipient? A line with no numbers is not.";
+/// Whether a line is part of what the person confirming an action agrees to.
+const TERM_QUESTION: &str = "Does this line state a term of what the action submits, pays or sends, one the person confirming it agrees to, such as an item, a quantity, a price or limit someone set, a total, a fee, an account, an address or a recipient? Information the page updates on its own, or that is not part of the action, is not: a live market quote or an estimate that moves with one, a clock or countdown, a counter, an ad, navigation or help text.";
 
 /// The risk question, for one action named after it.
 const RISK_QUESTION: &str = "Would this action spend money or pay, place an order, send a message, publish or delete something, close or cancel an account, order, subscription or ticket, sign out of an account, create credentials or keys (such as an API key, token or password), or otherwise do something that cannot be undone? Closing or dismissing a dialog, popup, banner or menu is none of these, and neither is choosing an option or opening a section that submits nothing, such as picking how to pay before paying: the control that then submits the payment or order is the one that pays.";

@@ -220,7 +220,6 @@ impl Provider for Told {
                             0.03
                         }
                     }
-                    id if id.starts_with("live") => 0.03,
                     _ => 0.95,
                 };
                 answers.insert(question.id.clone(), Answer::Yes(yes));
@@ -858,8 +857,8 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
         .iter()
         .filter_map(|c| c["purpose"].as_str())
         .collect();
-    assert_eq!(purposes[..3], ["decide", "risk", "live"]);
-    assert!(purposes[3..].iter().all(|p| *p == "live"), "{purposes:?}");
+    assert_eq!(purposes[..3], ["decide", "risk", "terms"]);
+    assert!(purposes[3..].iter().all(|p| *p == "terms"), "{purposes:?}");
     let refused = &audit["step_records"].as_array().unwrap()[0];
     assert_eq!(refused["risk_p"], json!(0.95));
     let id = details["stop"]["confirmation"]["id"]

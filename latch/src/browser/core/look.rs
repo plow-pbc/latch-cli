@@ -593,49 +593,23 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// A line's words: its text between its numbers.
-fn shape(line: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if !c.is_ascii_digit() {
-            words.last_mut().expect("one at least").push(c);
-            continue;
-        }
-        while chars
-            .next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
-            .is_some()
-        {}
-        words.push(String::new());
-    }
-    words
-}
-
-/// A reviewed context (`Core::review`) hashed: the document, the element's
-/// identity and what it acts on, the page title and the lines around it
-/// (those at `live` by their words alone), with `fields` the whole text of the
-/// fields it submits too. A confirmation, and an action judged on that
-/// context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool, live: &[usize]) -> String {
-    let lines: Vec<Value> = reviewed["lines"]
-        .as_array()
+/// What a reviewed context (`Core::review`) binds an action to, hashed:
+/// the document, the element's identity, state and what it acts on, the
+/// lines around it that are among `terms` (the lines stating what the
+/// action submits, pays or sends), and with `fields` the whole text of the
+/// fields it submits. Nothing else on the page is bound, so text the page
+/// updates on its own changes nothing. A confirmation, and an action judged
+/// on that context, hold only while it is unchanged.
+pub fn fingerprint(reviewed: &Value, fields: bool, terms: &[String]) -> String {
+    let lines: Vec<String> = strings(&reviewed["lines"])
         .into_iter()
-        .flatten()
-        .enumerate()
-        .map(|(at, line)| {
-            if live.contains(&at) {
-                json!(shape(line.as_str().unwrap_or_default()))
-            } else {
-                line.clone()
-            }
-        })
+        .filter(|line| terms.contains(line))
         .collect();
     let bound = json!([
         reviewed["document"],
         reviewed["uid"],
         reviewed["element"],
         reviewed["acts_on"],
-        reviewed["title"],
         lines,
         if fields {
             &reviewed["values_print"]
@@ -667,21 +641,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_live_line_is_bound_in_its_place_by_its_words() {
-        let page = |quote: &str, price: &str| json!({"lines": [format!("Nasdaq: Bid {quote} • Recipient #"), "Price $10.00", format!("Price {price}")]});
-        let issued = page("$412.35", "$10.00");
-        let print = fingerprint(&issued, false, &[0]);
-        assert_eq!(
-            fingerprint(&page("$1,009.80", "$10.00"), false, &[0]),
-            print
-        );
+    fn only_the_terms_of_an_action_are_bound_of_the_lines_around_it() {
+        let page = |lines: &[&str]| json!({"document": "f/1", "uid": 4, "lines": lines});
+        let terms = ["Shares 10".to_string(), "Limit price $412.00".to_string()];
+        let issued = page(&[
+            "Bid $412.35",
+            "Shares 10",
+            "Limit price $412.00",
+            "Ad: try Gold",
+        ]);
+        let print = fingerprint(&issued, false, &terms);
+        let ticked = page(&[
+            "Bid $1,009.80",
+            "Shares 10",
+            "Market closes in 3m",
+            "Limit price $412.00",
+        ]);
+        assert_eq!(fingerprint(&ticked, false, &terms), print);
         for changed in [
-            json!({"lines": ["NYSE: Bid $412.35 • Recipient #", "Price $10.00", "Price $10.00"]}),
-            json!({"lines": ["Nasdaq: Bid $412.35 • Recipient 42", "Price $10.00", "Price $10.00"]}),
-            // A steady line shaped like the live one.
-            page("$412.35", "$100.00"),
+            page(&["Bid $412.35", "Shares 20", "Limit price $412.00"]),
+            page(&["Bid $412.35", "Shares 10", "Limit price $500.00"]),
+            page(&["Shares 10", "Limit price $412.00", "Shares 10"]),
         ] {
-            assert_ne!(fingerprint(&changed, false, &[0]), print, "{changed}");
+            assert_ne!(fingerprint(&changed, false, &terms), print, "{changed}");
         }
     }
 

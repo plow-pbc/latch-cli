@@ -20,9 +20,10 @@
 //! and journal.
 //!
 //! **A confirmation** is used once, in the session and document it was
-//! issued in, and only while its element and the lines around it are
-//! unchanged, but for the numbers of a line the model reads as updating on
-//! its own (a live quote): otherwise `confirm_stale`. It is carried out by
+//! issued in, and only while what it approves is unchanged: the element,
+//! what it acts on, the fields it submits and the lines around it the model
+//! reads as the action's terms. Nothing else on the page is bound, so text
+//! the page updates on its own changes nothing; otherwise `confirm_stale`. It is carried out by
 //! `do --confirm C` only, and never needs a new risk decision; a click sent
 //! any other way, on the same ref too, is judged again.
 //!
@@ -40,7 +41,7 @@ use super::core::{Action, Guard, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
-use super::model::{self, CHECKABLE_P, LIVE_P, RISKY_P};
+use super::model::{self, CHECKABLE_P, RISKY_P, TERM_P};
 use super::plan::{Check, CheckKind, Literal, Op, Plan, Step};
 use super::session::Session;
 use crate::failure::{Code, Exit, Failure, code};
@@ -73,8 +74,8 @@ pub struct Confirmation {
     /// around it and the fields it submits, hashed: any change makes the
     /// confirmation stale.
     fingerprint: String,
-    /// The places of the lines bound by their words alone.
-    live: Vec<usize>,
+    /// The lines around it it is bound to (`look::fingerprint`).
+    terms: Vec<String>,
     used: bool,
 }
 
@@ -768,10 +769,10 @@ impl Run<'_> {
         let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         if p < RISKY_P {
             let guard = Guard {
-                fingerprint: fingerprint(&reviewed, false, &[]),
+                fingerprint: fingerprint(&reviewed, false, &lines),
                 enter,
                 fields: false,
-                live: Vec::new(),
+                terms: lines,
             };
             return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
                 Err(failure) if failure.code == "context_changed" => Err(stopped(
@@ -789,20 +790,20 @@ impl Run<'_> {
         };
         let judged = self
             .model
-            .live(
+            .terms(
                 reviewed["title"].as_str().unwrap_or_default(),
                 &what,
                 &lines,
             )
             .await;
         record_model(&self.model, self.audit);
-        let live = judged
+        let terms = judged
             .map_err(|_| model_unavailable(&self.model, "a click or Enter"))?
             .into_iter()
-            .enumerate()
-            .filter_map(|(at, p)| (p >= LIVE_P).then_some(at))
+            .zip(lines)
+            .filter_map(|(p, line)| (p >= TERM_P).then_some(line))
             .collect();
-        let id = self.issue(kind, &reviewed, live);
+        let id = self.issue(kind, &reviewed, terms);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
@@ -834,7 +835,7 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<usize>) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value, terms: Vec<String>) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
@@ -849,8 +850,8 @@ impl Run<'_> {
                 .unwrap_or_default()
                 .to_string(),
             uid: reviewed["uid"].clone(),
-            fingerprint: fingerprint(reviewed, true, &live),
-            live,
+            fingerprint: fingerprint(reviewed, true, &terms),
+            terms,
             used: false,
         };
         self.entry
@@ -888,7 +889,7 @@ impl Run<'_> {
             document,
             uid,
             fingerprint: print,
-            live,
+            terms,
             used,
             ..
         }) = taken
@@ -923,7 +924,7 @@ impl Run<'_> {
         if reviewed["document"] != document.as_str() || reviewed["uid"] != uid {
             return Err(stale("is for an element no longer on the page"));
         }
-        if fingerprint(&reviewed, true, &live) != print {
+        if fingerprint(&reviewed, true, &terms) != print {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
@@ -939,7 +940,7 @@ impl Run<'_> {
             fingerprint: print,
             enter,
             fields: true,
-            live,
+            terms,
         };
         let sent = self
             .dispatch(n, &literal, None, Some(id), Some(guard))
@@ -1633,9 +1634,10 @@ mod tests {
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
+        let terms = strings(&reviewed["lines"]);
         assert_ne!(
-            fingerprint(&reviewed, false, &[]),
-            fingerprint(&repriced, false, &[])
+            fingerprint(&reviewed, false, &terms),
+            fingerprint(&repriced, false, &terms)
         );
         assert_eq!(
             action_line(&reviewed, false, false),

@@ -611,15 +611,17 @@ matching sha256. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
-only while the element, the reviewed lines and the fields its action
-submits are unchanged; otherwise
+only while what it approves is unchanged: the element and its state,
+what it acts on (its form or submit control), the value of every field
+its action submits, and the lines around it that state the action's
+terms. When it issues the confirmation, the decision model reads each
+line around the element and says whether it is such a term (an item,
+quantity, price or limit, total, fee, account, address or recipient);
+when in doubt a line counts as one. Nothing else on the page is bound,
+so text the page changes on its own (a live quote, a clock, a counter,
+an ad) leaves the confirmation valid. Otherwise it is
 `confirm_stale` with a fresh page (a total that changes from $10.00 to
-$100.00 is refused, even with the same ref, URL and button name). A
-line the page updates on its own, such as a live quote, is the exception:
-when it issues the confirmation, the decision model is asked which of the
-reviewed lines have only such numbers and none of the order's terms (an
-item, quantity, price or limit, total, fee or recipient), and each one is
-bound in its place by its words alone. It needs
+$100.00 is refused, even with the same ref, URL and button name). It needs
 no new risk decision, so it still works while the model is down; an
 agent's confirmation still needs the gatekeeper, and without it stops with
 `gatekeeper_unavailable`. A

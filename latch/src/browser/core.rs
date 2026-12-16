@@ -232,8 +232,8 @@ pub struct Guard {
     /// Whether the fingerprint holds the text of the fields it submits.
     #[serde(default)]
     pub fields: bool,
-    /// The lines it binds by their words alone, by their place.
-    pub live: Vec<usize>,
+    /// The lines around it that it binds (`look::fingerprint`).
+    pub terms: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -806,7 +806,7 @@ impl<D: Driver> Core<D> {
                         guard.fields,
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.fields, &guard.live) != guard.fingerprint {
+                    if fingerprint(&now, guard.fields, &guard.terms) != guard.fingerprint {
                         return Err(Failure::new(
                             code::context_changed,
                             "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
