@@ -65,13 +65,13 @@ struct AgentsHubTests {
     @Test func agentsShowsThePickedAgentWhileItsListed() async throws {
         let client = TwinsClient()
         let app = try await app(client)
-        #expect(app.shownAgent?.uid == "00000000000000000000000000000001")
-        app.selectedAgent = "00000000000000000000000000000002"
+        #expect(app.shownRow?.agent?.uid == "00000000000000000000000000000001")
+        app.selectedRow = "00000000000000000000000000000002"
         app.place = .host(.home)
         app.place = .account(.agents)
-        #expect(app.shownAgent?.uid == "00000000000000000000000000000002")
-        await app.removeAgent(try #require(app.shownAgent))
-        #expect(app.shownAgent?.uid == "00000000000000000000000000000001")
+        #expect(app.shownRow?.agent?.uid == "00000000000000000000000000000002")
+        await app.removeAgent(try #require(app.shownRow?.agent))
+        #expect(app.shownRow?.agent?.uid == "00000000000000000000000000000001")
     }
 
     // A line's name in Plow, else the handle, else the number (nil: as
@@ -159,8 +159,8 @@ struct NewAgentWaitTests {
         app.sheet = .newAgent(flow)
         await flow.watch(app: app, waits: Array(repeating: .zero, count: polls))
         #expect(app.sheet == (found ? nil : .newAgent(flow)))
-        #expect(app.selectedAgent == (found ? "00000000000000000000000000000009" : nil))
-        #expect(app.shownAgent?.displayName == (found ? "Willow" : "scout"))
+        #expect(app.selectedRow == (found ? "00000000000000000000000000000009" : nil))
+        #expect(app.shownRow?.agent?.displayName == (found ? "Willow" : "scout"))
         #expect(client.listed == reads)
     }
 

@@ -7,6 +7,8 @@ import SwiftUI
 @Observable
 final class AppModel {
     let client: any LatchClient
+    /// kitchen, which runs this Mac's teams; nil lists none.
+    let kitchen: Kitchen?
     /// Whichever read sets it (the status stream, a one-off read, Start
     /// Latch's own), a serving status lets this Mac's activity follow if it
     /// stopped because nothing was hosted here.
@@ -63,9 +65,10 @@ final class AppModel {
     /// Where the app's own choices are kept; none for a still.
     private let preferences: UserDefaults?
 
-    init(client: any LatchClient, store: ProgressStore? = nil, still: Bool = false, loginItemOffered: Bool = true,
+    init(client: any LatchClient, kitchen: Kitchen? = nil, store: ProgressStore? = nil, still: Bool = false, loginItemOffered: Bool = true,
          preferences: UserDefaults? = .standard) {
         self.client = client
+        self.kitchen = kitchen
         self.still = still
         self.loginItemOffered = loginItemOffered
         self.store = store ?? ProgressStore(defaults: .standard, stateDir: client.stateDir)
@@ -270,13 +273,15 @@ final class AppModel {
             // the page says less, so a failed read isn't shown.
             let readKinds = refresh || agentKinds == nil
             async let kinds: Void = readKinds ? refreshAgentKinds() : ()
+            let readTeams = refresh || teams == nil
+            async let teams: Void = readTeams ? refreshTeams() : ()
             if refresh { await refreshAgents() } else {
                 if agents == nil, await !refreshAgentList() { return }
                 // Each host's standing it doesn't have yet, as when a visit
                 // was left before reading them all.
                 await readStandings(missing: true)
             }
-            await kinds
+            _ = await (kinds, teams)
         case .account(.connections):
             if refresh || connections == nil { await refreshConnections() }
             if refresh || !Self.held(devices) { await refreshDevices() }
@@ -808,11 +813,71 @@ final class AppModel {
         leaveMainIfLoggedOut()
     }
 
-    /// The agent Agents shows, by uid, kept for a return to it.
-    var selectedAgent: String?
+    /// The row Agent Teams shows, by its id, kept for a return to it.
+    var selectedRow: String?
 
     /// The one picked, while it's listed; else the first.
-    var shownAgent: AgentsList.Agent? { agents?.first { $0.uid == selectedAgent } ?? agents?.first }
+    var shownRow: TeamRow? {
+        let rows = rows
+        return rows.first { $0.id == selectedRow } ?? rows.first
+    }
+
+    /// Agent Teams' rows: the account's agents in Plow's order, each with
+    /// the team on this Mac whose lead it is, then the teams with no agent,
+    /// by name.
+    var rows: [TeamRow] {
+        let teams = teams ?? []
+        let agentRows = (agents ?? []).map { agent in TeamRow(agent: agent, team: teams.first { $0.lead == agent.uid }) }
+        let joined = Set(agentRows.compactMap(\.team?.id))
+        let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return agentRows + alone.map { TeamRow(agent: nil, team: $0) }
+    }
+
+    /// This Mac's teams (`kitchen ls`), and why the last read failed.
+    private(set) var teams: [Team]?
+    private(set) var teamsError: LatchError?
+    /// The teams a start or stop is running for, by id.
+    private(set) var teamsBusy: Set<String> = []
+    /// The last start, stop or Open in Terminal that failed, until it's
+    /// dismissed.
+    var teamFailure: TeamFailure?
+
+    func refreshTeams() async {
+        guard let kitchen else { return }
+        switch await Self.result({ try await kitchen.teams() }) {
+        case nil: break
+        case let .success(listed)?: (teams, teamsError) = (listed, nil)
+        case let .failure(error)?: teamsError = error
+        }
+    }
+
+    /// Starts a stopped team, or stops a running one; then the teams are
+    /// read again, whichever way it went.
+    func setRunning(_ team: Team, _ running: Bool) async {
+        guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
+        let done = await Self.result({ running ? try await kitchen.start(team) : try await kitchen.stop(team) })
+        teamsBusy.remove(team.id)
+        if case let .failure(error)? = done {
+            teamFailure = TeamFailure(title: running ? "Couldn't start \(team.name)" : "Couldn't stop \(team.name)", error: error)
+        }
+        await refreshTeams()
+    }
+
+    /// Terminal, showing a running team's lead.
+    func openInTerminal(_ team: Team) {
+        guard let command = team.attachCommand else { return }
+        do {
+            open(try Kitchen.terminalScript(command, team: team.id))
+        } catch {
+            teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
+        }
+    }
+
+    /// For snapshots: as `kitchen ls` said, or its error.
+    func stage(teams: [Team]?, error: LatchError? = nil) {
+        self.teams = teams
+        teamsError = error
+    }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.
     private(set) var agentKinds: [String: String]?

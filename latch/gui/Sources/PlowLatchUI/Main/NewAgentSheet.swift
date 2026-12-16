@@ -37,7 +37,7 @@ final class NewAgent {
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled, await app.refreshAgentList() else { return }
             if let new = app.agents?.first(where: { !known.contains($0.uid) }) {
-                app.selectedAgent = new.uid
+                app.selectedRow = new.uid
                 // Closing the sheet ends this task: its standings first.
                 await app.refreshAgents()
                 app.sheet = nil

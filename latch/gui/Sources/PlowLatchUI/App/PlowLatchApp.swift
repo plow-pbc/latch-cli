@@ -12,7 +12,7 @@ nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ state
             StateFolder.choose(given: given, launched: $0, defaults: .standard)
         } ?? (given, false)
         let client = LiveLatchClient(executable: latch, stateDir: state)
-        PlowLatchApp.model = AppModel(client: client, loginItemOffered: isDefault)
+        PlowLatchApp.model = AppModel(client: client, kitchen: .live, loginItemOffered: isDefault)
         #if LATCH_TEST_HOOKS
         if let fixture = TestHooks.fixture(stateDir: state) { PlowLatchApp.model = fixture }
         TestHooks.install(PlowLatchApp.model)

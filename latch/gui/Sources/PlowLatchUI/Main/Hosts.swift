@@ -8,7 +8,7 @@ enum AccountPage: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .agents: "Agents"
+        case .agents: "Agent Teams"
         case .connections: "Connections"
         case .activity: "Activity"
         }
