@@ -21,7 +21,8 @@
 //!
 //! **A confirmation** is used once, in the session and document it was
 //! issued in, and only while its element and the lines around it are
-//! unchanged: otherwise `confirm_stale`. It is carried out by
+//! unchanged, but for the numbers of a line that changed on its own while
+//! it was issued (a live quote): otherwise `confirm_stale`. It is carried out by
 //! `do --confirm C` only, and never needs a new risk decision; a click sent
 //! any other way, on the same ref too, is judged again.
 //!
@@ -35,7 +36,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, fingerprint};
+use super::core::{Action, Guard, fingerprint, live_lines};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -58,6 +59,9 @@ const WAIT_POLL: Duration = Duration::from_millis(250);
 /// `wait`'s default and largest deadline, in seconds.
 const WAIT_WITHIN: f64 = 10.0;
 const MAX_WAIT: f64 = 120.0;
+/// How long after its review a confirmation's context is read again, to
+/// find the lines that change on their own.
+const LIVE_WITHIN: Duration = Duration::from_secs(2);
 
 /// An issued confirmation: what it lets through, and what it is bound to.
 pub struct Confirmation {
@@ -70,6 +74,8 @@ pub struct Confirmation {
     /// The reviewed element, what it acts on, the page title and the lines
     /// around it, hashed: any change makes the confirmation stale.
     fingerprint: String,
+    /// The lines bound by their shape alone (`look::live_lines`).
+    live: Vec<String>,
     used: bool,
 }
 
@@ -744,6 +750,7 @@ impl Run<'_> {
     /// then the action, made only if that is still what the page shows, or a
     /// confirmation in its place.
     async fn risky(&mut self, n: usize, literal: &Literal, enter: bool) -> Result<(), Failure> {
+        let began = Instant::now();
         let reviewed = self.review(literal, enter).await?;
         if !self.model.is_on() {
             return Err(model_unavailable(&self.model, "a click or Enter"));
@@ -761,11 +768,13 @@ impl Run<'_> {
         record_model(&self.model, self.audit);
         let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         if p < RISKY_P {
-            let guard = fingerprint(&reviewed, false);
-            return match self
-                .dispatch(n, literal, Some(p), None, Some((&guard, enter, false)))
-                .await
-            {
+            let guard = Guard {
+                fingerprint: fingerprint(&reviewed, false, &[]),
+                enter,
+                fields: false,
+                live: Vec::new(),
+            };
+            return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
                 Err(failure) if failure.code == "context_changed" => Err(stopped(
                     code::stale_snapshot,
                     format!(
@@ -779,7 +788,12 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let id = self.issue(kind, &reviewed);
+        tokio::time::sleep(LIVE_WITHIN.saturating_sub(began.elapsed())).await;
+        let live = match self.review(literal, enter).await {
+            Ok(again) => live_lines(&reviewed, &again),
+            Err(_) => Vec::new(),
+        };
+        let id = self.issue(kind, &reviewed, live);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
@@ -810,7 +824,7 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value, live: Vec<String>) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
@@ -825,7 +839,8 @@ impl Run<'_> {
                 .unwrap_or_default()
                 .to_string(),
             uid: reviewed["uid"].clone(),
-            fingerprint: fingerprint(reviewed, false),
+            fingerprint: fingerprint(reviewed, false, &live),
+            live,
             used: false,
         };
         self.entry
@@ -857,6 +872,7 @@ impl Run<'_> {
                     c.document.clone(),
                     c.uid.clone(),
                     c.fingerprint.clone(),
+                    c.live.clone(),
                 )
             })
         };
@@ -868,7 +884,7 @@ impl Run<'_> {
             failure.details = json!({"confirmation": id});
             failure
         };
-        let Some((used, kind, snapshot, target, document, uid, print)) = taken else {
+        let Some((used, kind, snapshot, target, document, uid, print, live)) = taken else {
             return Err(stale("does not exist in this session"));
         };
         self.audit.insert("confirmation".into(), json!(id));
@@ -910,7 +926,7 @@ impl Run<'_> {
         if reviewed["document"] != document.as_str() || reviewed["uid"] != uid {
             return Err(stale("is for an element no longer on the page"));
         }
-        if fingerprint(&reviewed, false) != print {
+        if fingerprint(&reviewed, false, &live) != print {
             return Err(stale(
                 "no longer matches the page: the element or the lines around it changed",
             ));
@@ -921,12 +937,23 @@ impl Run<'_> {
             Some(gate) => {
                 self.judge_confirmed(gate, n, id, &literal, &reviewed)
                     .await?;
-                (fingerprint(&reviewed, true), enter, true)
+                Guard {
+                    fingerprint: fingerprint(&reviewed, true, &live),
+                    enter,
+                    fields: true,
+                    live,
+                }
             }
-            None => (print, enter, false),
+            None => Guard {
+                fingerprint: print,
+                enter,
+                fields: false,
+                live,
+            },
         };
-        let guard = Some((guard.0.as_str(), guard.1, guard.2));
-        let sent = self.dispatch(n, &literal, None, Some(id), guard).await;
+        let sent = self
+            .dispatch(n, &literal, None, Some(id), Some(guard))
+            .await;
         match sent {
             Err(failure) if failure.code == "context_changed" => {
                 return Err(stale(
@@ -978,15 +1005,15 @@ impl Run<'_> {
         literal: &Literal,
         risk_p: Option<f64>,
         confirmation: Option<&str>,
-        guard: Option<(&str, bool, bool)>,
+        guard: Option<Guard>,
     ) -> Result<(), Failure> {
         let action = self.begin(n, literal.op, json!({"ref": literal.target}))?;
         let mut act = json!({
             "op": "act", "action": action_of(literal.op), "quiet": true,
             "snapshot": literal.snapshot, "target": literal.target, "text": literal.text,
         });
-        if let Some((fingerprint, enter, fields)) = guard {
-            act["guard"] = json!({"fingerprint": fingerprint, "enter": enter, "fields": fields});
+        if let Some(guard) = guard {
+            act["guard"] = json!(guard);
         }
         let reply = call(self.entry, act, self.audit).await;
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
@@ -1627,7 +1654,10 @@ mod tests {
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
-        assert_ne!(fingerprint(&reviewed, false), fingerprint(&repriced, false));
+        assert_ne!(
+            fingerprint(&reviewed, false, &[]),
+            fingerprint(&repriced, false, &[])
+        );
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""

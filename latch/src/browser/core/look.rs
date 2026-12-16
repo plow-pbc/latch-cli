@@ -593,18 +593,67 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
+/// A line with each number as `#`: what binds a line that changes on its
+/// own, such as a live quote or a countdown.
+pub fn shape(line: &str) -> String {
+    let mut shaped = String::new();
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if !c.is_ascii_digit() {
+            shaped.push(c);
+            continue;
+        }
+        shaped.push('#');
+        while chars
+            .next_if(|c| c.is_ascii_digit() || matches!(c, '.' | ','))
+            .is_some()
+        {}
+    }
+    shaped
+}
+
+/// The shapes of the lines that changed only in their numbers between two
+/// reviews of one context with nothing done in between: its live lines.
+pub fn live_lines(before: &Value, after: &Value) -> Vec<String> {
+    let lines = |reviewed: &Value| -> Vec<String> {
+        reviewed["lines"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|line| line.as_str().map(str::to_string))
+            .collect()
+    };
+    let now = lines(after);
+    lines(before)
+        .into_iter()
+        .filter(|line| !now.contains(line))
+        .map(|line| shape(&line))
+        .filter(|shaped| now.iter().any(|line| shape(line) == *shaped))
+        .collect()
+}
+
 /// A reviewed context (`Core::review`) hashed: the document, the element's
-/// identity and what it acts on, the page title and the lines around it,
-/// with `fields` the whole text of the fields it submits too. A confirmation, and
-/// an action judged on that context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool) -> String {
+/// identity and what it acts on, the page title and the lines around it
+/// (a `live` line by its shape alone), with `fields` the whole text of the
+/// fields it submits too. A confirmation, and an action judged on that
+/// context, hold only while it is unchanged.
+pub fn fingerprint(reviewed: &Value, fields: bool, live: &[String]) -> String {
+    let lines: Vec<Value> = reviewed["lines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|line| match line.as_str().map(shape) {
+            Some(shaped) if live.contains(&shaped) => json!(shaped),
+            _ => line.clone(),
+        })
+        .collect();
     let bound = json!([
         reviewed["document"],
         reviewed["uid"],
         reviewed["element"],
         reviewed["acts_on"],
         reviewed["title"],
-        reviewed["lines"],
+        lines,
         if fields {
             &reviewed["values_print"]
         } else {
@@ -633,6 +682,30 @@ fn at(url: &url::Url, condition: &Condition) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_live_line_is_bound_by_its_shape_and_every_other_line_whole() {
+        let at = |quote: &str, shares: &str| {
+            json!({"document": "f/1", "uid": 4, "element": {"role": "button", "name": "Buy"},
+                   "lines": [quote, format!("Shares {shares}"), "Buy"]})
+        };
+        let issued = at("Nasdaq: Bid $412.35 • Ask $412.40", "10");
+        let ticked = at("Nasdaq: Bid $1,009.80 • Ask $1,010.05", "10");
+        let live = live_lines(&issued, &ticked);
+        assert_eq!(live, ["Nasdaq: Bid $# • Ask $#"]);
+        let print = fingerprint(&issued, false, &live);
+        assert_eq!(fingerprint(&ticked, false, &live), print);
+        for changed in [
+            at("Nasdaq: Bid $412.35 • Ask $412.40", "20"),
+            at("NYSE: Bid $412.35 • Ask $412.40", "10"),
+        ] {
+            assert_ne!(fingerprint(&changed, false, &live), print);
+        }
+        assert_ne!(
+            fingerprint(&ticked, false, &[]),
+            fingerprint(&issued, false, &[])
+        );
+    }
 
     #[test]
     fn names_match_whole_never_in_part() {
