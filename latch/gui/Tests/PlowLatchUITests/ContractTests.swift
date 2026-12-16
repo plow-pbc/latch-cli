@@ -12,7 +12,7 @@ import Testing
 final class ContractTests {
     nonisolated static let env = ProcessInfo.processInfo.environment
     /// latch/, from this file's place in latch/gui/Tests/PlowLatchUITests.
-    static let latchDir = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../..").standardized
+    nonisolated static let latchDir = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../..").standardized
 
     let latch: URL
     let state: URL

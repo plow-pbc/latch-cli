@@ -339,6 +339,15 @@ nonisolated enum Fixtures {
     static let trio = #"{"agents":[{"cloud_kind":"exe:hermes","created_at":"2026-10-21T17:02:11.204518","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/aspen.vcf","name":"Aspen","number":"+16505550136"},"name":"openclaw-test2","standing":null,"status":"running","uid":"a5be0c1d2e3f40516273849506a7b8c9"},{"cloud_kind":null,"created_at":"2026-10-22T09:41:57.880113","failure_code":null,"kind":"own","last_seen_at":null,"line":{"name":null,"number":"+16505550104"},"name":"grok-bot","standing":null,"status":null,"uid":"e1f0d2c3b4a5968778695a4b3c2d1e0f"},{"cloud_kind":"exe:meals-planner","created_at":"2026-10-24T12:15:03.551920","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/willow.vcf","name":"Willow","number":"+16505550171"},"name":"willow-meals","standing":null,"status":"running","uid":"77a1b2c3d4e5f60718293a4b5c6d7e8f"}],"host":null}"#
     static let trioStudio = #"{"agents":[{"cloud_kind":"exe:hermes","created_at":"2026-10-21T17:02:11.204518","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/aspen.vcf","name":"Aspen","number":"+16505550136"},"name":"openclaw-test2","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"a5be0c1d2e3f40516273849506a7b8c9"},{"cloud_kind":null,"created_at":"2026-10-22T09:41:57.880113","failure_code":null,"kind":"own","last_seen_at":null,"line":{"name":null,"number":"+16505550104"},"name":"grok-bot","standing":{"exec_blocked":false,"swarm_id":"@scout:plow.co"},"status":null,"uid":"e1f0d2c3b4a5968778695a4b3c2d1e0f"},{"cloud_kind":"exe:meals-planner","created_at":"2026-10-24T12:15:03.551920","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/willow.vcf","name":"Willow","number":"+16505550171"},"name":"willow-meals","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"77a1b2c3d4e5f60718293a4b5c6d7e8f"}],"host":{"name":"studio","online":true}}"#
     static let trioKitchen = #"{"agents":[{"cloud_kind":"exe:hermes","created_at":"2026-10-21T17:02:11.204518","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/aspen.vcf","name":"Aspen","number":"+16505550136"},"name":"openclaw-test2","standing":{"exec_blocked":true,"swarm_id":null},"status":"running","uid":"a5be0c1d2e3f40516273849506a7b8c9"},{"cloud_kind":null,"created_at":"2026-10-22T09:41:57.880113","failure_code":null,"kind":"own","last_seen_at":null,"line":{"name":null,"number":"+16505550104"},"name":"grok-bot","standing":{"exec_blocked":false,"swarm_id":null},"status":null,"uid":"e1f0d2c3b4a5968778695a4b3c2d1e0f"},{"cloud_kind":"exe:meals-planner","created_at":"2026-10-24T12:15:03.551920","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/willow.vcf","name":"Willow","number":"+16505550171"},"name":"willow-meals","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"77a1b2c3d4e5f60718293a4b5c6d7e8f"}],"host":{"name":"pi-kitchen","online":true}}"#
+    // `kitchen ls` on studio: grok-bot's team, in the folder `plow setup`
+    // made for it, one with no agent running, and one stopped.
+    static let teams = [
+        Team(id: "03eb48c3c0faff01", name: "research", cwd: "/Users/morgan/research", running: false),
+        Team(id: "a9b26a9500cb2138", name: "site-main", cwd: "/Users/morgan/code/site", running: true,
+             attachCommand: "kitchen attach --kitchen-id='a9b26a9500cb2138'"),
+        Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "/Users/morgan/Plow/agents/grok-bot", running: true,
+             attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
+    ]
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
@@ -761,11 +770,24 @@ package enum SnapshotRunner {
             let mode = dark ? "dark" : "light"
             let screens: [(String, String, (AppModel) -> Void)] = [
                 ("15-agents-list", Fixtures.trio, { _ in }),
-                ("15-agents-own-picked", Fixtures.trio, { $0.selectedAgent = "e1f0d2c3b4a5968778695a4b3c2d1e0f" }),
+                ("15-agents-own-picked", Fixtures.trio, { $0.selectedRow = "e1f0d2c3b4a5968778695a4b3c2d1e0f" }),
                 ("15-agents-remove-failed", Fixtures.trio, { app in
                     app.agentRemoveError = .failed(LatchFailure(code: "outcome_unknown", message: "Plow may or may not have removed Willow"))
                 }),
                 ("15-agents-empty", #"{"agents":[],"host":null}"#, { _ in }),
+                // With this Mac's teams: grok-bot leads one, so they're one row.
+                ("15-teams-list", Fixtures.trio, { $0.stage(teams: Fixtures.teams) }),
+                ("15-teams-agent-with-team-picked", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams); app.selectedRow = "e1f0d2c3b4a5968778695a4b3c2d1e0f"
+                }),
+                ("15-teams-stopped-team-picked", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
+                }),
+                ("15-teams-start-failed", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
+                    app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(
+                        "", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                }),
             ]
             for (name, agents, stage) in screens where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(agents)

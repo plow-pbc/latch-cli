@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the app asks of latch: the only type that knows a CLI exists.
+/// Everything the app asks of latch.
 nonisolated protocol LatchClient: Sendable {
     /// The state folder every run is given.
     var stateDir: String { get }
@@ -377,10 +377,10 @@ nonisolated struct LiveLatchClient: LatchClient {
 nonisolated private struct VaultItemAnswer: Decodable { var item: VaultList.Item }
 nonisolated private struct ImportPreviewAnswer: Decodable { var preview: ImportPreview }
 
-nonisolated private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {
+nonisolated func decode<T: Decodable>(_ type: T.Type, _ data: Data, program: String = "Plow") throws -> T {
     do {
         return try LatchJSON.decoder.decode(type, from: data)
     } catch {
-        throw LatchError.unreachable("Plow returned an unreadable response.")
+        throw LatchError.unreachable("\(program) returned an unreadable response.")
     }
 }

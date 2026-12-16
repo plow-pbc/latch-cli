@@ -1,15 +1,49 @@
 import SwiftUI
 
-/// The account's agents: a list of them, and the one picked in full, with
-/// Message, a row for each host that opens its requests
-/// there, and Copy and Remove… in its ⋯ menu. New Agent is here too.
+/// One row of Agent Teams: an account's agent, with the team on this Mac
+/// whose lead speaks as it, or a team with no agent.
+enum TeamRow: Identifiable, Equatable {
+    case account(AgentsList.Agent, Team?)
+    case local(Team)
+
+    var agent: AgentsList.Agent? { if case let .account(agent, _) = self { agent } else { nil } }
+    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
+    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
+    var name: String { switch self { case let .account(agent, _): agent.displayName; case let .local(team): team.name } }
+}
+
+/// What Agent Teams shows under its notices.
+enum AgentsPage: Equatable {
+    case listing, failed, empty
+    case rows(TeamRow)
+
+    init(_ app: AppModel) {
+        if let row = app.shownRow { self = .rows(row) }
+        // Its notices say what failed, each with Try Again.
+        else if app.agentsError != nil || app.teamsError != nil { self = .failed }
+        else if app.agents == nil || (app.kitchen != nil && app.teams == nil) { self = .listing }
+        else { self = .empty }
+    }
+}
+
+/// A team action that failed, as Agent Teams says it.
+struct TeamFailure: Equatable {
+    var title: String
+    var error: LatchError
+}
+
+/// Agent Teams: the account's agents and this Mac's teams in one list, a
+/// team whose lead is an agent as one row, and the one picked in full:
+/// an agent with Message, a row for each host that opens its requests
+/// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop and
+/// Open in Terminal. New Agent is here too.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         VStack(spacing: 0) {
-            // The page's own button, above it: the window's toolbar is the same on
-            // every page.
+            // The page's own buttons, above it: the window's toolbar is the
+            // same on every page.
             HStack {
                 Spacer()
                 Button("New Agent", systemImage: "plus") { app.sheet = .newAgent(NewAgent()) }
@@ -19,106 +53,191 @@ struct AgentsView: View {
             .padding(.vertical, 10)
             Divider()
             Group {
-                if let agents = app.agents {
-                    if agents.isEmpty {
-                        ContentUnavailableView("No agents yet", systemImage: "person.2",
-                                               description: Text("Agents you create, run by Plow or by you, show up here."))
-                    } else {
-                        HStack(spacing: 0) {
-                            AgentList(agents: agents)
-                                .frame(width: 240)
-                            Divider()
-                            if let agent = app.shownAgent {
-                                AgentDetail(agent: agent).id(agent.uid)
-                            }
-                        }
-                        .safeAreaInset(edge: .top, spacing: 0) {
-                            if let error = app.agentRemoveError {
-                                RemoveFailed(error: error) { app.agentRemoveError = nil }
-                            }
+                switch AgentsPage(app) {
+                case let .rows(row):
+                    HStack(spacing: 0) {
+                        RowList(rows: app.rows)
+                            .frame(width: 240)
+                        Divider()
+                        switch row {
+                        case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
+                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).id(row.id)
                         }
                     }
-                } else if let error = app.agentsError {
-                    ContentUnavailableView {
-                        Label("Couldn't list your agents", systemImage: "exclamationmark.triangle")
-                    } description: {
-                        ErrorText(error: error, titled: true)
-                    } actions: {
-                        Button("Try Again") { Task { await app.refreshAgents() } }
-                    }
-                } else {
-                    ProgressView("Listing your agents…")
+                case .listing:
+                    ProgressView("Listing your agents and teams…")
+                case .failed:
+                    Color.clear
+                case .empty:
+                    ContentUnavailableView("No agents or teams yet", systemImage: "person.2",
+                                           description: Text("This Mac's teams, and agents you create, run by Plow or by you, show up here."))
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
 
-/// Said above the list and the agent, where latch's reason can sit under
-/// Details (an alert has no room for it).
-private struct RemoveFailed: View {
+/// What failed, above the list and the row picked, where the reason can
+/// sit under Details (an alert has no room for it).
+private struct Notices: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let error = app.agentsError {
+                Notice(title: "Couldn't list your agents", error: error, button: "Try Again") { Task { await app.refreshAgents() } }
+            }
+            if let error = app.teamsError {
+                Notice(title: "Couldn't list this Mac's teams", error: error, button: "Try Again") { Task { await app.refreshTeams() } }
+            }
+            if let error = app.agentRemoveError {
+                Notice(title: "Couldn't remove the agent", error: error, button: "OK") { app.agentRemoveError = nil }
+            }
+            if let failure = app.teamFailure {
+                Notice(title: failure.title, error: failure.error, button: "OK") { app.teamFailure = nil }
+            }
+        }
+    }
+}
+
+private struct Notice: View {
+    var title: String
     var error: LatchError
-    var dismiss: () -> Void
+    var button: String
+    var action: () -> Void
 
     var body: some View {
         HStack(alignment: .top) {
             Label {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Couldn't remove the agent")
+                    Text(title)
                     ErrorText(error: error, titled: true).foregroundStyle(.secondary)
                 }
             } icon: {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange)
             }
             Spacer()
-            Button("OK", action: dismiss)
+            Button(button, action: action)
         }
         .padding(10)
         .background(.bar)
     }
 }
 
-/// Every agent, by name and number; one picked shows beside it.
-private struct AgentList: View {
-    var agents: [AgentsList.Agent]
+/// Every row, by name, with an agent's number and a team's state; one
+/// picked shows beside it.
+private struct RowList: View {
+    var rows: [TeamRow]
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        List(agents, selection: selection) { agent in
-            AgentRow(agent: agent)
+        List(rows, selection: selection) { row in
+            Row(row: row)
         }
-        .contextMenu(forSelectionType: AgentsList.Agent.ID.self) { ids in
-            if ids.count == 1, let agent = agents.first(where: { ids.contains($0.uid) }) {
+        .contextMenu(forSelectionType: TeamRow.ID.self) { ids in
+            if ids.count == 1, let agent = rows.first(where: { ids.contains($0.id) })?.agent {
                 AgentMenuItems(agent: agent)
             }
         }
     }
 
-    private var selection: Binding<AgentsList.Agent.ID?> {
-        Binding { app.shownAgent?.uid }
-            set: { uid in if let uid { app.selectedAgent = uid } }
+    private var selection: Binding<TeamRow.ID?> {
+        Binding { app.shownRow?.id }
+            set: { id in if let id { app.selectedRow = id } }
     }
 }
 
-private struct AgentRow: View {
-    var agent: AgentsList.Agent
-    @Environment(AppModel.self) private var app
+private struct Row: View {
+    var row: TeamRow
 
     var body: some View {
+        let name = row.name
+        let under = row.agent.map { $0.phone } ?? row.team.map { Self.folder($0) }
         HStack(spacing: 10) {
-            Monogram(agent: agent, size: 30)
+            if let agent = row.agent { Monogram(agent: agent, size: 30) } else { TeamMark(size: 30) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(agent.displayName).lineLimit(1)
-                if let phone = agent.phone {
-                    Text(phone).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
+                Text(name).lineLimit(1)
+                if let under {
+                    Text(under).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 }
             }
             Spacer(minLength: 0)
+            if let team = row.team { TeamState(running: team.running).font(.caption) }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([agent.displayName, agent.phone].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([name, under, row.team.map { $0.running ? "Running" : "Stopped" }].compactMap { $0 }.joined(separator: ", "))
+    }
+
+    static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }
+}
+
+/// A team's folder and state, with what can be done to it now.
+private struct TeamSection: View {
+    var team: Team
+
+    var body: some View {
+        Section("Team on this Mac") {
+            LabeledContent("Name") { Text(team.name).textSelection(.enabled) }
+            LabeledContent("Folder") { Text(Row.folder(team)).textSelection(.enabled).truncationMode(.head) }
+            LabeledContent {
+                TeamActions(team: team)
+            } label: {
+                TeamState(running: team.running)
+            }
+        }
+    }
+}
+
+/// Start for a stopped team; Open in Terminal (when it has a session to
+/// show) and Stop for a running one; a spinner while one runs.
+private struct TeamActions: View {
+    var team: Team
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        HStack {
+            if app.teamsBusy.contains(team.id) {
+                ProgressView().controlSize(.small)
+            } else if team.running {
+                if team.attachCommand != nil {
+                    Button("Open in Terminal") { app.openInTerminal(team) }
+                        .help("Show \(team.name)'s lead in Terminal")
+                }
+                Button("Stop") { Task { await app.setRunning(team, false) } }
+                    .help("Stop \(team.name), keeping its conversations and queued work")
+            } else {
+                Button("Start") { Task { await app.setRunning(team, true) } }
+                    .help("Start \(team.name) in the background, with its conversations and queued work")
+            }
+        }
+    }
+}
+
+private struct TeamState: View {
+    var running: Bool
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Circle().fill(running ? Color.green : Color.secondary).frame(width: 7, height: 7)
+            Text(running ? "Running" : "Stopped").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A team with no agent: no persona, so a mark of its own.
+private struct TeamMark: View {
+    var size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.gray.gradient)
+            Image(systemName: "person.3.fill").font(.system(size: size * 0.32)).foregroundStyle(.white)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 }
 
@@ -126,6 +245,8 @@ private struct AgentRow: View {
 /// each host.
 struct AgentDetail: View {
     var agent: AgentsList.Agent
+    /// The team on this Mac whose lead it is.
+    var team: Team? = nil
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -165,6 +286,7 @@ struct AgentDetail: View {
                         LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .omitted))
                     }
                 }
+                if let team { TeamSection(team: team) }
                 Section("On your hosts") {
                     ForEach(app.hosts) { host in
                         AgentHostRow(agent: agent, host: host)

@@ -21,7 +21,7 @@ nonisolated enum ErrorCopy {
     static func sentence(_ error: LatchError, host: String? = nil, place: Place = .anywhere) -> String? {
         let failure: LatchFailure
         switch error {
-        case let .unreachable(sentence, _): return sentence
+        case let .unreachable(sentence, _): return sentence.isEmpty ? nil : sentence
         case let .failed(failed): failure = failed
         }
         let name = host ?? "the host"

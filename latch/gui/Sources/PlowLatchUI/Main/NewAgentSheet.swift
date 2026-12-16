@@ -26,7 +26,7 @@ final class NewAgent {
     static let waits: [Duration] = Array(repeating: .seconds(3), count: 20) + Array(repeating: .seconds(10), count: 54)
 
     /// Reads the account's agents until one appears that wasn't there when
-    /// the sheet opened; then the sheet closes on Agents with it picked.
+    /// the sheet opened; then the sheet closes on Agent Teams with it picked.
     /// It runs in the sheet's own task, so it stops when the sheet closes.
     func watch(app: AppModel, waits: [Duration] = NewAgent.waits) async {
         if app.agents == nil, await !app.refreshAgentList() { return }
@@ -37,7 +37,7 @@ final class NewAgent {
             try? await Task.sleep(for: wait)
             guard !Task.isCancelled, await app.refreshAgentList() else { return }
             if let new = app.agents?.first(where: { !known.contains($0.uid) }) {
-                app.selectedAgent = new.uid
+                app.selectedRow = new.uid
                 // Closing the sheet ends this task: its standings first.
                 await app.refreshAgents()
                 app.sheet = nil
@@ -53,6 +53,9 @@ final class NewAgent {
     }
 
     func fail(_ error: LatchError) { start = .failure(error) }
+
+    /// What the sheet says while it waits for Plow's new agent.
+    static let waiting = "It shows up in \(AccountPage.agents.title) once Plow sets it up."
 }
 
 struct NewAgentSheet: View {
@@ -92,7 +95,7 @@ struct NewAgentSheet: View {
             HStack {
                 if flow.picked != nil {
                     ProgressView().controlSize(.small)
-                    Text("It shows up in Agents once Plow sets it up.").font(.callout).foregroundStyle(.secondary)
+                    Text(NewAgent.waiting).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done") { app.sheet = nil }
