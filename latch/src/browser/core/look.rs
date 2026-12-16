@@ -636,9 +636,9 @@ impl Live {
 }
 
 /// The lines that, across `reads` of one context with nothing done in
-/// between, kept their place and shape and showed three values or more. A
-/// line that changed once may be the page repricing what is ordered, so it
-/// stays bound whole.
+/// between, kept their place and shape while some of their numbers showed
+/// three values or more. A number that changed once may be the page
+/// repricing what is ordered, so its line stays bound whole.
 pub fn live_lines(reads: &[Value]) -> Vec<Live> {
     let reads: Vec<Vec<String>> = reads.iter().map(|read| strings(&read["lines"])).collect();
     let first = reads.first().cloned().unwrap_or_default();
@@ -646,29 +646,32 @@ pub fn live_lines(reads: &[Value]) -> Vec<Live> {
         .iter()
         .enumerate()
         .filter_map(|(at, line)| {
-            let seen: Vec<&String> = reads
-                .iter()
-                .map(|lines| lines.get(at))
-                .collect::<Option<_>>()?;
-            let mut values = seen.clone();
-            values.sort();
-            values.dedup();
             let (shape, numbers) = split(line);
-            let parts: Vec<_> = seen.iter().map(|line| split(line)).collect();
-            if values.len() < 3 || parts.iter().any(|(s, _)| *s != shape) {
+            let parts: Vec<_> = reads
+                .iter()
+                .map(|lines| lines.get(at).map(|line| split(line)))
+                .collect::<Option<_>>()?;
+            if parts
+                .iter()
+                .any(|(s, n)| *s != shape || n.len() != numbers.len())
+            {
                 return None;
             }
-            let numbers = numbers
-                .iter()
-                .enumerate()
-                .map(|(k, number)| {
-                    parts
-                        .iter()
-                        .all(|(_, all)| all.get(k) == Some(number))
-                        .then(|| number.clone())
+            let numbers = (0..numbers.len())
+                .map(|k| {
+                    let mut values: Vec<&String> = parts.iter().map(|(_, n)| &n[k]).collect();
+                    values.sort();
+                    values.dedup();
+                    match values.len() {
+                        1 => Some(Some(values[0].clone())),
+                        2 => None,
+                        _ => Some(None),
+                    }
                 })
-                .collect();
-            Some(Live { at, shape, numbers })
+                .collect::<Option<Vec<_>>>()?;
+            numbers
+                .contains(&None)
+                .then_some(Live { at, shape, numbers })
         })
         .collect()
 }
@@ -740,6 +743,14 @@ mod tests {
             page("AAPL • Bid $1,009.80", "$11.00", "$20.00", "$300.00"),
         ];
         let live = live_lines(&reads);
+        let mixed =
+            |bid: &str, total: &str| json!({"lines": [format!("Bid {bid} • Total {total}")]});
+        let once = [mixed("$1", "$30"), mixed("$2", "$30"), mixed("$3", "$300")];
+        assert_eq!(
+            live_lines(&once),
+            [],
+            "a total that changed once binds its line"
+        );
         let print = fingerprint(&issued, false, &live);
         let ticked = page("AAPL • Bid $3.10", "$9.00", "$20.00", "$30.00");
         assert_eq!(fingerprint(&ticked, false, &live), print);
