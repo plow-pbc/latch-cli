@@ -461,7 +461,9 @@ again. A running host checks for a new release once a day and shows it in
 `latch` and on its dashboard. On a Mac, Latch's window also checks every few
 hours (Settings turns that off) and shows **Update** in its
 toolbar; clicking it runs `latch update`, and the window opens again on the
-new version. Nothing installs on its own.
+new version. Latch itself never installs on its own. Each time the Mac app
+opens, it installs `kitchen` and `plow` if missing and updates an older
+release of either.
 
 An agent runs `latch update` on its own computer too, where latch is
 installed alone (`install.sh --client-only`) and no host runs. An agent's

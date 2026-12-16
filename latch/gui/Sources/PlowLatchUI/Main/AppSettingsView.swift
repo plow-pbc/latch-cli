@@ -17,11 +17,18 @@ struct AppSettingsView: View {
                     Button(app.checkingUpdate ? "Checking…" : "Check Now") { Task { await app.checkForUpdate() } }
                         .disabled(app.checkingUpdate || app.installingUpdate)
                 }
+                HStack {
+                    LabeledContent("kitchen and plow", value: clisText)
+                    if case .failed? = app.clis { Button("Retry") { Task { await app.ensureClis() } } }
+                }
+                if case let .failed(error)? = app.clis {
+                    ErrorText(error: error, titled: true).foregroundStyle(.red)
+                }
                 if case .failure? = app.update {
                     Text("Couldn't check for updates. Try again in a moment.").foregroundStyle(.red)
                 }
                 UpdateProgress()
-                Toggle("Check automatically", isOn: checksForUpdates)
+                Toggle("Check for Plow updates automatically", isOn: checksForUpdates)
             }
             Section {
                 if let name = app.status?.loggedInAs {
@@ -110,6 +117,16 @@ struct AppSettingsView: View {
 
     private var checksForUpdates: Binding<Bool> {
         Binding { app.checksForUpdates } set: { app.checksForUpdates = $0 }
+    }
+
+    private var clisText: String {
+        switch app.clis {
+        case .running?: return "Checking…"
+        case let .done(found)?:
+            return found.clis.map { "\($0.name) \($0.build.map { "build \($0)" } ?? "local build")" }.joined(separator: " · ")
+        case .failed?: return "Couldn't install or update"
+        case nil: return "Not checked yet"
+        }
     }
 
     private var updateText: String {

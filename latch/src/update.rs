@@ -15,8 +15,11 @@
 //! looks, once a day, and the newer build shows up in
 //! `status --local` and on its dashboard.
 
+mod clis;
 #[cfg(test)]
 mod tests;
+
+pub use clis::ensure as ensure_clis;
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -87,6 +90,8 @@ impl Release {
 /// Where releases come from, and what they must be signed with.
 pub struct Source {
     url: String,
+    /// The program its signatures must name.
+    program: &'static str,
     key: PublicKey,
     /// Who must have signed a macOS release's app; none elsewhere.
     signer: Option<Signer>,
@@ -103,6 +108,7 @@ impl Source {
     pub fn releases() -> Source {
         Source {
             url: RELEASES.to_string(),
+            program: "latch",
             key: PublicKey::from_base64(RELEASE_KEY).expect("the release key is valid"),
             signer: cfg!(target_os = "macos").then_some(APP_SIGNER),
         }
@@ -142,18 +148,54 @@ impl Source {
         tag: impl FnOnce(&[u8]) -> Result<String, Failure>,
     ) -> Result<Vec<u8>, Failure> {
         let bytes = self.get(path).await?;
-        let refused = |why: &str| {
-            let message = format!("{}/{path} {why}; nothing was installed", self.url);
-            Failure::new(code::bad_signature, message)
-        };
-        let signature = match self.get(&format!("{path}.minisig")).await {
+        let tag = tag(&bytes)?;
+        self.check(path, &bytes, &format!("{path}.minisig"), &tag)
+            .await?;
+        Ok(bytes)
+    }
+
+    /// Whether `bytes`, downloaded from `path`, are signed by the signature
+    /// at `signature` for release `tag` (see `check_signature`).
+    async fn check(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        signature: &str,
+        tag: &str,
+    ) -> Result<(), Failure> {
+        let refused =
+            |why: &str| Failure::new(code::bad_signature, format!("{}/{path} {why}", self.url));
+        let signature = match self.get(signature).await {
             Err(failure) if failure.code == "no_such_release" => {
                 return Err(refused("is not signed"));
             }
             signature => signature?,
         };
-        let tag = tag(&bytes)?;
-        check_signature(&self.key, &bytes, &signature, &tag).map_err(|why| refused(&why))?;
+        check_signature(&self.key, self.program, bytes, &signature, tag)
+            .map_err(|why| refused(&why))
+    }
+
+    /// `folder/file`, once release `tag`'s signed `folder/SHA256SUMS` lists
+    /// it with its digest.
+    async fn download(&self, folder: &str, tag: &str, file: &str) -> Result<Vec<u8>, Failure> {
+        let sums = self
+            .signed(&format!("{folder}/SHA256SUMS"), |_| Ok(tag.into()))
+            .await?;
+        let bytes = self.get(&format!("{folder}/{file}")).await?;
+        let listed = String::from_utf8_lossy(&sums)
+            .lines()
+            .find_map(|line| {
+                let (hash, name) = line.split_once("  ")?;
+                (name == file).then(|| hash.to_string())
+            })
+            .ok_or_else(|| {
+                let message = format!("{tag}'s SHA256SUMS does not list {file}");
+                Failure::new(code::bad_release, message)
+            })?;
+        if to_hex(&Sha256::digest(&bytes)) != listed {
+            let message = format!("the downloaded {file} is not the one {tag}'s SHA256SUMS lists");
+            return Err(Failure::new(code::bad_download, message));
+        }
         Ok(bytes)
     }
 
@@ -183,12 +225,13 @@ impl Source {
 }
 
 /// Why `signature`, a `.minisig` file, does not sign `bytes` with `key` as
-/// release `tag` of latch. Its trusted comment, which the signature covers,
-/// must be exactly `latch <tag>`: the key also signs other programs'
-/// releases, and none of them, nor another latch release, may pass for this
-/// one.
+/// release `tag` of `program`. Its trusted comment, which the signature
+/// covers, must be exactly `<program> <tag>`: the key also signs other
+/// programs' releases, and none of them, nor another release, may pass for
+/// this one.
 fn check_signature(
     key: &PublicKey,
+    program: &str,
     bytes: &[u8],
     signature: &[u8],
     tag: &str,
@@ -198,10 +241,10 @@ fn check_signature(
         .and_then(|text| Signature::decode(text).ok())
         .ok_or("has a signature that cannot be read")?;
     key.verify(bytes, &signature, false)
-        .map_err(|_| "is not signed with latch's release key")?;
+        .map_err(|_| format!("is not signed with {program}'s release key"))?;
     let comment = signature.trusted_comment();
-    if comment != format!("latch {tag}") {
-        return Err(format!("is signed for {comment:?}, not latch {tag}"));
+    if comment != format!("{program} {tag}") {
+        return Err(format!("is signed for {comment:?}, not {program} {tag}"));
     }
     Ok(())
 }
@@ -222,8 +265,14 @@ pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> 
     };
     let mut signature = file.as_os_str().to_owned();
     signature.push(".minisig");
-    check_signature(&key, &read(file)?, &read(Path::new(&signature))?, tag)
-        .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
+    check_signature(
+        &key,
+        "latch",
+        &read(file)?,
+        &read(Path::new(&signature))?,
+        tag,
+    )
+    .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
     Ok(json!({ "verified": file }))
 }
 
@@ -470,28 +519,9 @@ async fn install(
 ) -> Result<(), Failure> {
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
-    let sums_path = format!("{folder}/SHA256SUMS");
-    let sums = source
-        .signed(&sums_path, |_| Ok(release.tag.clone()))
+    let archive = source
+        .download(&folder, &release.tag, &format!("{name}.tar.gz"))
         .await?;
-    let archive = source.get(&format!("{folder}/{name}.tar.gz")).await?;
-    let listed = String::from_utf8_lossy(&sums)
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once("  ")?;
-            (file == format!("{name}.tar.gz")).then(|| hash.to_string())
-        })
-        .ok_or_else(|| {
-            let message = format!("{}'s SHA256SUMS does not list {name}.tar.gz", release.tag);
-            Failure::new(code::bad_release, message)
-        })?;
-    if to_hex(&Sha256::digest(&archive)) != listed {
-        let message = format!(
-            "the downloaded {name}.tar.gz is not the one {}'s SHA256SUMS lists; nothing was installed",
-            release.tag
-        );
-        return Err(Failure::new(code::bad_download, message));
-    }
     let unpacked = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
     let path = unpacked.path().join(format!("{name}.tar.gz"));
     std::fs::write(&path, &archive).map_err(|err| io_failure(&path.display().to_string(), err))?;
@@ -523,7 +553,6 @@ async fn install(
         signer.check(&setup.join("Plow Latch.app")).await?;
     }
     let dir = state.path.canonicalize().unwrap_or(state.path.clone());
-    let (out, err) = crate::trace::output(&log)?;
     let mut installer = tokio::process::Command::new("sh");
     installer
         .arg(setup.join("install-binary.sh"))
@@ -532,22 +561,32 @@ async fn install(
     if let Some(bin) = bin {
         installer.arg("--bin-dir").arg(bin);
     }
-    let installed = installer
+    installer
         .args((!again).then_some("--non-interactive"))
         .args(helpers(&dir))
-        .arg(setup.join("latch"))
+        .arg(setup.join("latch"));
+    let what = format!("{}'s install-binary.sh", release.tag);
+    run_installer(state, &mut installer, &what).await
+}
+
+/// Runs `command`, an installer or updater, with no input; what it prints
+/// goes to trace.log, which a failure names.
+async fn run_installer(
+    state: &StateDir,
+    command: &mut tokio::process::Command,
+    what: &str,
+) -> Result<(), Failure> {
+    let log = crate::trace::file(state)?;
+    let (out, err) = crate::trace::output(&log)?;
+    let status = command
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
         .status()
-        .await
-        .map_err(|err| io_failure("install-binary.sh", err))?;
-    if !installed.success() {
-        let message = format!(
-            "{}'s install-binary.sh failed; its output, and what it says it left in place, is in {}",
-            release.tag,
-            state.path.join(crate::trace::FILE).display()
-        );
+        .await;
+    if !status.map_err(|err| io_failure(what, err))?.success() {
+        let log = state.path.join(crate::trace::FILE);
+        let message = format!("{what} failed; its output is in {}", log.display());
         return Err(Failure::new(code::install_failed, message));
     }
     Ok(())

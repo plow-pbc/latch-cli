@@ -301,6 +301,10 @@ pub enum Command {
     /// unless a host runs on the state folder; the installer runs it
     #[command(hide = true)]
     PruneHelpers,
+    /// Internal: the app's check that kitchen and plow are installed and
+    /// current, each from its own signed releases
+    #[command(hide = true)]
+    Clis,
     /// Internal: on a Mac, install.sh's check that FILE is signed, by
     /// FILE.minisig, with the release key it carries, as release TAG
     #[command(hide = true)]

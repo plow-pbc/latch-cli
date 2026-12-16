@@ -120,6 +120,7 @@ impl World {
     fn source(&self) -> Source {
         Source {
             url: self.server.url.clone(),
+            program: "latch",
             key: self.key.public(),
             signer: None,
         }
@@ -131,6 +132,15 @@ impl World {
             .lock()
             .unwrap()
             .insert(path.to_string(), bytes);
+    }
+
+    /// `folder/SHA256SUMS`, signed with `comment`.
+    fn put_sums(&self, folder: &str, sums: String, comment: &str) {
+        self.put(
+            &format!("{folder}/SHA256SUMS.minisig"),
+            self.key.sign(sums.as_bytes(), comment),
+        );
+        self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
     }
 
     /// Where the stand-in install-binary.sh writes its arguments.
@@ -172,12 +182,7 @@ impl World {
         );
         let folder = format!("releases/{}", release.tag);
         self.put(&format!("{folder}/{name}.tar.gz"), archive);
-        self.put(
-            &format!("{folder}/SHA256SUMS.minisig"),
-            self.key
-                .sign(sums.as_bytes(), &format!("latch {}", release.tag)),
-        );
-        self.put(&format!("{folder}/SHA256SUMS"), sums.into_bytes());
+        self.put_sums(&folder, sums, &format!("latch {}", release.tag));
         release
     }
 
@@ -384,11 +389,7 @@ async fn what_tar_and_the_installer_print_goes_to_trace_log() {
         name.rsplit('/').next().unwrap()
     );
     world.put(&name, garbage);
-    world.put(
-        "releases/v0.1.0-1329/SHA256SUMS.minisig",
-        world.key.sign(sums.as_bytes(), "latch v0.1.0-1329"),
-    );
-    world.put("releases/v0.1.0-1329/SHA256SUMS", sums.into_bytes());
+    world.put_sums("releases/v0.1.0-1329", sums, "latch v0.1.0-1329");
     let before = world.trace_log().len();
     let failure = update(&world.state, &world.source(), Some(1328), None, None, false)
         .await
@@ -873,4 +874,101 @@ async fn a_check_that_never_answers_times_out() {
         .unwrap_err();
     assert_eq!(failure.code, "timed_out", "{}", failure.message);
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+/// `cli`, released from this world's server: release 15 at its own paths,
+/// signed with this world's key. Its install.sh writes down its arguments
+/// and puts build 15 in ~/.local/bin.
+fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
+    cli.source.url = world.server.url.clone();
+    cli.source.key = world.key.public();
+    let name = cli.source.program;
+    let tag = format!("{}v0.1.0-15", if name == "plow" { "plow-" } else { "" });
+    let script = format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" > \"$HOME/{name}-installer\"\n\
+         mkdir -p \"$HOME/.local/bin\"\n\
+         printf '#!/bin/sh\\necho \"{name} 0.1.0 (15)\"\\n' > \"$HOME/.local/bin/{name}\"\n\
+         chmod 755 \"$HOME/.local/bin/{name}\"\n"
+    );
+    let sums = format!("{}  install.sh\n", to_hex(&Sha256::digest(&script)));
+    let comment = format!("{name} {tag}");
+    let folder = format!("{}/{tag}", cli.folder);
+    world.put(&format!("{folder}/install.sh"), script.into_bytes());
+    world.put_sums(&folder, sums, &comment);
+    let latest = format!("{{\"tag\":\"{tag}\"}}").into_bytes();
+    world.put(
+        &format!("{folder}/latest.json.minisig"),
+        world.key.sign(&latest, &comment),
+    );
+    world.put(cli.latest, latest);
+    cli
+}
+
+/// A missing program is installed by its release's own installer, which
+/// is never asked to run plow's setup; an older one is updated by its own
+/// `update`, or its installer when it has none; a current one is kept.
+#[tokio::test]
+async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&home).unwrap();
+    let plow = cli(&world, clis::Cli::plow());
+    let answer = plow.ensure(&world.state, &home).await.unwrap();
+    assert_eq!(answer, json!({"name": "plow", "build": 15}));
+    let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
+    // No setup, and no shell whose profile plow's installer would edit.
+    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh\n");
+
+    // kitchen 14, whose `update` takes it to 15.
+    let kitchen = cli(&world, clis::Cli::kitchen());
+    let script = "#!/bin/sh\ncase \"$1\" in --version) echo \"kitchen 0.1.0 ($(cat \"$0.build\"))\" ;; update) echo 15 > \"$0.build\" ;; esac\n";
+    std::fs::write(bin.join("kitchen"), script).unwrap();
+    std::fs::write(bin.join("kitchen.build"), "14").unwrap();
+    let mut permissions = std::fs::metadata(bin.join("kitchen"))
+        .unwrap()
+        .permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(bin.join("kitchen"), permissions).unwrap();
+    let answer = kitchen.ensure(&world.state, &home).await.unwrap();
+    assert_eq!(answer["build"], 15);
+    assert!(!home.join("kitchen-installer").exists());
+
+    // Each installed plow: an older one, numbered or from before plow
+    // numbered its builds, is installed over; a current or local one is kept.
+    let marker = home.join("plow-installer");
+    std::fs::remove_file(&marker).unwrap();
+    for (version, expected, installs) in [
+        ("0.1.0 (14): commit 1a2b", json!(15), true),
+        ("0.1.0 (15): commit 1a2b", json!(15), false),
+        ("0.1.0 (commit 1a2b)", json!(15), true),
+        ("0.1.0 (commit 1a2b, local build)", Value::Null, false),
+    ] {
+        let reply = json!({ "version": version });
+        std::fs::write(bin.join("plow"), format!("#!/bin/sh\necho '{reply}'\n")).unwrap();
+        let answer = plow.ensure(&world.state, &home).await.unwrap();
+        assert_eq!(answer["build"], expected, "{version}");
+        assert_eq!(marker.exists(), installs, "{version}");
+        if installs {
+            std::fs::remove_file(&marker).unwrap();
+        }
+    }
+}
+
+/// An install.sh its release's signed SHA256SUMS lists with another digest,
+/// or leaves out, never runs.
+#[tokio::test]
+async fn an_unverified_installer_never_runs() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let plow = cli(&world, clis::Cli::plow());
+    let digest = to_hex(&Sha256::digest(b"another installer"));
+    for (file, expected) in [("install.sh", "bad_download"), ("other.sh", "bad_release")] {
+        let sums = format!("{digest}  {file}\n");
+        world.put_sums("releases/plow-v0.1.0-15", sums, "plow plow-v0.1.0-15");
+        let failure = plow.ensure(&world.state, &home).await.unwrap_err();
+        assert_eq!(failure.code, expected, "{}", failure.message);
+        assert!(!home.join("plow-installer").exists());
+    }
 }
