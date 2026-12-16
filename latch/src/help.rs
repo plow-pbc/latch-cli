@@ -213,7 +213,7 @@ const ENTRIES: &[Entry] = &[
         connector: None,
         examples: &[
             ex(
-                "An agent you run yourself",
+                "An agent you run yourself (STATE_DIR: the state_dir `latch status --local` prints)",
                 &[
                     "agents",
                     "new",
@@ -227,7 +227,7 @@ const ENTRIES: &[Entry] = &[
                 ],
             ),
             ex(
-                "An address a container can reach",
+                "An address a container can reach (STATE_DIR as above)",
                 &[
                     "agents",
                     "new",
