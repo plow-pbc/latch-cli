@@ -416,14 +416,22 @@ fn parse_onepassword_item(item: &Value) -> Result<Parsed, Failure> {
         return Err(usage("this 1Password item has no title"));
     }
     let fields = details["fields"].as_array().cloned().unwrap_or_default();
-    let named = |want: &str| {
+    // By name only a field 1Password designates as nothing else, and a
+    // concealed ("P") field is never the username.
+    let named = |want: &str, concealed: bool| {
         fields
             .iter()
             .find(|f| f["designation"] == want)
-            .or_else(|| fields.iter().find(|f| f["name"] == want))
+            .or_else(|| {
+                fields.iter().find(|f| {
+                    f["name"] == want
+                        && f["designation"].as_str().is_none_or(str::is_empty)
+                        && (concealed || f["type"] != "P")
+                })
+            })
             .and_then(|f| f["value"].as_str().map(str::to_string))
     };
-    let (password, username) = (named("password"), named("username"));
+    let (password, username) = (named("password", true), named("username", false));
     if password.is_none() && username.is_none() {
         return Err(usage(
             "this 1Password item has no username or password fields, so it does not look like a login",

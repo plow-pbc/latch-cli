@@ -193,6 +193,19 @@ fn onepassword_item_json() {
         .remove(0);
     let warned = parse_text(&no_password.to_string()).unwrap();
     assert!(warned.items[0].warnings.join(" ").contains("no password"));
+    // A secret field is never taken for the username, whatever its name.
+    for secret in [
+        json!({"value": "drop-secret", "name": "username", "type": "P", "designation": "password"}),
+        json!({"value": "drop-secret", "name": "username", "type": "P"}),
+    ] {
+        let mut misnamed: Value = serde_json::from_str(&onepassword_item(json!({}))).unwrap();
+        misnamed["details"]["fields"] = json!([secret]);
+        let parsed = parse_text(&misnamed.to_string());
+        let username = parsed
+            .ok()
+            .and_then(|p| login_of(&p.items[0]).username.clone());
+        assert_eq!(username, None, "{misnamed}");
+    }
     let mut empty: Value = serde_json::from_str(&onepassword_item(json!({}))).unwrap();
     empty["details"]["fields"] = json!([]);
     assert!(
