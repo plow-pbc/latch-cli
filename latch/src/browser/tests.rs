@@ -1550,8 +1550,16 @@ async fn a_wait_the_camoufox_helper_gives_up_on_is_a_command_left_unanswered() {
     let scratch_path = scratch.path().canonicalize().unwrap();
     let profile = profile::make(profile::of(&state, "test", "camoufox").unwrap()).unwrap();
     let proxy = super::egress::Proxy::start(true).unwrap().url();
-    let mut browser =
-        Camoufox::launch(&state, &profile, &scratch_path, HEADLESS, None, &proxy).unwrap();
+    let mut browser = Camoufox::launch(
+        &state,
+        &profile,
+        &scratch_path,
+        HEADLESS,
+        None,
+        None,
+        &proxy,
+    )
+    .unwrap();
     browser.navigate(&local_page()).unwrap();
     let pid = browser.pid() as libc::pid_t;
     // SAFETY: kill sends a signal and touches no Rust memory.
@@ -1566,6 +1574,44 @@ async fn a_wait_the_camoufox_helper_gives_up_on_is_a_command_left_unanswered() {
     browser.close();
     assert_eq!(tabs.unwrap()[0].title, "");
     assert!(missed);
+}
+
+/// A Camoufox window fits the screen it opens on, whatever size the
+/// profile's fingerprint gives it: macOS never delivers input aimed past
+/// the screen's edge, and Camoufox's input waits for it forever.
+#[tokio::test]
+async fn a_camoufox_window_fits_its_screen() {
+    use super::camoufox::{Camoufox, Screen};
+    use super::driver::Driver;
+    let (_dir, state, _area) = test_state("camoufox");
+    let scratch = tempfile::tempdir().unwrap();
+    let state = state.canonicalize().unwrap();
+    let scratch_path = scratch.path().canonicalize().unwrap();
+    let profile = profile::make(profile::of(&state, "test", "camoufox").unwrap()).unwrap();
+    let proxy = super::egress::Proxy::start(true).unwrap().url();
+    // Smaller than any window a fingerprint gives.
+    let screen = Screen {
+        width: 800.0,
+        height: 600.0,
+    };
+    let mut browser = Camoufox::launch(
+        &state,
+        &profile,
+        &scratch_path,
+        HEADLESS,
+        Some(screen),
+        None,
+        &proxy,
+    )
+    .unwrap();
+    browser.navigate(&local_page()).unwrap();
+    let sizes = browser
+        .eval("[outerWidth, outerHeight, document.documentElement.clientWidth]")
+        .unwrap();
+    browser.close();
+    let size = |at: usize| sizes[at].as_f64().unwrap();
+    assert!(size(0) <= 800.0 && size(1) <= 600.0, "{sizes}");
+    assert!(size(2) <= 800.0, "{sizes}");
 }
 
 /// A dialog the page opens on its own, between two calls, holds the page
