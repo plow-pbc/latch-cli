@@ -2800,7 +2800,7 @@ impl LivePlow {
             // As Plow lists them: one agent its owner runs, then any more.
             ("GET", "/v1/agents") if kind == "device" => (
                 200,
-                Value::Array([vec![json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research bot", "provider": "self_hosted",
+                Value::Array([vec![json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "provider": "self_hosted",
                         "line": {"uid": "line_agent", "object": "line", "provider_type": "imessage",
                                  "provider_key": "+14155550123", "display_name": "Research line",
                                  "card_url": format!("{}/cards/research.vcf", self.url)},
@@ -4053,7 +4053,7 @@ fn agents_are_listed_for_the_owner_with_their_standing_on_a_host() {
     let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert_eq!(
         listed,
-        json!({"host": null, "agents": [{"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research bot", "kind": "own",
+        json!({"host": null, "agents": [{"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "kind": "own",
                "cloud_kind": null, "line": {"number": "+14155550123", "name": "Research line",
                                             "card_url": format!("{}/cards/research.vcf", plow.url)},
                "created_at": "2026-10-20T10:00:00Z", "status": null, "failure_code": null,
