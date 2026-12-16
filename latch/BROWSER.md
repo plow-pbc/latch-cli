@@ -618,10 +618,11 @@ terms, in the layout it was reviewed in. When it issues the
 confirmation, the decision model reads each line around the element and
 says whether it is such a term (an item, quantity, price or limit,
 total, fee, account, address or recipient); when in doubt a line counts
-as one. A term line is bound exactly; any other line only by its place,
-so text the page changes on its own (a live quote, a clock, a counter,
-an ad) leaves the confirmation valid, while a line added or removed
-makes it stale. Otherwise it is
+as one. A term line is bound exactly; any other line, and the page's
+title, only by its words, so numbers the page changes on its own (a live
+quote, a clock, a counter) leave the confirmation valid, while new
+wording (an ad turned into a fee, another instrument in the title) or a
+line added or removed makes it stale. Otherwise it is
 `confirm_stale` with a fresh page (a total that changes from $10.00 to
 $100.00 is refused, even with the same ref, URL and button name). It needs
 no new risk decision, so it still works while the model is down; an

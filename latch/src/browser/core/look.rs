@@ -598,22 +598,29 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 /// acts on, and either (`terms` None) the title and every line around it
 /// as they are, or, for a confirmation, the fields it submits and the lines
 /// around it laid out as reviewed: each one `terms` marks (it states what
-/// the action submits, pays or sends) exactly, every other one by its place
-/// alone. A confirmation, and an action judged on that context, hold only
-/// while it is unchanged.
+/// the action submits, pays or sends) exactly, the title and every other
+/// line by its words alone, so only their numbers may change. A
+/// confirmation, and an action judged on that context, hold only while it
+/// is unchanged.
 pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
+    let words = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphabetic())
+            .collect::<String>()
+    };
     let context = match terms {
         None => json!([reviewed["title"], reviewed["lines"]]),
         Some(terms) => {
-            let lines: Vec<Value> = strings(&reviewed["lines"])
+            let lines: Vec<String> = strings(&reviewed["lines"])
                 .into_iter()
                 .enumerate()
                 .map(|(at, line)| match terms.get(at) {
-                    Some(true) => json!(line),
-                    _ => Value::Null,
+                    Some(true) => line,
+                    _ => words(&line),
                 })
                 .collect();
-            json!([lines, reviewed["values_print"]])
+            let title = words(reviewed["title"].as_str().unwrap_or_default());
+            json!([title, lines, reviewed["values_print"]])
         }
     };
     let bound = json!([

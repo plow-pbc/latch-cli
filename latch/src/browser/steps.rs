@@ -1629,10 +1629,21 @@ mod tests {
         repriced["lines"][0] = json!("Total $100.00");
         assert_ne!(fingerprint(&reviewed, None), fingerprint(&repriced, None));
         let terms = [true, false];
-        assert_ne!(
-            fingerprint(&reviewed, Some(&terms)),
-            fingerprint(&repriced, Some(&terms))
-        );
+        let bound = |lines: [&str; 2], title: &str| {
+            let mut now = reviewed.clone();
+            now["lines"] = json!(lines);
+            now["title"] = json!(title);
+            fingerprint(&now, Some(&terms))
+        };
+        let issued = bound(["Total $10.00", "Bid $1.00"], "ACME $1.00");
+        assert_eq!(issued, bound(["Total $10.00", "Bid $1.20"], "ACME $1.20"));
+        for changed in [
+            bound(["Total $100.00", "Bid $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Fee $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Bid $1.00"], "OTHER $1.00"),
+        ] {
+            assert_ne!(issued, changed);
+        }
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""

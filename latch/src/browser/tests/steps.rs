@@ -666,14 +666,28 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let text = h.text().await;
     assert!(text.contains("$100.00") && !text.contains("Order placed"));
 
-    // A quote and an ad that change on their own do not make it stale; a
-    // change to the order does.
+    // A quote that ticks on its own does not make it stale; new wording
+    // in a line that is no term (an ad turned into a fee), or in the
+    // title (another instrument), does, as does a change to the order.
+    for script in [
+        "document.getElementById('ad').textContent = 'Service fee $50.00'",
+        "document.title = 'Trade OTHER · Broker'",
+    ] {
+        let page = h.open(&format!("{site}/quote.html")).await;
+        let place = find(&page, "button", "Place order");
+        let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+        h.call("eval", json!({"script": script})).await;
+        let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+        assert_eq!(
+            refused(&changed),
+            (Exit::Denied, "confirm_stale"),
+            "{script}"
+        );
+    }
     let page = h.open(&format!("{site}/quote.html")).await;
     let place = find(&page, "button", "Place order");
     let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
     tokio::time::sleep(Duration::from_millis(1000)).await;
-    let ad = "document.getElementById('ad').textContent = 'Sponsored: Refer a friend'";
-    h.call("eval", json!({"script": ad})).await;
     let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
     assert_eq!(bought["steps"][0]["outcome"], "dispatched");
     assert_eq!(bought["page"]["title"], "Order · Shop");
