@@ -97,13 +97,24 @@ pub struct StateDir {
     pub path: PathBuf,
 }
 
+/// The state folder `home` uses when none is named: `~/.latch` where an
+/// earlier install made one, else `~/.plow/host`.
+fn default_in(home: &Path) -> PathBuf {
+    let earlier = home.join(".latch");
+    if earlier.exists() {
+        earlier
+    } else {
+        home.join(".plow/host")
+    }
+}
+
 impl StateDir {
-    /// `--state-dir` if given, else `~/.latch`.
+    /// `--state-dir` if given, else the home's default (`default_in`).
     pub fn new(flag: Option<PathBuf>) -> Result<StateDir, Failure> {
         let path = match flag {
             Some(path) => path,
             None => match std::env::home_dir() {
-                Some(home) => home.join(".latch"),
+                Some(home) => default_in(&home),
                 None => {
                     let message = "no home directory; pass --state-dir".to_string();
                     return Err(Failure::new(code::no_state_dir, message));
@@ -135,7 +146,8 @@ impl StateDir {
     /// Refuses unmarked peer state and folders of another format.
     /// Missing, empty or plugin-only folders are initialized only by `create`;
     /// an empty lock file a command left there holds no state either, nor
-    /// does the Finder's `.DS_Store`, nor `leftovers/`, nor `app-update/`,
+    /// does the Finder's `.DS_Store`, nor `leftovers/`, nor `agents/`, where the
+    /// guide keeps agents' credential files, nor `app-update/`,
     /// where the app has a first `latch update` write. In the default
     /// folder, anything else without a marker is what an older install left:
     /// it is moved into `leftovers/` (`move_aside`), never read or deleted,
@@ -209,7 +221,7 @@ impl StateDir {
         for entry in fs::read_dir(&self.path)? {
             let entry = entry?;
             let path = entry.path();
-            let ours = (["plugins", "leftovers", "app-update"]
+            let ours = (["plugins", "leftovers", "app-update", "agents"]
                 .map(std::ffi::OsStr::new)
                 .contains(&&*entry.file_name())
                 && path.is_dir())
@@ -634,6 +646,8 @@ mod tests {
         let state = StateDir::new(Some(dir.path().join(".latch"))).unwrap();
         let leave = |state: &StateDir| {
             fs::create_dir_all(state.path.join("plugins/gog")).unwrap();
+            fs::create_dir_all(state.path.join("agents")).unwrap();
+            fs::write(state.path.join("agents/scout.env"), "PLOW_AGENT_TOKEN=x").unwrap();
             fs::write(state.path.join("dev.json"), "{\"mcpServers\": {}}").unwrap();
             fs::write(state.path.join("mba.json"), "{\"mcpServers\": {}}").unwrap();
             fs::write(state.path.join(".DS_Store"), "finder").unwrap();
@@ -684,6 +698,7 @@ mod tests {
         let mode = fs::metadata(&aside).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode, 0o700);
         assert!(state.path.join("plugins/gog").is_dir());
+        assert!(state.path.join("agents/scout.env").is_file());
         assert!(state.path.join(".DS_Store").is_file());
         state.create().unwrap();
         assert!(state.path.join("latch.json").is_file());

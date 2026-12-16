@@ -460,14 +460,15 @@ fn an_agents_status_offers_no_owners_command() {
 
 /// A machine whose commands run with a home that is not where latch's state
 /// lives (`HOME=/`) finds it through `LATCH_STATE_DIR`; `--state-dir` still wins.
+/// With neither, a home keeps an existing `~/.latch`, else uses `~/.plow/host`.
 #[test]
 fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     let (dir, token_file, _server) = logged_in_agent(vec![]);
     let state = dir.path().join("state");
-    let status = |state_dir: Option<&Path>, flag: Option<&Path>| {
+    let status = |home: &Path, state_dir: Option<&Path>, flag: Option<&Path>| {
         let mut command = latch_process();
         command
-            .env("HOME", "/")
+            .env("HOME", home)
             .env("PLOW_TOKEN_FILE", &token_file)
             .env_remove("LATCH_STATE_DIR");
         if let Some(dir) = state_dir {
@@ -480,14 +481,27 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    let found = status(Some(&state), None);
+    let root = Path::new("/");
+    let found = status(root, Some(&state), None);
     assert_eq!(found["login"]["kind"], "agent", "{found}");
     assert_eq!(found["state_dir"], json!(state.canonicalize().unwrap()));
     let elsewhere = dir.path().join("elsewhere");
-    let flagged = status(Some(&state), Some(&elsewhere));
+    let flagged = status(root, Some(&state), Some(&elsewhere));
     assert_eq!(flagged["login"], Value::Null, "{flagged}");
-    let unset = status(None, None);
+    let unset = status(root, None, None);
     assert_eq!(unset["login"], Value::Null, "{unset}");
+
+    fs::create_dir(dir.path().join("home")).unwrap();
+    let home = dir.path().join("home").canonicalize().unwrap();
+    let fresh = status(&home, None, None);
+    assert_eq!(fresh["state_dir"], json!(home.join(".plow/host")));
+    fs::create_dir(home.join(".latch")).unwrap();
+    assert_eq!(
+        status(&home, None, None)["state_dir"],
+        json!(home.join(".latch"))
+    );
+    let named = status(&home, Some(&state), None);
+    assert_eq!(named["state_dir"], json!(state.canonicalize().unwrap()));
 }
 
 #[test]

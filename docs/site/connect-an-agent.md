@@ -29,10 +29,11 @@ latch agents lines
 
 **2. Register the agent.** This tells Plow about an agent you run yourself
 (that's what `--own` means), on that line, and writes its credential to a new
-file that only you can read, under `~/.latch`, which hosts keep from agents:
+file that only you can read, in latch's state folder, which hosts keep from
+agents. `STATE_DIR` is the `state_dir` that `latch status --local` prints:
 
 ```sh host
-latch agents new --own --name my-agent --line LINE --credential-file ~/.latch/agents/my-agent.env
+latch agents new --own --name my-agent --line LINE --credential-file STATE_DIR/agents/my-agent.env
 ```
 
 `LINE` is a line's number from `latch agents lines`. The file is new. Latch
@@ -40,17 +41,17 @@ makes it private (mode 600), and its folder too (mode 700) if it is missing.
 It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
 
-**3. Give the agent its credential.** If the file isn't already in the
-agent's home, make the folder there with `mkdir -p -m 700 ~/.latch/agents`
-and copy only `my-agent.env` into it. Once it's in place, keep it private,
+**3. Give the agent its credential.** If the agent runs on another machine,
+copy only `my-agent.env` into a private folder (`mkdir -p -m 700`) in its home.
+`FILE` is its path there, or the `credential_file` step 2 returned. Keep it private,
 load it, choose the agent's state folder, follow the
 [agent install](index.md#install-on-an-agent) with its `PATH` step, and log
 in:
 
 ```sh agent
-chmod 600 ~/.latch/agents/my-agent.env
+chmod 600 FILE
 set -a
-. ~/.latch/agents/my-agent.env
+. FILE
 set +a
 export LATCH_STATE_DIR=~/latch-agent
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh --client-only
@@ -104,7 +105,7 @@ lowercase hex characters in `DIGEST`.
 | `--token-file FILE`, for another account | `latch --state-dir DIR login`, then use `--state-dir DIR` on each command |
 | `lines` | `latch agents lines` |
 | `agents` | `latch agents`; for one agent, `latch agents show NAME` |
-| `mint LINE` | `latch agents new --own --name NAME --line LINE --credential-file ~/.latch/agents/NAME.env` |
+| `mint LINE` | `latch agents new --own --name NAME --line LINE --credential-file STATE_DIR/agents/NAME.env` |
 | `mint LINE --agent-api-base URL` | Add `--agent-api-url URL` to that command. |
 | `deploy exe:SLUG --line LINE` | `latch agents new --cloud exe:SLUG --name NAME --line LINE` |
 | `deploy REF --line LINE` | `latch agents new --image REF --name NAME --line LINE` |
@@ -120,7 +121,7 @@ Register the agent with [steps 1 and 2](#your-own-agent) first. If the
 container reaches Plow at another address, add `--agent-api-url URL` when you
 register, such as `--agent-api-url http://host.docker.internal:18934` for a
 local stack. Point an existing Compose project's service at the file with
-`env_file: ${HOME}/.latch/agents/my-agent.env`. The file stays outside the
+`env_file:` set to the `credential_file` that registering returned. The file stays outside the
 project, so neither git nor the image build picks it up. Then start it:
 
 ```sh host

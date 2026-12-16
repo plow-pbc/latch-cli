@@ -113,7 +113,7 @@ done
 if [ -n "$client_only" ]; then
   echo 'Binary defaults to ~/.local/bin (override with --bin-dir); installing latch alone, for asking hosts.'
 else
-  echo 'Binary defaults to ~/.local/bin (override with --bin-dir); gog uses ~/.latch/plugins (override with --state-dir).'
+  echo 'Binary defaults to ~/.local/bin (override with --bin-dir); gog goes in the state folder (override with --state-dir).'
 fi
 if [ "$(uname -s)" = Darwin ]; then
   echo 'On macOS latch lives in /Applications/Plow Latch.app (~/Applications if you cannot write /Applications); ~/.local/bin/latch links to it.'
