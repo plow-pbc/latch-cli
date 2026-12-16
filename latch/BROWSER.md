@@ -613,7 +613,11 @@ with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
 only while the element and the reviewed lines are unchanged; otherwise
 `confirm_stale` with a fresh page (a total that changes from $10.00 to
-$100.00 is refused, even with the same ref, URL and button name). It needs
+$100.00 is refused, even with the same ref, URL and button name). A
+line that changes on its own, such as a live quote, is the exception:
+latch reads the context again up to two seconds after its review before
+issuing the confirmation, and a line that changed only in its numbers by
+then is bound by its words alone. It needs
 no new risk decision, so it still works while the model is down; an
 agent's confirmation still needs the gatekeeper, and without it stops with
 `gatekeeper_unavailable`. A
