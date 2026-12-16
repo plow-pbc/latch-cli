@@ -114,7 +114,7 @@ each is skipped once done, so you can run setup again at any time:
    the next step. With Google on, setup asks whether to add another account
    (`latch plugins enable google --add-account`); Enter moves on.
 3. **On a Mac, turn on Messages and Contacts.** These need Full Disk Access
-   for the Plow Latch app.
+   for the Plow app.
 4. **Set the device rule**, when there is none yet: it asks “Always
    deny:” for anything agents must never do on this machine, whatever you
    tell them (`latch rules set TEXT`). Enter leaves it empty: nothing

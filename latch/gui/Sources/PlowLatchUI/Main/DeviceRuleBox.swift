@@ -17,7 +17,7 @@ struct DeviceRuleBox: View {
             Label { ErrorText(error: error, host: host.spoken) } icon: { Image(systemName: "exclamationmark.triangle") }
                 .foregroundStyle(.secondary)
         case let .success(show)? where show.older:
-            Label("\(host.isThisMac ? "This Mac" : host.name) runs an older latch. Update Latch there to choose what agents are always denied.",
+            Label("Update Plow on \(host.spoken) to choose what agents are always denied.",
                   systemImage: "arrow.down.circle")
                 .foregroundStyle(.secondary)
         case .success?:

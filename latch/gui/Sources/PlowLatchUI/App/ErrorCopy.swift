@@ -4,7 +4,7 @@ import SwiftUI
 /// sentence of its own; latch's message is only ever shown under Details.
 nonisolated enum ErrorCopy {
     /// Where nothing else says what failed.
-    static let fallback = "Latch couldn't do that."
+    static let fallback = "Plow couldn't do that."
     /// How the sentences name this Mac's own host.
     static let thisMac = "this Mac"
 
@@ -28,35 +28,35 @@ nonisolated enum ErrorCopy {
         let Name = host == thisMac ? "This Mac" : host ?? "The host"
         if place == .devices, failure.code == "not_found" { return "That device isn't in your account any more." }
         return switch failure.code {
-        case "host_unreachable": "Latch couldn't reach \(name), so nothing changed. Try again."
-        case "host_offline": "\(Name) is offline, so nothing changed. Start Latch there, then try again."
-        case "host_stopped": "Latch stopped on \(name). Try again once it's running."
+        case "host_unreachable": "Plow couldn't reach \(name), so nothing changed. Try again."
+        case "host_offline": "\(Name) is offline, so nothing changed. Start Plow there, then try again."
+        case "host_stopped": "Plow stopped on \(name). Try again once it's running."
         case "record_too_large": "Activity from \(name) stops at a record too large to send here. See the rest on \(name) itself."
         case "host_outdated":
-            "\(Name)'s Latch can't check an import against its preview, so nothing was imported. Update Latch there, then import again."
-        case "serve_required": "Latch on this Mac isn't answering. Start or restart it in Host Settings, then try again."
-        case "other_version": "Another version of Latch is already running on this Mac. Stop it, then start this one."
+            "\(Name)'s Plow can't check an import against its preview, so nothing was imported. Update Plow there, then import again."
+        case "serve_required": "Plow on this Mac isn't answering. Start or restart it in Host Settings, then try again."
+        case "other_version": "Another version of Plow is already running on this Mac. Stop it, then start this one."
         case "not_logged_in": "This Mac isn't logged in to Plow. Log in, then try again."
         case "plow_unreachable": "Plow can't be reached right now. Check your internet connection, then try again."
         case "plow_error": "Plow couldn't answer just now. Try again in a moment."
         case "plow_denied": "Plow didn't accept this Mac's login for that."
         case "gatekeeper_unavailable": "The Gatekeeper couldn't judge this. Try again in a moment."
-        case "messages_not_installed": "Latch's Messages reader is unavailable. Install Latch again, then try again."
+        case "messages_not_installed": "Plow's Messages reader is unavailable. Install Plow again, then try again."
         // Installing a release: an update, or finishing the first install.
-        case "releases_unreachable": "Latch couldn't download the files it needs. Check Details."
-        case "bad_download": "Latch couldn't verify or unpack the download. Check Details."
+        case "releases_unreachable": "Plow couldn't download the files it needs. Check Details."
+        case "bad_download": "Plow couldn't verify or unpack the download. Check Details."
         // The device rule.
         case "rules_too_long": "This is too long to save: what agents are always denied must fit within 8 KB. Shorten it, then save again."
-        case "bad_rules": "Latch can't read what agents are always denied on \(name). Check Details."
+        case "bad_rules": "Plow can't read what agents are always denied on \(name). Check Details."
         // Vault.
-        case "bad_item": "This item wasn't saved because Latch can't use one of its values. Check Details."
-        case "bad_values": "Latch couldn't read this item's fields. Nothing was saved."
+        case "bad_item": "This item wasn't saved because Plow can't use one of its values. Check Details."
+        case "bad_values": "Plow couldn't read this item's fields. Nothing was saved."
         case "stdin_too_big": "This item's fields are too large to save. Use less text, then try again."
         case "no_such_item": "That item isn't in the vault on \(name) any more."
         case "bad_import":
-            "Latch can't read this file as a passwords export. It reads exports from Apple Passwords, 1Password, Chrome and Bitwarden; Details says what's wrong with this one."
+            "Plow can't read this file as a passwords export. It reads exports from Apple Passwords, 1Password, Chrome and Bitwarden; Details says what's wrong with this one."
         case "file_too_large": "This file is too large to import. Choose a smaller export file."
-        case "local_file": "Latch couldn't read this file. Choose it again, or pick another."
+        case "local_file": "Plow couldn't read this file. Choose it again, or pick another."
         case "bad_pick": "The selected rows no longer match this export, so nothing was imported. Choose the file again."
         case "import_expired": "The import timed out before anything was saved. Start the import again."
         // Agents, hosts and devices.
@@ -67,14 +67,14 @@ nonisolated enum ErrorCopy {
         case "credential_file_exists":
             "A file with that name is already there, so no agent was created. Choose a new file name."
         case "credential_file_unwritable":
-            "Latch couldn't create the credential file there, so no agent was created. Choose another folder."
+            "Plow couldn't create the credential file there, so no agent was created. Choose another folder."
         case "invalid_request": "Plow didn't accept these details. Check them, then try again."
         case "no_such_agent": "That agent isn't in your account any more."
         case "unknown_host": "\(Name) isn't one of your hosts any more."
         case "own_machine": "This is the Mac you're using. Log out in Settings to remove it."
         // Logging in and starting.
-        case "not_configured": "Latch is missing information it needs to log in."
-        case "nothing_to_start_again": "Latch has no saved start settings. Try starting Latch again."
+        case "not_configured": "Plow is missing information it needs to log in."
+        case "nothing_to_start_again": "Plow has no saved start settings. Try starting Plow again."
         default: nil
         }
     }
@@ -94,9 +94,9 @@ nonisolated enum ErrorCopy {
     /// alone, without a step to take.
     static func fact(_ error: LatchError, host: String) -> String? {
         switch error.code {
-        case "host_unreachable": "Latch couldn't reach \(host)."
+        case "host_unreachable": "Plow couldn't reach \(host)."
         case "host_offline": "\(host) is offline."
-        case "host_stopped": "Latch stopped on \(host)."
+        case "host_stopped": "Plow stopped on \(host)."
         default: nil
         }
     }

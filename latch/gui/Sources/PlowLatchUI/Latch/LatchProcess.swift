@@ -167,7 +167,7 @@ nonisolated final class LatchProcess: @unchecked Sendable {
                 running[ObjectIdentifier(process)] = process
             }
         } catch {
-            throw LatchError.unreachable("Latch couldn't start.", detail: error.localizedDescription)
+            throw LatchError.unreachable("Plow couldn't start.", detail: error.localizedDescription)
         }
     }
 
@@ -218,7 +218,7 @@ nonisolated final class LatchProcess: @unchecked Sendable {
         var pid: pid_t = 0
         let spawned = posix_spawn(&pid, executable.path, &actions, &attributes, argv, envp)
         guard spawned == 0 else {
-            throw LatchError.unreachable("Latch couldn't start.", detail: String(cString: strerror(spawned)))
+            throw LatchError.unreachable("Plow couldn't start.", detail: String(cString: strerror(spawned)))
         }
         if let started = startTime(pid) { try? "\(pid) \(started)".write(to: record, atomically: true, encoding: .utf8) }
         // Waited for off Swift's threads; a cancelled caller leaves it
@@ -238,7 +238,7 @@ nonisolated final class LatchProcess: @unchecked Sendable {
         }
         guard let status else {
             let minutes = Int(within.components.seconds / 60)
-            throw LatchError.unreachable("Latch's update didn't finish.",
+            throw LatchError.unreachable("Plow's update didn't finish.",
                                          detail: "The update was still running after \(minutes) minutes. Retry stops it and starts again.")
         }
         try? FileManager.default.removeItem(at: record)
@@ -293,7 +293,7 @@ nonisolated final class LatchProcess: @unchecked Sendable {
         // Not latch's error JSON: the exit status and the end of what it
         // printed go along as detail.
         let text = String(decoding: stderr.suffix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        return .unreachable("Latch couldn't complete this step.", detail: "exit \(status)\(text.isEmpty ? "" : ": \(text)")")
+        return .unreachable("Plow couldn't complete this step.", detail: "exit \(status)\(text.isEmpty ? "" : ": \(text)")")
     }
 }
 

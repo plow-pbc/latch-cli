@@ -12,7 +12,7 @@ struct AppSettingsView: View {
         Form {
             Section("Updates") {
                 HStack {
-                    LabeledContent("Latch", value: updateText)
+                    LabeledContent("Plow", value: updateText)
                     if app.updateAvailable, !app.updateInstalled { InstallUpdateButton() }
                     Button(app.checkingUpdate ? "Checking…" : "Check Now") { Task { await app.checkForUpdate() } }
                         .disabled(app.checkingUpdate || app.installingUpdate)
@@ -93,7 +93,7 @@ struct AppSettingsView: View {
                 }
             }
         } message: {
-            Text("Latch stops here and this Mac leaves your Plow account. Its vault and activity stay, readable after you log in again.")
+            Text("Plow stops here and this Mac leaves your account. Its vault and activity stay, readable after you log in again.")
         }
         .alert("Still in your Plow account", isPresented: logOutWarningBinding) {
             Button("OK") { app.acknowledgeLogOutWarning() }
@@ -163,7 +163,7 @@ struct UpdateProgress: View {
         if app.installingUpdate {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Latch will restart.")
+                Text("Plow will restart.")
                     .foregroundStyle(.secondary)
             }
         } else if let error = app.installUpdateError {
@@ -173,7 +173,7 @@ struct UpdateProgress: View {
             }
             .foregroundStyle(.red)
         } else if app.updateInstalled {
-            Text("Installed. Reopen Latch.").foregroundStyle(.secondary)
+            Text("Installed. Reopen Plow.").foregroundStyle(.secondary)
         }
     }
 }
@@ -202,7 +202,7 @@ struct UpdatePill: View {
         .buttonStyle(.plain)
         .disabled(app.installingUpdate)
         .help(app.availableBuild.map { "Install build \($0)" } ?? "Install update")
-        .accessibilityLabel(app.installingUpdate ? "Updating Latch" : "Update Latch")
+        .accessibilityLabel(app.installingUpdate ? "Updating Plow" : "Update Plow")
     }
 }
 

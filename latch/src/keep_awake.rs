@@ -239,7 +239,7 @@ mod macos {
     /// `kIOPMAssertionLevelOn`.
     const LEVEL_ON: u32 = 255;
     /// The name `pmset -g assertions` and Activity Monitor show.
-    const NAME: &str = "Plow Latch: keeping this Mac reachable for your agents";
+    const NAME: &str = "Plow: keeping this Mac reachable for your agents";
 
     /// What powers the Mac now. A Mac with no battery says AC.
     fn power() -> Power {
