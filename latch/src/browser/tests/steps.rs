@@ -659,6 +659,24 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let text = h.text().await;
     assert!(text.contains("$100.00") && !text.contains("Order placed"));
 
+    // A quote line that updates on its own does not make it stale; a
+    // change to the order does.
+    let page = h.open(&format!("{site}/quote.html")).await;
+    let place = find(&page, "button", "Place order");
+    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(bought["steps"][0]["outcome"], "dispatched");
+    assert_eq!(bought["page"]["title"], "Order · Shop");
+    let page = h.open(&format!("{site}/quote.html")).await;
+    let place = find(&page, "button", "Place order");
+    let more = find(&page, "button", "Change to 20 shares");
+    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+    h.act(ActAction::Click, &[&more], None).await.unwrap();
+    let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+    assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
+    assert!(!h.text().await.contains("Order placed"));
+
     // Issued on a page since replaced by a new load of it: stale.
     let page = h.open(&format!("{site}/order.html")).await;
     let place = find(&page, "button", "Place order");
