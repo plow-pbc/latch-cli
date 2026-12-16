@@ -553,7 +553,6 @@ async fn install(
         signer.check(&setup.join("Plow Latch.app")).await?;
     }
     let dir = state.path.canonicalize().unwrap_or(state.path.clone());
-    let (out, err) = crate::trace::output(&log)?;
     let mut installer = tokio::process::Command::new("sh");
     installer
         .arg(setup.join("install-binary.sh"))
@@ -562,22 +561,32 @@ async fn install(
     if let Some(bin) = bin {
         installer.arg("--bin-dir").arg(bin);
     }
-    let installed = installer
+    installer
         .args((!again).then_some("--non-interactive"))
         .args(helpers(&dir))
-        .arg(setup.join("latch"))
+        .arg(setup.join("latch"));
+    let what = format!("{}'s install-binary.sh", release.tag);
+    run_installer(state, &mut installer, &what).await
+}
+
+/// Runs `command`, an installer or updater, with no input; what it prints
+/// goes to trace.log, which a failure names.
+async fn run_installer(
+    state: &StateDir,
+    command: &mut tokio::process::Command,
+    what: &str,
+) -> Result<(), Failure> {
+    let log = crate::trace::file(state)?;
+    let (out, err) = crate::trace::output(&log)?;
+    let status = command
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(err)
         .status()
-        .await
-        .map_err(|err| io_failure("install-binary.sh", err))?;
-    if !installed.success() {
-        let message = format!(
-            "{}'s install-binary.sh failed; its output, and what it says it left in place, is in {}",
-            release.tag,
-            state.path.join(crate::trace::FILE).display()
-        );
+        .await;
+    if !status.map_err(|err| io_failure(what, err))?.success() {
+        let log = state.path.join(crate::trace::FILE);
+        let message = format!("{what} failed; its output is in {}", log.display());
         return Err(Failure::new(code::install_failed, message));
     }
     Ok(())

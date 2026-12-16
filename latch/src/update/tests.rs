@@ -885,7 +885,7 @@ fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
     let name = cli.source.program;
     let tag = format!("{}v0.1.0-15", if name == "plow" { "plow-" } else { "" });
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{name}-installer\"\n\
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" > \"$HOME/{name}-installer\"\n\
          mkdir -p \"$HOME/.local/bin\"\n\
          printf '#!/bin/sh\\necho \"{name} 0.1.0 (15)\"\\n' > \"$HOME/.local/bin/{name}\"\n\
          chmod 755 \"$HOME/.local/bin/{name}\"\n"
@@ -917,7 +917,8 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     let answer = plow.ensure(&world.state, &home).await.unwrap();
     assert_eq!(answer, json!({"name": "plow", "build": 15}));
     let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
-    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n");
+    // No setup, and no shell whose profile plow's installer would edit.
+    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh\n");
 
     // kitchen 14, whose `update` takes it to 15.
     let kitchen = cli(&world, clis::Cli::kitchen());
@@ -933,31 +934,25 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     assert_eq!(answer["build"], 15);
     assert!(!home.join("kitchen-installer").exists());
 
-    // plow 14 is installed over by its newer release; plow 15 is kept.
-    std::fs::write(
-        bin.join("plow"),
-        "#!/bin/sh\necho '{\"version\":\"0.1.0 (14): commit 1a2b\"}'\n",
-    )
-    .unwrap();
-    std::fs::remove_file(home.join("plow-installer")).unwrap();
-    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
-    std::fs::remove_file(home.join("plow-installer")).unwrap();
-    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
-    assert!(!home.join("plow-installer").exists());
-
-    // A release from before plow numbered its builds is installed over; a
-    // local build is kept.
-    let unnumbered = "#!/bin/sh\necho '{\"version\":\"0.1.0 (commit 1a2b)\"}'\n";
-    std::fs::write(bin.join("plow"), unnumbered).unwrap();
-    assert_eq!(plow.ensure(&world.state, &home).await.unwrap()["build"], 15);
-    std::fs::remove_file(home.join("plow-installer")).unwrap();
-    let local = "#!/bin/sh\necho '{\"version\":\"0.1.0 (commit 1a2b, local build)\"}'\n";
-    std::fs::write(bin.join("plow"), local).unwrap();
-    assert_eq!(
-        plow.ensure(&world.state, &home).await.unwrap()["build"],
-        Value::Null
-    );
-    assert!(!home.join("plow-installer").exists());
+    // Each installed plow: an older one, numbered or from before plow
+    // numbered its builds, is installed over; a current or local one is kept.
+    let marker = home.join("plow-installer");
+    std::fs::remove_file(&marker).unwrap();
+    for (version, expected, installs) in [
+        ("0.1.0 (14): commit 1a2b", json!(15), true),
+        ("0.1.0 (15): commit 1a2b", json!(15), false),
+        ("0.1.0 (commit 1a2b)", json!(15), true),
+        ("0.1.0 (commit 1a2b, local build)", Value::Null, false),
+    ] {
+        let reply = json!({ "version": version });
+        std::fs::write(bin.join("plow"), format!("#!/bin/sh\necho '{reply}'\n")).unwrap();
+        let answer = plow.ensure(&world.state, &home).await.unwrap();
+        assert_eq!(answer["build"], expected, "{version}");
+        assert_eq!(marker.exists(), installs, "{version}");
+        if installs {
+            std::fs::remove_file(&marker).unwrap();
+        }
+    }
 }
 
 /// An install.sh its release's signed SHA256SUMS lists with another digest,

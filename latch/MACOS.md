@@ -210,8 +210,9 @@ bundle, into the state folder (`~/.latch`, or `--state-dir`):
 
 On each launch the app runs `latch clis` (internal, `src/update/clis.rs`):
 `kitchen` or `plow` missing from `~/.local/bin` is installed by its
-release's `install.sh` (plow's with `--no-setup`), run only once the
-release's signed `SHA256SUMS` lists it; an older one is updated by
+release's `install.sh` (plow's with `--no-setup`, editing no shell
+profile), run only once the release's signed `SHA256SUMS` lists it; an
+older one is updated by
 `kitchen update`, or for plow, which has no updater, by its newer release's
 `install.sh`. A plow from before releases were numbered (`0.1.0 (commit
 …)`) counts as older; a local build of either says `local` and is kept. A

@@ -6,12 +6,11 @@
 //! plow's interactive setup.
 
 use std::path::Path;
-use std::process::Stdio;
 
 use minisign_verify::PublicKey;
 use serde_json::{Value, json};
 
-use super::{Source, io_failure};
+use super::{Source, io_failure, run_installer};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
@@ -84,7 +83,7 @@ impl Cli {
         } else if super::newer(newest, build(&path).await?) {
             match self.updates_itself {
                 true => {
-                    run(
+                    run_installer(
                         state,
                         tokio::process::Command::new(&path).arg("update"),
                         &format!("{name} update"),
@@ -129,31 +128,12 @@ impl Cli {
         command
             .arg(&path)
             .args((self.arguments)(tag))
-            .env("HOME", home);
-        run(state, &mut command, &format!("{tag}'s install.sh")).await
+            .env("HOME", home)
+            // A shell whose profiles plow's installer doesn't know: PATH in
+            // them is the choice of the owner's own install, not the app's.
+            .env("SHELL", "/bin/sh");
+        run_installer(state, &mut command, &format!("{tag}'s install.sh")).await
     }
-}
-
-/// Runs `command`, what it prints going to trace.log.
-async fn run(
-    state: &StateDir,
-    command: &mut tokio::process::Command,
-    what: &str,
-) -> Result<(), Failure> {
-    let log = crate::trace::file(state)?;
-    let (out, err) = crate::trace::output(&log)?;
-    let status = command
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err)
-        .status()
-        .await;
-    if !status.map_err(|err| io_failure(what, err))?.success() {
-        let log = state.path.join(crate::trace::FILE);
-        let message = format!("{what} failed; its output is in {}", log.display());
-        return Err(Failure::new(code::install_failed, message));
-    }
-    Ok(())
 }
 
 /// The build number `program --version` gives, as `kitchen 0.1.0 (37)` or
