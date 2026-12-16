@@ -416,17 +416,18 @@ fn parse_onepassword_item(item: &Value) -> Result<Parsed, Failure> {
         return Err(usage("this 1Password item has no title"));
     }
     let fields = details["fields"].as_array().cloned().unwrap_or_default();
-    // By name only a field 1Password designates as nothing else, and a
-    // concealed ("P") field is never the username.
+    // A concealed ("P") field is never the username, and a field is taken
+    // by its name only when 1Password designates it as nothing else.
     let named = |want: &str, concealed: bool| {
-        fields
+        let fits: Vec<&Value> = fields
             .iter()
+            .filter(|f| concealed || f["type"] != "P")
+            .collect();
+        fits.iter()
             .find(|f| f["designation"] == want)
             .or_else(|| {
-                fields.iter().find(|f| {
-                    f["name"] == want
-                        && f["designation"].as_str().is_none_or(str::is_empty)
-                        && (concealed || f["type"] != "P")
+                fits.iter().find(|f| {
+                    f["name"] == want && f["designation"].as_str().is_none_or(str::is_empty)
                 })
             })
             .and_then(|f| f["value"].as_str().map(str::to_string))

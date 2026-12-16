@@ -197,6 +197,7 @@ fn onepassword_item_json() {
     for secret in [
         json!({"value": "drop-secret", "name": "username", "type": "P", "designation": "password"}),
         json!({"value": "drop-secret", "name": "username", "type": "P"}),
+        json!({"value": "drop-secret", "name": "secret", "type": "P", "designation": "username"}),
     ] {
         let mut misnamed: Value = serde_json::from_str(&onepassword_item(json!({}))).unwrap();
         misnamed["details"]["fields"] = json!([secret]);
