@@ -134,8 +134,9 @@ phone needs its live receiver. Without one, the command says to start
 `latch serve`. A private owner-only local socket creates the request in that
 receiver; the CLI can exit and the phone link stays live. It prints a link
 (and a QR code on a terminal) that adds the item from a phone, away from
-your machines. The value goes from the phone straight to the host, never
-through Plow and never to an agent.
+your machines. The values go from the phone straight to the host, never
+through Plow. An agent never receives a secret value; its `vault list`
+shows a login's username.
 
 ```sh
 latch vault link --host my-mac --kind login --title Shop --site shop.example \
