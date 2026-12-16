@@ -9,7 +9,7 @@ struct DoneTests {
     private func agent(_ name: String, number: String?, status: String? = nil, created: String) -> String {
         let line = number.map { #"{"name":null,"number":"\#($0)"}"# } ?? "null"
         let status = status.map { "\"\($0)\"" } ?? "null"
-        return #"{"name":"\#(name)","uid":"\#(name)-uid","kind":"cloud","line":\#(line),"status":\#(status),"created_at":"\#(created)"}"#
+        return #"{"name":"\#(name)","shown_name":"\#(name)","uid":"\#(name)-uid","kind":"cloud","line":\#(line),"status":\#(status),"created_at":"\#(created)"}"#
     }
 
     private func done(_ agents: [String]) throws -> (Onboarding, () -> [URL]) {

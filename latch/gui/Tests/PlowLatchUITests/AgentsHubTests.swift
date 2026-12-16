@@ -17,7 +17,7 @@ struct AgentsHubTests {
         var removals: [String] { removed.withLock { $0 } }
         var refuse: LatchError?
         var listing: LatchError?
-        static let twins = #"{"agents":[{"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","standing":null,"status":null,"uid":"00000000000000000000000000000001"},{"kind":"own","line":{"name":null,"number":"+15550000003"},"name":"scout","standing":null,"status":null,"uid":"00000000000000000000000000000002"}]}"#
+        static let twins = #"{"agents":[{"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","shown_name":"scout","standing":null,"status":null,"uid":"00000000000000000000000000000001"},{"kind":"own","line":{"name":null,"number":"+15550000003"},"name":"scout","shown_name":"scout","standing":null,"status":null,"uid":"00000000000000000000000000000002"}]}"#
 
         func agents(host: String?) async throws -> AgentsList {
             if let listing { throw listing }
@@ -74,18 +74,6 @@ struct AgentsHubTests {
         #expect(app.shownAgent?.uid == "00000000000000000000000000000001")
     }
 
-    // A line's name in Plow, else the handle, else the number (nil: as
-    // this Mac's region writes it).
-    @Test(arguments: [
-        (#"{"name":"Aspen","number":"+16505550136"}"#, "openclaw-test2", "Aspen"),
-        (#"{"name":"  ","number":"+16505550136"}"#, "openclaw-test2", "openclaw-test2"),
-        (#"{"name":null,"number":"+16505550136"}"#, "", nil),
-    ])
-    func anAgentIsCalledByItsLinesNameThenItsHandleThenItsNumber(_ line: String, _ handle: String, _ shown: String?) throws {
-        let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"\#(handle)","kind":"cloud","line":\#(line)}"#)
-        #expect(agent.displayName == shown ?? PhoneNumber("+16505550136")?.formatted())
-    }
-
     @Test func phoneNumbersAreWrittenAsTheirRegionWritesThem() {
         #expect(PhoneNumber("+16505550136")?.formatted(region: "US") == "(650) 555-0136")
         #expect(PhoneNumber("+16505550136")?.formatted(region: "GB") == "+1 650-555-0136")
@@ -101,7 +89,7 @@ struct AgentsHubTests {
     // Mac never is), not read yet, unreadable, or whether it may cite your
     // messages and run programs.
     @Test func eachHostRowSaysTheAgentsStandingThere() throws {
-        let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"scout","kind":"own"}"#)
+        let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"scout","shown_name":"scout","kind":"own"}"#)
         let pi = HostEntry(name: "pi", isThisMac: false, online: true), mac = HostEntry(name: "mac", isThisMac: true, online: false)
         func standing(mapped: Bool, blocked: Bool) -> Result<[String: AgentsList.Agent.Standing], LatchError> {
             .success(["u1": .init(swarmId: mapped ? "@scout:plow.co" : nil, execBlocked: blocked)])
@@ -133,8 +121,8 @@ struct NewAgentWaitTests {
 
         func agents(host: String?) async throws -> AgentsList {
             let count = host != nil ? listed : reads.withLock { $0 += 1; return $0 }
-            let scout = #"{"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","uid":"00000000000000000000000000000001"}"#
-            let willow = #"{"kind":"cloud","line":{"name":"Willow","number":"+15550000003"},"name":"willow","status":"provisioning","uid":"00000000000000000000000000000009"}"#
+            let scout = #"{"kind":"own","line":{"name":null,"number":"+15550000002"},"name":"scout","shown_name":"scout","uid":"00000000000000000000000000000001"}"#
+            let willow = #"{"kind":"cloud","line":{"name":"Willow","number":"+15550000003"},"name":"willow","shown_name":"Willow","status":"provisioning","uid":"00000000000000000000000000000009"}"#
             return try Fixtures.decode(#"{"agents":[\#(scout)\#(count > after ? "," + willow : "")]}"#)
         }
         func agentStartByText() async throws -> AgentStartByText { try Fixtures.decode(Fixtures.startByText) }
@@ -160,7 +148,7 @@ struct NewAgentWaitTests {
         await flow.watch(app: app, waits: Array(repeating: .zero, count: polls))
         #expect(app.sheet == (found ? nil : .newAgent(flow)))
         #expect(app.selectedAgent == (found ? "00000000000000000000000000000009" : nil))
-        #expect(app.shownAgent?.displayName == (found ? "Willow" : "scout"))
+        #expect(app.shownAgent?.shownName == (found ? "Willow" : "scout"))
         #expect(client.listed == reads)
     }
 
@@ -210,7 +198,7 @@ struct AgentPhotoTests {
     }
 
     private func agent(_ uid: String, card: String?) throws -> AgentsList.Agent {
-        try Fixtures.decode(#"{"uid":"\#(uid)","name":"\#(uid)","kind":"cloud","line":{"number":"+15550000002","card_url":\#(card.map { "\"\($0)\"" } ?? "null")}}"#)
+        try Fixtures.decode(#"{"uid":"\#(uid)","name":"\#(uid)","shown_name":"\#(uid)","kind":"cloud","line":{"number":"+15550000002","card_url":\#(card.map { "\"\($0)\"" } ?? "null")}}"#)
     }
 
     @Test func aCardsPhotoIsReadOnceAndDrawnSmall() async throws {

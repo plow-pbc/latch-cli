@@ -238,6 +238,8 @@ nonisolated struct AgentsList: Decodable, Equatable {
         }
         var uid: String
         var name: String
+        /// What people call it, as Plow resolves it: shown as is.
+        var shownName: String
         /// `own` or `cloud`.
         var kind: String?
         var cloudKind: String?

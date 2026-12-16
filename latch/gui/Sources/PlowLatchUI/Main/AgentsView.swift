@@ -109,7 +109,7 @@ private struct AgentRow: View {
         HStack(spacing: 10) {
             Monogram(agent: agent, size: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(agent.displayName).lineLimit(1)
+                Text(agent.shownName).lineLimit(1)
                 if let phone = agent.phone {
                     Text(phone).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -118,7 +118,7 @@ private struct AgentRow: View {
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([agent.displayName, agent.phone].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([agent.shownName, agent.phone].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -133,14 +133,14 @@ struct AgentDetail: View {
             HStack(alignment: .center, spacing: 14) {
                 Monogram(agent: agent, size: 56)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(agent.displayName).font(.title2.weight(.semibold)).lineLimit(1).textSelection(.enabled)
+                    Text(agent.shownName).font(.title2.weight(.semibold)).lineLimit(1).textSelection(.enabled)
                     Text(agent.kindName(kinds: app.agentKinds)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if let sms = agent.number?.sms {
                     Button("Message") { app.open(sms) }
                         .buttonStyle(.borderedProminent)
-                        .help("Message \(agent.displayName) in Messages")
+                        .help("Message \(agent.shownName) in Messages")
                 }
                 Menu {
                     AgentMenuItems(agent: agent)
@@ -150,7 +150,7 @@ struct AgentDetail: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("More")
-                .accessibilityLabel("More for \(agent.displayName)")
+                .accessibilityLabel("More for \(agent.shownName)")
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
@@ -187,7 +187,7 @@ struct AgentMenuItems: View {
         }
         Button("Copy Handle") { app.copy(agent.name) }
         Divider()
-        Button("Remove \(agent.displayName)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        Button("Remove \(agent.shownName)…", role: .destructive) { app.ask(.removeAgent(agent)) }
     }
 }
 
@@ -204,8 +204,8 @@ private struct AgentHostRow: View {
         LabeledContent {
             Button("Activity") { app.openActivity(host, agent: agent.uid) }
                 .buttonStyle(.borderless)
-                .help(offline ? "\(agent.displayName)'s requests to \(host.name) that were read before it went offline"
-                    : "\(agent.displayName)'s requests on \(host.name)")
+                .help(offline ? "\(agent.shownName)'s requests to \(host.name) that were read before it went offline"
+                    : "\(agent.shownName)'s requests on \(host.name)")
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 StateDot(state: state).accessibilityLabel(state.title)
@@ -235,7 +235,7 @@ struct Monogram: View {
             Circle().fill(agent.tint.gradient)
             if let photo = agent.line?.cardUrl.flatMap({ app.agentPhotos[$0] }) {
                 Image(decorative: photo, scale: 1).resizable().scaledToFill().clipShape(Circle())
-            } else if let initial = agent.displayName.first(where: \.isLetter) {
+            } else if let initial = agent.shownName.first(where: \.isLetter) {
                 Text(String(initial).uppercased())
                     .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
@@ -261,14 +261,6 @@ struct Monogram: View {
 }
 
 extension AgentsList.Agent {
-    /// The name people know it by: its line's name in Plow, else its
-    /// handle, else its number.
-    var displayName: String {
-        if let name = line?.name?.trimmingCharacters(in: .whitespaces), !name.isEmpty { return name }
-        if !name.isEmpty { return name }
-        return phone ?? line?.number ?? ""
-    }
-
     /// Its line's number, when it's a phone number.
     var number: PhoneNumber? { line?.number.flatMap(PhoneNumber.init) }
 

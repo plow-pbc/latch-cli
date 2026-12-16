@@ -154,6 +154,8 @@ pub struct ConnectedAccount {
 pub struct ListedAgent {
     pub uid: String,
     pub name: String,
+    /// What people call it, as Plow resolves it for every surface.
+    pub shown_name: String,
     /// `self_hosted` for an agent its owner runs, else the cloud kind
     /// (`exe:SLUG`).
     pub provider: String,

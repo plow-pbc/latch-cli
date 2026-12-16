@@ -157,7 +157,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
         let agents = Spec.agentNames.prefix(spec.agents).enumerated().map { index, name in
             let swarm = index % 2 == 0 ? "\"@agent\(index):plow.co\"" : "null"
             let standing = host == nil ? "null" : #"{"exec_blocked":\#(index % 3 == 2),"swarm_id":\#(swarm)}"#
-            return #"{"cloud_kind":null,"created_at":"2026-10-23T05:37:45","failure_code":null,"kind":"own","last_seen_at":"2026-10-23T05:37:45","line":{"name":null,"number":"+1555000\#(String(format: "%04d", index + 2))"},"name":"\#(name)","standing":\#(standing),"status":null,"uid":"\#(agentUid(index))"}"#
+            return #"{"cloud_kind":null,"created_at":"2026-10-23T05:37:45","failure_code":null,"kind":"own","last_seen_at":"2026-10-23T05:37:45","line":{"name":null,"number":"+1555000\#(String(format: "%04d", index + 2))"},"name":"\#(name)","shown_name":"\#(name)","standing":\#(standing),"status":null,"uid":"\#(agentUid(index))"}"#
         }
         return try await read(#"{"agents":[\#(agents.joined(separator: ","))]}"#)
     }

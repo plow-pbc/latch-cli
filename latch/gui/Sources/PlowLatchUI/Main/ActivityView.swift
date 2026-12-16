@@ -76,7 +76,7 @@ struct ActivityHeading: View {
 
     @ViewBuilder private var agentFilter: some View {
         if let target = app.activityAgent {
-            let name = app.agents?.first(where: { $0.uid == target.agent })?.name ?? shown.agentName ?? "Unnamed agent"
+            let name = app.agents?.first(where: { $0.uid == target.agent })?.shownName ?? shown.agentName ?? "Unnamed agent"
             Button {
                 app.activityAgent = nil
             } label: {
