@@ -819,7 +819,13 @@ async fn with_no_model_clicks_and_enter_stop_and_issued_confirmations_still_disp
         h.text().await.contains("$10.00"),
         "the upgrade was not clicked"
     );
+    // A confirmation issued before the outage still dispatches.
+    let placed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(placed["page"]["title"], "Order · Shop");
+
     // Typing needs no model, nor does a typed check.
+    let page = h.open(&format!("{site}/order.html")).await;
+    let note = find(&page, "textbox", "Gift note");
     let typed = h
         .act(
             ActAction::Type,
@@ -850,9 +856,6 @@ async fn with_no_model_clicks_and_enter_stop_and_issued_confirmations_still_disp
         failure.message
     );
     assert_eq!(failure.details["trail"][0]["op"], "type");
-    // A confirmation issued before the outage still dispatches.
-    let placed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
-    assert_eq!(placed["page"]["title"], "Order · Shop");
 
     // With no model at all (a host not logged in to Plow), the same.
     h.close().await;
