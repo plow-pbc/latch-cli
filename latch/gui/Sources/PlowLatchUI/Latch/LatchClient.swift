@@ -16,7 +16,7 @@ nonisolated protocol LatchClient: Sendable {
     func rulesShow(host: String?) async throws -> RulesShow
     /// `latch setup --status`: what's set up, read from the state folder.
     func setupStatus() async throws -> SetupStatus
-    /// The same, with `--check-access`: whether Plow Latch has Full Disk
+    /// The same, with `--check-access`: whether Plow has Full Disk
     /// Access, which takes a moment.
     func setupStatusCheckingAccess() async throws -> SetupStatus
     /// `latch rules set --file -`: a host's device rule, the text on stdin,
@@ -150,7 +150,7 @@ nonisolated struct LiveLatchClient: LatchClient {
         do {
             return try AuditPage.parse(data)
         } catch {
-            throw LatchError.unreachable("Latch returned an unreadable response.")
+            throw LatchError.unreachable("Plow returned an unreadable response.")
         }
     }
 
@@ -217,7 +217,7 @@ nonisolated struct LiveLatchClient: LatchClient {
 
     func rulesTry(message: String, action: String) async throws -> Ruling {
         let tried = try decode(RulesTry.self, try await run(["rules", "try", "--draft", "-", "--message", message, action], input: Data()))
-        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Latch returned an unreadable response.") }
+        guard let ruling = tried.verdicts.first else { throw LatchError.unreachable("Plow returned an unreadable response.") }
         return ruling
     }
 
@@ -381,6 +381,6 @@ nonisolated private func decode<T: Decodable>(_ type: T.Type, _ data: Data) thro
     do {
         return try LatchJSON.decoder.decode(type, from: data)
     } catch {
-        throw LatchError.unreachable("Latch returned an unreadable response.")
+        throw LatchError.unreachable("Plow returned an unreadable response.")
     }
 }

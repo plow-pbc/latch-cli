@@ -1,5 +1,5 @@
 #!/bin/sh
-# Wraps a macOS latch binary in Plow Latch.app: Contents/MacOS/latch, its
+# Wraps a macOS latch binary in Plow.app: Contents/MacOS/latch, its
 # executable; the app's window, latch/gui's library (gui/build.sh), in
 # Contents/Frameworks, which latch loads when the app is opened (src/gui.rs);
 # the icon, with LICENSE, NOTICE and the license texts NOTICE names; the
@@ -71,9 +71,9 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
 	<key>NSFileProviderDomainUsageDescription</key>
-	<string>Latch reads and writes files in your cloud folders, such as Dropbox, Google Drive and iCloud Drive, when your agents ask and your rules allow it. Reading a file that is only in the cloud downloads it to this Mac. Changes Latch makes may sync to your other devices and to anyone the folder is shared with.</string>
+	<string>Plow reads and writes files in your cloud folders, such as Dropbox, Google Drive and iCloud Drive, when your agents ask and your rules allow it. Reading a file that is only in the cloud downloads it to this Mac. Changes Plow makes may sync to your other devices and to anyone the folder is shared with.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Latch uses your local network so your agents can connect to this Mac directly and, when your rules let them, reach devices on your network. The connection between your agents and this Mac is encrypted end to end.</string>
+	<string>Plow uses your local network so your agents can connect to this Mac directly and, when your rules let them, reach devices on your network. The connection between your agents and this Mac is encrypted end to end.</string>
 </dict>
 </plist>
 PLIST

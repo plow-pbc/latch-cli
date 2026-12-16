@@ -50,14 +50,14 @@ nonisolated struct LocalStatus: Decodable, Equatable {
         /// says it all. `willRun`: a host not running yet is about to start.
         func said(willRun: Bool = false) -> String? {
             guard enabled, held != nil else { return nil }
-            if held == true { return "Latch is keeping this Mac awake while it's plugged in." }
+            if held == true { return "Plow is keeping this Mac awake while it's plugged in." }
             return switch reason {
-            case "not_serving" where willRun: "Once Latch is running, it keeps this Mac awake while it's plugged in."
-            case "not_serving": "Latch isn't running, so this Mac sleeps as usual."
+            case "not_serving" where willRun: "Once Plow is running, it keeps this Mac awake while it's plugged in."
+            case "not_serving": "Plow isn't running, so this Mac sleeps as usual."
             case "on_battery": "On battery, this Mac sleeps as usual."
-            case "refused": "macOS didn't let Latch keep this Mac awake."
-            case "unknown": "Latch can't tell whether this Mac is plugged in, so it sleeps as usual."
-            case "unsupported": "This Mac can't be kept awake by Latch."
+            case "refused": "macOS didn't let Plow keep this Mac awake."
+            case "unknown": "Plow can't tell whether this Mac is plugged in, so it sleeps as usual."
+            case "unsupported": "This Mac can't be kept awake by Plow."
             default: nil
             }
         }
@@ -439,7 +439,7 @@ nonisolated struct SetupStatus: Decodable, Equatable {
         /// Google's: those of them Google wants the owner to sign in with
         /// again, when there are some.
         var needsSignIn: [String]?
-        /// Messages' and Contacts', when asked: whether Plow Latch has Full
+        /// Messages' and Contacts', when asked: whether Plow has Full
         /// Disk Access (`granted`, `not_granted` or `unknown`).
         var access: String?
     }

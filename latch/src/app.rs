@@ -1,6 +1,6 @@
-//! `latch app`: opens Plow Latch.app, the Mac app this latch belongs to.
+//! `latch app`: opens Plow.app, the Mac app this latch belongs to.
 //! On macOS a release's latch is the app's own executable
-//! (`Plow Latch.app/Contents/MacOS/latch`), wherever the app is, and
+//! (`Plow.app/Contents/MacOS/latch`), wherever the app is, and
 //! `~/.local/bin/latch` links to it: the bundle is found from that, never
 //! from a fixed folder. The app picks its state folder itself, so `latch
 //! app` hands it none and refuses one it is given.
@@ -39,19 +39,19 @@ fn app_of(os: &str, exe: &Path, state_dir: Option<&Path>) -> Result<PathBuf, Fai
     if os != "macos" {
         let mut failure = Failure::new(
             code::unsupported_platform,
-            format!("Plow Latch.app is a Mac app; on {os}, latch runs from the terminal"),
+            format!("Plow.app is a Mac app; on {os}, latch runs from the terminal"),
         );
         failure.next = Some("latch setup".into());
         return Err(failure);
     }
     let Some(app) = bundle_of(exe) else {
         let message = format!(
-            "this latch ({}) is not inside Plow Latch.app, so it has no app to open; \
+            "this latch ({}) is not inside Plow.app, so it has no app to open; \
              install a release with install.sh, or run the latch inside the app",
             exe.display()
         );
         let mut failure = Failure::new(code::local_build, message);
-        failure.next = Some("Plow Latch.app/Contents/MacOS/latch app".into());
+        failure.next = Some("Plow.app/Contents/MacOS/latch app".into());
         return Err(failure);
     };
     if let Some(dir) = state_dir {
@@ -84,7 +84,7 @@ fn could_not_open(app: &Path, why: &str) -> Failure {
         code::app_broken,
         format!("could not open {}: {why}", app.display()),
     );
-    failure.next = Some("reinstall Latch".into());
+    failure.next = Some("reinstall Plow".into());
     failure
 }
 
@@ -94,7 +94,7 @@ mod tests {
 
     /// A bundle laid out as a release's, in a temporary folder.
     fn bundle(root: &Path) -> PathBuf {
-        let macos = root.join("Apps/Plow Latch.app/Contents/MacOS");
+        let macos = root.join("Apps/Plow.app/Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         let exe = macos.join("latch");
         std::fs::write(&exe, b"").unwrap();
@@ -109,7 +109,7 @@ mod tests {
         let exe = bundle(dir.path());
         let link = dir.path().join("latch");
         std::os::unix::fs::symlink(&exe, &link).unwrap();
-        let app = std::fs::canonicalize(dir.path().join("Apps/Plow Latch.app")).unwrap();
+        let app = std::fs::canonicalize(dir.path().join("Apps/Plow.app")).unwrap();
         for path in [&exe, &link] {
             assert_eq!(bundle_of(path).as_ref(), Some(&app), "{}", path.display());
             assert_eq!(app_of("macos", path, None).unwrap(), app);

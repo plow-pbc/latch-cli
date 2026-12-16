@@ -61,10 +61,10 @@ private struct HostSection: View {
                     Spacer()
                     if app.status?.thisMachine.hosting.running == true {
                         Button("Restart") { Task { await app.restartHost() } }
-                            .help("Stop Latch and start it again as it last ran")
+                            .help("Stop Plow and start it again as it last ran")
                         Button("Stop…") { app.ask(.stopHost) }
                     } else {
-                        Button(app.startingHost ? "Starting…" : "Start Latch") { Task { await app.startHosting() } }
+                        Button(app.startingHost ? "Starting…" : "Start Plow") { Task { await app.startHosting() } }
                             .disabled(app.startingHost)
                     }
                 }
@@ -233,7 +233,7 @@ nonisolated enum PluginCopy {
 
     private static func needs(_ plugin: String) -> String {
         switch plugin {
-        case "messages", "contacts": "Needs Full Disk Access for Plow Latch, in System Settings"
+        case "messages", "contacts": "Needs Full Disk Access for Plow, in System Settings"
         default: "Needs setting up"
         }
     }
@@ -256,7 +256,7 @@ enum KeepAwakeSwitch {
             if let error = app.keepAwakeError {
                 ErrorText(error: error).foregroundStyle(.red)
             } else if app.status != nil, app.status?.thisMachine.hosting.keepAwake == nil {
-                Text("Latch couldn't read this Mac's settings.")
+                Text("Plow couldn't read this Mac's settings.")
             } else if let keepAwake = app.status?.thisMachine.hosting.keepAwake, let said = keepAwake.said(willRun: willRun) {
                 Text(said)
             }

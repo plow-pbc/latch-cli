@@ -1,4 +1,4 @@
-// Draws Plow Latch.app's icon: the Plow lettermark in volt on the brand's
+// Draws Plow.app's icon: the Plow lettermark in volt on the brand's
 // dark rounded square, at every size an .iconset needs. Run it again only
 // to change the icon, then commit the .icns it leaves:
 //

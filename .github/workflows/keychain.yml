@@ -1,7 +1,7 @@
 name: keychain
 
 # A signed macOS latch keeps its secrets in the data-protection Keychain
-# (latch/src/secrets.rs). This signs one as a release does (Plow Latch.app,
+# (latch/src/secrets.rs). This signs one as a release does (Plow.app,
 # Developer ID, with its provisioning profile) and runs what only it
 # can show: the `--ignored` Keychain tests in tests/cli.rs, and a clear
 # failure where the Keychain is unusable.
@@ -64,7 +64,7 @@ jobs:
           security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
           security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$KEYCHAIN_PATH"
           security find-identity -v -p codesigning "$KEYCHAIN_PATH" | grep -F "\"$LATCH_SIGNING_IDENTITY\""
-      - name: Sign Plow Latch.app
+      - name: Sign Plow.app
         shell: bash
         run: |
           app="$RUNNER_TEMP/$LATCH_APP_NAME.app"

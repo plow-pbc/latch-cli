@@ -70,7 +70,7 @@ struct PlowLatchApp: App {
         #else
         let windowed = true
         #endif
-        Window("Welcome to Latch", id: AppModel.onboardingWindow) {
+        Window("Welcome to Plow", id: AppModel.onboardingWindow) {
             OnboardingView()
                 .environment(model)
                 .installWindowActions(model)

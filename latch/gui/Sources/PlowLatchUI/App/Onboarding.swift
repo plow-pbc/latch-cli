@@ -77,7 +77,7 @@ final class Onboarding {
     var messages: Check = .unknown
     var contacts: Check = .unknown
     var waitingForAccess = false
-    /// Whether Plow Latch has Full Disk Access, as latch last said.
+    /// Whether Plow has Full Disk Access, as latch last said.
     var fullDiskAccess: String?
     var restarting = false
     /// Why Restart Latch failed, while it shows.
@@ -180,7 +180,7 @@ final class Onboarding {
         case .welcome: "Get started"
         case .login, .privacy, .gatekeeper: "Continue"
         case .access: accessDone || accessFailed ? "Continue" : accessGranted ? "Turn on" : "Open System Settings"
-        case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Latch" : "Continue"
+        case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Plow" : "Continue"
         case .done: textAgent.map { "Text \($0.name)" } ?? "Explore the app"
         }
     }
@@ -474,8 +474,8 @@ final class Onboarding {
     }
 
     static let notLoggedIn = "This Mac isn't logged in to Plow. Go back to log in, then try again."
-    static let couldNotCheck = "Latch couldn't check Google just now. Try again."
-    static let toolsMissing = "Latch's Google tools are missing from this Mac. Install Latch again, then try again."
+    static let couldNotCheck = "Plow couldn't check Google just now. Try again."
+    static let toolsMissing = "Plow's Google tools are missing from this Mac. Install Plow again, then try again."
 
     /// latch's refusal, said plainly: decided on its code, never shown.
     private static func googleProblem(_ error: Error) -> Google {
@@ -699,7 +699,7 @@ enum LoginItem {
     }
 
     static let needsApproval = LatchError.unreachable(
-        "Latch is running now. To start it when you log in, allow \(AppName.shown) in Login Items & Extensions. Then click Continue, or turn off “Start when you log in”.")
+        "Plow is running now. To start it when you log in, allow \(AppName.shown) in Login Items & Extensions. Then click Continue, or turn off “Start when you log in”.")
 
     static func openSettings() {
         SMAppService.openSystemSettingsLoginItems()

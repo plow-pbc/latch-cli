@@ -9,20 +9,20 @@ struct FinishInstallSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if case let .failed(error)? = app.finishInstall {
-                Text("Latch Couldn't Finish Installing").font(.headline)
+                Text("Plow Couldn't Finish Installing").font(.headline)
                 ErrorText(error: error, titled: true)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Spacer()
-                    Button("Quit Latch") { NSApp.terminate(nil) }
+                    Button("Quit Plow") { NSApp.terminate(nil) }
                     Button("Try Again") { Task { await app.finishInstallingAgain() } }
                     .keyboardShortcut(.defaultAction)
                 }
             } else {
-                Text("Finishing Latch's Install").font(.headline)
+                Text("Finishing Plow's Install").font(.headline)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Latch is adding its command, Google's tools and the Messages reader to this Mac. This can take a few minutes. First-time setup can include a browser download of about 400 MB.")
+                    Text("Plow is adding its command, Google's tools and the Messages reader to this Mac. This can take a few minutes. First-time setup can include a browser download of about 400 MB.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -44,8 +44,8 @@ enum InstallPlace {
 
     static func moveAlert() -> NSAlert {
         let alert = NSAlert()
-        alert.messageText = "Move Plow Latch to Applications"
-        alert.informativeText = "Latch can't run from the disk image or from Downloads. Drag Plow Latch to your Applications folder, then open it from there."
+        alert.messageText = "Move Plow to Applications"
+        alert.informativeText = "Plow can't run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
         alert.addButton(withTitle: "Quit")
         return alert
     }

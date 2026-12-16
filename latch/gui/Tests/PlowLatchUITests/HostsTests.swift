@@ -196,20 +196,20 @@ struct HostSettingsTests {
     /// area says them in its own words.
     @Test func pluginsAreSaidWithoutCommandsOrAddresses() throws {
         let plugins: [Plugin] = try Fixtures.decode(Fixtures.studioPluginsSetUp)
-        #expect(plugins.map(PluginCopy.state) == ["On", "Needs Full Disk Access for Plow Latch, in System Settings", "Off"])
+        #expect(plugins.map(PluginCopy.state) == ["On", "Needs Full Disk Access for Plow, in System Settings", "Off"])
         #expect(plugins.contains { $0.reason?.contains("`") == true })
         // Google saves needs_setup for any failed setup, not only a missing account.
         let google = Plugin(name: "google", state: "needs_setup", reason: "gog 0.45.0 is not installed at /s/plugins/gog/0.45.0/gog; run install.sh")
         #expect(PluginCopy.state(google) == "Needs setting up")
         let refusals = [
             ("google", LatchFailure(code: "google_not_connected", message: "Plow has no Google account this host can use; connect one at http://localhost:3000/connections, then run `latch plugins enable google` again")),
-            ("messages", LatchFailure(code: "needs_setup", message: "this host has no Full Disk Access; turn it on for /Applications/Plow Latch.app in System Settings (x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles), then run `latch plugins enable messages` again")),
+            ("messages", LatchFailure(code: "needs_setup", message: "this host has no Full Disk Access; turn it on for /Applications/Plow.app in System Settings (x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles), then run `latch plugins enable messages` again")),
             ("contacts", LatchFailure(code: "serve_required", message: "this machine needs a live receiver; start `latch serve` on this state folder, then retry")),
             ("google", LatchFailure(code: "gog_not_configured", message: "gog 0.45.0 is not installed at /s/plugins/gog/0.45.0/gog; run install.sh")),
         ]
         #expect(refusals.map { PluginCopy.refusal(.failed($1), plugin: $0, on: true) } == [
             "Connect a Google account first, in Connections.",
-            "Needs Full Disk Access for Plow Latch, in System Settings.",
+            "Needs Full Disk Access for Plow, in System Settings.",
             "Couldn't turn Contacts on.",
             "Couldn't turn Google on.",
         ])

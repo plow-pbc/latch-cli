@@ -1210,7 +1210,7 @@ final class AppModel {
         guard let host = try await client.setupStatus().step("host") else { return }
         switch host.state {
         case "needed": if let args = host.args { try await client.perform(args) }
-        case "blocked": throw LatchError.unreachable("Latch can't start on this Mac right now.", detail: host.reason)
+        case "blocked": throw LatchError.unreachable("Plow can't start on this Mac right now.", detail: host.reason)
         default: break
         }
     }

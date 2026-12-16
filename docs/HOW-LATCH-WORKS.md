@@ -62,9 +62,9 @@ guides cover the [browser](../latch/BROWSER.md), [vault](../latch/VAULT.md),
 |---|---|---|
 | Supported | macOS 13 or later, Apple silicon and Intel | x86_64 and arm64 |
 | Sandbox for exec, files, Google and Messages | Seatbelt | bubblewrap and seccomp; needs user namespaces |
-| `latch serve` runs as | a launchd job, using the `latch` inside `Plow Latch.app` | a systemd user service |
+| `latch serve` runs as | a launchd job, using the `latch` inside `Plow.app` | a systemd user service |
 | Key, Plow login, vault and audit keys | the Keychain, in the signed release app | files only you can read (mode 600) |
-| Messages and Contacts | Yes, once turned on and given Full Disk Access (granted to Plow Latch.app) | No (`unsupported_platform`) |
+| Messages and Contacts | Yes, once turned on and given Full Disk Access (granted to Plow.app) | No (`unsupported_platform`) |
 | Google | macOS 15 or later | Yes |
 | Chrome for Testing, Camoufox | Yes | Yes |
 | The browser's sandbox | the engine's own; the engine runs outside latch's Seatbelt | latch's bubblewrap, with the engine's own sandbox inside it |
@@ -294,7 +294,7 @@ without a model call.
   problems, and Space pauses.
 - **The host's log** is `serve.log`, one JSON line per record. Past 10 MB,
   the next start keeps it as `serve.log.1` and begins a new one.
-- **The Mac app.** `latch app` opens Plow Latch.app, the app this `latch`
+- **The Mac app.** `latch app` opens Plow.app, the app this `latch`
   is inside. `latch setup --status` lists setup's steps as JSON, for an
   app. [APP.md](../latch/APP.md) describes the JSON an app reads.
 - From another machine, the host has to be running. A failed `--host` call

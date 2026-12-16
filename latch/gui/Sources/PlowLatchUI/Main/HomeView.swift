@@ -40,7 +40,7 @@ struct HomeView: View {
                     ContentUnavailableView {
                         Label("No hosts yet", systemImage: "server.rack")
                     } description: {
-                        Text("To add a host, install and start Latch on another computer, or start hosting on this Mac.")
+                        Text("To add a host, install and start Plow on another computer, or start hosting on this Mac.")
                     }
                 }
             } else if app.plowNotice == nil {
@@ -95,12 +95,12 @@ private struct NeedsSection: View {
             ForEach(needs, id: \.self) { need in
                 switch need {
                 case let .unchecked(error): Need(text: "Couldn't check this Mac.", error: error)
-                case let .blocked(problem): Need(text: "Latch can't run on this Mac right now.", error: problem)
+                case let .blocked(problem): Need(text: "Plow can't run on this Mac right now.", error: problem)
                 case let .stopped(lastError): StartNeed(lastError: lastError)
                 case let .update(build):
                     HStack(alignment: .top) {
                         Need(symbol: "arrow.down.circle", text: build.map { "Build \($0) available" } ?? "Update available",
-                             detail: "Latch will restart.")
+                             detail: "Plow will restart.")
                         Spacer(minLength: 12)
                         InstallUpdateButton()
                     }
@@ -392,10 +392,10 @@ private struct StartNeed: View {
 
     var body: some View {
         HStack(alignment: .top) {
-            Need(symbol: "pause.circle", text: "Latch isn't running on this Mac, so your agents can't reach it.",
+            Need(symbol: "pause.circle", text: "Plow isn't running on this Mac, so your agents can't reach it.",
                  detail: lastError == nil ? "Start it to let them in again." : nil, error: lastError)
             Spacer(minLength: 12)
-            Button(app.startingHost ? "Starting…" : "Start Latch") { Task { await app.startHosting() } }
+            Button(app.startingHost ? "Starting…" : "Start Plow") { Task { await app.startHosting() } }
                 .disabled(app.startingHost)
         }
         if let error = app.startHostError {
@@ -413,7 +413,7 @@ private struct OfflineSection: View {
             ContentUnavailableView {
                 Label("\(host.name) is offline", systemImage: "wifi.slash")
             } description: {
-                Text("\(lastSeen)Start Latch on \(host.name) to reach it again.")
+                Text("\(lastSeen)Start Plow on \(host.name) to reach it again.")
             }
         }
     }

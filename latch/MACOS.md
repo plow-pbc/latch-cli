@@ -1,7 +1,7 @@
 # latch on macOS
 
-On macOS a release's latch is `/Applications/Plow Latch.app`, or
-`~/Applications/Plow Latch.app` for a user who can't write `/Applications`. Its
+On macOS a release's latch is `/Applications/Plow.app`, or
+`~/Applications/Plow.app` for a user who can't write `/Applications`. Its
 executable, `Contents/MacOS/latch`, is the same `latch` binary Linux ships
 bare. The bundle gives that binary a signed identity, so the owner can grant
 it Full Disk Access the supported way and it can keep its secrets in the
@@ -56,7 +56,7 @@ launch, the flow's state and what it records (`App/TestHooks.swift`; not
 run in CI). Its commands are model intents: `send primary` calls the
 flow's primary action as its button would, but no control, focus or
 keyboard is involved, so it is not a click test. It builds its own app,
-`.dev/hooks/Plow Latch Hooks.app` (bundle id `co.plow.latch.hooks`), on
+`.dev/hooks/Plow Hooks.app` (bundle id `co.plow.latch.hooks`), on
 this checkout's debug latch with no Plow, and opens it on a fresh
 `.dev/tests/hooks/state`. That app is background-only: no window, no Dock
 icon, and its flow starts without a window, so a screen's own work (Log in
@@ -139,18 +139,19 @@ bundle. Then it copies the whole bundle to `/Applications`, for every account
 on the Mac, when this user can write there (an admin can, with no sudo) and
 no other user's copy is there. Otherwise, as for a standard user, it goes to
 `~/Applications`, this user's own. An app there by the same name that isn't
-latch (another bundle id, such as the older Plow Latch app) is never quit,
-moved or removed: latch goes in the other folder, and when the only folder
-it can use holds one, the install stops before changing anything. Two
-"Plow Latch" apps can then show in Spotlight: delete the older one when you
-no longer use it, and the next update moves latch to `/Applications` when
-you can write there. The installer never asks for sudo on macOS. It
+latch (another bundle id) is never quit, moved or removed: latch goes in the
+other folder, and when the only folder it can use holds one, the install
+stops before changing anything. Two "Plow" apps can then show in Spotlight:
+delete the other one when you no longer use it, and the next update moves
+latch to `/Applications` when you can write there. The installer never asks for sudo on macOS. It
 replaces the copy there unless every file is the same (a new window with the
 same latch is a new app), and makes `~/.local/bin/latch` (or `--bin-dir`'s)
-a symlink to `Plow Latch.app/Contents/MacOS/latch` in that folder. Once the
-new copy is in place it removes this user's copy in the other folder, such
-as one an earlier latch put in `~/Applications`, so only one app has latch's
-bundle id; a link to latch that led into it, other than
+a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once the
+new copy is in place it removes this user's other copies: the one in the
+other folder, such as one an earlier latch put in `~/Applications`, and,
+in either folder, one under the app's name before it was Plow, `Plow
+Latch.app` (with latch's bundle id; another app by that name stays), so
+only one app has latch's bundle id; a link to latch that led into it, other than
 the one the installer makes, must be made again. macOS keeps "Start when you
 log in" for the copy it was turned on in, so when it was on there, the new
 copy's latch turns it on again (`latch login-item --again`, internal) once
@@ -173,28 +174,29 @@ macOS 13 the installer refuses and installs nothing.
 `latch update` (`src/update.rs`) downloads the release archive, checks it
 against the signed `SHA256SUMS`, and refuses the app unless it is
 `co.plow.latch.cli` signed by team 3559PD337Z, intact, and accepted by
-Gatekeeper. Then it runs that release's own `install-binary.sh`, with no
+Gatekeeper. (A release also has `Plow Latch.app` lead to its `Plow.app`,
+because a latch from before the rename checks the app by that name.) Then it runs that release's own `install-binary.sh`, with no
 `--bin-dir` on macOS: the app is what gets replaced, so a link to it
 anywhere keeps working (until the app moves to `/Applications`, above), and
 the link the installer checks is `~/.local/bin/latch`. The installer:
 
 1. stops a host running the latch being replaced (a different version, or
-   the copy in the other folder), with the new latch;
+   another copy of the app), with the new latch;
 2. quits a window open from the app being replaced, which would otherwise
    keep running the old app until opened again (if it has not quit 10
-   seconds on, the update goes on and says to quit and open Latch again);
+   seconds on, the update goes on and says to quit and open Plow again);
    then copies the new app beside the old one, moves the old one aside,
    moves the new one into its place, then removes the old one. If a move
    fails the old app goes back, still working;
 3. links `~/.local/bin/latch` into it, if the link is not there already,
-   and removes this user's copy in the other folder, quitting a window
-   open from it first;
+   and removes this user's other copies, quitting a window open from each
+   first;
 4. installs what lives outside the bundle (below);
 5. starts a host that `serve -d` had started again, with what it was
    given. A host that ran in a terminal stays stopped, and the update says
    to run `latch serve` there again;
 6. turns "Start when you log in" on again for the new copy if it was on
-   for the one removed in step 3, and opens the new app if a window was
+   for a copy removed in step 3, and opens the new app if a window was
    quit in step 2 or 3.
 
 So on macOS the app is replaced as a unit and the binary is never copied
@@ -212,7 +214,7 @@ bundle, into the state folder (`~/.latch`, or `--state-dir`):
 
 `just build` makes a bare `.dev/bin/latch`, not an app, and so do `cargo
 build` and the tests. `just app` wraps that latch, with the window, in
-`.dev/app/Plow Latch Dev.app`, under its own bundle id
+`.dev/app/Plow Dev.app`, under its own bundle id
 (`co.plow.latch.dev`), so it never shares the installed app's grants,
 preferences or windows, and installs gog, the Messages reader and
 Camoufox into its state folder (`.dev/state`, or `.dev/state-prod` for a build on another

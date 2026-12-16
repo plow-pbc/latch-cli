@@ -1,5 +1,5 @@
 // swift-tools-version:6.2
-// PlowLatchUI: the Mac app's window. Plow Latch.app's executable is latch
+// PlowLatchUI: the Mac app's window. Plow.app's executable is latch
 // itself; opened by LaunchServices, latch loads this library from
 // Contents/Frameworks and hands it the main thread (src/gui.rs).
 import Foundation
