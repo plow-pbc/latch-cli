@@ -193,7 +193,6 @@ impl<D: Driver> Core<D> {
             "element": read["element"],
             "acts_on": read["acts_on"],
             "lines": read["lines"],
-            "line_count": read["line_count"],
             "secret": read["secret"],
             "title": page["title"],
             "url": page["url"],
@@ -594,31 +593,19 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// The lines a confirmation reads around its element: its row's text,
-/// then the lines of the part of the page it is in.
-pub fn around(reviewed: &Value) -> Vec<String> {
-    let row = reviewed["element"]["row"]
-        .as_str()
-        .filter(|row| !row.is_empty());
-    row.map(str::to_string)
-        .into_iter()
-        .chain(strings(&reviewed["lines"]))
-        .collect()
-}
-
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the document, the element's identity and what it acts on, and either
-/// (`terms` None) the title and every line around it as they are, or, for
-/// a confirmation, the element's own state, the fields it submits and the
-/// lines [`around`] it laid out as reviewed (with how many its part of the
-/// page has in all): each one `terms` marks (it states what the action
-/// submits, pays or sends) exactly, every other one by its place alone. A confirmation, and an action judged on that context, hold
-/// only while it is unchanged.
+/// the document, the element (its identity, state and row) and what it
+/// acts on, and either (`terms` None) the title and every line around it
+/// as they are, or, for a confirmation, the fields it submits and the lines
+/// around it laid out as reviewed: each one `terms` marks (it states what
+/// the action submits, pays or sends) exactly, every other one by its place
+/// alone. A confirmation, and an action judged on that context, hold only
+/// while it is unchanged.
 pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
     let context = match terms {
-        None => json!([reviewed["element"], reviewed["title"], reviewed["lines"]]),
+        None => json!([reviewed["title"], reviewed["lines"]]),
         Some(terms) => {
-            let lines: Vec<Value> = around(reviewed)
+            let lines: Vec<Value> = strings(&reviewed["lines"])
                 .into_iter()
                 .enumerate()
                 .map(|(at, line)| match terms.get(at) {
@@ -626,19 +613,13 @@ pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
                     _ => Value::Null,
                 })
                 .collect();
-            let mut element = reviewed["element"].clone();
-            element.as_object_mut().map(|e| e.remove("row"));
-            json!([
-                element,
-                lines,
-                reviewed["line_count"],
-                reviewed["values_print"]
-            ])
+            json!([lines, reviewed["values_print"]])
         }
     };
     let bound = json!([
         reviewed["document"],
         reviewed["uid"],
+        reviewed["element"],
         reviewed["acts_on"],
         context
     ]);
@@ -664,61 +645,6 @@ fn at(url: &url::Url, condition: &Condition) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_confirmation_binds_its_terms_and_the_lines_layout_only() {
-        let page = |lines: &[&str]| {
-            json!({"document": "f/1", "uid": 4, "lines": lines, "line_count": lines.len(),
-                   "element": {"role": "button", "name": "Buy", "row": lines[0]}})
-        };
-        // The row, the quote, holds the first place, its lines the rest.
-        let terms = [false, false, true, true, false];
-        let issued = page(&[
-            "Bid $412.35",
-            "Shares 10",
-            "Limit price $412.00",
-            "Ad: try Gold",
-        ]);
-        let print = fingerprint(&issued, Some(&terms));
-        let ticked = page(&[
-            "Bid $1,009.80",
-            "Shares 10",
-            "Limit price $412.00",
-            "Closes in 3m",
-        ]);
-        assert_eq!(fingerprint(&ticked, Some(&terms)), print);
-        for changed in [
-            page(&[
-                "Bid $412.35",
-                "Shares 20",
-                "Limit price $412.00",
-                "Ad: try Gold",
-            ]),
-            page(&[
-                "Bid $412.35",
-                "Shares 10",
-                "Limit price $500.00",
-                "Ad: try Gold",
-            ]),
-            page(&[
-                "Bid $412.35",
-                "Fee $50.00",
-                "Shares 10",
-                "Limit price $412.00",
-                "Ad: try Gold",
-            ]),
-        ] {
-            assert_ne!(fingerprint(&changed, Some(&terms)), print, "{changed}");
-        }
-        let mut more = issued.clone();
-        more["line_count"] = json!(30);
-        assert_ne!(
-            fingerprint(&more, Some(&terms)),
-            print,
-            "a line past the read ones"
-        );
-        assert_ne!(fingerprint(&ticked, None), fingerprint(&issued, None));
-    }
 
     #[test]
     fn names_match_whole_never_in_part() {

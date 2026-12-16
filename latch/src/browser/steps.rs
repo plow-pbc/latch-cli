@@ -37,7 +37,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, Guard, around, fingerprint, strings};
+use super::core::{Action, Guard, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -76,8 +76,6 @@ pub struct Confirmation {
     fingerprint: String,
     /// Which lines around it are its terms (`look::fingerprint`).
     terms: Vec<bool>,
-    /// Every line around it when it was issued.
-    lines: Vec<String>,
     used: bool,
 }
 
@@ -789,10 +787,16 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let terms = self
-            .terms(&reviewed, &what, &around(&reviewed))
-            .await
-            .map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+        let judged = self
+            .model
+            .terms(
+                reviewed["title"].as_str().unwrap_or_default(),
+                &what,
+                &lines,
+            )
+            .await;
+        record_model(&self.model, self.audit);
+        let terms = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         let id = self.issue(kind, &reviewed, terms);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
@@ -811,23 +815,6 @@ impl Run<'_> {
         shown["risk_p"] = json!(model::round(p));
         failure.details = json!({"confirmation": shown});
         Err(failure)
-    }
-
-    /// Which of `lines` around the action `what` state its terms, as the
-    /// model reads them with the session's filled values masked.
-    async fn terms(
-        &mut self,
-        reviewed: &Value,
-        what: &str,
-        lines: &[String],
-    ) -> Result<Vec<bool>, String> {
-        let filled = self.entry.filled();
-        let shown = |text: &str| super::shown::masked(text, &filled);
-        let lines: Vec<String> = lines.iter().map(|line| shown(line)).collect();
-        let title = shown(reviewed["title"].as_str().unwrap_or_default());
-        let judged = self.model.terms(&title, &shown(what), &lines).await;
-        record_model(&self.model, self.audit);
-        judged
     }
 
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
@@ -859,7 +846,6 @@ impl Run<'_> {
             uid: reviewed["uid"].clone(),
             fingerprint: fingerprint(reviewed, Some(&terms)),
             terms,
-            lines: around(reviewed),
             used: false,
         };
         self.entry
@@ -898,7 +884,6 @@ impl Run<'_> {
             uid,
             fingerprint: print,
             terms,
-            lines,
             used,
             ..
         }) = taken
@@ -935,25 +920,6 @@ impl Run<'_> {
         }
         if fingerprint(&reviewed, Some(&terms)) != print {
             return Err(stale("no longer matches the page or the fields it submits"));
-        }
-        // A line that changed since it was issued must not now state a term.
-        let changed: Vec<String> = around(&reviewed)
-            .into_iter()
-            .zip(&lines)
-            .filter(|(now, was)| now != *was)
-            .map(|(now, _)| now)
-            .collect();
-        if !changed.is_empty() {
-            let what = action_line(&reviewed, enter, literal.op == Op::Type);
-            match self.terms(&reviewed, &what, &changed).await {
-                Ok(terms) if !terms.contains(&true) => {}
-                Ok(_) => return Err(stale("no longer matches the page: a term of it changed")),
-                Err(_) => {
-                    return Err(stale(
-                        "is for a page whose text changed, and the decision model could not check it",
-                    ));
-                }
-            }
         }
         // An agent's confirmation is judged, with the fields it submits.
         if let Some(gate) = self

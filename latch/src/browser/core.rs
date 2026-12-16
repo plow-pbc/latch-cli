@@ -23,7 +23,7 @@ use super::driver::{Driver, Event, Frame};
 mod fill;
 mod look;
 use crate::failure::{Failure, code};
-pub use look::{Condition, around, fingerprint, strings};
+pub use look::{Condition, fingerprint, strings};
 
 /// The most elements one snapshot lists, across all frames.
 pub const MAX_ELEMENTS: usize = 200;
