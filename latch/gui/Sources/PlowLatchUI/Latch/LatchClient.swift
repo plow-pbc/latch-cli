@@ -107,6 +107,11 @@ nonisolated protocol LatchClient: Sendable {
     /// `latch agents remove UID --yes`: its credential stops working and
     /// its line is freed. Always by uid: names need not be unique.
     func removeAgent(_ uid: String) async throws
+    /// `latch agents lines`: Plow's phone lines, free or held.
+    func agentLines() async throws -> [AgentLine]
+    /// `latch agents new --own`: an agent you run, on `line`, its
+    /// credential written to `credentialFile`.
+    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent
 }
 
 extension LatchClient {
@@ -350,6 +355,15 @@ nonisolated struct LiveLatchClient: LatchClient {
         _ = try await run(["agents", "remove", uid, "--yes"])
     }
 
+    func agentLines() async throws -> [AgentLine] {
+        try decode(AgentLines.self, try await run(["agents", "lines"])).lines
+    }
+
+    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+        let arguments = ["agents", "new", "--own", "--name", name, "--line", line, "--credential-file", credentialFile]
+        return try decode(NewAgentAnswer.self, try await run(arguments)).agent
+    }
+
     private func run(_ arguments: [String], input: Data? = nil) async throws -> Data {
         try await LatchProcess(executable: executable, arguments: withState(arguments), input: input, environment: Self.environment).output()
     }
@@ -375,6 +389,8 @@ nonisolated struct LiveLatchClient: LatchClient {
 
 /// `vault add`'s and `vault edit`'s answer: the item as saved.
 nonisolated private struct VaultItemAnswer: Decodable { var item: VaultList.Item }
+nonisolated private struct AgentLines: Decodable { var lines: [AgentLine] }
+nonisolated private struct NewAgentAnswer: Decodable { var agent: AgentsList.Agent }
 nonisolated private struct ImportPreviewAnswer: Decodable { var preview: ImportPreview }
 
 nonisolated private func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T {

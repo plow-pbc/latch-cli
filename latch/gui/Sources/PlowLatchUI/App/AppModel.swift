@@ -74,6 +74,7 @@ final class AppModel {
         self.store = store ?? ProgressStore(defaults: .standard, stateDir: client.stateDir)
         self.preferences = still ? nil : preferences
         checksForUpdates = self.preferences?.object(forKey: Self.checksForUpdatesKey) as? Bool ?? true
+        teamLeads = self.preferences?.dictionary(forKey: Self.teamLeadsKey) as? [String: String] ?? [:]
     }
 
     var progress: Progress { onboarding?.progress ?? store.load() }
@@ -145,6 +146,7 @@ final class AppModel {
         case .startHosting: await startHosting()
         case .stopHost: await stopHost()
         case let .removeAgent(agent): await removeAgent(agent)
+        case let .closeTeam(team, agent): await closeTeam(team, agent: agent)
         case let .removeVaultItem(item, host): await removeVaultItem(item, on: host)
         case let .removeDevice(device): await removeDevice(device.name)
         }
@@ -828,7 +830,7 @@ final class AppModel {
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            TeamRow(agent: agent, team: agent.setupFolder(home: home).flatMap { folder in teams.first { $0.cwd == folder } })
+            TeamRow(agent: agent, team: teams.first { teamLeads[$0.id] == agent.uid || $0.cwd == agent.setupFolder(home: home) })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -871,7 +873,7 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
-        guard let command = team.attachCommand else { return }
+        let command = team.attachCommand ?? "kitchen attach --kitchen-id='\(team.id)'"
         do {
             open(try Kitchen.terminalScript(command, team: team.id))
         } catch {
@@ -881,6 +883,75 @@ final class AppModel {
 
     /// For snapshots: as `kitchen ls` said.
     func stage(teams: [Team]) { self.teams = teams }
+
+    /// The agent each team's lead speaks as, by team id, for the teams this
+    /// app gave a line; `plow setup`'s are found by their folder.
+    private(set) var teamLeads: [String: String] {
+        didSet { preferences?.set(teamLeads, forKey: Self.teamLeadsKey) }
+    }
+    private static let teamLeadsKey = "TeamLeads"
+
+    /// The lines a new agent of yours can take.
+    func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
+
+    /// A team in `folder`, made if it isn't there, its lead on `line` if one
+    /// is given; then Terminal shows the lead, for whatever Claude asks.
+    func newTeam(in folder: String, line: AgentLine?) async throws {
+        guard let kitchen else { return }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        var agent: AgentsList.Agent?
+        if let line { agent = try await giveAgent(on: line, in: folder) }
+        try await kitchen.open(folder)
+        await refreshTeams()
+        guard let team = teams?.first(where: { $0.cwd == folder }) else {
+            throw LatchError.unreachable("Kitchen didn't list the new team.")
+        }
+        if let agent { teamLeads[team.id] = agent.uid }
+        await refreshAgentList()
+        openInTerminal(team)
+    }
+
+    /// Gives a team's lead an agent on `line`. A running team restarts to
+    /// take it up, then Terminal shows the lead; a stopped one takes it up
+    /// when it starts.
+    func giveLine(_ line: AgentLine, to team: Team) async throws {
+        guard let kitchen else { return }
+        teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd).uid
+        await refreshAgentList()
+        guard team.running else { return }
+        try await kitchen.stop(team)
+        try await kitchen.start(team)
+        await refreshTeams()
+        openInTerminal(teams?.first { $0.id == team.id } ?? team)
+    }
+
+    /// A new agent of yours on `line`, named after the folder, with its
+    /// credential in the folder's `.plow`, and the folder's settings that
+    /// make the team's lead speak as it.
+    private func giveAgent(on line: AgentLine, in folder: String) async throws -> AgentsList.Agent {
+        guard let kitchen else { throw LatchError.unreachable("Kitchen isn't available.") }
+        let home = "\(folder)/.plow"
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let name = URL(filePath: folder).lastPathComponent
+        let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: "\(home)/agent.env")
+        try Kitchen.writeSettings(in: folder, plugin: try await kitchen.writePlugin(in: folder))
+        return agent
+    }
+
+    /// Closes a team (`kitchen close`; its folder and wiki stay) and
+    /// removes its lead's agent, if it has one, freeing its line.
+    func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
+        guard let kitchen else { return }
+        do {
+            try await kitchen.close(team)
+            teamLeads[team.id] = nil
+            if let agent { try await client.removeAgent(agent.uid) }
+        } catch {
+            teamFailure = TeamFailure(title: "Couldn't close \(team.name)", error: .from(error))
+        }
+        await refreshTeams()
+        await refreshAgentList()
+    }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.
     private(set) var agentKinds: [String: String]?

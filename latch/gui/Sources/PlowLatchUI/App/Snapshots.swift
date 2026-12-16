@@ -95,6 +95,10 @@ nonisolated struct FakeLatchClient: LatchClient {
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("a still") }
     func agentStartByText() async throws -> AgentStartByText { try Fixtures.decode(Fixtures.startByText) }
     func removeAgent(_ uid: String) async throws {}
+    func agentLines() async throws -> [AgentLine] { [] }
+    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+        throw LatchError.unreachable("not here")
+    }
 }
 
 extension Fixtures {
@@ -793,6 +797,23 @@ package enum SnapshotRunner {
                 let app = try await app(agents)
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
+            }
+            // New Team with a line picked, with no line free, and a line
+            // for a running team.
+            let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
+            let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
+            let sheets: [(String, TeamSheet, [AgentLine])] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
+            ]
+            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+                let app = try await app(Fixtures.trio)
+                sheet.name = sheet.team == nil ? "research" : ""
+                sheet.wantsLine = true
+                (sheet.lines, sheet.line) = (lines, lines.first?.uid)
+                try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
+                                 file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
             if wanted(menu) {

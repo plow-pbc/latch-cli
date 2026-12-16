@@ -35,9 +35,9 @@ struct TeamsTests {
             """#
 
         var kitchen: Kitchen {
-            Kitchen { arguments in
-                self.ran.withLock { $0.append(arguments) }
-                return Data((arguments == ["ls"] ? Self.listed : "{}").utf8)
+            Kitchen { run in
+                self.ran.withLock { $0.append(run.arguments) }
+                return Data((run.arguments == ["ls"] ? Self.listed : "{}").utf8)
             }
         }
     }
@@ -72,16 +72,12 @@ struct TeamsTests {
         ])
     }
 
-    // Open in Terminal opens a script that runs the team's attach command;
-    // a team with none opens nothing.
+    // Open in Terminal opens a script that runs the team's attach command.
     @Test func openInTerminalRunsTheTeamsAttachCommand() async throws {
         let app = await app(Runner())
         var opened: [URL] = []
         app.open = { opened.append($0) }
-        let teams = try #require(app.teams)
-        app.openInTerminal(teams[0])
-        #expect(opened.isEmpty)
-        app.openInTerminal(teams[1])
+        app.openInTerminal(try #require(app.teams?.last))
         let script = try #require(opened.first)
         defer { try? FileManager.default.removeItem(at: script) }
         #expect(FileManager.default.isExecutableFile(atPath: script.path))
