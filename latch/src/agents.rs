@@ -430,8 +430,8 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
         (None, None) => Target::Own,
     };
     let name = name.trim();
-    if name.is_empty() || name.chars().any(char::is_control) {
-        let message = "an agent's name must have text and no control characters";
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        let message = "an agent's name must have 1-64 characters and no control characters";
         return Err(Failure::new(code::bad_name, message.into()));
     }
     if credential_file.as_deref() == Some(Path::new("-")) {

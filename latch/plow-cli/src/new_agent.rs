@@ -66,6 +66,7 @@ pub fn make(
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
     let default = default.unwrap_or_else(|| "Agent".into());
+    writeln!(out, "  Its name is on its contact card and in every chat.").ok();
     let (name, folder) = loop {
         let name = ask(input, out, &format!("  Name your agent [{default}]: "))?;
         let name = if name.is_empty() {
@@ -515,6 +516,7 @@ esac
         assert!(said.contains("1) Elm      +15550000001\n"), "{said}");
         assert!(said.contains("2) Juniper  +15550000003\n"), "{said}");
         assert!(said.contains("Name your agent [Juniper]: "), "{said}");
+        assert!(said.contains("on its contact card"), "{said}");
         assert!(!said.contains("Note:"), "{said}");
         assert_eq!(made.unwrap().folder, dir.path().join("agents/juniper"));
         assert!(creates(dir.path())[0].contains("--name=Juniper --line ln_3"));
