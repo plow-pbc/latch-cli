@@ -23,7 +23,7 @@ use super::driver::{Driver, Event, Frame};
 mod fill;
 mod look;
 use crate::failure::{Failure, code};
-pub use look::{Condition, fingerprint};
+pub use look::{Condition, fingerprint, strings};
 
 /// The most elements one snapshot lists, across all frames.
 pub const MAX_ELEMENTS: usize = 200;
@@ -224,14 +224,14 @@ impl Call {
 
 /// The reviewed context an action was judged on (`Call::Review`, with
 /// `enter`), as its [`fingerprint`].
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug)]
 pub struct Guard {
     pub fingerprint: String,
     #[serde(default)]
     pub enter: bool,
-    /// Whether the fingerprint holds the text of the fields it submits.
-    #[serde(default)]
-    pub fields: bool,
+    /// For a confirmation, which lines around it are its terms
+    /// (`look::fingerprint`); none binds every line as it is.
+    pub terms: Option<Vec<bool>>,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -801,10 +801,10 @@ impl<D: Driver> Core<D> {
                         Some(&snapshot),
                         target,
                         guard.enter,
-                        guard.fields,
+                        guard.terms.is_some(),
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.fields) != guard.fingerprint {
+                    if fingerprint(&now, guard.terms.as_deref()) != guard.fingerprint {
                         return Err(Failure::new(
                             code::context_changed,
                             "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),

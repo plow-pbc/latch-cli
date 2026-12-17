@@ -20,8 +20,10 @@
 //! and journal.
 //!
 //! **A confirmation** is used once, in the session and document it was
-//! issued in, and only while its element and the lines around it are
-//! unchanged: otherwise `confirm_stale`. It is carried out by
+//! issued in, and only while what it approves is unchanged: the element,
+//! what it acts on, the fields it submits and the lines around it the model
+//! reads as the action's terms. Nothing else on the page is bound, so text
+//! the page updates on its own changes nothing; otherwise `confirm_stale`. It is carried out by
 //! `do --confirm C` only, and never needs a new risk decision; a click sent
 //! any other way, on the same ref too, is judged again.
 //!
@@ -35,7 +37,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
-use super::core::{Action, fingerprint};
+use super::core::{Action, Guard, fingerprint, strings};
 use super::host::{Browsers, Entry, paused, settle_for, take_audit};
 use super::journal::{self, Journal};
 use super::judged;
@@ -60,19 +62,20 @@ const WAIT_WITHIN: f64 = 10.0;
 const MAX_WAIT: f64 = 120.0;
 
 /// An issued confirmation: what it lets through, and what it is bound to.
+#[derive(Clone)]
 pub struct Confirmation {
     id: String,
     kind: Confirms,
-    snapshot: String,
-    target: String,
-    document: String,
-    uid: Value,
-    /// The reviewed element, what it acts on, the page title and the lines
-    /// around it, hashed: any change makes the confirmation stale.
-    fingerprint: String,
+    /// What was reviewed when it was issued: it is bound to this
+    /// (`look::fingerprint`), and an agent's confirmation is judged on it,
+    /// so nothing the page shows since reaches the judge.
+    reviewed: Value,
+    /// Which lines around it are its terms (`look::fingerprint`).
+    terms: Vec<bool>,
     used: bool,
 }
 
+#[derive(Clone)]
 enum Confirms {
     Click,
     /// Keys that activate: `press` Enter or Space, or `type` text with a
@@ -761,11 +764,12 @@ impl Run<'_> {
         record_model(&self.model, self.audit);
         let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         if p < RISKY_P {
-            let guard = fingerprint(&reviewed, false);
-            return match self
-                .dispatch(n, literal, Some(p), None, Some((&guard, enter, false)))
-                .await
-            {
+            let guard = Guard {
+                fingerprint: fingerprint(&reviewed, None),
+                enter,
+                terms: None,
+            };
+            return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
                 Err(failure) if failure.code == "context_changed" => Err(stopped(
                     code::stale_snapshot,
                     format!(
@@ -779,7 +783,17 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let id = self.issue(kind, &reviewed);
+        let judged = self
+            .model
+            .terms(
+                reviewed["title"].as_str().unwrap_or_default(),
+                &what,
+                &lines,
+            )
+            .await;
+        record_model(&self.model, self.audit);
+        let terms = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+        let id = self.issue(kind, &reviewed, terms);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
@@ -802,7 +816,8 @@ impl Run<'_> {
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
         let (reviewed, _) = call(
             self.entry,
-            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter}),
+            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
+                   "fields": true}),
             self.audit,
         )
         .await?;
@@ -810,22 +825,13 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value, terms: Vec<bool>) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
             kind,
-            snapshot: reviewed["snapshot"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            target: reviewed["ref"].as_str().unwrap_or_default().to_string(),
-            document: reviewed["document"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            uid: reviewed["uid"].clone(),
-            fingerprint: fingerprint(reviewed, false),
+            reviewed: reviewed.clone(),
+            terms,
             used: false,
         };
         self.entry
@@ -843,21 +849,9 @@ impl Run<'_> {
         let taken = {
             let mut all = self.entry.confirmations.lock().expect("confirmations lock");
             all.iter_mut().find(|c| c.id == id).map(|c| {
-                let was_used = c.used;
+                let taken = c.clone();
                 c.used = true;
-                let kind = match &c.kind {
-                    Confirms::Click => Confirms::Click,
-                    Confirms::Keys(op, text) => Confirms::Keys(*op, text.clone()),
-                };
-                (
-                    was_used,
-                    kind,
-                    c.snapshot.clone(),
-                    c.target.clone(),
-                    c.document.clone(),
-                    c.uid.clone(),
-                    c.fingerprint.clone(),
-                )
+                taken
             })
         };
         let stale = |why: &str| {
@@ -868,70 +862,69 @@ impl Run<'_> {
             failure.details = json!({"confirmation": id});
             failure
         };
-        let Some((used, kind, snapshot, target, document, uid, print)) = taken else {
+        let Some(Confirmation {
+            kind,
+            reviewed: issued,
+            terms,
+            used,
+            ..
+        }) = taken
+        else {
             return Err(stale("does not exist in this session"));
         };
         self.audit.insert("confirmation".into(), json!(id));
         if used {
             return Err(stale("was already used"));
         }
+        let snapshot = issued["snapshot"].as_str().unwrap_or_default().to_owned();
+        let target = issued["ref"].as_str().unwrap_or_default();
         // What is carried out: the click, or the keys as written.
         let literal = match &kind {
             Confirms::Keys(op, text) => Literal {
                 op: *op,
                 text: Some(text.clone()),
-                snapshot: Some(snapshot.clone()),
-                ..Literal::click(&target)
+                snapshot: Some(snapshot),
+                ..Literal::click(target)
             },
             _ => Literal {
-                snapshot: Some(snapshot.clone()),
-                ..Literal::click(&target)
+                snapshot: Some(snapshot),
+                ..Literal::click(target)
             },
         };
         let enter = presses_enter(&literal);
-        // An agent's confirmation is judged, with the fields it submits.
-        let gate = self
-            .gate
-            .filter(|gate| matches!(gate.caller, Caller::Agent { .. }));
-        let reviewed = call(
-            self.entry,
-            json!({"op": "review", "snapshot": snapshot, "target": target, "enter": enter,
-                   "fields": gate.is_some()}),
-            self.audit,
-        )
-        .await;
-        let reviewed = match reviewed {
-            Ok((reviewed, _)) => reviewed,
+        let reviewed = match self.review(&literal, enter).await {
+            Ok(reviewed) => reviewed,
             Err(failure) if failure.code == "stale_snapshot" => {
                 return Err(stale("is for a page that has changed"));
             }
             Err(failure) => return Err(failure),
         };
-        if reviewed["document"] != document.as_str() || reviewed["uid"] != uid {
+        if reviewed["document"] != issued["document"] || reviewed["uid"] != issued["uid"] {
             return Err(stale("is for an element no longer on the page"));
         }
-        if fingerprint(&reviewed, false) != print {
-            return Err(stale(
-                "no longer matches the page: the element or the lines around it changed",
-            ));
+        let print = fingerprint(&issued, Some(&terms));
+        if fingerprint(&reviewed, Some(&terms)) != print {
+            return Err(stale("no longer matches the page or the fields it submits"));
         }
-        // What the judge saw is what is sent: a field changed since sends
-        // nothing.
-        let guard = match gate {
-            Some(gate) => {
-                self.judge_confirmed(gate, n, id, &literal, &reviewed)
-                    .await?;
-                (fingerprint(&reviewed, true), enter, true)
-            }
-            None => (print, enter, false),
+        // An agent's confirmation is judged, with the fields it submits.
+        if let Some(gate) = self
+            .gate
+            .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
+        {
+            self.judge_confirmed(gate, n, id, &literal, &issued).await?;
+        }
+        // What was confirmed is what is sent: a change since sends nothing.
+        let guard = Guard {
+            fingerprint: print,
+            enter,
+            terms: Some(terms),
         };
-        let guard = Some((guard.0.as_str(), guard.1, guard.2));
-        let sent = self.dispatch(n, &literal, None, Some(id), guard).await;
+        let sent = self
+            .dispatch(n, &literal, None, Some(id), Some(guard))
+            .await;
         match sent {
             Err(failure) if failure.code == "context_changed" => {
-                return Err(stale(
-                    "no longer matches the page: the element, its fields or the lines around it changed",
-                ));
+                return Err(stale("no longer matches the page or the fields it submits"));
             }
             sent => sent?,
         }
@@ -978,15 +971,15 @@ impl Run<'_> {
         literal: &Literal,
         risk_p: Option<f64>,
         confirmation: Option<&str>,
-        guard: Option<(&str, bool, bool)>,
+        guard: Option<Guard>,
     ) -> Result<(), Failure> {
         let action = self.begin(n, literal.op, json!({"ref": literal.target}))?;
         let mut act = json!({
             "op": "act", "action": action_of(literal.op), "quiet": true,
             "snapshot": literal.snapshot, "target": literal.target, "text": literal.text,
         });
-        if let Some((fingerprint, enter, fields)) = guard {
-            act["guard"] = json!({"fingerprint": fingerprint, "enter": enter, "fields": fields});
+        if let Some(guard) = guard {
+            act["guard"] = json!(guard);
         }
         let reply = call(self.entry, act, self.audit).await;
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
@@ -1390,15 +1383,6 @@ fn action_of(op: Op) -> Action {
     }
 }
 
-fn strings(value: &Value) -> Vec<String> {
-    value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|line| line.as_str().map(str::to_string))
-        .collect()
-}
-
 /// A check as the worker's typed condition.
 fn condition(check: &Check, snapshot: Option<&str>, besides: Vec<String>) -> Value {
     let value = check.value.as_str();
@@ -1627,7 +1611,24 @@ mod tests {
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
-        assert_ne!(fingerprint(&reviewed, false), fingerprint(&repriced, false));
+        assert_ne!(fingerprint(&reviewed, None), fingerprint(&repriced, None));
+        let terms = [true, false];
+        let bound = |lines: [&str; 2], title: &str| {
+            let mut now = reviewed.clone();
+            now["lines"] = json!(lines);
+            now["title"] = json!(title);
+            fingerprint(&now, Some(&terms))
+        };
+        let issued = bound(["Total $10.00", "Bid $1.00"], "ACME $1.00");
+        assert_eq!(issued, bound(["Total $10.00", "Bid $1.20"], "ACME $1.20"));
+        for changed in [
+            bound(["Total $100.00", "Bid $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Fee $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Bi d $1.00"], "ACME $1.00"),
+            bound(["Total $10.00", "Bid $1.00"], "OTHER $1.00"),
+        ] {
+            assert_ne!(issued, changed);
+        }
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""

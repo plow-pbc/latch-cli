@@ -542,7 +542,7 @@ fn page_state(document: &str, fields: &[String], on_screen: &[String], scroll_y:
     to_hex(&Sha256::digest(state.to_string().as_bytes()))
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
         .into_iter()
@@ -593,23 +593,45 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
-/// A reviewed context (`Core::review`) hashed: the document, the element's
-/// identity and what it acts on, the page title and the lines around it,
-/// with `fields` the whole text of the fields it submits too. A confirmation, and
-/// an action judged on that context, hold only while it is unchanged.
-pub fn fingerprint(reviewed: &Value, fields: bool) -> String {
+/// What a reviewed context (`Core::review`) binds an action to, hashed:
+/// the URL, the document, the element (its identity, state and row) and what it
+/// acts on, and either (`terms` None) the title and every line around it
+/// as they are, or, for a confirmation, the fields it submits and the lines
+/// around it laid out as reviewed: each one `terms` marks (it states what
+/// the action submits, pays or sends) exactly, the title and every other
+/// line by its words alone, so only their numbers may change. A
+/// confirmation, and an action judged on that context, hold only while it
+/// is unchanged.
+pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
+    let words = |text: &str| {
+        let words: Vec<&str> = text
+            .split(|c: char| !c.is_alphabetic())
+            .filter(|w| !w.is_empty())
+            .collect();
+        words.join(" ")
+    };
+    let context = match terms {
+        None => json!([reviewed["title"], reviewed["lines"]]),
+        Some(terms) => {
+            let lines: Vec<String> = strings(&reviewed["lines"])
+                .into_iter()
+                .enumerate()
+                .map(|(at, line)| match terms.get(at) {
+                    Some(true) => line,
+                    _ => words(&line),
+                })
+                .collect();
+            let title = words(reviewed["title"].as_str().unwrap_or_default());
+            json!([title, lines, reviewed["values_print"]])
+        }
+    };
     let bound = json!([
+        reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
         reviewed["element"],
         reviewed["acts_on"],
-        reviewed["title"],
-        reviewed["lines"],
-        if fields {
-            &reviewed["values_print"]
-        } else {
-            &Value::Null
-        },
+        context
     ]);
     to_hex(&Sha256::digest(bound.to_string().as_bytes()))
 }
