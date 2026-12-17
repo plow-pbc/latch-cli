@@ -674,6 +674,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         "document.title = 'Trade OTHER · Broker'",
         // Another account behind the same label.
         "document.getElementById('account').value = 'ind-2'",
+        // Another page at the same document (an app's pushState).
+        "history.pushState(null, '', 'quote.html?account=other')",
         // A term that appears after it was issued.
         "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))",
     ] {
