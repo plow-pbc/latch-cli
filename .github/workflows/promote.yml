@@ -46,13 +46,13 @@ jobs:
           fi
           echo "build=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
       - name: Load the release key
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
           aws-region: us-west-2
@@ -116,13 +116,13 @@ jobs:
       # The key reaches only the step that signs with it.
       - name: Load the release key
         id: key
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: false
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_SERVICE_ACCOUNT_TOKEN }}
           LATCH_MINISIGN_SECRET_KEY: op://terraform/latch-cli release signing key/secret_key
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
           aws-region: us-west-2
