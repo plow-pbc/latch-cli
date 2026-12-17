@@ -1536,31 +1536,30 @@ async fn a_busy_browser_dies_with_its_host(engine: &str) {
     );
 }
 
+/// A Camoufox on this test's own state, its scratch in the test's area,
+/// at the local test page. The engine gets absolute paths, as the worker
+/// gives it.
+fn test_camoufox(screen: Option<super::camoufox::Screen>) -> (TestDir, super::camoufox::Camoufox) {
+    let (dir, state, area) = test_state("camoufox");
+    let state = state.canonicalize().unwrap();
+    let scratch = area.canonicalize().unwrap();
+    let profile = profile::make(profile::of(&state, "test", "camoufox").unwrap()).unwrap();
+    let proxy = super::egress::Proxy::start(true).unwrap().url();
+    let mut browser = super::camoufox::Camoufox::launch(
+        &state, &profile, &scratch, HEADLESS, screen, None, &proxy,
+    )
+    .unwrap();
+    super::driver::Driver::navigate(&mut browser, &local_page()).unwrap();
+    (dir, browser)
+}
+
 /// The Camoufox helper gives up on a page's title after a wait of its own
 /// and answers its operation without it; the title the browser never sent
 /// is still a command left unanswered.
 #[tokio::test]
 async fn a_wait_the_camoufox_helper_gives_up_on_is_a_command_left_unanswered() {
-    use super::camoufox::Camoufox;
     use super::driver::{Driver, Runtime};
-    let (_dir, state, _area) = test_state("camoufox");
-    let scratch = tempfile::tempdir().unwrap();
-    // The engine gets absolute paths, as the worker gives it.
-    let state = state.canonicalize().unwrap();
-    let scratch_path = scratch.path().canonicalize().unwrap();
-    let profile = profile::make(profile::of(&state, "test", "camoufox").unwrap()).unwrap();
-    let proxy = super::egress::Proxy::start(true).unwrap().url();
-    let mut browser = Camoufox::launch(
-        &state,
-        &profile,
-        &scratch_path,
-        HEADLESS,
-        None,
-        None,
-        &proxy,
-    )
-    .unwrap();
-    browser.navigate(&local_page()).unwrap();
+    let (_dir, mut browser) = test_camoufox(None);
     let pid = browser.pid() as libc::pid_t;
     // SAFETY: kill sends a signal and touches no Rust memory.
     unsafe { libc::kill(pid, libc::SIGSTOP) };
@@ -1581,30 +1580,13 @@ async fn a_wait_the_camoufox_helper_gives_up_on_is_a_command_left_unanswered() {
 /// the screen's edge, and Camoufox's input waits for it forever.
 #[tokio::test]
 async fn a_camoufox_window_fits_its_screen() {
-    use super::camoufox::{Camoufox, Screen};
     use super::driver::Driver;
-    let (_dir, state, _area) = test_state("camoufox");
-    let scratch = tempfile::tempdir().unwrap();
-    let state = state.canonicalize().unwrap();
-    let scratch_path = scratch.path().canonicalize().unwrap();
-    let profile = profile::make(profile::of(&state, "test", "camoufox").unwrap()).unwrap();
-    let proxy = super::egress::Proxy::start(true).unwrap().url();
     // Smaller than any window a fingerprint gives.
-    let screen = Screen {
+    let screen = super::camoufox::Screen {
         width: 800.0,
         height: 600.0,
     };
-    let mut browser = Camoufox::launch(
-        &state,
-        &profile,
-        &scratch_path,
-        HEADLESS,
-        Some(screen),
-        None,
-        &proxy,
-    )
-    .unwrap();
-    browser.navigate(&local_page()).unwrap();
+    let (_dir, mut browser) = test_camoufox(Some(screen));
     let sizes = browser
         .eval("[outerWidth, outerHeight, document.documentElement.clientWidth]")
         .unwrap();

@@ -369,10 +369,14 @@ const THROUGH_PROXY = {
 /// profile keeps its fingerprint; only this launch's window is fitted.
 function fitted(env, screen) {
   if (!screen) return env;
-  const chunks = Object.keys(env)
-    .filter((name) => name.startsWith("CAMOU_CONFIG_"))
-    .sort((a, b) => a.split("_").pop() - b.split("_").pop());
-  const config = JSON.parse(chunks.map((name) => env[name]).join(""));
+  // camoufox-js numbers its chunks from 1 with no gaps.
+  const settings = { ...env };
+  let raw = "";
+  for (let i = 1; `CAMOU_CONFIG_${i}` in settings; i++) {
+    raw += settings[`CAMOU_CONFIG_${i}`];
+    delete settings[`CAMOU_CONFIG_${i}`];
+  }
+  const config = JSON.parse(raw);
   for (const [side, size] of [["Width", screen.width], ["Height", screen.height]]) {
     const over = config[`window.outer${side}`] - Math.floor(size);
     if (over > 0) {
@@ -380,7 +384,6 @@ function fitted(env, screen) {
       config[`window.inner${side}`] -= over;
     }
   }
-  const settings = Object.fromEntries(Object.entries(env).filter(([name]) => !chunks.includes(name)));
   // camoufox-js's own chunk size, under the limit on one variable's length.
   const json = JSON.stringify(config);
   for (let at = 0; at < json.length; at += 32767) settings[`CAMOU_CONFIG_${at / 32767 + 1}`] = json.slice(at, at + 32767);
