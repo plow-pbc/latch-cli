@@ -148,7 +148,7 @@ struct NewAgentWaitTests {
         await flow.watch(app: app, waits: Array(repeating: .zero, count: polls))
         #expect(app.sheet == (found ? nil : .newAgent(flow)))
         #expect(app.selectedRow == (found ? "00000000000000000000000000000009" : nil))
-        #expect(app.shownRow?.agent?.name == (found ? "willow" : "scout"))
+        #expect(app.shownRow?.name == (found ? "willow" : "scout"))
         #expect(client.listed == reads)
     }
 
