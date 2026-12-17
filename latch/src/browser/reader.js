@@ -707,20 +707,18 @@
     if (!uids.has(el)) uids.set(el, ++nextUid);
     return uids.get(el);
   };
-  // What Enter in `el` acts on: its form's submit control, else the form;
-  // and the element whose surroundings are read for it.
+  // What Enter in `el`, in `form`, acts on: its form's submit control, else
+  // the form; and the element whose surroundings are read for it.
   const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
-  const enterOn = (el) => {
-    const form = el.form || el.closest('form');
+  const enterOn = (el, form) => {
     const submit = form && [...form.querySelectorAll(SUBMIT_BUTTONS)].find(rendered);
     const actsOn = submit ? { role: role(submit), name: name(submit) } : form ? formOf(form) : null;
     return { actsOn, around: submit || form || el };
   };
   // The part of the page an action is judged in: the dialog, section,
   // article or main part `around` is in, or the nearer aside around its
-  // form, else its form; and its lines.
-  const regionOf = (around) => {
-    const form = around.closest('form');
+  // `form`, else that form; and its lines.
+  const regionOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const aside = form && form.closest('aside');
     return (aside && !aside.contains(part) ? aside : part) || form || document.body;
@@ -730,10 +728,9 @@
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
   // the worker binds the confirmation to every one and shows the judge a few.
-  const submitted = (el, around) => {
-    const form = el.form || el.closest('form');
+  const submitted = (around, form) => {
     const found = form ? new Set([...form.elements, ...form.querySelectorAll(INTERACTIVE)])
-      : regionOf(around).querySelectorAll(INTERACTIVE);
+      : regionOf(around, form).querySelectorAll(INTERACTIVE);
     const all = [...found].filter((f) => rendered(f) && FIELD_ROLES.includes(role(f)));
     return all.map((f) => {
       const item = describe(f);
@@ -754,13 +751,14 @@
     const el = element(snap, index);
     if (!el) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
+    const form = el.form || el.closest('form');
     let actsOn = null;
     let around = el;
-    if (enter) ({ actsOn, around } = enterOn(el));
+    if (enter) ({ actsOn, around } = enterOn(el, form));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
-    const lines = linesOf(regionOf(around));
+    const lines = linesOf(regionOf(around, form));
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      submitted: fields ? submitted(el, around) : undefined, secret: secret(el) };
+      submitted: fields ? submitted(around, form) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
