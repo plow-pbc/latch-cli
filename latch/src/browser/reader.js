@@ -716,21 +716,21 @@
     return { actsOn, around: submit || form || el };
   };
   // The part of the page an action is judged in: the dialog, section,
-  // article or main part `around` is in, or the nearer aside around its
-  // `form`, else that form; and its lines.
+  // article or main part `around` is in, or the nearer aside that holds
+  // both `around` and its whole `form`, else that form; and its lines.
   const regionOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const aside = form && form.closest('aside');
-    return (aside && !aside.contains(part) ? aside : part) || form || document.body;
+    return (aside && aside.contains(around) && !aside.contains(part) ? aside : part) || form || document.body;
   };
   const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
   // the worker binds the confirmation to every one and shows the judge a few.
-  const submitted = (around, form) => {
+  const submitted = (form, region) => {
     const found = form ? new Set([...form.elements, ...form.querySelectorAll(INTERACTIVE)])
-      : regionOf(around, form).querySelectorAll(INTERACTIVE);
+      : region.querySelectorAll(INTERACTIVE);
     const all = [...found].filter((f) => rendered(f) && FIELD_ROLES.includes(role(f)));
     return all.map((f) => {
       const item = describe(f);
@@ -756,9 +756,9 @@
     let around = el;
     if (enter) ({ actsOn, around } = enterOn(el, form));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
-    const lines = linesOf(regionOf(around, form));
-    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      submitted: fields ? submitted(around, form) : undefined, secret: secret(el) };
+    const region = regionOf(around, form);
+    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn,
+      lines: linesOf(region), submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
