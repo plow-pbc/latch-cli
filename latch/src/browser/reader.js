@@ -698,8 +698,8 @@
   // the element (for Enter, its form's submit control, else the form), an
   // identity that tells it from every other element in this document, and
   // the lines of the section around it: the dialog, section, article or
-  // main part of the page it is in, or the aside its whole form is in when
-  // that is nearer (around its form, so the total or the item a checkout
+  // main part of the page it is in, narrowed to an aside in it that holds
+  // its whole form (around its form, so the total or the item a checkout
   // form submits is among them), else its form.
   const uids = new WeakMap();
   let nextUid = 0;
@@ -716,13 +716,13 @@
     return { actsOn, around: submit || form || el };
   };
   // The part of the page an action is judged in: the dialog, section,
-  // article or main part `around` is in, or the nearer aside that holds
-  // both `around` and its whole `form`, else the form `around` is in; and
-  // its lines.
+  // article or main part `around` is in, narrowed to an aside within it
+  // that holds both `around` and its whole `form`; else the form `around`
+  // is in; and its lines.
   const regionOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
-    const aside = form && form.closest('aside');
-    return (aside && aside.contains(around) && !aside.contains(part) ? aside : part)
+    const aside = form?.closest('aside');
+    return (part && aside?.contains(around) && part.contains(aside) ? aside : part)
       || around.closest('form') || document.body;
   };
   const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
