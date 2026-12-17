@@ -491,15 +491,12 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     // person answers them, attached.
     mac.write("first-run", "");
     let first = said(&mac.answer(&mut in_session, "\n\nRobin\n\n"));
-    // The number first, its persona's name the default, and a word on it
-    // when the agent is named otherwise.
+    // The number first, its persona's name the default; an agent named
+    // otherwise has a card under its own name, so nothing more is said.
     let picked = first.find("* 1) Elm  +15550000001\n").expect(&first);
     let named = first.find("Name your agent [Elm]: ").expect(&first);
     assert!(picked < named, "{first}");
-    assert!(
-        first.contains("Note: Robin's number goes by Elm; its contact card shows that name.\n"),
-        "{first}"
-    );
+    assert!(!first.contains("goes by"), "{first}");
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     let handoff = first
         .find("Press Enter to launch Robin's kitchen")
