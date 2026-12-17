@@ -179,3 +179,24 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
         assert!(manifest == ours);
     }
 }
+
+// An agent made in a folder other than by setup: its first session there
+// starts from a kept record, so what was said to it before is delivered.
+#[test]
+fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("team/.plow");
+    std::fs::create_dir_all(&home).unwrap();
+    let env = "PLOW_AGENT_TOKEN=t\nPLOW_API_BASE=https://plow.example\n# plow-agent-uid: agt_1\n";
+    std::fs::write(home.join("agent.env"), env).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+        .args(["install", "claude", "--files-only", "--new-agent-folder"])
+        .arg(dir.path().join("team"))
+        .env("PLOW_HOME", &home)
+        .env("PATH", dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let kept = std::fs::read_dir(home.join("claude/receive")).unwrap();
+    assert_eq!(kept.count(), 1, "{out:?}");
+}

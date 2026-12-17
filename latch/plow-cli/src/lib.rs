@@ -54,7 +54,10 @@ pub fn run() -> ExitCode {
             output::print_json(&status, cli.pretty)
         }),
         Command::Install(InstallTool::Claude(args)) => match args.files_only {
-            true => claude::write_files(),
+            true => claude::write_files().and_then(|done| match &args.new_agent_folder {
+                Some(folder) => new_agent::seed(folder).map(|()| done),
+                None => Ok(done),
+            }),
             false => claude::install(args.scope.scope),
         }
         .map(|done| output::print_json(&done, cli.pretty)),

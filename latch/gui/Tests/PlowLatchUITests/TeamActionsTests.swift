@@ -21,8 +21,10 @@ final class TeamActionsTests {
             return try Fixtures.decode(made ? #"{"agents":[{"kind":"own","line":{"number":"+15550000005"},"name":"made","uid":"a9"}]}"# : #"{"agents":[]}"#)
         }
         func agentLines() async throws -> [AgentLine] { lines }
+        /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
+            try "PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: a9\n".write(toFile: credentialFile, atomically: true, encoding: .utf8)
             return try Fixtures.decode(#"{"kind":"own","line":{"number":"+15550000005"},"name":"\#(name)","uid":"a9"}"#)
         }
         func removeAgent(_ uid: String) async throws { calls.withLock { $0.append("remove \(uid)") } }
@@ -32,6 +34,8 @@ final class TeamActionsTests {
     /// listed from then on, running.
     nonisolated final class Runner: @unchecked Sendable {
         private let state = Mutex<(runs: [ToolRun], teams: [String])>(([], []))
+        /// The program this Mac lacks, if any.
+        var missing: String?
         var runs: [ToolRun] { state.withLock { $0.runs } }
 
         func add(_ team: String) { state.withLock { $0.teams.append(team) } }
@@ -47,7 +51,10 @@ final class TeamActionsTests {
                     if run.program == "plow" { return Data(#"{"plugin_dir":"\#(run.environment["PLOW_HOME"]!)/claude/plugin/plow"}"#.utf8) }
                     return Data("{}".utf8)
                 }
-            }, program: { URL(filePath: "/opt/kitchen") })
+            }, program: { name in
+                if name == self.missing { throw LatchError.unreachable("No \(name).") }
+                return URL(filePath: "/opt/\(name)")
+            })
         }
     }
 
@@ -71,7 +78,8 @@ final class TeamActionsTests {
     }
 
     private var plowInstall: ToolRun {
-        ToolRun(program: "plow", arguments: ["install", "claude", "--files-only"], environment: ["PLOW_HOME": "\(folder)/research/.plow"])
+        ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", "\(folder)/research"],
+                environment: ["PLOW_HOME": "\(folder)/research/.plow"])
     }
 
     @Test func aNewTeamWithoutALineIsOpenedInItsFolderThenShownInTerminal() async throws {
@@ -86,6 +94,8 @@ final class TeamActionsTests {
     // are in place before kitchen opens the team.
     @Test func aNewTeamWithALineGetsItsAgentBeforeItOpens() async throws {
         let team = "\(folder)/research"
+        try FileManager.default.createDirectory(atPath: "\(team)/.plow", withIntermediateDirectories: true)
+        try Data("notes/".utf8).write(to: URL(filePath: "\(team)/.plow/.gitignore"))
         try await app.newTeam(in: team, line: latch.lines[0])
         #expect(latch.said == ["new research ln_1 \(team)/.plow/agent.env"])
         #expect(runner.runs == [plowInstall, ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
@@ -94,8 +104,9 @@ final class TeamActionsTests {
         #expect(settings.value(forKeyPath: "sous.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow")
         #expect(settings.value(forKeyPath: "cooks.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow/cooks")
         #expect((settings.value(forKeyPath: "cooks.claude.settings.enabledPlugins") as? [String: Bool])?["plow@plow"] == false)
-        // The credential's folder is ignored by git, as the folder may be a checkout.
-        #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
+        // The credential's folder is ignored by git, as the folder may be a
+        // checkout, its own rules kept.
+        #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "notes/\n*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
@@ -128,16 +139,34 @@ final class TeamActionsTests {
     }
 
     // Of teams whose leads speak as one agent, the one this app gave it
-    // joins its row, though another has a lower kitchen id.
+    // joins its row, though a copy of its folder has a lower kitchen id.
     @Test func theTeamThisAppGaveAnAgentJoinsItsRow() async throws {
+        try await app.giveLine(latch.lines[0], to: Team(id: "t5", name: "t5", cwd: "\(folder)/t5", running: false))
+        try FileManager.default.copyItem(atPath: "\(folder)/t5", toPath: "\(folder)/t1")
         for id in ["t1", "t5"] {
-            try FileManager.default.createDirectory(atPath: "\(folder)/\(id)/.plow", withIntermediateDirectories: true)
-            try "# plow-agent-uid: a9\n".write(toFile: "\(folder)/\(id)/.plow/agent.env", atomically: true, encoding: .utf8)
             runner.add(#"{"attach_command":null,"cwd":"\#(folder)/\#(id)","id":"\#(id)","name":"\#(id)","running":false}"#)
         }
-        try await app.giveLine(latch.lines[0], to: Team(id: "t5", name: "t5", cwd: "\(folder)/t5", running: false))
         await app.refreshTeams()
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t5"], [nil, "t1"]])
+    }
+
+    // A team whose folder has since been given another agent's credential
+    // leaves the row of the agent this app gave it, so Close there can't
+    // remove that agent.
+    @Test func aTeamWhoseFolderNamesAnotherAgentLeavesItsFirstAgentsRow() async throws {
+        try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
+        try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
+        await app.refreshTeams()
+        #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", nil], [nil, "t9"]])
+    }
+
+    // With kitchen or plow missing, no line is claimed.
+    @Test func aMissingProgramStopsALineBeforeItsClaimed() async throws {
+        for program in ["kitchen", "plow"] {
+            runner.missing = program
+            await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/\(program)", line: self.latch.lines[0]) }
+        }
+        #expect(latch.said.isEmpty && runner.runs.isEmpty)
     }
 
     @Test func closeClosesTheTeamAndRemovesItsAgent() async throws {

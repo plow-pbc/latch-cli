@@ -114,6 +114,9 @@ pub struct InstallArgs {
     /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone
     #[arg(long, conflicts_with = "scope")]
     pub files_only: bool,
+    /// With --files-only: the folder of an agent just made there, its credential in the folder's .plow; its first session there receives what was said to it since it was made
+    #[arg(long, requires = "files_only")]
+    pub new_agent_folder: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]

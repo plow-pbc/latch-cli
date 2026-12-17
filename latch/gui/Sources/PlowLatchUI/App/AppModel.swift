@@ -832,7 +832,7 @@ final class AppModel {
         let teams = teams ?? [], leads = teamLeads
         let agentRows = (agents ?? []).map { agent in
             func rank(_ team: Team) -> (Int, String) { (leads[team.id] == agent.uid ? 0 : 1, team.id) }
-            return TeamRow.account(agent, teams.filter { leads[$0.id] == agent.uid || $0.agentUID == agent.uid }.min { rank($0) < rank($1) })
+            return TeamRow.account(agent, teams.filter { $0.agentUID == agent.uid }.min { rank($0) < rank($1) })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -918,7 +918,7 @@ final class AppModel {
         guard let kitchen else { return }
         teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd).uid
         await refreshAgentList()
-        guard team.running else { return }
+        guard team.running else { return await refreshTeams() }
         try await kitchen.stop(team)
         try await kitchen.start(team)
         await refreshTeams()
@@ -930,12 +930,18 @@ final class AppModel {
     /// make the team's lead speak as it.
     private func giveAgent(on line: AgentLine, in folder: String) async throws -> AgentsList.Agent {
         guard let kitchen else { throw LatchError.unreachable("Kitchen isn't available.") }
-        // Read first: settings that can't be kept stop this before a line is claimed.
+        // Read first: settings that can't be kept, or kitchen or plow missing,
+        // stop this before a line is claimed.
         let kept = try Kitchen.settings(in: folder)
+        for program in ["kitchen", "plow"] { _ = try kitchen.program(program) }
         let home = "\(folder)/.plow"
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // The folder may be a git checkout: its credential is never committed.
-        try Data("*\n".utf8).write(to: URL(filePath: "\(home)/.gitignore"))
+        // The folder may be a git checkout: its credential is never committed,
+        // and ignore rules it already has stay.
+        let ignore = URL(filePath: "\(home)/.gitignore"), rules = (try? String(contentsOf: ignore, encoding: .utf8)) ?? ""
+        if !rules.split(separator: "\n").contains("*") {
+            try Data(((rules.isEmpty || rules.hasSuffix("\n") ? rules : rules + "\n") + "*\n").utf8).write(to: ignore)
+        }
         let name = URL(filePath: folder).lastPathComponent
         let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: "\(home)/agent.env")
         try Kitchen.writeSettings(in: folder, plugin: try await kitchen.writePlugin(in: folder), over: kept)

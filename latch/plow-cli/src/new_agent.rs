@@ -283,6 +283,12 @@ fn finish_create(folder: &Path, env: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// For an agent just made in `folder` other than by setup: its first
+/// session there receives what was said to it since it was made.
+pub fn seed(folder: &Path) -> Result<(), Failure> {
+    finish_create(folder, &folder.join(".plow").join("agent.env"))
+}
+
 /// The folder's agent, already made: shown by latch from the uid its file
 /// keeps.
 fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {

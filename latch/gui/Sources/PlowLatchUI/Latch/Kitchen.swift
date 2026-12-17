@@ -38,8 +38,9 @@ nonisolated struct ToolRun: Equatable, Sendable {
 /// each program's stdout, or its error as a `LatchError`.
 nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
-    /// Where kitchen is, for Terminal to run it by.
-    var program: @Sendable () throws -> URL
+    /// Where a program (kitchen, plow) is: for Terminal to run kitchen by,
+    /// and to know both are there before a line is claimed.
+    var program: @Sendable (String) throws -> URL
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
 
@@ -79,9 +80,10 @@ nonisolated struct Kitchen: Sendable {
     private struct Plugin: Decodable { var pluginDir: String }
 
     /// Writes plow's Claude Code plugin into `folder`'s `.plow`, the agent's
-    /// own PLOW_HOME, and returns the plugin's folder.
+    /// own PLOW_HOME, and returns the plugin's folder. The agent, just made
+    /// there, gets in its first session what was said to it since.
     func writePlugin(in folder: String) async throws -> String {
-        let data = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only"],
+        let data = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder],
                                          environment: ["PLOW_HOME": "\(folder)/.plow"]))
         return try decode(Plugin.self, data, program: "plow").pluginDir
     }
@@ -141,7 +143,7 @@ nonisolated struct Kitchen: Sendable {
     private static func locate(_ program: String) throws -> URL {
         guard let found = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("Plow couldn't find \(program.capitalized) on this Mac.")
+            throw LatchError.unreachable("Plow couldn't find \(program == "kitchen" ? "Kitchen" : "the \(program) command") on this Mac.")
         }
         return found
     }
@@ -169,14 +171,14 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") })
+    }, program: { try locate($0) })
 
     /// A script Terminal runs on opening it: `command`, a team's attach
     /// command, with its bare `kitchen` as `program`, since Terminal's
     /// PATH may not have it. It removes itself once started.
     func terminalScript(_ command: String, team: String) throws -> URL {
         let file = scripts.appending(path: "\(team).command")
-        let quoted = "'" + (try program()).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        let quoted = "'" + (try program("kitchen")).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
         let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
         try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
