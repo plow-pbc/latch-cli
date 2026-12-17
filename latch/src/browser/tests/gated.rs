@@ -1588,6 +1588,8 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
         .await
         .0
         .unwrap();
+    let echo = json!({"script": "document.title = 'Pay, code 319'"});
+    host.look("eval", &id, echo).await;
     let address = host.agent("observe", &id, json!({}), None).await.0.unwrap();
     let name_city = json!([
         ["first name", textbox(&address, "First name")],
@@ -1599,9 +1601,8 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
     assert_eq!(judge.judged(), asked, "the address asked the judge nothing");
     let text = shows(&host, &id).await;
     assert!(text.contains("Ada") && text.contains("London"), "{text}");
-    // A page echoing the card's code shows the gatekeeper none of it.
-    let echo = json!({"script": "document.title = 'Pay, code 319'"});
-    host.look("eval", &id, echo).await;
+    // A page echoing the card's code (titled so before the fill) shows the
+    // gatekeeper none of it.
     let next = find(&address, "button", "Continue");
     host.agent("do", &id, act(&format!("click {next}")), None)
         .await
