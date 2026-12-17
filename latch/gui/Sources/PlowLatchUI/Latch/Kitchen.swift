@@ -41,6 +41,9 @@ nonisolated struct Kitchen: Sendable {
     var program: @Sendable () throws -> URL
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
+    /// Where the leads' credentials are kept: the app's own folder in
+    /// Application Support, out of a host's workers' reach.
+    var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
 
     private struct Listed: Decodable { var kitchens: [Team] }
 
@@ -79,8 +82,8 @@ nonisolated struct Kitchen: Sendable {
     /// `.plow`: plow writes the folder's settings and plugin, as `plow setup`
     /// does, so the lead speaks as the agent and its first session gets what
     /// was said to it since. With `check`, for before an agent is made, plow
-    /// writes nothing and fails as it would, for settings it can't keep or a
-    /// plow setup unfinished there, or if it's missing or too old.
+    /// writes nothing: it only checks that the folder's settings can be kept
+    /// and no plow setup is unfinished there, and fails if missing or too old.
     func prepare(_ folder: String, check: Bool = false) async throws {
         _ = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder]
                                     + (check ? ["--check"] : [])))

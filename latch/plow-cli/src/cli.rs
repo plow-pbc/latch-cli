@@ -117,7 +117,7 @@ pub struct InstallArgs {
     /// With --files-only: the folder of an agent just made there, its credential in the folder's .plow: writes the plugin in that .plow and the folder's .kitchen.json, as plow setup does, and its first session there receives what was said to it since it was made
     #[arg(long, requires = "files_only", conflicts_with = "scope")]
     pub new_agent_folder: Option<PathBuf>,
-    /// With --new-agent-folder, before the agent is made: only say whether that folder can take it (its .kitchen.json one plow can keep, and no plow setup unfinished there), writing nothing
+    /// With --new-agent-folder, before the agent is made: only check that the folder's .kitchen.json can be kept and no plow setup is unfinished there, writing nothing (not whether the folder can be written)
     #[arg(long, requires = "new_agent_folder", conflicts_with = "scope")]
     pub check: bool,
 }

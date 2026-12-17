@@ -861,10 +861,17 @@ final class AppModel {
     /// Starts a stopped team, or stops a running one; then the teams are
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
+        await changeTeam(team, running ? "start" : "stop") { kitchen in
+            running ? try await kitchen.start(team) : try await kitchen.stop(team)
+        }
+    }
+
+    /// Runs a start, stop or close of `team`, one at a time, saying why it
+    /// failed; then the teams are read again, whichever way it went.
+    private func changeTeam(_ team: Team, _ verb: String, _ run: (Kitchen) async throws -> Void) async {
         guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
-        let done = await Self.result({ running ? try await kitchen.start(team) : try await kitchen.stop(team) })
-        if case let .failure(error)? = done {
-            teamFailure = TeamFailure(title: running ? "Couldn't start \(team.name)" : "Couldn't stop \(team.name)", error: error)
+        if case let .failure(error)? = await Self.result({ try await run(kitchen) }) {
+            teamFailure = TeamFailure(title: "Couldn't \(verb) \(team.name)", error: error)
         }
         await refreshTeams()
         teamsBusy.remove(team.id)
@@ -897,6 +904,9 @@ final class AppModel {
     /// is given; then Terminal shows the lead, for whatever Claude asks.
     func newTeam(in folder: String, line: AgentLine?) async throws {
         guard let kitchen else { return }
+        if teams?.contains(where: { $0.cwd == folder }) == true {
+            throw LatchError.unreachable("\(folder) already has a team. To give it a line, use Give It a Line on its page.")
+        }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         var agent: AgentsList.Agent?
         if let line { agent = try await giveAgent(on: line, in: folder, using: kitchen) }
@@ -934,6 +944,9 @@ final class AppModel {
         var rules = ""
         do { rules = try String(contentsOf: ignore, encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch { throw unkept }
         if (try? ignore.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { throw unkept }
+        if (try? FileManager.default.attributesOfItem(atPath: "\(home)/agent.env")) != nil {
+            throw LatchError.unreachable("\(home)/agent.env already holds an agent's credential. No agent was created.")
+        }
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -944,10 +957,16 @@ final class AppModel {
             try Data(((rules.isEmpty || rules.hasSuffix("\n") ? rules : rules + "\n") + "*\n").utf8).write(to: ignore)
         }
         let name = URL(filePath: folder).lastPathComponent
-        let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: "\(home)/agent.env")
+        // Kept in the app's private folder, which a host's workers can't
+        // read; the team's folder links to it, where kitchen and plow look.
+        let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
+        let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
-        do { try await kitchen.prepare(folder) } catch {
+        do {
+            try FileManager.default.createSymbolicLink(atPath: "\(home)/agent.env", withDestinationPath: kept)
+            try await kitchen.prepare(folder)
+        } catch {
             let cause = LatchError.from(error)
             throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
         }
@@ -970,16 +989,11 @@ final class AppModel {
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
     /// removes its lead's agent, if it has one, freeing its line.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
-        guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
-        do {
+        await changeTeam(team, "close") { kitchen in
             try await kitchen.close(team)
             teamLeads[team.id] = nil
             if let agent { await removeAgent(agent) }
-        } catch {
-            teamFailure = TeamFailure(title: "Couldn't close \(team.name)", error: .from(error))
         }
-        await refreshTeams()
-        teamsBusy.remove(team.id)
     }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.
