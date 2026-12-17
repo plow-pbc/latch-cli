@@ -18,19 +18,22 @@ final class TeamActionsTests {
                      AgentLine(uid: "ln_2", number: "+15550000006", name: "Cedar", available: false)]
 
         func agents(host: String?) async throws -> AgentsList {
-            let made = said.contains { $0.hasPrefix("new ") } && !said.contains("remove a9")
+            let made = said.contains { $0.hasPrefix("new ") } && !said.contains("removed a9")
             return try Fixtures.decode(made ? #"{"agents":[{"kind":"own","line":{"number":"+15550000005"},"name":"made","uid":"a9"}]}"# : #"{"agents":[]}"#)
         }
         func agentLines() async throws -> [AgentLine] { lines }
-        /// Its credential file names the agent, as latch's does.
+        /// Its credential file names the agent, as latch's does; the folder's
+        /// settings are edited while it's asked.
         func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
             try "PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: a9\n".write(toFile: credentialFile, atomically: true, encoding: .utf8)
+            let folder = URL(filePath: credentialFile).deletingLastPathComponent().deletingLastPathComponent()
+            try Data(#"{"edited":true}"#.utf8).write(to: folder.appending(path: ".kitchen.json"))
             return try Fixtures.decode(#"{"kind":"own","line":{"number":"+15550000005"},"name":"\#(name)","uid":"a9"}"#)
         }
         func removeAgent(_ uid: String) async throws {
-            calls.withLock { $0.append("remove \(uid)") }
             if refusesRemoval { throw LatchError.unreachable("Not removed.") }
+            calls.withLock { $0.append("removed \(uid)") }
         }
     }
 
@@ -54,7 +57,6 @@ final class TeamActionsTests {
                         state.teams.append(#"{"attach_command":"kitchen attach --kitchen-id='t9'","cwd":"\#(folder)","id":"t9","name":"x","running":true}"#)
                     }
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
-                    if run.program == "plow" { return Data(#"{"plugin_dir":"\#(run.environment["PLOW_HOME"]!)/claude/plugin/plow"}"#.utf8) }
                     return Data("{}".utf8)
                 }
             }, program: {
@@ -83,18 +85,15 @@ final class TeamActionsTests {
         return try String(contentsOf: script, encoding: .utf8)
     }
 
-    /// plow checked, before the agent is made, then writing its plugin.
+    /// plow checked, before the agent is made, then preparing its folder.
     private var plowInstall: [ToolRun] {
-        let run = ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", "\(folder)/research"],
-                          environment: ["PLOW_HOME": "\(folder)/research/.plow"])
-        var check = run
-        check.arguments.append("--help")
-        return [check, run]
+        let run = ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", "\(folder)/research"])
+        return [ToolRun(program: "plow", arguments: run.arguments + ["--help"]), run]
     }
 
-    // Its agent is made with its credential in the folder, plow's plugin is
-    // written there, and the settings that make the lead speak as the agent
-    // are in place before kitchen opens the team.
+    // Its agent is made with its credential in the folder, and plow makes
+    // the folder ready, before kitchen opens the team; settings edited
+    // meanwhile are plow's to keep.
     @Test func aNewTeamWithALineGetsItsAgentBeforeItOpens() async throws {
         let team = "\(folder)/research"
         try FileManager.default.createDirectory(atPath: "\(team)/.plow", withIntermediateDirectories: true)
@@ -102,12 +101,7 @@ final class TeamActionsTests {
         try await app.newTeam(in: team, line: latch.lines[0])
         #expect(latch.said == ["new research ln_1 \(team)/.plow/agent.env"])
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
-        let settings = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: "\(team)/.kitchen.json"))) as? NSDictionary)
-        #expect(settings.value(forKeyPath: "sous.claude.pluginDirs") as? [String] == ["\(team)/.plow/claude/plugin/plow"])
-        #expect(settings.value(forKeyPath: "sous.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow")
-        #expect(settings.value(forKeyPath: "sous.claude.settings.tui") as? String == "default")
-        #expect(settings.value(forKeyPath: "cooks.claude.settings.env.PLOW_HOME") as? String == "\(team)/.plow/cooks")
-        #expect((settings.value(forKeyPath: "cooks.claude.settings.enabledPlugins") as? [String: Bool])?["plow@plow"] == false)
+        #expect(try String(contentsOfFile: "\(team)/.kitchen.json", encoding: .utf8) == #"{"edited":true}"#)
         // The credential's folder is ignored by git, as the folder may be a
         // checkout, its own rules kept, under the last.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "notes/\n*\n!agent.env\n*\n")
@@ -115,24 +109,19 @@ final class TeamActionsTests {
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
-    // A running team restarts to take up its line, then shows in Terminal.
-    @Test func aLineForARunningTeamRestartsIt() async throws {
-        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true, attachCommand: "kitchen attach --kitchen-id='t1'")
-        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
-        try await app.giveLine(latch.lines[0], to: team)
-        #expect(latch.said == ["new research ln_1 \(team.cwd)/.plow/agent.env"])
-        #expect(runner.runs == plowInstall + [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]),
-                                ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"]), ToolRun(arguments: ["ls"])])
-        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n"))
-    }
-
-    // A restart that fails is said, with the teams read again and no Terminal.
-    @Test func aRestartThatFailsReadsTheTeamsAgain() async throws {
-        runner.failing = "open"
+    // A running team restarts to take up its line, then shows in Terminal;
+    // a restart that fails is said, with the teams read again.
+    @Test(arguments: [false, true]) func aLineForARunningTeamRestartsIt(fails: Bool) async throws {
+        runner.failing = fails ? "open" : nil
         let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
-        await #expect(throws: LatchError.self) { try await self.app.giveLine(self.latch.lines[0], to: team) }
-        #expect(runner.runs.last == ToolRun(arguments: ["ls"]) && opened.isEmpty)
+        let gave: Void? = try? await app.giveLine(latch.lines[0], to: team)
+        #expect((gave == nil) == fails)
+        #expect(latch.said == ["new research ln_1 \(team.cwd)/.plow/agent.env"])
+        let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
+        #expect(runner.runs == plowInstall + restart.dropLast(fails ? 1 : 0) + [ToolRun(arguments: ["ls"])])
+        #expect(opened.isEmpty == fails)
+        if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
     }
 
     // No free line: the sheet says so and can't give one, and a new team
@@ -191,7 +180,7 @@ final class TeamActionsTests {
         let row = try #require(app.rows.first)
         await app.confirmed(.closeTeam(try #require(row.team), agent: row.agent))
         #expect(runner.runs.contains(ToolRun(arguments: ["close", "--kitchen-id", "t9"])))
-        #expect(latch.said.last == "remove a9")
+        #expect(latch.said.contains("removed a9") != refused && app.agents?.map(\.uid) == (refused ? ["a9"] : []))
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
     }
 
@@ -208,16 +197,12 @@ final class TeamActionsTests {
         #expect(try Data(contentsOf: URL(filePath: "\(team)/\(file)")) == Data([0xff]))
     }
 
-    // What the folder's settings already held stays, under the team's own.
-    @Test func settingsKeepWhatTheFolderHad() throws {
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        try Data(#"{"sous":{"claude":{"pluginDirs":["/mine"],"model":"opus","settings":{"tui":"fullscreen"}}},"review":"knightwatch"}"#.utf8)
-            .write(to: URL(filePath: "\(folder)/.kitchen.json"))
-        try Kitchen.writeSettings(in: folder, plugin: "/plow", over: Kitchen.settings(in: folder))
-        let settings = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: "\(folder)/.kitchen.json"))) as? NSDictionary)
-        #expect(settings.value(forKeyPath: "sous.claude.pluginDirs") as? [String] == ["/mine", "/plow"])
-        #expect(settings.value(forKeyPath: "sous.claude.model") as? String == "opus")
-        #expect(settings.value(forKeyPath: "sous.claude.settings.tui") as? String == "fullscreen")
-        #expect(settings["review"] as? String == "knightwatch")
+    // A linked ignore file, which git doesn't follow, stops a line too.
+    @Test func aLinkedIgnoreFileStopsALineBeforeItsClaimed() async throws {
+        try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
+        try Data("*\n".utf8).write(to: URL(filePath: "\(folder)/rules"))
+        try FileManager.default.createSymbolicLink(atPath: "\(folder)/research/.plow/.gitignore", withDestinationPath: "\(folder)/rules")
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
+        #expect(latch.said.isEmpty)
     }
 }

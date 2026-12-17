@@ -194,7 +194,7 @@ private struct TeamSection: View {
             }
             HStack {
                 Spacer()
-                if agent == nil {
+                if team.agentUID == nil {
                     Button("Give It a Line…") { app.sheet = .team(TeamSheet(team: team)) }
                         .help("Give \(team.name)'s lead an iMessage line, so you can text it")
                 }

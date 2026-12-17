@@ -25,13 +25,12 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     }
 }
 
-/// One run of a program teams need (kitchen, plow): its arguments, the
-/// folder it runs in, and what it adds to the app's environment.
+/// One run of a program teams need (kitchen, plow): its arguments and the
+/// folder it runs in.
 nonisolated struct ToolRun: Equatable, Sendable {
     var program = "kitchen"
     var arguments: [String]
     var folder: String? = nil
-    var environment: [String: String] = [:]
 }
 
 /// Everything the app asks of kitchen and plow for teams, through `run`:
@@ -76,66 +75,25 @@ nonisolated struct Kitchen: Sendable {
         _ = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
     }
 
-    private struct Plugin: Decodable { var pluginDir: String }
-
-    /// Writes plow's Claude Code plugin into `folder`'s `.plow`, the agent's
-    /// own PLOW_HOME, and returns the plugin's folder. The agent, just made
-    /// there, gets in its first session what was said to it since.
-    func writePlugin(in folder: String) async throws -> String {
-        try decode(Plugin.self, try await run(pluginRun(in: folder)), program: "plow").pluginDir
+    /// For the agent just made in `folder`, its credential in the folder's
+    /// `.plow`: plow writes the folder's settings and plugin, as `plow setup`
+    /// does, so the lead speaks as the agent and its first session gets what
+    /// was said to it since. With `check`, plow writes nothing, and fails as
+    /// it would if missing or too old: for before an agent is made.
+    func prepare(_ folder: String, check: Bool = false) async throws {
+        _ = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder]
+                                    + (check ? ["--help"] : [])))
     }
 
-    /// Fails as `writePlugin` would for a plow missing or too old to take
-    /// its arguments, writing nothing: for before an agent is made.
-    func checkPlugin(in folder: String) async throws { _ = try await run(pluginRun(in: folder, ["--help"])) }
-
-    private func pluginRun(in folder: String, _ more: [String] = []) -> ToolRun {
-        ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder] + more,
-                environment: ["PLOW_HOME": "\(folder)/.plow"])
-    }
-
-    /// The folder's `.kitchen.json`, as `plow setup` writes it: the lead
-    /// gets plow's plugin and the agent's PLOW_HOME, so it speaks as the
-    /// agent; teammates get plow turned off and a PLOW_HOME with no
-    /// credential. What the file held (`settings(in:)`) is kept, under these;
-    /// the lead's renderer is `default` unless the file chose one.
-    static func writeSettings(in folder: String, plugin: String, over kept: [String: Any]) throws {
-        func pinned(_ home: String) -> [String: Any] {
-            ["PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""]
-        }
-        let home = "\(folder)/.plow", cooks = "\(folder)/.plow/cooks"
-        var cooksEnv = pinned(cooks)
-        cooksEnv["LATCH_STATE_DIR"] = "\(cooks)/latch"
-        let ours: [String: Any] = [
-            "sous": ["claude": ["pluginDirs": [plugin], "settings": ["env": pinned(home)]]],
-            "cooks": ["claude": ["settings": ["enabledPlugins": ["plow@plow": false], "deniedMcpServers": [["serverName": "plow"]],
-                                              "env": cooksEnv]]],
-        ]
-        let file = URL(filePath: folder).appending(path: ".kitchen.json")
-        try JSONSerialization.data(withJSONObject: merged(merged(["sous": ["claude": ["settings": ["tui": "default"]]]], kept), ours), options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
-    }
-
-    /// The folder's `.kitchen.json`, or nothing if it has none; one that
-    /// can't be read, isn't a JSON object or is a link is an error.
-    static func settings(in folder: String) throws -> [String: Any] {
+    /// Fails for a `.kitchen.json` in `folder` that `prepare` couldn't
+    /// keep: one that can't be read, isn't a JSON object or is a link.
+    static func checkSettings(in folder: String) throws {
         let file = URL(filePath: folder).appending(path: ".kitchen.json")
         let unreadable = LatchError.unreachable("\(file.path) can't be read as settings. Fix or move it, then try again.")
         let data: Data
-        do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return [:] } catch { throw unreadable }
+        do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return } catch { throw unreadable }
         guard (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw unreadable }
-        return object
-    }
-
-    /// `ours` laid over `kept`, object by object; a list gains what it lacks.
-    private static func merged(_ kept: Any?, _ ours: Any) -> Any {
-        switch (kept, ours) {
-        case let (kept as [String: Any], ours as [String: Any]):
-            kept.merging(ours) { old, new in merged(old, new) }
-        case let (kept as [Any], ours as [Any]):
-            kept + ours.filter { new in !kept.contains { ($0 as AnyObject).isEqual(new) } }
-        default: ours
-        }
+              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { throw unreadable }
     }
 
     /// Where installers put programs, then `environment`'s PATH (a
@@ -166,12 +124,11 @@ nonisolated struct Kitchen: Sendable {
         return environment
     }
 
-    /// The program `locate` finds, run in `environment` with what the run adds.
+    /// The program `locate` finds, run in `environment`.
     static let live = Kitchen(run: { run in
         let program = try locate(run.program)
-        let environment = environment(ProcessInfo.processInfo.environment).merging(run.environment) { _, given in given }
         do {
-            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment,
+            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment),
                                           directory: run.folder.map { URL(filePath: $0) }).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's and plow's errors are a line of text on stderr, which
@@ -180,13 +137,13 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate("kitchen") })
 
-    /// A script Terminal runs on opening it: `command`, a team's attach
-    /// command, with its bare `kitchen` as `program`, since Terminal's
-    /// PATH may not have it. It removes itself once started.
-    func terminalScript(_ command: String, team: String) throws -> URL {
+    /// A script Terminal runs on opening it: `kitchen attach` for the team,
+    /// by the kitchen `program` finds, since Terminal's PATH may not have it.
+    /// It removes itself once started.
+    func terminalScript(team: String) throws -> URL {
         let file = scripts.appending(path: "\(team).command")
-        let quoted = "'" + (try program()).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
-        let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
+        func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
+        let line = "\(quote(try program().path)) attach --kitchen-id=\(quote(team))"
         try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file

@@ -180,9 +180,10 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
     }
 }
 
-// An agent made in a folder other than by setup: its first session there
-// starts from a kept record, so what was said to it before is delivered. A
-// setup's pending create there is setup's to finish.
+// An agent made in a folder other than by setup: the folder gets setup's
+// settings and plow's plugin in its own .plow, whatever PLOW_HOME is, and
+// its first session there starts from a kept record, so what was said to
+// it before is delivered. A setup's pending create there is setup's to finish.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
@@ -196,7 +197,8 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     let out = Command::new(env!("CARGO_BIN_EXE_plow"))
         .args(["install", "claude", "--files-only", "--new-agent-folder"])
         .arg(dir.path().join("team"))
-        .env("PLOW_HOME", &home)
+        .env_remove("PLOW_HOME")
+        .env("HOME", dir.path())
         .env("PATH", dir.path())
         .output()
         .unwrap();
@@ -204,4 +206,10 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     let kept = std::fs::read_dir(home.join("claude/receive")).unwrap();
     assert_eq!(kept.count(), 1, "{out:?}");
     assert!(home.join("setup.json").exists());
+    let settings: Value =
+        serde_json::from_slice(&std::fs::read(home.join("../.kitchen.json")).unwrap()).unwrap();
+    assert_eq!(
+        settings["sous"]["claude"]["pluginDirs"][0],
+        serde_json::json!(home.join("claude/plugin/plow"))
+    );
 }

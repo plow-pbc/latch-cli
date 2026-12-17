@@ -53,14 +53,14 @@ pub fn run() -> ExitCode {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
         }),
-        Command::Install(InstallTool::Claude(args)) => match args.files_only {
-            true => claude::write_files().and_then(|done| match &args.new_agent_folder {
-                Some(folder) => new_agent::seed(folder).map(|()| done),
-                None => Ok(done),
-            }),
-            false => claude::install(args.scope.scope),
+        Command::Install(InstallTool::Claude(args)) => {
+            match (args.files_only, args.new_agent_folder) {
+                (true, Some(folder)) => new_agent::prepare(&folder),
+                (true, None) => claude::write_files(),
+                (false, _) => claude::install(args.scope.scope),
+            }
+            .map(|done| output::print_json(&done, cli.pretty))
         }
-        .map(|done| output::print_json(&done, cli.pretty)),
         Command::Uninstall(Tool::Claude(args)) => {
             claude::uninstall(args.scope).map(|done| output::print_json(&done, cli.pretty))
         }

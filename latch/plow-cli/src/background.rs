@@ -90,7 +90,7 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// `.plow`, whose plugin also gives its latch the agent's own state folder;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
 /// `latch` never acts as the owner.
-fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
+pub(crate) fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     let pinned = |home: &Path| {
         let mut env = json!({"PLOW_HOME": home});
         for name in PLOW_SESSION_ENV {

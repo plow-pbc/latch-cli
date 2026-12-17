@@ -276,11 +276,20 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// For an agent just made in `folder` other than by setup, its credential
+/// in the folder's `.plow`: the folder's `.kitchen.json` and plow's plugin,
+/// as setup writes them, and its first session there delivers (`seed`).
+pub fn prepare(folder: &Path) -> Result<Value, Failure> {
+    crate::background::write_kitchen_json(folder, &folder.join(".plow"))?;
+    seed(folder)?;
+    Ok(serde_json::json!({"target": "claude", "folder": folder}))
+}
+
 /// For the agent whose credential is in `folder`'s `.plow`, just made:
 /// its first session there will deliver what was said to it since it was
 /// made (its record kept under the key kitchen's sous will use: the
 /// folder's real path, the base of the credential in its `.plow`).
-pub fn seed(folder: &Path) -> Result<(), Failure> {
+fn seed(folder: &Path) -> Result<(), Failure> {
     let home = folder.join(".plow");
     let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
     let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
