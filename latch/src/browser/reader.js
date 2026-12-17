@@ -717,15 +717,15 @@
   };
   // The part of the page an action is judged in, and its first lines: the
   // dialog, section, article or main part `around` is in, else the form
-  // `around` is in; or, when those lines miss an aside within that part
-  // holding both `around` and its whole `form`, that aside.
+  // `around` is in; or, when those lines miss a shown aside within that
+  // part holding both `around` and its whole `form`, that aside.
   const linesOf = (region) => region.innerText.split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
   const contextOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const region = part || around.closest('form') || document.body;
     const lines = linesOf(region);
     const aside = form?.closest('aside');
-    if (part && aside?.contains(around) && part.contains(aside)) {
+    if (part && aside?.contains(around) && part.contains(aside) && rendered(aside)) {
       const panel = linesOf(aside);
       const covers = lines.some((_, start) => panel.every((line, at) => lines[start + at] === line));
       if (!covers) return { region: aside, lines: panel };
