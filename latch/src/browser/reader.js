@@ -717,11 +717,13 @@
   };
   // The part of the page an action is judged in: the dialog, section,
   // article or main part `around` is in, or the nearer aside that holds
-  // both `around` and its whole `form`, else that form; and its lines.
+  // both `around` and its whole `form`, else the form `around` is in; and
+  // its lines.
   const regionOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const aside = form && form.closest('aside');
-    return (aside && aside.contains(around) && !aside.contains(part) ? aside : part) || form || document.body;
+    return (aside && aside.contains(around) && !aside.contains(part) ? aside : part)
+      || around.closest('form') || document.body;
   };
   const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
   // The fields an action submits, whole: every control its form submits,
