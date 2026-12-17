@@ -44,8 +44,6 @@ pub struct HostShown {
 pub struct AgentShown {
     pub uid: String,
     pub name: String,
-    /// What people call it: Plow's `shown_name`, shown as is.
-    pub shown_name: String,
     /// `cloud` (Plow runs it) or `own` (its owner does).
     pub kind: &'static str,
     /// Plow's catalog id for a cloud agent (`exe:SLUG`).
@@ -250,7 +248,6 @@ fn agent_shown(agent: ListedAgent, standing: Option<Standing>) -> AgentShown {
     AgentShown {
         uid: agent.uid,
         name: agent.name,
-        shown_name: agent.shown_name,
         kind: if own { "own" } else { "cloud" },
         cloud_kind: (!own).then_some(agent.provider),
         line: LineShown {

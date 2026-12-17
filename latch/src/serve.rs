@@ -1916,7 +1916,7 @@ impl Host {
         }
     }
 
-    /// The caller's name for people to read: an agent's shown name in
+    /// The caller's name for people to read: an agent's current name in
     /// Plow, which follows a rename, else its peer name, which keeps the
     /// name it registered with.
     async fn shown_name(&self, identity: &Identity) -> String {
@@ -1924,8 +1924,8 @@ impl Host {
             && let Ok(agent) = self.plow.agent(uid).await
         {
             let mut names = self.agent_names.lock().expect("names lock");
-            names.insert(uid.clone(), agent.shown_name.clone());
-            return agent.shown_name;
+            names.insert(uid.clone(), agent.name.clone());
+            return agent.name;
         }
         identity.name.clone()
     }

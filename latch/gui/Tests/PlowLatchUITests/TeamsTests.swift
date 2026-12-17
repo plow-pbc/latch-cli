@@ -12,9 +12,9 @@ struct TeamsTests {
     struct Agents: LatchClient {
         let stateDir = "/s"
         var result: Result<AgentsList, LatchError> = .success(.init(agents: [
-            .init(uid: "u3", name: "scout", shownName: "scout", kind: "own"),
-            .init(uid: "u2", name: "willow", shownName: "willow", kind: "cloud"),
-            .init(uid: "u1", name: "scout", shownName: "scout", kind: "own"),
+            .init(uid: "u3", name: "scout", kind: "own"),
+            .init(uid: "u2", name: "willow", kind: "cloud"),
+            .init(uid: "u1", name: "scout", kind: "own"),
         ]))
         func agents(host: String?) async throws -> AgentsList { try result.get() }
     }

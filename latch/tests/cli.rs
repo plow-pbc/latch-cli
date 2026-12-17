@@ -2737,7 +2737,7 @@ impl LivePlow {
                     line => {
                         let own = sent["provider"] == "self_hosted";
                         let agent = json!({"uid": "fedcba9876543210fedcba9876543210",
-                            "name": sent["name"], "shown_name": sent["name"], "provider": sent["provider"],
+                            "name": sent["name"], "provider": sent["provider"],
                             "line": {"uid": line, "object": "line", "provider_type": "imessage",
                                      "provider_key": "+15550000002", "display_name": null},
                             "created_at": "2026-10-23T10:00:00Z",
@@ -2756,7 +2756,7 @@ impl LivePlow {
             }
             ("DELETE", path) if kind == "device" && path == format!("/v1/agents/{AGENT_UID}") => (
                 200,
-                json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research bot", "provider": "self_hosted",
+                json!({"uid": AGENT_UID, "name": "Research bot", "provider": "self_hosted",
                        "line": {"uid": "line_agent", "object": "line", "provider_type": "imessage",
                                 "provider_key": "+14155550123", "display_name": "Research line"},
                        "created_at": "2026-10-20T10:00:00Z", "status": null,
@@ -2790,7 +2790,7 @@ impl LivePlow {
                 };
                 (
                     200,
-                    json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research bot", "provider": "self_hosted",
+                    json!({"uid": AGENT_UID, "name": "Research bot", "provider": "self_hosted",
                            "line": {"uid": sent["line_uid"], "object": "line", "provider_type": "imessage",
                                     "provider_key": number, "display_name": null},
                            "created_at": "2026-10-20T10:00:00Z", "status": null,
@@ -2800,7 +2800,7 @@ impl LivePlow {
             // As Plow lists them: one agent its owner runs, then any more.
             ("GET", "/v1/agents") if kind == "device" => (
                 200,
-                Value::Array([vec![json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "provider": "self_hosted",
+                Value::Array([vec![json!({"uid": AGENT_UID, "name": "Research bot", "provider": "self_hosted",
                         "line": {"uid": "line_agent", "object": "line", "provider_type": "imessage",
                                  "provider_key": "+14155550123", "display_name": "Research line",
                                  "card_url": format!("{}/cards/research.vcf", self.url)},
@@ -2874,7 +2874,7 @@ impl LivePlow {
             // The agent's name, as the host's dashboard shows it.
             ("GET", path) if kind == "device" && path == format!("/v1/agents/{AGENT_UID}") => (
                 200,
-                json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "line": {"uid": "line_agent"}}),
+                json!({"uid": AGENT_UID, "name": "Research bot", "line": {"uid": "line_agent"}}),
             ),
             // A browser click's risk is asked the same way: low, but for a
             // return's submit, which can't be undone, as a real judge sees it.
@@ -4053,7 +4053,7 @@ fn agents_are_listed_for_the_owner_with_their_standing_on_a_host() {
     let listed: Value = serde_json::from_slice(&listed.stdout).unwrap();
     assert_eq!(
         listed,
-        json!({"host": null, "agents": [{"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "kind": "own",
+        json!({"host": null, "agents": [{"uid": AGENT_UID, "name": "Research bot", "kind": "own",
                "cloud_kind": null, "line": {"number": "+14155550123", "name": "Research line",
                                             "card_url": format!("{}/cards/research.vcf", plow.url)},
                "created_at": "2026-10-20T10:00:00Z", "status": null, "failure_code": null,
@@ -5189,7 +5189,7 @@ fn an_agent_is_removed_by_its_phone_line() {
             .collect::<Vec<_>>()
     };
     let on_line = |uid: &str, name: &str, line: &str, number: &str| {
-        json!({"uid": uid, "name": name, "shown_name": name, "provider": "exe:hermes",
+        json!({"uid": uid, "name": name, "provider": "exe:hermes",
                "line": {"uid": line, "object": "line", "provider_type": "imessage",
                         "provider_key": number, "display_name": null},
                "created_at": "2026-10-21T10:00:00Z", "status": "failed",
@@ -5577,9 +5577,9 @@ fn the_owners_rules_commands_reach_a_host_and_an_agents_never_do() {
         agents,
         [
             &Value::Null,
-            &json!("Research"),
-            &json!("Research"),
-            &json!("Research")
+            &json!("Research bot"),
+            &json!("Research bot"),
+            &json!("Research bot")
         ]
     );
     let decisions: Vec<(&str, &str)> = records

@@ -181,7 +181,7 @@ final class Onboarding {
         case .login, .privacy, .gatekeeper: "Continue"
         case .access: accessDone || accessFailed ? "Continue" : accessGranted ? "Turn on" : "Open System Settings"
         case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Plow" : "Continue"
-        case .done: textAgent.map { "Text \($0.shownName)" } ?? "Explore the app"
+        case .done: textAgent.map { "Text \($0.name)" } ?? "Explore the app"
         }
     }
 

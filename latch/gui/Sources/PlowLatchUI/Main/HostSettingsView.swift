@@ -141,7 +141,7 @@ private struct ExecSection: View {
         if deny.everyAgent == true { return "No" }
         let uids = deny.agentUids ?? []
         guard !uids.isEmpty else { return "Yes, judged by the gatekeeper" }
-        let names = uids.map { uid in app.agents?.first { $0.uid == uid }?.shownName ?? "Agent \(uid.prefix(8))" }
+        let names = uids.map { uid in app.agents?.first { $0.uid == uid }?.name ?? "Agent \(uid.prefix(8))" }
         return "Yes, except \(names.joined(separator: ", "))"
     }
 }

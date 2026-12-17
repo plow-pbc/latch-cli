@@ -218,7 +218,7 @@ mod tests {
                 .agents
                 .iter()
                 .map(|(uid, name)| {
-                    json!({"uid": uid, "name": name, "shown_name": name, "provider": "self_hosted",
+                    json!({"uid": uid, "name": name, "provider": "self_hosted",
                            "line": {"uid": "line", "provider_key": "+14155550100", "display_name": null},
                            "created_at": "2026-11-01T00:00:00Z", "status": null,
                            "failure_code": null, "credential": null})

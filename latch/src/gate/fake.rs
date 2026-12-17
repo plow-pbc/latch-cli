@@ -148,7 +148,7 @@ impl World {
         if path == "/v1/agents" {
             return (
                 200,
-                json!([{"uid": AGENT, "name": "Juno", "shown_name": "Juno", "provider": "exe:juno",
+                json!([{"uid": AGENT, "name": "Juno", "provider": "exe:juno",
                         "line": {"uid": LINE, "provider_type": "imessage",
                                  "provider_key": "+14155550100", "display_name": null},
                         "created_at": "2026-10-20T10:00:00Z", "status": "running",
@@ -170,7 +170,7 @@ impl World {
         if path == format!("/v1/agents/{AGENT}") {
             return (
                 200,
-                json!({"uid": AGENT, "name": "Juno", "shown_name": "Juno", "provider": "exe",
+                json!({"uid": AGENT, "name": "Juno", "provider": "exe",
                        "line": {"uid": LINE, "provider_type": "imessage", "provider_key": "+14155550100"}}),
             );
         }

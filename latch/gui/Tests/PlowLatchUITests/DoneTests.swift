@@ -9,7 +9,7 @@ struct DoneTests {
     private func agent(_ name: String, number: String?, status: String? = nil, created: String) -> String {
         let line = number.map { #"{"name":null,"number":"\#($0)"}"# } ?? "null"
         let status = status.map { "\"\($0)\"" } ?? "null"
-        return #"{"name":"\#(name)","shown_name":"\#(name.capitalized)","uid":"\#(name)-uid","kind":"cloud","line":\#(line),"status":\#(status),"created_at":"\#(created)"}"#
+        return #"{"name":"\#(name)","uid":"\#(name)-uid","kind":"cloud","line":\#(line),"status":\#(status),"created_at":"\#(created)"}"#
     }
 
     private func done(_ agents: [String]) throws -> (Onboarding, () -> [URL]) {
@@ -23,7 +23,7 @@ struct DoneTests {
 
     @Test func anAgentWithALineIsTextedWithTheDemoRequest() throws {
         let (flow, opened) = try done([agent("scout", number: "+15550000002", status: "active", created: "2026-10-23T05:37:45.397426")])
-        #expect(flow.primaryTitle == "Text Scout")
+        #expect(flow.primaryTitle == "Text scout")
         flow.primary()
         #expect(opened() == [URL(string: "sms:+15550000002?&body=Use%20Latch%20to%20say%20%22hello%20world%22%20out%20loud%20on%20my%20Mac.")!])
         // Texting finishes onboarding: the main window is up on coming back from Messages.
@@ -52,7 +52,7 @@ struct DoneTests {
             agent("newest", number: "+15550000004", status: "provisioning", created: "2026-10-23T09:00:00"),
             agent("lineless", number: nil, status: "active", created: "2026-10-23T10:00:00"),
         ])
-        #expect(flow.primaryTitle == "Text Newer")
+        #expect(flow.primaryTitle == "Text newer")
         flow.primary()
         #expect(opened().map(\.absoluteString).allSatisfy { $0.hasPrefix("sms:+15550000003?&body=") })
         #expect(opened().count == 1)

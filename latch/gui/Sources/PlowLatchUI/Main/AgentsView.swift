@@ -9,7 +9,7 @@ enum TeamRow: Identifiable, Equatable {
     var agent: AgentsList.Agent? { if case let .account(agent, _) = self { agent } else { nil } }
     var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
     var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
-    var name: String { switch self { case let .account(agent, _): agent.shownName; case let .local(team): team.name } }
+    var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name } }
 }
 
 /// What Agent Teams shows under its notices.
@@ -254,14 +254,14 @@ struct AgentDetail: View {
             HStack(alignment: .center, spacing: 14) {
                 Monogram(agent: agent, size: 56)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(agent.shownName).font(.title2.weight(.semibold)).lineLimit(1).textSelection(.enabled)
+                    Text(agent.name).font(.title2.weight(.semibold)).lineLimit(1).textSelection(.enabled)
                     Text(agent.kindName(kinds: app.agentKinds)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if let sms = agent.number?.sms {
                     Button("Message") { app.open(sms) }
                         .buttonStyle(.borderedProminent)
-                        .help("Message \(agent.shownName) in Messages")
+                        .help("Message \(agent.name) in Messages")
                 }
                 Menu {
                     AgentMenuItems(agent: agent)
@@ -271,7 +271,7 @@ struct AgentDetail: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .help("More")
-                .accessibilityLabel("More for \(agent.shownName)")
+                .accessibilityLabel("More for \(agent.name)")
             }
             .padding(.horizontal, 24)
             .padding(.top, 20)
@@ -281,7 +281,6 @@ struct AgentDetail: View {
                     if let phone = agent.phone {
                         LabeledContent("Phone") { Text(phone).monospacedDigit().textSelection(.enabled) }
                     }
-                    LabeledContent("Handle") { Text(agent.name).textSelection(.enabled) }
                     if let created = agent.created {
                         LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .omitted))
                     }
@@ -307,9 +306,8 @@ struct AgentMenuItems: View {
         if let number = agent.line?.number, agent.number != nil {
             Button("Copy Phone Number") { app.copy(number) }
         }
-        Button("Copy Handle") { app.copy(agent.name) }
         Divider()
-        Button("Remove \(agent.shownName)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        Button("Remove \(agent.name)…", role: .destructive) { app.ask(.removeAgent(agent)) }
     }
 }
 
@@ -326,8 +324,8 @@ private struct AgentHostRow: View {
         LabeledContent {
             Button("Activity") { app.openActivity(host, agent: agent.uid) }
                 .buttonStyle(.borderless)
-                .help(offline ? "\(agent.shownName)'s requests to \(host.name) that were read before it went offline"
-                    : "\(agent.shownName)'s requests on \(host.name)")
+                .help(offline ? "\(agent.name)'s requests to \(host.name) that were read before it went offline"
+                    : "\(agent.name)'s requests on \(host.name)")
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 StateDot(state: state).accessibilityLabel(state.title)
@@ -357,7 +355,7 @@ struct Monogram: View {
             Circle().fill(agent.tint.gradient)
             if let photo = agent.line?.cardUrl.flatMap({ app.agentPhotos[$0] }) {
                 Image(decorative: photo, scale: 1).resizable().scaledToFill().clipShape(Circle())
-            } else if let initial = agent.shownName.first(where: \.isLetter) {
+            } else if let initial = agent.name.first(where: \.isLetter) {
                 Text(String(initial).uppercased())
                     .font(.system(size: size * 0.44, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)

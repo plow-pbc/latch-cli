@@ -104,10 +104,10 @@ struct PhoneGrant {
     request: String,
 }
 
-/// An agent, from `GET /v1/agents/{uid}`: the name Plow shows it by and its line.
+/// An agent, from `GET /v1/agents/{uid}`: its current name and its line.
 #[derive(Deserialize, Debug)]
 pub struct Agent {
-    pub shown_name: String,
+    pub name: String,
     pub line: chat::LineRef,
 }
 
@@ -154,8 +154,6 @@ pub struct ConnectedAccount {
 pub struct ListedAgent {
     pub uid: String,
     pub name: String,
-    /// What people call it, as Plow resolves it for every surface.
-    pub shown_name: String,
     /// `self_hosted` for an agent its owner runs, else the cloud kind
     /// (`exe:SLUG`).
     pub provider: String,
