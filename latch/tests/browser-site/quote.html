@@ -19,9 +19,11 @@
 </main>
 <script>
   let tick = 0;
-  setInterval(() => {
-    const bid = 100 + (++tick % 9) / 10;
+  const draw = () => {
+    const bid = 100 + (tick++ % 9) / 10;
     document.getElementById('quote').textContent = `Nasdaq: Bid $${bid.toFixed(2)} • Ask $${(bid + 0.05).toFixed(2)}`;
     document.getElementById('price').replaceChildren(...[...`$${bid.toFixed(2)}`].map((c) => Object.assign(document.createElement('div'), {textContent: c})));
-  }, 300);
+  };
+  draw();
+  setInterval(draw, 300);
 </script>
