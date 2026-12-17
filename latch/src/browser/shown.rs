@@ -173,14 +173,6 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
 /// apart by single spaces or dashes, as a site prints one), a card's as
 /// `•••• 4242`, a secret's as `••••`. The digits around it stay.
 pub fn masked(text: &str, filled: &[Filled]) -> String {
-    let mut text = text.to_string();
-    for value in filled {
-        if let Filled::Secret(secret) = value
-            && !secret.is_empty()
-        {
-            text = text.replace(secret.as_str(), "••••");
-        }
-    }
     let numbers: Vec<(String, String)> = filled.iter().filter_map(Filled::digits).collect();
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
@@ -227,6 +219,15 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
             }
         }
     }
+    // After the numbers, so a secret inside a card number can't split it
+    // before the card is found.
+    for value in filled {
+        if let Filled::Secret(secret) = value
+            && !secret.is_empty()
+        {
+            out = out.replace(secret.as_str(), "••••");
+        }
+    }
     out
 }
 
@@ -252,6 +253,18 @@ mod tests {
                 "order": "Order 1234567890123, total $10.00",
                 "total": "Total $10.00\n\n•••• 4242",
             })
+        );
+    }
+
+    #[test]
+    fn a_cards_code_inside_its_number_leaves_no_more_of_the_number_shown() {
+        let card = [
+            Filled::Card("4242424242427374".into()),
+            Filled::Secret("737".into()),
+        ];
+        assert_eq!(
+            masked("Card 4242 4242 4242 7374, code 737", &card),
+            "Card •••• ••••4, code ••••"
         );
     }
 

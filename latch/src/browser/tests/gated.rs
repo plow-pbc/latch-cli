@@ -1599,6 +1599,16 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
     assert_eq!(judge.judged(), asked, "the address asked the judge nothing");
     let text = shows(&host, &id).await;
     assert!(text.contains("Ada") && text.contains("London"), "{text}");
+    // A page echoing the card's code shows the gatekeeper none of it.
+    let echo = json!({"script": "document.title = 'Pay, code 319'"});
+    host.look("eval", &id, echo).await;
+    let next = find(&address, "button", "Continue");
+    host.agent("do", &id, act(&format!("click {next}")), None)
+        .await
+        .0
+        .unwrap();
+    assert_eq!(judge.last_action()["page"]["title"], "Pay, code ••••");
+    let asked = judge.judged();
     // An identity's secret is no address: judged on its own, and refused.
     let ssn = json!([["ssn", textbox(&address, "Postcode")]]);
     refused(&fill(&home, &address, ssn).await, "unconnected");

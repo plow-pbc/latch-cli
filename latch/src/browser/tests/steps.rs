@@ -672,6 +672,10 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     for script in [
         "document.getElementById('ad').textContent = 'Service fee $50.00'",
         "document.title = 'Trade OTHER · Broker'",
+        // Another account behind the same label.
+        "document.getElementById('account').value = 'ind-2'",
+        // A term that appears after it was issued.
+        "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))",
     ] {
         let page = h.open(&format!("{site}/quote.html")).await;
         let place = find(&page, "button", "Place order");
@@ -701,24 +705,6 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
     assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
     assert!(!h.text().await.contains("Order placed"));
-
-    // So does another account behind the same label.
-    let page = h.open(&format!("{site}/quote.html")).await;
-    let place = find(&page, "button", "Place order");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    let other = "document.getElementById('account').value = 'ind-2'";
-    h.call("eval", json!({"script": other})).await;
-    let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-    assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
-
-    // So does a term that appears after it was issued.
-    let page = h.open(&format!("{site}/quote.html")).await;
-    let place = find(&page, "button", "Place order");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    let fee = "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))";
-    h.call("eval", json!({"script": fee})).await;
-    let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-    assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
 
     // A total is a term, even one the page changes on its own: the
     // confirmation stays bound to the total it showed.
