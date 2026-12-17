@@ -104,10 +104,10 @@ struct PhoneGrant {
     request: String,
 }
 
-/// An agent, from `GET /v1/agents/{uid}`: its current name and its line.
+/// An agent, from `GET /v1/agents/{uid}`: the name Plow shows it by and its line.
 #[derive(Deserialize, Debug)]
 pub struct Agent {
-    pub name: String,
+    pub shown_name: String,
     pub line: chat::LineRef,
 }
 

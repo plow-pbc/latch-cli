@@ -2874,7 +2874,7 @@ impl LivePlow {
             // The agent's name, as the host's dashboard shows it.
             ("GET", path) if kind == "device" && path == format!("/v1/agents/{AGENT_UID}") => (
                 200,
-                json!({"uid": AGENT_UID, "name": "Research bot", "line": {"uid": "line_agent"}}),
+                json!({"uid": AGENT_UID, "name": "Research bot", "shown_name": "Research", "line": {"uid": "line_agent"}}),
             ),
             // A browser click's risk is asked the same way: low, but for a
             // return's submit, which can't be undone, as a real judge sees it.
@@ -5577,9 +5577,9 @@ fn the_owners_rules_commands_reach_a_host_and_an_agents_never_do() {
         agents,
         [
             &Value::Null,
-            &json!("Research bot"),
-            &json!("Research bot"),
-            &json!("Research bot")
+            &json!("Research"),
+            &json!("Research"),
+            &json!("Research")
         ]
     );
     let decisions: Vec<(&str, &str)> = records

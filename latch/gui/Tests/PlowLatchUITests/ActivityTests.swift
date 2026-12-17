@@ -693,9 +693,8 @@ struct AccountActivityTests {
         #expect(records.compactMap(\.request).contains("rules set"))
         let unnamed = try #require(records.last { $0.agent == "a74f38668570a45ddc4b762ba0465d74" && $0.callerName == nil })
         #expect(app.caller(of: unnamed, on: studio).who == "Agent a74f3866")
-        app.stage(agents: try Fixtures.decode(Fixtures.agents.replacingOccurrences(of: "ba3c0b3ad1eba7a9a1eb04b67c9db0dd", with: "a74f38668570a45ddc4b762ba0465d74")
-            .replacingOccurrences(of: #""shown_name":"scout""#, with: #""shown_name":"Scout""#)),
-                  standings: [:])
+        let scout = AgentsList.Agent(uid: try #require(unnamed.agent), name: "scout", shownName: "Scout")
+        app.stage(agents: .init(agents: [scout]), standings: [:])
         #expect(app.caller(of: unnamed, on: studio).who == "Scout")
     }
 
