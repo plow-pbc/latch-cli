@@ -594,7 +594,7 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the document, the element (its identity, state and row) and what it
+/// the URL, the document, the element (its identity, state and row) and what it
 /// acts on, and either (`terms` None) the title and every line around it
 /// as they are, or, for a confirmation, the fields it submits and the lines
 /// around it laid out as reviewed: each one `terms` marks (it states what
@@ -626,6 +626,7 @@ pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
         }
     };
     let bound = json!([
+        reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
         reviewed["element"],

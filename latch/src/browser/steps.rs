@@ -66,19 +66,12 @@ const MAX_WAIT: f64 = 120.0;
 pub struct Confirmation {
     id: String,
     kind: Confirms,
-    snapshot: String,
-    target: String,
-    document: String,
-    uid: Value,
-    /// The reviewed element, what it acts on, the page title, the lines
-    /// around it and the fields it submits, hashed: any change makes the
-    /// confirmation stale.
-    fingerprint: String,
+    /// What was reviewed when it was issued: it is bound to this
+    /// (`look::fingerprint`), and an agent's confirmation is judged on it,
+    /// so nothing the page shows since reaches the judge.
+    reviewed: Value,
     /// Which lines around it are its terms (`look::fingerprint`).
     terms: Vec<bool>,
-    /// What was reviewed when it was issued: an agent's confirmation is
-    /// judged on this, so nothing the page shows since reaches the judge.
-    reviewed: Value,
     used: bool,
 }
 
@@ -837,19 +830,8 @@ impl Run<'_> {
         let confirmation = Confirmation {
             id: id.clone(),
             kind,
-            snapshot: reviewed["snapshot"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            target: reviewed["ref"].as_str().unwrap_or_default().to_string(),
-            document: reviewed["document"]
-                .as_str()
-                .unwrap_or_default()
-                .to_string(),
-            uid: reviewed["uid"].clone(),
-            fingerprint: fingerprint(reviewed, Some(&terms)),
-            terms,
             reviewed: reviewed.clone(),
+            terms,
             used: false,
         };
         self.entry
@@ -882,13 +864,8 @@ impl Run<'_> {
         };
         let Some(Confirmation {
             kind,
-            snapshot,
-            target,
-            document,
-            uid,
-            fingerprint: print,
-            terms,
             reviewed: issued,
+            terms,
             used,
             ..
         }) = taken
@@ -899,17 +876,19 @@ impl Run<'_> {
         if used {
             return Err(stale("was already used"));
         }
+        let snapshot = issued["snapshot"].as_str().unwrap_or_default().to_owned();
+        let target = issued["ref"].as_str().unwrap_or_default();
         // What is carried out: the click, or the keys as written.
         let literal = match &kind {
             Confirms::Keys(op, text) => Literal {
                 op: *op,
                 text: Some(text.clone()),
-                snapshot: Some(snapshot.clone()),
-                ..Literal::click(&target)
+                snapshot: Some(snapshot),
+                ..Literal::click(target)
             },
             _ => Literal {
-                snapshot: Some(snapshot.clone()),
-                ..Literal::click(&target)
+                snapshot: Some(snapshot),
+                ..Literal::click(target)
             },
         };
         let enter = presses_enter(&literal);
@@ -920,9 +899,10 @@ impl Run<'_> {
             }
             Err(failure) => return Err(failure),
         };
-        if reviewed["document"] != document.as_str() || reviewed["uid"] != uid {
+        if reviewed["document"] != issued["document"] || reviewed["uid"] != issued["uid"] {
             return Err(stale("is for an element no longer on the page"));
         }
+        let print = fingerprint(&issued, Some(&terms));
         if fingerprint(&reviewed, Some(&terms)) != print {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
