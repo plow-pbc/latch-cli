@@ -76,6 +76,9 @@ pub struct Confirmation {
     fingerprint: String,
     /// Which lines around it are its terms (`look::fingerprint`).
     terms: Vec<bool>,
+    /// What was reviewed when it was issued: an agent's confirmation is
+    /// judged on this, so nothing the page shows since reaches the judge.
+    reviewed: Value,
     used: bool,
 }
 
@@ -846,6 +849,7 @@ impl Run<'_> {
             uid: reviewed["uid"].clone(),
             fingerprint: fingerprint(reviewed, Some(&terms)),
             terms,
+            reviewed: reviewed.clone(),
             used: false,
         };
         self.entry
@@ -884,6 +888,7 @@ impl Run<'_> {
             uid,
             fingerprint: print,
             terms,
+            reviewed: issued,
             used,
             ..
         }) = taken
@@ -926,8 +931,7 @@ impl Run<'_> {
             .gate
             .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
         {
-            self.judge_confirmed(gate, n, id, &literal, &reviewed)
-                .await?;
+            self.judge_confirmed(gate, n, id, &literal, &issued).await?;
         }
         // What was confirmed is what is sent: a change since sends nothing.
         let guard = Guard {

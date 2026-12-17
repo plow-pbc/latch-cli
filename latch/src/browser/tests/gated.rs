@@ -1678,6 +1678,10 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     // Refused: nothing is sent, and the judge was asked once, shown the
     // Send, its page and the whole message.
     let confirmation = paused(&host).await;
+    // Digits the page shows after it was issued (a code it echoes) don't
+    // make it stale, and never reach the judge.
+    let echo = json!({"script": "document.title += ' 319'"});
+    host.look("eval", &id, echo).await;
     let asked = judge.judged();
     let (refusal, audit) = confirm(&host, &confirmation).await;
     let failure = refusal.unwrap_err();
@@ -1693,6 +1697,7 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     assert_eq!(judge.judged(), asked + 1);
     let judged = judge.last_action();
     assert_eq!(judged["kind"], "confirmed_step", "{judged:#}");
+    assert!(!judged.to_string().contains("319"), "{judged:#}");
     assert!(
         judged["action"].as_str().unwrap().contains("\"Send\""),
         "{judged:#}"
