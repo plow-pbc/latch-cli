@@ -1629,6 +1629,13 @@ mod tests {
         ] {
             assert_ne!(issued, changed);
         }
+        // The same lines read from another part of the page are not the same.
+        let mut elsewhere = reviewed.clone();
+        elsewhere["region"] = json!(7);
+        assert_ne!(
+            fingerprint(&reviewed, Some(&terms)),
+            fingerprint(&elsewhere, Some(&terms))
+        );
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""

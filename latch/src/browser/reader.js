@@ -727,7 +727,8 @@
     const aside = form?.closest('aside');
     if (part && aside?.contains(around) && part.contains(aside)) {
       const panel = linesOf(aside);
-      if (!panel.every((line) => lines.includes(line))) return { region: aside, lines: panel };
+      const covers = lines.some((_, start) => panel.every((line, at) => lines[start + at] === line));
+      if (!covers) return { region: aside, lines: panel };
     }
     return { region, lines };
   };
@@ -765,7 +766,7 @@
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
     const { region, lines } = contextOf(around, form);
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
+      region: uid(region), submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
