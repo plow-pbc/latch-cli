@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
@@ -62,14 +63,74 @@ pub struct Camoufox {
     scratch: PathBuf,
 }
 
+/// A screen's size, in CSS pixels (on macOS, points).
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct Screen {
+    pub width: f64,
+    pub height: f64,
+}
+
+/// The screen a headed session's window opens on, which its window must
+/// fit: macOS never delivers input aimed past the screen's edge. A Linux
+/// X server delivers it, and a headless window is on no screen.
+pub fn screen(headless: bool) -> Option<Screen> {
+    if headless {
+        return None;
+    }
+    main_screen()
+}
+
+/// The main display's size, through CoreGraphics, loaded here and not
+/// linked, as `activate` loads AppKit.
+#[cfg(target_os = "macos")]
+fn main_screen() -> Option<Screen> {
+    #[repr(C)]
+    struct Rect {
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+    }
+    let graphics = c"/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics";
+    // SAFETY: a NUL-terminated path; CoreGraphics stays loaded once loaded.
+    let library = unsafe { libc::dlopen(graphics.as_ptr(), libc::RTLD_LAZY) };
+    if library.is_null() {
+        return None;
+    }
+    // SAFETY: both symbols are CoreGraphics C functions of these signatures.
+    let (main, bounds) = unsafe {
+        let main = libc::dlsym(library, c"CGMainDisplayID".as_ptr());
+        let bounds = libc::dlsym(library, c"CGDisplayBounds".as_ptr());
+        if main.is_null() || bounds.is_null() {
+            return None;
+        }
+        (
+            std::mem::transmute::<*mut libc::c_void, extern "C" fn() -> u32>(main),
+            std::mem::transmute::<*mut libc::c_void, extern "C" fn(u32) -> Rect>(bounds),
+        )
+    };
+    let rect = bounds(main());
+    (rect.width > 0.0 && rect.height > 0.0).then_some(Screen {
+        width: rect.width,
+        height: rect.height,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn main_screen() -> Option<Screen> {
+    None
+}
+
 impl Camoufox {
     /// Starts the helper and, through it, the engine on the session's
-    /// profile in folder `profile`; with `headless`, with no window.
+    /// profile in folder `profile`; with `headless`, with no window, else
+    /// with a window that fits `screen`.
     pub fn launch(
         state_dir: &Path,
         profile: &Path,
         scratch: &Path,
         headless: bool,
+        screen: Option<Screen>,
         display: Option<&Display>,
         proxy: &str,
     ) -> Result<Self, Failure> {
@@ -176,6 +237,7 @@ impl Camoufox {
                 "downloads": scratch.join("downloads"),
                 "executable": engine.executable,
                 "headless": headless,
+                "screen": screen,
                 "os": CAMOUFOX.fingerprint_os,
                 "reader": READER,
                 "env": env,
