@@ -900,7 +900,7 @@ final class AppModel {
         guard let kitchen else { return }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         var agent: AgentsList.Agent?
-        if let line { agent = try await giveAgent(on: line, in: folder) }
+        if let line { agent = try await giveAgent(on: line, in: folder, using: kitchen) }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
@@ -916,30 +916,38 @@ final class AppModel {
     /// when it starts.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
-        teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd).uid
+        teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd, using: kitchen).uid
         await refreshAgentList()
         guard team.running else { return await refreshTeams() }
-        try await kitchen.stop(team)
-        try await kitchen.start(team)
+        let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
+        if case let .failure(error)? = restarted { throw error }
         openInTerminal(teams?.first { $0.id == team.id } ?? team)
     }
 
     /// A new agent of yours on `line`, named after the folder, with its
     /// credential in the folder's `.plow`, and the folder's settings that
     /// make the team's lead speak as it.
-    private func giveAgent(on line: AgentLine, in folder: String) async throws -> AgentsList.Agent {
-        guard let kitchen else { throw LatchError.unreachable("Kitchen isn't available.") }
-        // Read first: settings that can't be kept, or kitchen or plow missing,
-        // stop this before a line is claimed.
-        let kept = try Kitchen.settings(in: folder)
-        for program in ["kitchen", "plow"] { _ = try kitchen.program(program) }
-        let home = "\(folder)/.plow"
+    private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws -> AgentsList.Agent {
+        // Read and check first: files that can't be kept, a plow setup still
+        // making an agent there, or kitchen or plow missing or too old, stop
+        // this before a line is claimed.
+        let kept = try Kitchen.settings(in: folder), home = "\(folder)/.plow"
+        let ignore = URL(filePath: "\(home)/.gitignore")
+        var rules = ""
+        do { rules = try String(contentsOf: ignore, encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch {
+            throw LatchError.unreachable("\(ignore.path) can't be read. Fix or move it, then try again.")
+        }
+        if FileManager.default.fileExists(atPath: "\(home)/setup.json") {
+            throw LatchError.unreachable("A plow setup in \(folder) hasn't finished. Run plow setup there again to finish it.")
+        }
+        _ = try kitchen.program()
+        try await kitchen.checkPlugin(in: folder)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be a git checkout: its credential is never committed,
-        // and ignore rules it already has stay.
-        let ignore = URL(filePath: "\(home)/.gitignore"), rules = (try? String(contentsOf: ignore, encoding: .utf8)) ?? ""
-        if !rules.split(separator: "\n").contains("*") {
+        // and ignore rules it already has stay, under a last `*`, as git's
+        // last matching rule wins.
+        if rules.split(separator: "\n").last != "*" {
             try Data(((rules.isEmpty || rules.hasSuffix("\n") ? rules : rules + "\n") + "*\n").utf8).write(to: ignore)
         }
         let name = URL(filePath: folder).lastPathComponent
@@ -955,12 +963,11 @@ final class AppModel {
         do {
             try await kitchen.close(team)
             teamLeads[team.id] = nil
-            if let agent { try await client.removeAgent(agent.uid) }
+            if let agent { await removeAgent(agent) }
         } catch {
             teamFailure = TeamFailure(title: "Couldn't close \(team.name)", error: .from(error))
         }
         await refreshTeams()
-        await refreshAgentList()
     }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.

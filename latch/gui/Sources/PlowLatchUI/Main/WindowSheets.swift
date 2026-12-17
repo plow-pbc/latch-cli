@@ -56,7 +56,7 @@ enum Confirmation: Equatable {
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
         case let .closeTeam(_, agent):
             "Its teammates, tickets and notes are deleted; its folder and wiki stay."
-                + (agent.map { " \($0.displayName) is removed from your account and its line is freed." } ?? "")
+                + (agent.map { " \($0.displayName) is removed from your account. Its chats close, its credential stops working and its line is freed." } ?? "")
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }

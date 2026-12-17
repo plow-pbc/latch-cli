@@ -38,9 +38,8 @@ nonisolated struct ToolRun: Equatable, Sendable {
 /// each program's stdout, or its error as a `LatchError`.
 nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
-    /// Where a program (kitchen, plow) is: for Terminal to run kitchen by,
-    /// and to know both are there before a line is claimed.
-    var program: @Sendable (String) throws -> URL
+    /// Where kitchen is, for Terminal to run it by.
+    var program: @Sendable () throws -> URL
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
 
@@ -83,15 +82,23 @@ nonisolated struct Kitchen: Sendable {
     /// own PLOW_HOME, and returns the plugin's folder. The agent, just made
     /// there, gets in its first session what was said to it since.
     func writePlugin(in folder: String) async throws -> String {
-        let data = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder],
-                                         environment: ["PLOW_HOME": "\(folder)/.plow"]))
-        return try decode(Plugin.self, data, program: "plow").pluginDir
+        try decode(Plugin.self, try await run(pluginRun(in: folder)), program: "plow").pluginDir
+    }
+
+    /// Fails as `writePlugin` would for a plow missing or too old to take
+    /// its arguments, writing nothing: for before an agent is made.
+    func checkPlugin(in folder: String) async throws { _ = try await run(pluginRun(in: folder, ["--help"])) }
+
+    private func pluginRun(in folder: String, _ more: [String] = []) -> ToolRun {
+        ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder] + more,
+                environment: ["PLOW_HOME": "\(folder)/.plow"])
     }
 
     /// The folder's `.kitchen.json`, as `plow setup` writes it: the lead
     /// gets plow's plugin and the agent's PLOW_HOME, so it speaks as the
     /// agent; teammates get plow turned off and a PLOW_HOME with no
-    /// credential. What the file held (`settings(in:)`) is kept, under these.
+    /// credential. What the file held (`settings(in:)`) is kept, under these;
+    /// the lead's renderer is `default` unless the file chose one.
     static func writeSettings(in folder: String, plugin: String, over kept: [String: Any]) throws {
         func pinned(_ home: String) -> [String: Any] {
             ["PLOW_HOME": home, "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""]
@@ -100,12 +107,12 @@ nonisolated struct Kitchen: Sendable {
         var cooksEnv = pinned(cooks)
         cooksEnv["LATCH_STATE_DIR"] = "\(cooks)/latch"
         let ours: [String: Any] = [
-            "sous": ["claude": ["pluginDirs": [plugin], "settings": ["env": pinned(home), "tui": "default"]]],
+            "sous": ["claude": ["pluginDirs": [plugin], "settings": ["env": pinned(home)]]],
             "cooks": ["claude": ["settings": ["enabledPlugins": ["plow@plow": false], "deniedMcpServers": [["serverName": "plow"]],
                                               "env": cooksEnv]]],
         ]
         let file = URL(filePath: folder).appending(path: ".kitchen.json")
-        try JSONSerialization.data(withJSONObject: merged(kept, ours), options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
+        try JSONSerialization.data(withJSONObject: merged(merged(["sous": ["claude": ["settings": ["tui": "default"]]]], kept), ours), options: [.prettyPrinted, .sortedKeys]).write(to: file, options: .atomic)
     }
 
     /// The folder's `.kitchen.json`, or nothing if it has none; one that
@@ -171,14 +178,14 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate($0) })
+    }, program: { try locate("kitchen") })
 
     /// A script Terminal runs on opening it: `command`, a team's attach
     /// command, with its bare `kitchen` as `program`, since Terminal's
     /// PATH may not have it. It removes itself once started.
     func terminalScript(_ command: String, team: String) throws -> URL {
         let file = scripts.appending(path: "\(team).command")
-        let quoted = "'" + (try program("kitchen")).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
+        let quoted = "'" + (try program()).path.replacingOccurrences(of: "'", with: #"'\''"#) + "'"
         let line = command.hasPrefix("kitchen ") ? quoted + command.dropFirst("kitchen".count) : command
         try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
