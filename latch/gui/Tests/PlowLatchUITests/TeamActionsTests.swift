@@ -14,21 +14,21 @@ final class TeamActionsTests {
         private let calls = Mutex<[String]>([])
         var said: [String] { calls.withLock { $0 } }
         var refusesRemoval = false
+        /// Another agent in the account, made outside the app.
+        var other: String?
         var lines = [AgentLine(uid: "ln_1", number: "+15550000005", name: "Maple", available: true),
                      AgentLine(uid: "ln_2", number: "+15550000006", name: "Cedar", available: false)]
 
         func agents(host: String?) async throws -> AgentsList {
             let made = said.contains { $0.hasPrefix("new ") } && !said.contains("removed a9")
-            return try Fixtures.decode(made ? #"{"agents":[{"kind":"own","line":{"number":"+15550000005"},"name":"made","uid":"a9"}]}"# : #"{"agents":[]}"#)
+            let uids = (made ? ["a9"] : []) + [other].compactMap { $0 }
+            return try Fixtures.decode(#"{"agents":[\#(uids.map { #"{"kind":"own","name":"\#($0)","uid":"\#($0)"}"# }.joined(separator: ","))]}"#)
         }
         func agentLines() async throws -> [AgentLine] { lines }
-        /// Its credential file names the agent, as latch's does; the folder's
-        /// settings are edited while it's asked.
+        /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
             try "PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: a9\n".write(toFile: credentialFile, atomically: true, encoding: .utf8)
-            let folder = URL(filePath: credentialFile).deletingLastPathComponent().deletingLastPathComponent()
-            try Data(#"{"edited":true}"#.utf8).write(to: folder.appending(path: ".kitchen.json"))
             return try Fixtures.decode(#"{"kind":"own","line":{"number":"+15550000005"},"name":"\#(name)","uid":"a9"}"#)
         }
         func removeAgent(_ uid: String) async throws {
@@ -92,8 +92,7 @@ final class TeamActionsTests {
     }
 
     // Its agent is made with its credential in the folder, and plow makes
-    // the folder ready, before kitchen opens the team; settings edited
-    // meanwhile are plow's to keep.
+    // the folder ready, before kitchen opens the team.
     @Test func aNewTeamWithALineGetsItsAgentBeforeItOpens() async throws {
         let team = "\(folder)/research"
         try FileManager.default.createDirectory(atPath: "\(team)/.plow", withIntermediateDirectories: true)
@@ -101,7 +100,6 @@ final class TeamActionsTests {
         try await app.newTeam(in: team, line: latch.lines[0])
         #expect(latch.said == ["new research ln_1 \(team)/.plow/agent.env"])
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
-        #expect(try String(contentsOfFile: "\(team)/.kitchen.json", encoding: .utf8) == #"{"edited":true}"#)
         // The credential's folder is ignored by git, as the folder may be a
         // checkout, its own rules kept, under the last.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "notes/\n*\n!agent.env\n*\n")
@@ -134,6 +132,13 @@ final class TeamActionsTests {
         await sheet.load(app: app)
         #expect(sheet.lines == [] && !sheet.ready)
         sheet.wantsLine = false
+        // A name is one folder in the one chosen, never a path out of it.
+        for name in ["../research", "a/b", ".."] {
+            sheet.name = name
+            await sheet.submit(app: app)
+            #expect(!sheet.ready && runner.runs.isEmpty)
+        }
+        sheet.name = "research"
         await sheet.submit(app: app)
         #expect(sheet.error == nil)
         #expect(latch.said.isEmpty)
@@ -173,44 +178,42 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty)
     }
 
-    // Close waits for the account's agents for a team whose folder names
-    // one, so that agent is removed with it.
-    @Test func closeWaitsForTheAgentATeamNames() async {
-        let team = Team(id: "t1", name: "research", cwd: folder, running: false, agentUID: "a9")
-        #expect(!app.canClose(team) && app.canClose(Team(id: "t2", name: "notes", cwd: folder, running: false)))
-        await app.refreshAgentList()
-        #expect(app.canClose(team))
+    // Close names the agent its team's folder names, read again if the
+    // account's list lacks it, unless the app gave the team another.
+    @Test func closeAsksAboutTheAgentItWouldRemove() async throws {
+        try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
+        latch.other = "b2"
+        try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
+        await app.refreshTeams()
+        let team = try #require(app.teams?.first)
+        await app.askClose(team)
+        #expect(app.agents?.map(\.uid) == ["a9", "b2"] && app.rows.first { $0.team == team }?.agent?.uid == "b2")
+        #expect(app.sheet == .confirm(.closeTeam(team, agent: nil)))
     }
 
     // An agent that can't be removed is said as Remove Agent says it.
     @Test(arguments: [false, true]) func closeClosesTheTeamAndRemovesItsAgent(refused: Bool) async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
         latch.refusesRemoval = refused
-        let row = try #require(app.rows.first)
-        await app.confirmed(.closeTeam(try #require(row.team), agent: row.agent))
+        await app.askClose(try #require(app.teams?.first))
+        guard case let .confirm(confirmation)? = app.sheet else { Issue.record("Close wasn't asked"); return }
+        await app.confirmed(confirmation)
         #expect(runner.runs.contains(ToolRun(arguments: ["close", "--kitchen-id", "t9"])))
         #expect(latch.said.contains("removed a9") != refused && app.agents?.map(\.uid) == (refused ? ["a9"] : []))
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
     }
 
-    // Ignore rules that can't be read stop a line before it's claimed, the
-    // file left as it was.
-    @Test func unreadableIgnoreRulesStopALineBeforeItsClaimed() async throws {
-        let team = "\(folder)/research", file = ".plow/.gitignore"
+    // Ignore rules that can't be read, or a link to them, which git doesn't
+    // follow, stop a line before it's claimed, left as they were.
+    @Test(arguments: [false, true]) func unusableIgnoreRulesStopALineBeforeItsClaimed(linked: Bool) async throws {
+        let team = "\(folder)/research", ignore = "\(team)/.plow/.gitignore"
+        let rules = linked ? "\(folder)/rules" : ignore, bytes = linked ? Data("*\n".utf8) : Data([0xff])
         try FileManager.default.createDirectory(atPath: "\(team)/.plow", withIntermediateDirectories: true)
-        try Data([0xff]).write(to: URL(filePath: "\(team)/\(file)"))
+        try bytes.write(to: URL(filePath: rules))
+        if linked { try FileManager.default.createSymbolicLink(atPath: ignore, withDestinationPath: rules) }
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: team, line: self.latch.lines[0]) }
         #expect(latch.said.isEmpty && runner.runs.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: "\(team)/.plow/agent.env"))
-        #expect(try Data(contentsOf: URL(filePath: "\(team)/\(file)")) == Data([0xff]))
-    }
-
-    // A linked ignore file, which git doesn't follow, stops a line too.
-    @Test func aLinkedIgnoreFileStopsALineBeforeItsClaimed() async throws {
-        try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
-        try Data("*\n".utf8).write(to: URL(filePath: "\(folder)/rules"))
-        try FileManager.default.createSymbolicLink(atPath: "\(folder)/research/.plow/.gitignore", withDestinationPath: "\(folder)/rules")
-        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
-        #expect(latch.said.isEmpty)
+        #expect(try Data(contentsOf: URL(filePath: ignore)) == bytes)
     }
 }

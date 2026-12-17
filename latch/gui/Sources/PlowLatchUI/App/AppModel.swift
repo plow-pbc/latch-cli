@@ -906,7 +906,6 @@ final class AppModel {
             throw LatchError.unreachable("Kitchen didn't list the new team.")
         }
         if let agent { teamLeads[team.id] = agent.uid }
-        await refreshAgentList()
         openInTerminal(team)
     }
 
@@ -916,7 +915,6 @@ final class AppModel {
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
         teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd, using: kitchen).uid
-        await refreshAgentList()
         guard team.running else { return await refreshTeams() }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
@@ -947,18 +945,32 @@ final class AppModel {
         }
         let name = URL(filePath: folder).lastPathComponent
         let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: "\(home)/agent.env")
-        try await kitchen.prepare(folder)
+        // Listed whatever follows, so it can be found and removed.
+        await refreshAgents()
+        do { try await kitchen.prepare(folder) } catch {
+            let cause = LatchError.from(error)
+            throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
+        }
         return agent
     }
 
-    /// Whether Close can be asked for now: for a team whose folder names an
-    /// agent, once the account's agents are read, so it names that agent.
-    func canClose(_ team: Team) -> Bool { team.agentUID == nil || agents != nil }
+    /// Asks to close `team`, naming the agent its row shows, to be removed
+    /// with it: the account's agents are read again first if they lack the
+    /// one its folder names, and Close waits on a read that fails. An agent
+    /// other than the one this app gave the team isn't removed with it.
+    func askClose(_ team: Team) async {
+        if let uid = team.agentUID, agents?.contains(where: { $0.uid == uid }) != true {
+            await refreshAgentList()
+            if agentsError != nil { return }
+        }
+        let agent = rows.first { $0.team?.id == team.id }?.agent
+        ask(.closeTeam(team, agent: agent.flatMap { (teamLeads[team.id] ?? $0.uid) == $0.uid ? $0 : nil }))
+    }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
     /// removes its lead's agent, if it has one, freeing its line.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
-        guard let kitchen else { return }
+        guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
         do {
             try await kitchen.close(team)
             teamLeads[team.id] = nil
@@ -967,6 +979,7 @@ final class AppModel {
             teamFailure = TeamFailure(title: "Couldn't close \(team.name)", error: .from(error))
         }
         await refreshTeams()
+        teamsBusy.remove(team.id)
     }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.

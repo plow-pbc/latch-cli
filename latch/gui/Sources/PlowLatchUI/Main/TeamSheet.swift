@@ -26,8 +26,10 @@ final class TeamSheet {
 
     var picked: AgentLine? { wantsLine ? lines?.first { $0.uid == line } : nil }
 
+    /// A new team's name is one folder in `parent`, never a path out of it.
     var ready: Bool {
-        (team != nil || !name.trimmingCharacters(in: .whitespaces).isEmpty) && (!wantsLine || picked != nil)
+        let name = name.trimmingCharacters(in: .whitespaces)
+        return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
     }
 
     /// The free lines, the first picked.
@@ -43,6 +45,7 @@ final class TeamSheet {
     /// The new team, or the line for the team; the sheet closes once it's
     /// done, and says why if it couldn't.
     func submit(app: AppModel) async {
+        guard ready else { return }
         working = true
         defer { working = false }
         do {

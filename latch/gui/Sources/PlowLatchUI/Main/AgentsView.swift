@@ -179,8 +179,6 @@ private struct Row: View {
 /// A team's folder and state, with what can be done to it now.
 private struct TeamSection: View {
     var team: Team
-    /// The agent its lead speaks as.
-    var agent: AgentsList.Agent? = nil
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -198,11 +196,13 @@ private struct TeamSection: View {
                     Button("Give It a Line…") { app.sheet = .team(TeamSheet(team: team)) }
                         .help("Give \(team.name)'s lead an iMessage line, so you can text it")
                 }
-                Button("Close…", role: .destructive) { app.ask(.closeTeam(team, agent: agent)) }
+                Button("Close…", role: .destructive) { Task { await app.askClose(team) } }
                     .help("Close \(team.name), keeping its folder and wiki")
-                    .disabled(!app.canClose(team))
             }
         }
+        // Nothing else while a start, stop or close runs, as a line given
+        // then would find the team as it was.
+        .disabled(app.teamsBusy.contains(team.id))
     }
 }
 
@@ -301,7 +301,7 @@ struct AgentDetail: View {
                         LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .omitted))
                     }
                 }
-                if let team { TeamSection(team: team, agent: agent) }
+                if let team { TeamSection(team: team) }
                 Section("On your hosts") {
                     ForEach(app.hosts) { host in
                         AgentHostRow(agent: agent, host: host)
