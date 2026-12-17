@@ -1203,7 +1203,7 @@ final class AppModel {
     /// record has none; else the owner, from which machine.
     func caller(of record: AuditRecord, on host: HostEntry) -> (who: String, kind: String) {
         var caller = record.callerLabel(hostKey: key(of: host), hostName: host.name, isThisMac: host.isThisMac)
-        if record.callerName == nil, let uid = record.agent, let name = agents?.first(where: { $0.uid == uid })?.name { caller.who = name }
+        if record.callerName == nil, let uid = record.agent, let name = agents?.first(where: { $0.uid == uid })?.shownName { caller.who = name }
         return caller
     }
 

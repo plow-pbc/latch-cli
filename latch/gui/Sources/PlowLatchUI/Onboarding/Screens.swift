@@ -607,8 +607,8 @@ struct DoneView: View {
         VStack(spacing: 28) {
             Text("You're all set").font(Brand.headline).accessibilityAddTraits(.isHeader)
             VStack(spacing: 12) {
-                if let agent = flow.textAgent {
-                    Button("Text \(agent.shownName)") { flow.primary() }
+                if flow.textAgent != nil {
+                    Button(flow.primaryTitle) { flow.primary() }
                         .buttonStyle(DoneButtonStyle(primary: true))
                         .keyboardShortcut(.defaultAction)
                 }
