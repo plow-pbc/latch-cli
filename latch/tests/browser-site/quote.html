@@ -1,6 +1,7 @@
 <!doctype html><meta charset="utf-8"><title>Trade · Broker</title>
-<!-- A brokerage's page: a header price drawn one character per line, as an
-     animated odometer is, and an order panel beside it whose quote line
+<!-- A brokerage's page: a header price drawn one character per line, with
+     a column of digits for each, as an animated odometer is (more lines
+     than a confirmation reads), and an order panel beside it whose quote line
      changes on its own, as a live quote does; both tick every 300 ms, above
      a "Place order" that can't be undone. A test swaps its sponsored line
      as a rotating ad would. Posts to /placed. -->
@@ -22,7 +23,9 @@
   const draw = () => {
     const bid = 100 + (tick++ % 9) / 10;
     document.getElementById('quote').textContent = `Nasdaq: Bid $${bid.toFixed(2)} • Ask $${(bid + 0.05).toFixed(2)}`;
-    document.getElementById('price').replaceChildren(...[...`$${bid.toFixed(2)}`].map((c) => Object.assign(document.createElement('div'), {textContent: c})));
+    const price = `$${bid.toFixed(2)}`;
+    document.getElementById('price').replaceChildren(...[...price, ...[...price].flatMap(() => [...'9876543210'])]
+      .map((c) => Object.assign(document.createElement('div'), {textContent: c})));
   };
   draw();
   setInterval(draw, 300);

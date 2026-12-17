@@ -698,9 +698,9 @@
   // the element (for Enter, its form's submit control, else the form), an
   // identity that tells it from every other element in this document, and
   // the lines of the section around it: the dialog, section, article or
-  // main part of the page it is in, narrowed to an aside in it that holds
-  // its whole form (around its form, so the total or the item a checkout
-  // form submits is among them), else its form.
+  // main part of the page it is in, narrowed, when its lines overflow, to
+  // an aside in it that holds its whole form (around its form, so the total
+  // or the item a checkout form submits is among them), else its form.
   const uids = new WeakMap();
   let nextUid = 0;
   const uid = (el) => {
@@ -716,16 +716,17 @@
     return { actsOn, around: submit || form || el };
   };
   // The part of the page an action is judged in: the dialog, section,
-  // article or main part `around` is in, narrowed to an aside within it
-  // that holds both `around` and its whole `form`; else the form `around`
-  // is in; and its lines.
+  // article or main part `around` is in, narrowed, when it has more lines
+  // than are read, to an aside within it that holds both `around` and its
+  // whole `form`; else the form `around` is in; and its lines.
+  const allLines = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean);
+  const linesOf = (region) => allLines(region).slice(0, 20);
   const regionOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const aside = form?.closest('aside');
-    return (part && aside?.contains(around) && part.contains(aside) ? aside : part)
-      || around.closest('form') || document.body;
+    const narrow = part && aside?.contains(around) && part.contains(aside) && allLines(part).length > 20;
+    return (narrow ? aside : part) || around.closest('form') || document.body;
   };
-  const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
