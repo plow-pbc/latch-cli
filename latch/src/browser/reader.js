@@ -698,8 +698,8 @@
   // the element (for Enter, its form's submit control, else the form), an
   // identity that tells it from every other element in this document, and
   // the lines of the section around it: the dialog, section, article or
-  // main part of the page it is in, narrowed, when its lines overflow, to
-  // an aside in it that holds its whole form (around its form, so the total
+  // main part of the page it is in, or, when those lines miss it, the aside
+  // in it that holds its whole form (around its form, so the total
   // or the item a checkout form submits is among them), else its form.
   const uids = new WeakMap();
   let nextUid = 0;
@@ -715,17 +715,21 @@
     const actsOn = submit ? { role: role(submit), name: name(submit) } : form ? formOf(form) : null;
     return { actsOn, around: submit || form || el };
   };
-  // The part of the page an action is judged in: the dialog, section,
-  // article or main part `around` is in, narrowed, when it has more lines
-  // than are read, to an aside within it that holds both `around` and its
-  // whole `form`; else the form `around` is in; and its lines.
-  const allLines = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean);
-  const linesOf = (region) => allLines(region).slice(0, 20);
-  const regionOf = (around, form) => {
+  // The part of the page an action is judged in, and its first lines: the
+  // dialog, section, article or main part `around` is in, else the form
+  // `around` is in; or, when those lines miss an aside within that part
+  // holding both `around` and its whole `form`, that aside.
+  const linesOf = (region) => region.innerText.split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  const contextOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
+    const region = part || around.closest('form') || document.body;
+    const lines = linesOf(region);
     const aside = form?.closest('aside');
-    const narrow = part && aside?.contains(around) && part.contains(aside) && allLines(part).length > 20;
-    return (narrow ? aside : part) || around.closest('form') || document.body;
+    if (part && aside?.contains(around) && part.contains(aside)) {
+      const panel = linesOf(aside);
+      if (!panel.every((line) => lines.includes(line))) return { region: aside, lines: panel };
+    }
+    return { region, lines };
   };
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
@@ -759,9 +763,9 @@
     let around = el;
     if (enter) ({ actsOn, around } = enterOn(el, form));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
-    const region = regionOf(around, form);
-    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn,
-      lines: linesOf(region), submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
+    const { region, lines } = contextOf(around, form);
+    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+      submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
