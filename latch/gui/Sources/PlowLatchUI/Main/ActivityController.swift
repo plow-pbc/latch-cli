@@ -216,7 +216,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         }
         // Agents' names arrived or changed: the rows are the same, their
         // Caller cells aren't.
-        let names = app.agents?.map { "\($0.uid) \($0.name ?? "")" }
+        let names = app.agents?.map { "\($0.uid) \($0.name)" }
         if names != named {
             named = names
             if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == Column.caller.rawValue }), !rows.isEmpty {
