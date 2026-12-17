@@ -55,7 +55,7 @@ pub fn run() -> ExitCode {
         }),
         Command::Install(InstallTool::Claude(args)) => {
             match (args.files_only, args.new_agent_folder) {
-                (true, Some(folder)) => new_agent::prepare(&folder),
+                (true, Some(folder)) => new_agent::prepare(&folder, args.check),
                 (true, None) => claude::write_files(),
                 (false, _) => claude::install(args.scope.scope),
             }

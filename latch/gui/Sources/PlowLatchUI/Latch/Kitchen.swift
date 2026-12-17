@@ -78,22 +78,12 @@ nonisolated struct Kitchen: Sendable {
     /// For the agent just made in `folder`, its credential in the folder's
     /// `.plow`: plow writes the folder's settings and plugin, as `plow setup`
     /// does, so the lead speaks as the agent and its first session gets what
-    /// was said to it since. With `check`, plow writes nothing, and fails as
-    /// it would if missing or too old: for before an agent is made.
+    /// was said to it since. With `check`, for before an agent is made, plow
+    /// writes nothing and fails as it would, for settings it can't keep or a
+    /// plow setup unfinished there, or if it's missing or too old.
     func prepare(_ folder: String, check: Bool = false) async throws {
         _ = try await run(ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", folder]
-                                    + (check ? ["--help"] : [])))
-    }
-
-    /// Fails for a `.kitchen.json` in `folder` that `prepare` couldn't
-    /// keep: one that can't be read, isn't a JSON object or is a link.
-    static func checkSettings(in folder: String) throws {
-        let file = URL(filePath: folder).appending(path: ".kitchen.json")
-        let unreadable = LatchError.unreachable("\(file.path) can't be read as settings. Fix or move it, then try again.")
-        let data: Data
-        do { data = try Data(contentsOf: file) } catch CocoaError.fileReadNoSuchFile { return } catch { throw unreadable }
-        guard (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true,
-              (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { throw unreadable }
+                                    + (check ? ["--check"] : [])))
     }
 
     /// Where installers put programs, then `environment`'s PATH (a

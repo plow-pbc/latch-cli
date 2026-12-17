@@ -115,6 +115,22 @@ pub(crate) fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failu
     });
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
+    let mut kept = kept_settings(folder)?;
+    merge(&mut kept, file);
+    // A renderer chosen means Claude Code never asks which to try; the
+    // person's choice, if the file has one, stands.
+    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
+    if tui.is_null() {
+        *tui = "default".into();
+    }
+    let path = folder.join(".kitchen.json");
+    let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
+    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+}
+
+/// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
+/// none; any other file is refused, never replaced.
+pub(crate) fn kept_settings(folder: &Path) -> Result<Value, Failure> {
     let path = folder.join(".kitchen.json");
     // Never through a link: setup would copy whatever it points to here.
     let read = fs::File::options()
@@ -125,26 +141,19 @@ pub(crate) fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failu
             let mut text = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut text).map(|_| text)
         });
-    let mut kept = match read {
-        Ok(text) => serde_json::from_slice(&text).map_err(|e| {
-            Failure::new(
-                FAILED,
-                format!("{} is not JSON; fix or move it.", path.display()),
-            )
-            .detail("cause", e.to_string())
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
-        Err(e) => return Err(cant(&path, e)),
-    };
-    merge(&mut kept, file);
-    // A renderer chosen means Claude Code never asks which to try; the
-    // person's choice, if the file has one, stands.
-    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
-    if tui.is_null() {
-        *tui = "default".into();
+    match read {
+        Ok(text) => serde_json::from_slice(&text)
+            .map(Value::Object)
+            .map_err(|e| {
+                Failure::new(
+                    FAILED,
+                    format!("{} is not a JSON object; fix or move it.", path.display()),
+                )
+                .detail("cause", e.to_string())
+            }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(cant(&path, e)),
     }
-    let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
-    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
 
 /// `from` laid over `into`, object by object; a list gains what it lacks.

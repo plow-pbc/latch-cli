@@ -88,7 +88,7 @@ final class TeamActionsTests {
     /// plow checked, before the agent is made, then preparing its folder.
     private var plowInstall: [ToolRun] {
         let run = ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", "\(folder)/research"])
-        return [ToolRun(program: "plow", arguments: run.arguments + ["--help"]), run]
+        return [ToolRun(program: "plow", arguments: run.arguments + ["--check"]), run]
     }
 
     // Its agent is made with its credential in the folder, and plow makes
@@ -193,11 +193,10 @@ final class TeamActionsTests {
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
     }
 
-    // Settings or ignore rules that can't be read, or a plow setup not yet
-    // finished there, stop a line before it's claimed, the file left as it was.
-    @Test(arguments: [".kitchen.json", ".plow/.gitignore", ".plow/setup.json"])
-    func aFolderThatCantTakeAnAgentStopsALineBeforeItsClaimed(file: String) async throws {
-        let team = "\(folder)/research"
+    // Ignore rules that can't be read stop a line before it's claimed, the
+    // file left as it was.
+    @Test func unreadableIgnoreRulesStopALineBeforeItsClaimed() async throws {
+        let team = "\(folder)/research", file = ".plow/.gitignore"
         try FileManager.default.createDirectory(atPath: "\(team)/.plow", withIntermediateDirectories: true)
         try Data([0xff]).write(to: URL(filePath: "\(team)/\(file)"))
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: team, line: self.latch.lines[0]) }

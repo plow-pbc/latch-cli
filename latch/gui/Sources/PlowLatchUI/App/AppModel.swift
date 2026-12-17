@@ -928,18 +928,14 @@ final class AppModel {
     /// credential in the folder's `.plow`, and the folder made ready for the
     /// team's lead to speak as it (`Kitchen.prepare`).
     private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws -> AgentsList.Agent {
-        // Read and check first: files that can't be kept, a plow setup still
-        // making an agent there, or kitchen or plow missing or too old, stop
-        // this before a line is claimed.
-        try Kitchen.checkSettings(in: folder)
+        // Read and check first: ignore rules that can't be kept, kitchen
+        // missing, or what plow refuses (`Kitchen.prepare`) stop this before
+        // a line is claimed.
         let home = "\(folder)/.plow", ignore = URL(filePath: "\(home)/.gitignore")
         let unkept = LatchError.unreachable("\(ignore.path) can't be read, or is a link, which git doesn't follow. Fix or move it, then try again.")
         var rules = ""
         do { rules = try String(contentsOf: ignore, encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch { throw unkept }
         if (try? ignore.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { throw unkept }
-        if FileManager.default.fileExists(atPath: "\(home)/setup.json") {
-            throw LatchError.unreachable("A plow setup in \(folder) hasn't finished. Run plow setup there again to finish it.")
-        }
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
