@@ -32,7 +32,7 @@ jobs:
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: tag
         shell: bash
         env:
@@ -63,10 +63,10 @@ jobs:
       LATCH_BUILD_STATE_DIR: ''
       LATCH_BUILD_API_URL: ''
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # The latch workflow's static Linux build keeps this cache warm: only
       # latch itself is built again, with this release's values baked in.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             latch/target/cargo-home
@@ -89,7 +89,7 @@ jobs:
           sh scripts/package-release.sh "$VERSION" '${{ matrix.target }}' "$binary"
           tar -xzf "dist/latch-$VERSION-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/latch-$VERSION-${{ matrix.target }}/latch" --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: latch-${{ matrix.target }}
           path: dist/*.tar.gz
@@ -100,10 +100,10 @@ jobs:
     if: ${{ !cancelled() && inputs.stage != 'build' && (needs.build.result == 'success' || inputs.stage == 'check') }}
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: python3 scripts/test-install-release.py
       - run: python3 scripts/test-install.py
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: latch-*
           merge-multiple: true
@@ -113,7 +113,7 @@ jobs:
           cd dist
           # Every archive, and a release's macOS disk image.
           sha256sum latch-* install.sh > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-downloads
           path: dist/*
@@ -128,8 +128,8 @@ jobs:
         include: ${{ fromJSON(github.event_name == 'push' && '[{"runner":"ubuntu-24.04","target":"x86_64-unknown-linux-musl"},{"runner":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"}]' || '[{"runner":"macos-15","target":"aarch64-apple-darwin"},{"runner":"macos-15-intel","target":"x86_64-apple-darwin"},{"runner":"ubuntu-24.04","target":"x86_64-unknown-linux-musl"},{"runner":"ubuntu-24.04-arm","target":"aarch64-unknown-linux-musl"}]') }}
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-downloads
           path: downloads

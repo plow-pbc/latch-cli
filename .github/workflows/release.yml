@@ -37,7 +37,7 @@ jobs:
             echo 'Release dispatch is restricted to main; use PR artifacts for unsigned builds.' >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: mint
         shell: bash
         run: |
@@ -97,10 +97,10 @@ jobs:
       LATCH_BUILD_COMMIT: ${{ github.sha }}
       NAME: latch-${{ needs.version.outputs.tag }}-aarch64-apple-darwin
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install && rustup target add aarch64-apple-darwin x86_64-apple-darwin
         working-directory: latch
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: latch -> target
           key: release-apple-darwin
@@ -116,7 +116,7 @@ jobs:
       # temporary keychain; later steps sign and notarize from that keychain.
       - name: Load signing credentials
         id: credentials
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: false
         env:
@@ -249,7 +249,7 @@ jobs:
           sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"
           xcrun stapler staple "$dmg"
           codesign -dvvv "$dmg" 2>&1 | grep -Fx "TeamIdentifier=$LATCH_TEAM_ID"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: latch-apple-darwin
           path: |
@@ -278,13 +278,13 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       VERSION: ${{ needs.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-downloads
           path: dist
       - name: Load the release key
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: true
         env:
@@ -300,7 +300,7 @@ jobs:
           (umask 077 && printf '%s\n' "$LATCH_MINISIGN_SECRET_KEY" > "$key")
           minisign -S -s "$key" -m dist/SHA256SUMS -t "latch $VERSION"
           rm "$key"
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
           aws-region: us-west-2

@@ -36,7 +36,7 @@ jobs:
             echo 'Release dispatch is restricted to main.' >&2
             exit 1
           fi
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - id: mint
         shell: bash
         run: |
@@ -64,7 +64,7 @@ jobs:
       LATCH_BUILD_CHANNEL: standalone tag ${{ needs.version.outputs.tag }}
       LATCH_BUILD_NUMBER: ${{ github.run_number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Build
         working-directory: latch
         run: |
@@ -76,7 +76,7 @@ jobs:
           sh scripts/package-plow.sh "$TAG" '${{ matrix.target }}' 'latch/target/musl-${{ matrix.arch }}/release/plow'
           tar -xzf "dist/$TAG-${{ matrix.target }}.tar.gz" -C "$RUNNER_TEMP"
           "$RUNNER_TEMP/$TAG-${{ matrix.target }}/plow" --version
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plow-${{ matrix.target }}
           path: dist/*.tar.gz
@@ -99,14 +99,14 @@ jobs:
       LATCH_BUILD_NUMBER: ${{ github.run_number }}
       BINARY: latch/target/${{ matrix.target }}/release/plow
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: rustup toolchain install && rustup target add '${{ matrix.target }}'
         working-directory: latch
       # Who signs (latch/macos/identity.sh), for every step after this.
       - name: Identity
         run: env -i /bin/sh -c 'set -a; . latch/macos/identity.sh; env' | grep '^LATCH_' >> "$GITHUB_ENV"
       - name: Load signing credentials
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: true
         env:
@@ -167,7 +167,7 @@ jobs:
           grep -Fx 'source=Notarized Developer ID' <<< "$assessment"
           "$BINARY" --version
           sh scripts/package-plow.sh "$TAG" '${{ matrix.target }}' "$BINARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: plow-${{ matrix.target }}
           path: dist/*.tar.gz
@@ -188,8 +188,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: plow-*
           path: dist
@@ -201,7 +201,7 @@ jobs:
           [ "$#" -eq 4 ]
           (cd dist && sha256sum -- *.tar.gz install.sh > SHA256SUMS)
       - name: Load the release key
-        uses: 1password/load-secrets-action@v2
+        uses: 1password/load-secrets-action@581a835fb51b8e7ec56b71cf2ffddd7e68bb25e0 # v2
         with:
           export-env: true
         env:
@@ -219,7 +219,7 @@ jobs:
           minisign -R -s "$key" -p "$RUNNER_TEMP/minisign.pub"
           rm "$key"
           minisign -V -p "$RUNNER_TEMP/minisign.pub" -m dist/SHA256SUMS | grep -Fx "Trusted comment: plow $TAG"
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
         with:
           role-to-assume: ${{ vars.AWS_LATCH_RELEASE_ROLE_ARN }}
           aws-region: us-west-2
