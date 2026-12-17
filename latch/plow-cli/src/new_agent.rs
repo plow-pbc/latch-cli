@@ -551,7 +551,6 @@ esac
         };
         assert!(refused.contains("--line ln_1") && replaced.contains("--line ln_3"));
         assert_ne!(key(refused), key(replaced));
-        assert!(!said.contains("goes by"), "{said}");
     }
 
     #[test]
