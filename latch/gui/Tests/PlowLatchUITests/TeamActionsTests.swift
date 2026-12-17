@@ -173,6 +173,15 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty)
     }
 
+    // Close waits for the account's agents for a team whose folder names
+    // one, so that agent is removed with it.
+    @Test func closeWaitsForTheAgentATeamNames() async {
+        let team = Team(id: "t1", name: "research", cwd: folder, running: false, agentUID: "a9")
+        #expect(!app.canClose(team) && app.canClose(Team(id: "t2", name: "notes", cwd: folder, running: false)))
+        await app.refreshAgentList()
+        #expect(app.canClose(team))
+    }
+
     // An agent that can't be removed is said as Remove Agent says it.
     @Test(arguments: [false, true]) func closeClosesTheTeamAndRemovesItsAgent(refused: Bool) async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])

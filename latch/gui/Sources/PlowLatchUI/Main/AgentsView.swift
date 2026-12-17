@@ -200,6 +200,7 @@ private struct TeamSection: View {
                 }
                 Button("Close…", role: .destructive) { app.ask(.closeTeam(team, agent: agent)) }
                     .help("Close \(team.name), keeping its folder and wiki")
+                    .disabled(!app.canClose(team))
             }
         }
     }

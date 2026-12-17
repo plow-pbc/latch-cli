@@ -955,6 +955,10 @@ final class AppModel {
         return agent
     }
 
+    /// Whether Close can be asked for now: for a team whose folder names an
+    /// agent, once the account's agents are read, so it names that agent.
+    func canClose(_ team: Team) -> Bool { team.agentUID == nil || agents != nil }
+
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
     /// removes its lead's agent, if it has one, freeing its line.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {

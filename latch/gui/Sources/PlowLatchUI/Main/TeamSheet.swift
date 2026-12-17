@@ -27,7 +27,7 @@ final class TeamSheet {
     var picked: AgentLine? { wantsLine ? lines?.first { $0.uid == line } : nil }
 
     var ready: Bool {
-        !working && (team != nil || !name.trimmingCharacters(in: .whitespaces).isEmpty) && (!wantsLine || picked != nil)
+        (team != nil || !name.trimmingCharacters(in: .whitespaces).isEmpty) && (!wantsLine || picked != nil)
     }
 
     /// The free lines, the first picked.
@@ -115,6 +115,8 @@ struct TeamSheetView: View {
                 .disabled(!flow.ready)
             }
         }
+        // Nothing, Cancel and Escape included, while a line or team is made.
+        .disabled(flow.working)
         .padding(20)
         .frame(width: 480)
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { chosen in
