@@ -698,36 +698,47 @@
   // the element (for Enter, its form's submit control, else the form), an
   // identity that tells it from every other element in this document, and
   // the lines of the section around it: the dialog, section, article or
-  // main part of the page it is in (around its form, so the total or the
-  // item a checkout form submits is among them), else its form.
+  // main part of the page it is in, or, when those lines miss it, the aside
+  // in it that holds its whole form (around its form, so the total
+  // or the item a checkout form submits is among them), else its form.
   const uids = new WeakMap();
   let nextUid = 0;
   const uid = (el) => {
     if (!uids.has(el)) uids.set(el, ++nextUid);
     return uids.get(el);
   };
-  // What Enter in `el` acts on: its form's submit control, else the form;
-  // and the element whose surroundings are read for it.
+  // What Enter in `el`, in `form`, acts on: its form's submit control, else
+  // the form; and the element whose surroundings are read for it.
   const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
-  const enterOn = (el) => {
-    const form = el.form || el.closest('form');
+  const enterOn = (el, form) => {
     const submit = form && [...form.querySelectorAll(SUBMIT_BUTTONS)].find(rendered);
     const actsOn = submit ? { role: role(submit), name: name(submit) } : form ? formOf(form) : null;
     return { actsOn, around: submit || form || el };
   };
-  // The part of the page an action is judged in: the dialog, section,
-  // article or main part `around` is in, else its form; and its lines.
-  const regionOf = (around) => around.closest('dialog, [role=dialog], section, article, main')
-    || around.closest('form') || document.body;
-  const linesOf = (region) => (region ? region.innerText : '').split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  // The part of the page an action is judged in, and its first lines: the
+  // dialog, section, article or main part `around` is in, else the form
+  // `around` is in; or, when those lines miss a shown aside within that
+  // part holding both `around` and its whole `form`, that aside.
+  const linesOf = (region) => region.innerText.split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  const contextOf = (around, form) => {
+    const part = around.closest('dialog, [role=dialog], section, article, main');
+    const region = part || around.closest('form') || document.body;
+    const lines = linesOf(region);
+    const aside = form?.closest('aside');
+    if (part && aside?.contains(around) && part.contains(aside) && rendered(aside)) {
+      const panel = linesOf(aside);
+      const covers = lines.some((_, start) => panel.every((line, at) => lines[start + at] === line));
+      if (!covers) return { region: aside, lines: panel };
+    }
+    return { region, lines };
+  };
   // The fields an action submits, whole: every control its form submits,
   // wherever it is drawn, else those of the part of the page it is in. A
   // secret or vault-filled field shows only that it is hidden. All of them:
   // the worker binds the confirmation to every one and shows the judge a few.
-  const submitted = (el, around) => {
-    const form = el.form || el.closest('form');
+  const submitted = (form, region) => {
     const found = form ? new Set([...form.elements, ...form.querySelectorAll(INTERACTIVE)])
-      : regionOf(around).querySelectorAll(INTERACTIVE);
+      : region.querySelectorAll(INTERACTIVE);
     const all = [...found].filter((f) => rendered(f) && FIELD_ROLES.includes(role(f)));
     return all.map((f) => {
       const item = describe(f);
@@ -748,13 +759,14 @@
     const el = element(snap, index);
     if (!el) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
+    const form = el.form || el.closest('form');
     let actsOn = null;
     let around = el;
-    if (enter) ({ actsOn, around } = enterOn(el));
+    if (enter) ({ actsOn, around } = enterOn(el, form));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
-    const lines = linesOf(regionOf(around));
+    const { region, lines } = contextOf(around, form);
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      submitted: fields ? submitted(el, around) : undefined, secret: secret(el) };
+      region: uid(region), submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------

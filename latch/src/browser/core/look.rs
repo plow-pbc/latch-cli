@@ -190,6 +190,7 @@ impl<D: Driver> Core<D> {
             "ref": target,
             "document": document_key(&frame),
             "uid": read["uid"],
+            "region": read["region"],
             "element": read["element"],
             "acts_on": read["acts_on"],
             "lines": read["lines"],
@@ -594,8 +595,8 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the URL, the document, the element (its identity, state and row) and what it
-/// acts on, and either (`terms` None) the title and every line around it
+/// the URL, the document, the element (its identity, state and row), the
+/// part of the page its lines are read from, and what it acts on, and either (`terms` None) the title and every line around it
 /// as they are, or, for a confirmation, the fields it submits and the lines
 /// around it laid out as reviewed: each one `terms` marks (it states what
 /// the action submits, pays or sends) exactly, the title and every other
@@ -629,6 +630,7 @@ pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
         reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
+        reviewed["region"],
         reviewed["element"],
         reviewed["acts_on"],
         context
