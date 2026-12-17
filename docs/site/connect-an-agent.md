@@ -8,9 +8,7 @@ agent.
 
 ## An agent Plow runs
 
-**Agents built on Plow's [OpenClaw](https://github.com/plow-pbc/plow-openclaw-agent)
-or [Hermes](https://github.com/plow-pbc/plow-hermes-agent) images:** nothing to
-set up. `latch` comes installed and signed in.
+**Agents built on Plow's OpenClaw or Hermes images:** nothing to set up. `latch` comes installed and signed in.
 
 **Any other agent on Plow:** its credential already works with `latch`. Give
 it the [Agent install](index.md#install-on-an-agent), then `latch login`.
