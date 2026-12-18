@@ -74,7 +74,6 @@ final class AppModel {
         self.store = store ?? ProgressStore(defaults: .standard, stateDir: client.stateDir)
         self.preferences = still ? nil : preferences
         checksForUpdates = self.preferences?.object(forKey: Self.checksForUpdatesKey) as? Bool ?? true
-        teamLeads = self.preferences?.dictionary(forKey: Self.teamLeadsKey) as? [String: String] ?? [:]
     }
 
     var progress: Progress { onboarding?.progress ?? store.load() }
@@ -847,13 +846,12 @@ final class AppModel {
     }
 
     /// Agent Teams' rows: the account's agents in Plow's order, each with
-    /// the team on this Mac whose lead it is (of several, the one this app
-    /// gave it, else the lowest kitchen id), then the other teams, by name.
+    /// the team on this Mac whose lead it is (of several, the lowest
+    /// kitchen id), then the other teams, by name.
     var rows: [TeamRow] {
-        let teams = teams ?? [], leads = teamLeads
+        let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
-            func rank(_ team: Team) -> (Int, String) { (leads[team.id] == agent.uid ? 0 : 1, team.id) }
-            return TeamRow.account(agent, teams.filter { $0.agentUID == agent.uid }.min { rank($0) < rank($1) })
+            TeamRow.account(agent, teams.filter { $0.agentUID == agent.uid }.min { $0.id < $1.id })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -911,13 +909,6 @@ final class AppModel {
     /// For snapshots: as `kitchen ls` said.
     func stage(teams: [Team]) { self.teams = teams }
 
-    /// The agent each team's lead speaks as, by team id, for the teams this
-    /// app gave a line; `plow setup`'s are found by their agent.env's uid.
-    private(set) var teamLeads: [String: String] {
-        didSet { preferences?.set(teamLeads, forKey: Self.teamLeadsKey) }
-    }
-    private static let teamLeadsKey = "TeamLeads"
-
     /// The lines a new agent of yours can take.
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
@@ -929,14 +920,12 @@ final class AppModel {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        var agent: AgentsList.Agent?
-        if let line { agent = try await giveAgent(on: line, in: folder, using: kitchen) }
+        if let line { _ = try await giveAgent(on: line, in: folder, using: kitchen) }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
             throw LatchError.unreachable("Kitchen didn't list the new team.")
         }
-        if let agent { teamLeads[team.id] = agent.uid }
         openInTerminal(team)
     }
 
@@ -945,7 +934,7 @@ final class AppModel {
     /// when it starts.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
-        teamLeads[team.id] = try await giveAgent(on: line, in: team.cwd, using: kitchen).uid
+        _ = try await giveAgent(on: line, in: team.cwd, using: kitchen)
         guard team.running else { return await refreshTeams() }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
@@ -957,26 +946,20 @@ final class AppModel {
     /// credential in the folder's `.plow`, and the folder made ready for the
     /// team's lead to speak as it (`Kitchen.prepare`).
     private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws -> AgentsList.Agent {
-        // Read and check first: ignore rules that can't be kept, kitchen
-        // missing, or what plow refuses (`Kitchen.prepare`) stop this before
-        // a line is claimed.
-        let home = "\(folder)/.plow", ignore = URL(filePath: "\(home)/.gitignore")
-        let unkept = LatchError.unreachable("\(ignore.path) can't be read, or is a link, which git doesn't follow. Fix or move it, then try again.")
-        var rules = ""
-        do { rules = try String(contentsOf: ignore, encoding: .utf8) } catch CocoaError.fileReadNoSuchFile {} catch { throw unkept }
-        if (try? ignore.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { throw unkept }
+        // Checked first: kitchen missing, or plow missing or too old
+        // (`Kitchen.prepare`), stops this before a line is claimed.
+        let home = "\(folder)/.plow"
         if (try? FileManager.default.attributesOfItem(atPath: "\(home)/agent.env")) != nil {
             throw LatchError.unreachable("\(home)/agent.env already holds an agent's credential. No agent was created.")
         }
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // The folder may be a git checkout: its credential is never committed,
-        // and ignore rules it already has stay, under a last `*`, as git's
-        // last matching rule wins.
-        if rules.split(separator: "\n").last != "*" {
-            try Data(((rules.isEmpty || rules.hasSuffix("\n") ? rules : rules + "\n") + "*\n").utf8).write(to: ignore)
-        }
+        // The folder may be a git checkout: nothing in `.plow` is committed,
+        // unless the owner wrote ignore rules of their own there.
+        do {
+            try Data("*\n".utf8).write(to: URL(filePath: "\(home)/.gitignore"), options: .withoutOverwriting)
+        } catch CocoaError.fileWriteFileExists {}
         let name = URL(filePath: folder).lastPathComponent
         // Kept in the app's private folder, which a release host's workers
         // can't read (a dev build's sits under the checkout's .dev); the
@@ -997,15 +980,13 @@ final class AppModel {
 
     /// Asks to close `team`, naming the agent its row shows, to be removed
     /// with it: the account's agents are read again first if they lack the
-    /// one its folder names, and Close waits on a read that fails. An agent
-    /// other than the one this app gave the team isn't removed with it.
+    /// one its folder names, and Close waits on a read that fails.
     func askClose(_ team: Team) async {
         if let uid = team.agentUID, agents?.contains(where: { $0.uid == uid }) != true {
             await refreshAgentList()
             if agentsError != nil { return }
         }
-        let agent = rows.first { $0.team?.id == team.id }?.agent
-        ask(.closeTeam(team, agent: agent.flatMap { (teamLeads[team.id] ?? $0.uid) == $0.uid ? $0 : nil }))
+        ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
     }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
@@ -1013,7 +994,6 @@ final class AppModel {
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
         await changeTeam(team, "close") { kitchen in
             try await kitchen.close(team)
-            teamLeads[team.id] = nil
             if let agent { await removeAgent(agent) }
         }
     }
