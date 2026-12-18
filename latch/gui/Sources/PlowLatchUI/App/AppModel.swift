@@ -920,7 +920,7 @@ final class AppModel {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line { _ = try await giveAgent(on: line, in: folder, using: kitchen) }
+        if let line { try await giveAgent(on: line, in: folder, using: kitchen) }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
@@ -929,13 +929,14 @@ final class AppModel {
         openInTerminal(team)
     }
 
-    /// Gives a team's lead an agent on `line`. A running team restarts to
-    /// take it up, then Terminal shows the lead; a stopped one takes it up
-    /// when it starts.
+    /// Gives a team's lead an agent on `line`. A team running now, however
+    /// it was when asked, restarts to take it up, then Terminal shows the
+    /// lead; a stopped one takes it up when it starts.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
-        _ = try await giveAgent(on: line, in: team.cwd, using: kitchen)
-        guard team.running else { return await refreshTeams() }
+        try await giveAgent(on: line, in: team.cwd, using: kitchen)
+        await refreshTeams()
+        guard teams?.first(where: { $0.id == team.id })?.running ?? team.running else { return }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
         if case let .failure(error)? = restarted { throw error }
@@ -945,7 +946,7 @@ final class AppModel {
     /// A new agent of yours on `line`, named after the folder, with its
     /// credential in the folder's `.plow`, and the folder made ready for the
     /// team's lead to speak as it (`Kitchen.prepare`).
-    private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws -> AgentsList.Agent {
+    private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
@@ -965,7 +966,7 @@ final class AppModel {
         // can't read (a dev build's sits under the checkout's .dev); the
         // team's folder links to it, where kitchen and plow look.
         let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
-        let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
         do {
@@ -975,7 +976,6 @@ final class AppModel {
             let cause = LatchError.from(error)
             throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
         }
-        return agent
     }
 
     /// Asks to close `team`, naming the agent its row shows, to be removed

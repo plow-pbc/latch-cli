@@ -126,9 +126,19 @@ final class TeamActionsTests {
         #expect((gave == nil) == fails)
         #expect(latch.said == ["new research ln_1 \(try kept(team.cwd))"])
         let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
-        #expect(runner.runs == plowInstall + restart.dropLast(fails ? 1 : 0) + [ToolRun(arguments: ["ls"])])
+        let ls = ToolRun(arguments: ["ls"])
+        #expect(runner.runs == plowInstall + [ls] + restart.dropLast(fails ? 1 : 0) + [ls])
         #expect(opened.isEmpty == fails)
         if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
+    }
+
+    // A team started since the sheet read it as stopped restarts too.
+    @Test func aLineForATeamStartedSinceRestartsIt() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false)
+        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(#"{"attach_command":null,"cwd":"\#(team.cwd)","id":"t1","name":"research","running":true}"#)
+        try await app.giveLine(latch.lines[0], to: team)
+        #expect(runner.runs.contains(ToolRun(arguments: ["suspend", "--kitchen-id", "t1"])) && !opened.isEmpty)
     }
 
     // No free line: the sheet says so and can't give one, and a new team

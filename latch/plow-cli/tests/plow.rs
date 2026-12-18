@@ -183,7 +183,8 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
 // An agent made in a folder other than by setup: the folder gets setup's
 // settings and plow's plugin in its own .plow, whatever PLOW_HOME is, and
 // its first session there starts from a kept record, so what was said to
-// it before is delivered. Asked first with --check, it writes nothing.
+// it before is delivered. Asked first with --check, it writes nothing, and
+// refuses a setup unfinished there, which is setup's to finish.
 // Settings that aren't a JSON object are refused, never replaced.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
@@ -208,10 +209,13 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     };
     let settings = home.join("../.kitchen.json");
     assert!(install(&["--check"]).status.success() && !settings.exists());
+    std::fs::write(home.join("setup.json"), "{}").unwrap();
+    assert!(!install(&["--check"]).status.success());
     let out = install(&[]);
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     let kept = std::fs::read_dir(home.join("claude/receive")).unwrap();
     assert_eq!(kept.count(), 1, "{out:?}");
+    assert!(home.join("setup.json").exists());
     let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert_eq!(
         installed["sous"]["claude"]["pluginDirs"][0],
