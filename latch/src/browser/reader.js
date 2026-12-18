@@ -740,7 +740,8 @@
   // the part of the page it is in. Links are none, so a rotating ad is not
   // bound.
   const NATIVE = 'input, select, textarea, button';
-  const isCustomField = (f) => !f.matches(NATIVE) && [...FIELD_ROLES, 'switch'].includes(role(f));
+  const isCustomField = (f) => !f.matches(NATIVE)
+    && (f.isContentEditable || [...FIELD_ROLES, 'switch'].includes(role(f)));
   const controlsOf = (form, region) => [
     ...[...(form ? Reflect.get(HTMLFormElement.prototype, 'elements', form) : region.querySelectorAll(NATIVE))]
       .filter((f) => f.matches(NATIVE)),
