@@ -48,15 +48,9 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
             HStack {
                 Spacer()
-                Button {
-                    flow.primary()
-                } label: {
-                    HStack(spacing: 8) { Text(flow.primaryTitle); Image(systemName: "arrow.right").accessibilityHidden(true) }
-                }
-                .buttonStyle(PrimaryButtonStyle())
-                .keyboardShortcut(.defaultAction)
-                .opacity(frame.button)
-                .offset(y: frame.buttonOffset)
+                OnboardingPrimaryButton(flow: flow)
+                    .opacity(frame.button)
+                    .offset(y: frame.buttonOffset)
             }
             .padding(.horizontal, 28)
             .frame(height: OnboardingFooter.height)
@@ -613,7 +607,7 @@ struct DoneView: View {
                         .keyboardShortcut(.defaultAction)
                 }
                 Button("Explore the app") { flow.finish() }
-                    .buttonStyle(DoneButtonStyle(primary: false))
+                    .buttonStyle(DoneButtonStyle(primary: flow.textAgent == nil))
             }
             .frame(width: 340)
         }

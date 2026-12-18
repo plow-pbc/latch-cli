@@ -89,7 +89,7 @@ struct OnboardingFooter: View {
             Spacer()
             dots
             Spacer()
-            primary.frame(minWidth: 110, alignment: .trailing)
+            OnboardingPrimaryButton(flow: flow).disabled(!flow.primaryEnabled).frame(minWidth: 110, alignment: .trailing)
         }
         .padding(.horizontal, 28)
         .frame(height: Self.height)
@@ -126,17 +126,16 @@ struct OnboardingFooter: View {
         .accessibilityElement()
         .accessibilityLabel("Step \(min(current + 1, steps.count)) of \(steps.count)")
     }
+}
 
-    @ViewBuilder private var primary: some View {
-        if flow.step != .welcome {
-            primaryButton(flow.primaryTitle) { flow.primary() }.disabled(!flow.primaryEnabled)
-        }
-    }
+/// The step's primary action, on Welcome and in the footer.
+struct OnboardingPrimaryButton: View {
+    var flow: Onboarding
 
-    private func primaryButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    var body: some View {
+        Button { flow.primary() } label: {
             HStack(spacing: 8) {
-                Text(title)
+                Text(flow.primaryTitle)
                 Image(systemName: "arrow.right").accessibilityHidden(true)
             }
         }
