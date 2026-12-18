@@ -164,9 +164,9 @@ impl<D: Driver> Core<D> {
     /// section around it, which name the item, amount or recipient; the
     /// page's title; and the document and element identity a confirmation
     /// is bound to. With `fields`, the fields it submits as the judge is
-    /// shown them (`values`), and, hashed with what submitting its form
-    /// sends and where (`values_print`), their whole text: the values
-    /// themselves stay here.
+    /// shown them (`values`), and the state of every control it submits,
+    /// and where to, hashed (`values_print`): the values themselves stay
+    /// here.
     pub(super) fn review(
         &mut self,
         snapshot: Option<&str>,
@@ -200,10 +200,9 @@ impl<D: Driver> Core<D> {
             "url": page["url"],
         });
         if fields {
-            let submitted = &read["submitted"];
-            reviewed["values"] = json!(value_lines(submitted));
-            let print = json!([submitted, read["sent"]]).to_string();
-            reviewed["values_print"] = json!(to_hex(&Sha256::digest(print.as_bytes())));
+            reviewed["values"] = json!(value_lines(&read["submitted"]));
+            reviewed["values_print"] =
+                json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
         }
         Ok(reviewed)
     }

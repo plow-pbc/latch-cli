@@ -682,7 +682,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     // another choice behind the same label, a hidden value, another
     // destination, or another page in the same document makes it stale.
     // Text the page changes that the form does not submit leaves it valid:
-    // the quote, an ad, the title, an inserted line, a repriced total.
+    // the quote, a choice's label, an ad, the title, an inserted line, a
+    // repriced total.
     let quote = "document.getElementById('quote')";
     for (url, script, stale) in [
         (
@@ -704,6 +705,11 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         (
             "quote.html",
             &format!("{quote}.textContent = 'Nasdaq: Bid $125.00 • Ask $125.05'"),
+            false,
+        ),
+        (
+            "quote.html",
+            "document.getElementById('account').options[0].text = 'Individual ($5,120.00)'",
             false,
         ),
         (
