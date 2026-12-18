@@ -460,7 +460,8 @@ fn an_agents_status_offers_no_owners_command() {
 
 /// A machine whose commands run with a home that is not where latch's state
 /// lives (`HOME=/`) finds it through `LATCH_STATE_DIR`; `--state-dir` still wins.
-/// With neither, a home keeps an existing `~/.latch`, else uses `~/.plow/host`.
+/// With neither, a home keeps an existing `~/.latch`, else uses `~/.plow/host`;
+/// a `~/.latch` holding only the `agents/` credential folder is not kept.
 #[test]
 fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     let (dir, token_file, _server) = logged_in_agent(vec![]);
@@ -495,7 +496,12 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     let home = dir.path().join("home").canonicalize().unwrap();
     let fresh = status(&home, None, None);
     assert_eq!(fresh["state_dir"], json!(home.join(".plow/host")));
-    fs::create_dir(home.join(".latch")).unwrap();
+    fs::create_dir_all(home.join(".latch/agents")).unwrap();
+    assert_eq!(
+        status(&home, None, None)["state_dir"],
+        json!(home.join(".plow/host"))
+    );
+    fs::create_dir(home.join(".latch/plugins")).unwrap();
     assert_eq!(
         status(&home, None, None)["state_dir"],
         json!(home.join(".latch"))
