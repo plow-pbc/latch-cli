@@ -733,13 +733,20 @@
     }
     return { region, lines };
   };
-  // The controls an action submits, whole: every submittable control of its
-  // form, wherever it is drawn, and any other field in it; else every field
-  // and hidden input of the part of the page it is in.
-  const controlsOf = (form, region) => [...new Set(form
-    ? [...[...form.elements].filter((f) => f.matches('input, select, textarea, button')),
-      ...form.querySelectorAll(INTERACTIVE)]
-    : region.querySelectorAll(`${INTERACTIVE}, input[type=hidden]`))];
+  // The controls an action submits, whole: the native ones its form owns,
+  // wherever they are drawn, and any custom field drawn in it; else both in
+  // the part of the page it is in. Links are none, so a rotating ad is not
+  // bound.
+  const NATIVE = 'input, select, textarea, button';
+  const CUSTOM = '[contenteditable=""], [contenteditable=true], [role=textbox], [role=searchbox], [role=combobox], '
+    + '[role=spinbutton], [role=checkbox], [role=radio], [role=switch]';
+  const controlsOf = (form, region) => [
+    ...[...(form ? form.elements : region.querySelectorAll(NATIVE))].filter((f) => f.matches(NATIVE)),
+    ...[...(form || region).querySelectorAll(CUSTOM)].filter((f) => !f.matches(NATIVE)),
+  ];
+  // What a field holds: a native one's submitted value, even where its text
+  // is editable, else an editable region's text.
+  const fieldText = (f) => f.matches(NATIVE) ? f.value : f.isContentEditable ? f.innerText : '';
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
   const submitted = (controls) => controls.filter((f) => rendered(f) && FIELD_ROLES.includes(role(f))).map((f) => {
@@ -747,8 +754,7 @@
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-    const text = f.localName === 'select' ? item.value || ''
-      : f.isContentEditable ? f.innerText : f.value || '';
+    const text = f.localName === 'select' ? item.value || '' : fieldText(f);
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
@@ -764,8 +770,7 @@
     state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
       secret(f) || filled.has(f) ? '(hidden)'
         : f.localName === 'select' ? [...f.selectedOptions].filter((o) => !o.matches(':disabled')).map((o) => o.value)
-          : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size])
-            : f.isContentEditable ? f.innerText : f.value]),
+          : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size]) : fieldText(f)]),
   });
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
@@ -781,7 +786,8 @@
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
     const { region, lines } = contextOf(around, form);
     const controls = fields ? controlsOf(form, region) : [];
-    const by = around.form === form && around.matches(SUBMIT_BUTTONS) ? around : null;
+    // By its type as the browser reads it: a button with none or an unknown one submits.
+    const by = around.form === form && ['submit', 'image'].includes(around.type) ? around : null;
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by) : undefined, secret: secret(el) };

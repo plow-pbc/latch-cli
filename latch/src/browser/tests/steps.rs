@@ -683,8 +683,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     // destination, a choice that will no longer be sent, or another page in
     // the same document makes it stale.
     // Text the page changes that the form does not submit leaves it valid:
-    // the quote, a choice's label, an ad, the title, an inserted line, a
-    // repriced total.
+    // the quote, a choice's label, an ad (a link too), the title, an
+    // inserted line, a repriced total.
     let quote = "document.getElementById('quote')";
     for (url, script, stale) in [
         (
@@ -705,8 +705,18 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         ),
         (
             "quote.html",
+            "const b = document.querySelector('form button'); b.type = ''; b.setAttribute('formaction', 'elsewhere')",
+            true,
+        ),
+        (
+            "quote.html",
             "document.getElementById('account').options[0].disabled = true",
             true,
+        ),
+        (
+            "quote.html",
+            "document.getElementById('ad').innerHTML = '<a href=\"#\">Try Gold</a>'",
+            false,
         ),
         (
             "quote.html",
