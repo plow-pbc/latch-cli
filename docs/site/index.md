@@ -78,5 +78,5 @@ latch update
 ```
 
 An agent runs it with the `LATCH_STATE_DIR` it was installed with, if it has
-one. `latch` never updates on its own; the app, each time it opens,
-installs `kitchen` and `plow` if missing and updates an older release.
+one. Neither `latch` nor the app updates itself; each time the app opens, it
+installs `kitchen` and `plow` if missing and updates an older release of them.
