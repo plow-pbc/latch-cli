@@ -114,6 +114,12 @@ pub struct InstallArgs {
     /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone
     #[arg(long, conflicts_with = "scope")]
     pub files_only: bool,
+    /// With --files-only: the folder of an agent just made there, its credential in the folder's .plow: writes the plugin in that .plow and the folder's .kitchen.json, as plow setup does, and its first session there receives what was said to it since it was made
+    #[arg(long, requires = "files_only", conflicts_with = "scope")]
+    pub new_agent_folder: Option<PathBuf>,
+    /// With --new-agent-folder, before the agent is made: only check that the folder's .kitchen.json can be kept and no plow setup is unfinished there, writing nothing (not whether the folder can be written)
+    #[arg(long, requires = "new_agent_folder", conflicts_with = "scope")]
+    pub check: bool,
 }
 
 #[derive(Args, Debug)]
@@ -242,6 +248,27 @@ pub struct CreateArgs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A new agent's folder is only ever given with --files-only, so it never
+    // installs the plugin for Claude Code, --check least of all.
+    #[test]
+    fn a_new_agent_folder_never_goes_with_a_scope() {
+        for more in [&[][..], &["--check"], &["--files-only"]] {
+            let words = [
+                "plow",
+                "install",
+                "claude",
+                "--scope",
+                "user",
+                "--new-agent-folder",
+                "team",
+            ];
+            assert!(
+                Cli::try_parse_from(words.iter().chain(more)).is_err(),
+                "{more:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_numbered_build_shows_its_number_after_the_version() {

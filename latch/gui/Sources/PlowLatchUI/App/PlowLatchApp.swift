@@ -12,7 +12,11 @@ nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ state
             StateFolder.choose(given: given, launched: $0, defaults: .standard)
         } ?? (given, false)
         let client = LiveLatchClient(executable: latch, stateDir: state)
-        PlowLatchApp.model = AppModel(client: client, kitchen: .live, loginItemOffered: isDefault)
+        var kitchen = Kitchen.live
+        // A dev build (`just app`) keeps its teams' credentials in its state
+        // folder, under the checkout's .dev, never in the installed app's.
+        if Bundle.main.bundleIdentifier == "co.plow.latch.dev" { kitchen.credentials = URL(filePath: state).appending(path: "team-credentials") }
+        PlowLatchApp.model = AppModel(client: client, kitchen: kitchen, loginItemOffered: isDefault)
         #if LATCH_TEST_HOOKS
         if let fixture = TestHooks.fixture(stateDir: state) { PlowLatchApp.model = fixture }
         TestHooks.install(PlowLatchApp.model)

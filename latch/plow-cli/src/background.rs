@@ -32,7 +32,7 @@ pub struct Tools {
 /// Starts the agent in `folder` and latch's host; returns what to tell the
 /// person, a line each.
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
-    write_kitchen_json(folder, &folder.join(".plow"))?;
+    write_kitchen_json(folder)?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
     let said = |f: &Failure, what: &str| {
@@ -90,7 +90,9 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// `.plow`, whose plugin also gives its latch the agent's own state folder;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
 /// `latch` never acts as the owner.
-fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
+pub(crate) fn write_kitchen_json(folder: &Path) -> Result<(), Failure> {
+    // Whole, as the sous may start in another folder.
+    let home = &std::path::absolute(folder.join(".plow")).map_err(|e| cant(folder, e))?;
     let pinned = |home: &Path| {
         let mut env = json!({"PLOW_HOME": home});
         for name in PLOW_SESSION_ENV {
@@ -115,6 +117,22 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
     });
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
+    let mut kept = kept_settings(folder)?;
+    merge(&mut kept, file);
+    // A renderer chosen means Claude Code never asks which to try; the
+    // person's choice, if the file has one, stands.
+    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
+    if tui.is_null() {
+        *tui = "default".into();
+    }
+    let path = folder.join(".kitchen.json");
+    let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
+    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+}
+
+/// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
+/// none; any other file is refused, never replaced.
+pub(crate) fn kept_settings(folder: &Path) -> Result<Value, Failure> {
     let path = folder.join(".kitchen.json");
     // Never through a link: setup would copy whatever it points to here.
     let read = fs::File::options()
@@ -125,26 +143,19 @@ fn write_kitchen_json(folder: &Path, home: &Path) -> Result<(), Failure> {
             let mut text = Vec::new();
             std::io::Read::read_to_end(&mut file, &mut text).map(|_| text)
         });
-    let mut kept = match read {
-        Ok(text) => serde_json::from_slice(&text).map_err(|e| {
-            Failure::new(
-                FAILED,
-                format!("{} is not JSON; fix or move it.", path.display()),
-            )
-            .detail("cause", e.to_string())
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => json!({}),
-        Err(e) => return Err(cant(&path, e)),
-    };
-    merge(&mut kept, file);
-    // A renderer chosen means Claude Code never asks which to try; the
-    // person's choice, if the file has one, stands.
-    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
-    if tui.is_null() {
-        *tui = "default".into();
+    match read {
+        Ok(text) => serde_json::from_slice(&text)
+            .map(Value::Object)
+            .map_err(|e| {
+                Failure::new(
+                    FAILED,
+                    format!("{} is not a JSON object; fix or move it.", path.display()),
+                )
+                .detail("cause", e.to_string())
+            }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(cant(&path, e)),
     }
-    let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
-    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
 }
 
 /// `from` laid over `into`, object by object; a list gains what it lacks.

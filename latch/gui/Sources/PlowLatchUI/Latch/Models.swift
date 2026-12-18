@@ -254,6 +254,18 @@ nonisolated struct AgentsList: Decodable, Equatable {
     var agents: [Agent]
 }
 
+/// One of Plow's phone lines, as `latch agents lines` lists it.
+nonisolated struct AgentLine: Decodable, Equatable, Identifiable {
+    var uid: String
+    var number: String
+    /// Its persona's name.
+    var name: String?
+    /// No agent of yours is on it, and it can take one.
+    var available: Bool
+
+    var id: String { uid }
+}
+
 /// `latch vault list`: a host's vault items, never their secrets.
 nonisolated struct VaultList: Decodable, Equatable {
     struct Field: Decodable, Equatable, Hashable {

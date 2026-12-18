@@ -179,3 +179,52 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
         assert!(manifest == ours);
     }
 }
+
+// An agent made in a folder other than by setup: the folder gets setup's
+// settings and plow's plugin in its own .plow, whatever PLOW_HOME is, and
+// its first session there starts from a kept record, so what was said to
+// it before is delivered. A setup's pending create there is setup's to finish.
+// Settings that aren't a JSON object are refused, never replaced, as is a
+// setup unfinished there when asked first with --check, which writes nothing.
+#[test]
+fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+    let home = dir.path().join("team/.plow");
+    std::fs::create_dir_all(&home).unwrap();
+    let env = "PLOW_AGENT_TOKEN=t\nPLOW_API_BASE=https://plow.example\n# plow-agent-uid: agt_1\n";
+    std::fs::write(home.join("agent.env"), env).unwrap();
+    let install = |more: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_plow"))
+            .args(["install", "claude", "--files-only", "--new-agent-folder"])
+            .arg("team")
+            .args(more)
+            .current_dir(dir.path())
+            .env_remove("PLOW_HOME")
+            .env("HOME", dir.path())
+            .env("PATH", dir.path())
+            .output()
+            .unwrap()
+    };
+    let settings = home.join("../.kitchen.json");
+    assert!(install(&["--check"]).status.success() && !settings.exists());
+    std::fs::write(home.join("setup.json"), "{}").unwrap();
+    assert!(!install(&["--check"]).status.success());
+    let out = install(&[]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    let kept = std::fs::read_dir(home.join("claude/receive")).unwrap();
+    assert_eq!(kept.count(), 1, "{out:?}");
+    assert!(home.join("setup.json").exists());
+    let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    assert_eq!(
+        installed["sous"]["claude"]["pluginDirs"][0],
+        serde_json::json!(home.join("claude/plugin/plow"))
+    );
+    std::fs::remove_file(home.join("setup.json")).unwrap();
+    std::fs::write(&settings, "[1]").unwrap();
+    for more in [&[][..], &["--check"]] {
+        assert!(!install(more).status.success());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
+    }
+}
