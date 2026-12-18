@@ -738,7 +738,7 @@ pub struct VaultArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum VaultCommand {
-    /// The items' metadata, a login's username included (never a secret value)
+    /// The items' metadata, never a secret value; the owner's list also shows a login's username
     ///
     /// The first 50 unless --all, narrowed by --site, --search and --kind
     List {
