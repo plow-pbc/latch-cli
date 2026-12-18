@@ -51,7 +51,7 @@ or later.
 4. **Say what agents are always denied** on this host ("Never delete my tax
    returns"), or nothing. It applies only to judged actions: it can't stop an
    agent reading or copying a file. `latch setup` asks; the
-   Mac app doesn't. There, set it in Rules once the host has started, or
+   app doesn't. There, set it in Rules once the host has started, or
    with `latch rules edit` before.
 5. **Start the host.**
 
@@ -61,7 +61,7 @@ Change that list any time:
 latch rules edit
 ```
 
-The Mac app runs on the `latch` command: anything it does, `latch` can do.
+The app runs on the `latch` command: anything it does, `latch` can do.
 
 ## Check it worked
 
