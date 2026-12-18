@@ -208,12 +208,6 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
             .unwrap()
     };
     let settings = home.join("../.kitchen.json");
-    std::fs::write(&settings, "[1]").unwrap();
-    for more in [&[][..], &["--check"]] {
-        assert!(!install(more).status.success());
-        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
-    }
-    std::fs::remove_file(&settings).unwrap();
     assert!(install(&["--check"]).status.success() && !settings.exists());
     std::fs::write(home.join("setup.json"), "{}").unwrap();
     assert!(!install(&["--check"]).status.success());
@@ -222,9 +216,15 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     let kept = std::fs::read_dir(home.join("claude/receive")).unwrap();
     assert_eq!(kept.count(), 1, "{out:?}");
     assert!(home.join("setup.json").exists());
-    let settings: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
     assert_eq!(
-        settings["sous"]["claude"]["pluginDirs"][0],
+        installed["sous"]["claude"]["pluginDirs"][0],
         serde_json::json!(home.join("claude/plugin/plow"))
     );
+    std::fs::remove_file(home.join("setup.json")).unwrap();
+    std::fs::write(&settings, "[1]").unwrap();
+    for more in [&[][..], &["--check"]] {
+        assert!(!install(more).status.success());
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
+    }
 }

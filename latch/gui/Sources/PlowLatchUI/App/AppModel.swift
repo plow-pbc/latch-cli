@@ -905,7 +905,7 @@ final class AppModel {
     func newTeam(in folder: String, line: AgentLine?) async throws {
         guard let kitchen else { return }
         if teams?.contains(where: { $0.cwd == folder }) == true {
-            throw LatchError.unreachable("\(folder) already has a team. To give it a line, use Give It a Line on its page.")
+            throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         var agent: AgentsList.Agent?

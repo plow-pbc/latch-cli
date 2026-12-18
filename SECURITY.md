@@ -102,7 +102,10 @@ are welcome.
 - **On macOS, the browser engine runs outside Latch's sandbox**, in its own
   sandbox. A compromised engine could read the host's state folder.
 - **Outside the signed macOS app, secrets are files** that only the OS user
-  can read (mode 600). The signed app keeps them in the Keychain.
+  can read (mode 600). The signed app keeps the host's own secrets in the
+  Keychain: its peer, vault and audit keys and its Plow login. A team lead's
+  agent credential, made by the app, is a mode 600 file in the app's
+  Application Support folder, linked from the team's `.plow/agent.env`.
 - **The audit log keeps program arguments in full.** Each record is
   encrypted. Where commands are shown to people, credential-looking values
   are hidden, best effort. Keep credentials out of arguments: use

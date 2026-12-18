@@ -64,10 +64,7 @@ nonisolated enum ErrorCopy {
         case "line_taken": "That phone line already has an agent. Choose a free line."
         case "no_such_line": "That phone line couldn't be found. Choose another line."
         case "unknown_cloud_kind": "That cloud agent isn't available. Choose another cloud agent."
-        case "credential_file_exists":
-            "A file already exists at the credential path. No agent was created."
-        case "credential_file_unwritable":
-            "Plow couldn't write the credential file in this team's folder. No agent was created."
+        case "credential_file_exists", "credential_file_unwritable": "Plow couldn't create the credential file. No agent was created."
         case "invalid_request": "Plow didn't accept these details. Check them, then try again."
         case "no_such_agent": "That agent isn't in your account any more."
         case "unknown_host": "\(Name) isn't one of your hosts any more."

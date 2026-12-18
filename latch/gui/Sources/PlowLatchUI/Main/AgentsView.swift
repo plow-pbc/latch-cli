@@ -46,8 +46,10 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 Spacer()
+                // Once this Mac's teams are listed, so none is made over one.
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
                     .help("Start a team on this Mac")
+                    .disabled(app.teams == nil)
                 Button("New Agent", systemImage: "plus") { app.sheet = .newAgent(NewAgent()) }
                     .help("Start a cloud agent by text")
             }
