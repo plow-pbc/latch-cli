@@ -1,4 +1,4 @@
-# How Plow Computer Use works
+# How the Plow Mac app works
 
 A host does your agents' work. Its gatekeeper judges the actions that
 matter (reads aren't judged), its vault holds your secrets and its audit log
@@ -12,7 +12,7 @@ audit log.
 
 **An agent** logs in with its own Plow credential. It can send requests to
 your hosts. It can't change your device rule, get a vault value back from
-Plow Computer Use or turn connectors on.
+the Plow Mac app or turn connectors on.
 
 **Plow is the directory.** It says who each caller is and where your hosts
 are. A file's bytes and a program's output go straight between the two
@@ -72,12 +72,12 @@ A model judges each action, so it isn't a guarantee.
 ## The vault
 
 The vault keeps logins, cards, identities and notes on the host, encrypted.
-Your agents use them without Plow Computer Use returning the values; a site can still
+Your agents use them without the Plow Mac app returning the values; a site can still
 show one (below).
 
 - You add secrets at a prompt, from your phone (`latch vault link`), or from
   another password manager's export (`latch vault import`).
-- A fill puts a value into a web page, and Plow Computer Use masks the fields it
+- A fill puts a value into a web page, and the Plow Mac app masks the fields it
   filled. A value the site displays elsewhere, such as a preview as it's
   typed, reaches the agent: see [Known limits](security.md#known-limits).
 - A card waits in the page's fields, blank in screenshots, until the agent

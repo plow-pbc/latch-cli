@@ -1,6 +1,6 @@
 # Security
 
-Plow Computer Use lets an agent work on your computer without handing it the keys.
+The Plow Mac app lets an agent work on your computer without handing it the keys.
 
 ## How it protects you
 
@@ -14,7 +14,7 @@ Plow Computer Use lets an agent work on your computer without handing it the key
   program can't read the host's state folder. It writes only to the folders
   the request names, its own temp folder and existing tool caches, and it has
   no network unless the request asks for it.
-- **Plow Computer Use doesn't hand vault values to agents.** They go into web pages,
+- **The Plow Mac app doesn't hand vault values to agents.** They go into web pages,
   and it masks the fields it fills; what a site displays elsewhere is a
   known limit, below. An agent can list the vault, without its values.
 - **What an agent reads is data.** Messages and web pages can't give an agent
@@ -41,7 +41,7 @@ Plow Computer Use lets an agent work on your computer without handing it the key
   or card fields, listens to input, or sends page data to anywhere but the
   site as exfiltration unless you asked for exactly that. That judgment is a
   model's, so a script that hides what it does may get through.
-- **Plow Computer Use masks only the fields it fills.** What a site displays elsewhere,
+- **The Plow Mac app masks only the fields it fills.** What a site displays elsewhere,
   such as a preview as you type or a confirmation that repeats your card
   number, is the site's, and your agent reads it as you would.
 - **Your own login is you.** A host judges it as you, even where an agent
