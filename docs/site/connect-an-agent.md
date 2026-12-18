@@ -27,14 +27,14 @@ latch agents lines
 
 **2. Register the agent.** This tells Plow about an agent you run yourself
 (that's what `--own` means), on that line, and writes its credential to a new
-file that only you can read, in latch's state folder, which hosts keep from
+file that only you can read, in the host's state folder, which hosts keep from
 agents. `STATE_DIR` is the `state_dir` that `latch status --local` prints:
 
 ```sh host
 latch agents new --own --name my-agent --line LINE --credential-file STATE_DIR/agents/my-agent.env
 ```
 
-`LINE` is a line's number from `latch agents lines`. The file is new. Latch
+`LINE` is a line's number from `latch agents lines`. The file is new. `latch`
 makes it private (mode 600), and its folder too (mode 700) if it is missing.
 It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 latch login
 ```
 
-Keep both variables set for every command the agent runs. Latch never copies
+Keep both variables set for every command the agent runs. `latch` never copies
 the credential into its state folder. Keep `LATCH_STATE_DIR` set too: the
 install marks that folder as the agent's own computer, which `latch update`
 checks.
@@ -68,7 +68,7 @@ uses yours, whatever the agent's credential says.
 With plow's Claude Code plugin, a `claude` session where plow holds the
 agent's token uses `$PLOW_HOME/latch` (default `~/.plow/latch`) as its
 state folder: give that as `LATCH_STATE_DIR` above instead of `~/latch-agent`.
-On a Mac that already runs latch, skip the install and just run `latch login`
+On a Mac that already runs the Plow desktop app, skip the install and just run `latch login`
 with that folder set.
 
 To revoke the agent, run `latch agents remove my-agent`.
@@ -87,8 +87,8 @@ chat there too.
 
 ## Moving from plow-agents
 
-Use Latch to create, list and remove agents. Keep using `plow-agents`, with
-its own login, for profiles and image publishing. Latch's agent commands
+Use `latch` to create, list and remove agents. Keep using `plow-agents`, with
+its own login, for profiles and image publishing. Its agent commands
 print JSON, and every new agent needs a `--name`. Removing an agent asks
 first; `--yes` skips the question.
 
@@ -96,7 +96,7 @@ first; `--yes` skips the question.
 your public image's full `REGISTRY/PATH@sha256:DIGEST` reference, with 64
 lowercase hex characters in `DIGEST`.
 
-| plow-agents | Latch |
+| plow-agents | `latch` |
 |---|---|
 | `login` | `latch login`, or `latch login --events` without a terminal |
 | `--api-base URL` | `latch login --api-url URL` |
@@ -135,7 +135,7 @@ it.
 When an agent acts on something you asked for, it cites your message, from
 any chat you share with it or from Swarm. For what a host judges, and how it
 reads that message, see
-[How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How the desktop app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 A Plow citation needs nothing more: the host reads it with its own Plow
 login. For Swarm citations, the host reads your messages as you: sign it
@@ -150,7 +150,7 @@ latch agents map my-agent @my-agent:plow.co
 
 Each host also keeps a device rule: what agents are always denied there,
 whatever a message says (“Never pay anyone or delete my photos”), for judged actions only. See
-[How Latch works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How the desktop app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 ## Built for agents
 
