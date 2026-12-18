@@ -53,7 +53,7 @@ struct WelcomeView: View {
                 } label: {
                     HStack(spacing: 8) { Text(flow.primaryTitle); Image(systemName: "arrow.right").accessibilityHidden(true) }
                 }
-                .buttonStyle(VoltButtonStyle())
+                .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
                 .opacity(frame.button)
                 .offset(y: frame.buttonOffset)
@@ -622,7 +622,7 @@ struct DoneView: View {
     }
 }
 
-/// Done's two buttons, as the old app's: full width, the first volt, the
+/// Done's two buttons, as the old app's: full width, the first filled, the
 /// other outlined.
 private struct DoneButtonStyle: ButtonStyle {
     var primary: Bool
@@ -631,9 +631,9 @@ private struct DoneButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(primary ? Brand.onVolt : Brand.text)
+            .foregroundStyle(primary ? Brand.onPrimary : Brand.text)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(primary ? Brand.voltFill : .clear, in: shape)
+            .background(primary ? Brand.primaryFill : .clear, in: shape)
             .overlay(shape.strokeBorder(primary ? .clear : Brand.fieldBorder))
             .contentShape(shape)
             .brightness(configuration.isPressed ? -0.06 : 0)

@@ -19,10 +19,13 @@ enum Brand {
     static let surface = Color(light: 0x161614, dark: 0xF0F0E8, opacity: 0.045)
     static let fieldBorder = Color(light: 0x161614, dark: 0xF0F0E8, opacity: 0.16, darkOpacity: 0.14)
     /// The accent: volt on dark; a deep olive on light, where volt text
-    /// would not be readable. Fills keep volt in both.
+    /// would not be readable. Fills keep volt in both, but for a primary
+    /// button's: grove on light.
     static let volt = Color(light: 0x4E6B00, dark: 0xD5EF8A)
     static let voltFill = Color(light: 0xD5EF8A, dark: 0xD5EF8A)
     static let onVolt = Color(light: 0x01000A, dark: 0x01000A)
+    static let primaryFill = Color(light: 0x5E7A5E, dark: 0xD5EF8A)
+    static let onPrimary = Color(light: 0xFFFFFF, dark: 0x01000A)
     static let sage = Color(light: 0x5E7A5E, dark: 0xA6C2A6)
     static let amber = Color(light: 0x9A5B00, dark: 0xFEBC2E)
     static let clay = Color(light: 0xA14A2B, dark: 0xD89478)
@@ -52,17 +55,17 @@ extension Color {
     }
 }
 
-/// The volt primary button: the old app's, a filled capsule with dark text.
-struct VoltButtonStyle: ButtonStyle {
+/// The primary button: the old app's, a filled capsule.
+struct PrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.body.weight(.semibold))
-            .foregroundStyle(Brand.onVolt)
+            .foregroundStyle(Brand.onPrimary)
             .padding(.horizontal, 18)
             .frame(minHeight: 34)
-            .background(Brand.voltFill.opacity(isEnabled ? 1 : 0.4), in: Capsule())
+            .background(Brand.primaryFill.opacity(isEnabled ? 1 : 0.4), in: Capsule())
             .brightness(configuration.isPressed ? -0.06 : 0)
     }
 }

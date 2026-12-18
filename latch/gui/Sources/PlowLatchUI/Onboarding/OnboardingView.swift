@@ -140,7 +140,7 @@ struct OnboardingFooter: View {
                 Image(systemName: "arrow.right").accessibilityHidden(true)
             }
         }
-        .buttonStyle(VoltButtonStyle())
+        .buttonStyle(PrimaryButtonStyle())
         .keyboardShortcut(.defaultAction)
     }
 }
