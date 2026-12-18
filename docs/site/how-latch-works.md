@@ -1,4 +1,4 @@
-# How Plow for Mac works
+# How Plow Computer Use works
 
 A host does your agents' work. Its gatekeeper judges the actions that
 matter (reads aren't judged), its vault holds your secrets and its audit log
