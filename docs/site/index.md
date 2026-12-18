@@ -9,7 +9,7 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 ## Install on a host
 
-On a Mac, [download Plow for Mac](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
+On a Mac, [download Plow for Mac](https://releases.plow.co/latch-cli/Plow.dmg),
 open it and drag Plow Latch to Applications. It needs macOS 26 or later: on an
 older Mac, it shows you how to install in Terminal.
 
