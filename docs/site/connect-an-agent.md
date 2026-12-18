@@ -27,14 +27,14 @@ latch agents lines
 
 **2. Register the agent.** This tells Plow about an agent you run yourself
 (that's what `--own` means), on that line, and writes its credential to a new
-file that only you can read, in Plow's state folder, which hosts keep from
+file that only you can read, in the host's state folder, which hosts keep from
 agents. `STATE_DIR` is the `state_dir` that `latch status --local` prints:
 
 ```sh host
 latch agents new --own --name my-agent --line LINE --credential-file STATE_DIR/agents/my-agent.env
 ```
 
-`LINE` is a line's number from `latch agents lines`. The file is new. Plow
+`LINE` is a line's number from `latch agents lines`. The file is new. `latch`
 makes it private (mode 600), and its folder too (mode 700) if it is missing.
 It never overwrites a file. Treat it like a password: it sets `PLOW_API_BASE`
 and `PLOW_AGENT_TOKEN`, which the agent's program loads to log in.
@@ -57,7 +57,7 @@ export PATH="$HOME/.local/bin:$PATH"
 latch login
 ```
 
-Keep both variables set for every command the agent runs. Plow never copies
+Keep both variables set for every command the agent runs. `latch` never copies
 the credential into its state folder. Keep `LATCH_STATE_DIR` set too: the
 install marks that folder as the agent's own computer, which `latch update`
 checks.
@@ -68,7 +68,7 @@ uses yours, whatever the agent's credential says.
 With plow's Claude Code plugin, a `claude` session where plow holds the
 agent's token uses `$PLOW_HOME/latch` (default `~/.plow/latch`) as its
 state folder: give that as `LATCH_STATE_DIR` above instead of `~/latch-agent`.
-On a Mac that already runs Plow, skip the install and just run `latch login`
+On a Mac that already runs Plow for Mac, skip the install and just run `latch login`
 with that folder set.
 
 To revoke the agent, run `latch agents remove my-agent`.

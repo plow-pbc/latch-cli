@@ -9,7 +9,7 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 ## Install on a host
 
-On a Mac, [download Plow](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
+On a Mac, [download Plow for Mac](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
 open it and drag Plow Latch to Applications. It needs macOS 26 or later: on an
 older Mac, it shows you how to install in Terminal.
 
@@ -19,7 +19,7 @@ On Linux, or in Terminal on a Mac:
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh
 ```
 
-On a Mac, Plow installs as `/Applications/Plow Latch.app` and links `latch` to it
+On a Mac, Plow for Mac installs as `/Applications/Plow Latch.app` and links `latch` to it
 at `~/.local/bin/latch`; on Linux, `latch` goes in `~/.local/bin`.
 The installer adds `~/.local/bin` to your `PATH`: open a new terminal to pick it up.
 
@@ -40,7 +40,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 ## First run
 
-On macOS 26 or later, open Plow to start setup: the app walks you
+On macOS 26 or later, open Plow Latch to start setup: the app walks you
 through it. The Terminal installer starts setup itself, in the app on macOS 26
 or later.
 
@@ -78,5 +78,5 @@ latch update
 ```
 
 An agent runs it with the `LATCH_STATE_DIR` it was installed with, if it has
-one. Plow never updates on its own; the Mac app, each time it opens,
+one. Plow Computer Use never updates on its own; Plow for Mac, each time it opens,
 installs `kitchen` and `plow` if missing and updates an older release.
