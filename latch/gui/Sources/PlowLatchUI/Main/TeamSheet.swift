@@ -93,8 +93,8 @@ struct TeamSheetView: View {
                                         .tag(Optional(line.uid))
                                 }
                             }
-                            if let team = flow.team, team.running {
-                                Text("\(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
+                            if let team = flow.team {
+                                Text("If it's running, \(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -111,7 +111,7 @@ struct TeamSheetView: View {
                 Spacer()
                 Button("Cancel") { app.close(.team(flow)) }
                     .keyboardShortcut(.cancelAction)
-                Button(flow.team == nil ? "Create" : flow.team?.running == true ? "Give Line and Restart" : "Give Line") {
+                Button(flow.team == nil ? "Create" : "Give Line") {
                     Task { await flow.submit(app: app) }
                 }
                 .keyboardShortcut(.defaultAction)

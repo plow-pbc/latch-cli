@@ -287,9 +287,8 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
         seed(folder)?;
         crate::background::write_kitchen_json(folder)?;
     } else if folder.join(".plow").join("setup.json").exists() {
-        let unfinished = "hasn't finished; run it again there";
         return Err(fail(format!(
-            "plow setup in {} {unfinished}",
+            "plow setup in {} hasn't finished; run it again there",
             folder.display()
         )));
     }

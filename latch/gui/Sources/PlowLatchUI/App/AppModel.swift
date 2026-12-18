@@ -929,14 +929,14 @@ final class AppModel {
         openInTerminal(team)
     }
 
-    /// Gives a team's lead an agent on `line`. A team running now, however
-    /// it was when asked, restarts to take it up, then Terminal shows the
-    /// lead; a stopped one takes it up when it starts.
+    /// Gives a team's lead an agent on `line`. A team kitchen lists as
+    /// running now, however it was when asked, restarts to take it up, then
+    /// Terminal shows the lead; any other takes it up when it starts.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
         await refreshTeams()
-        guard teams?.first(where: { $0.id == team.id })?.running ?? team.running else { return }
+        guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
         if case let .failure(error)? = restarted { throw error }

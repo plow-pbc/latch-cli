@@ -116,12 +116,14 @@ final class TeamActionsTests {
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
-    // A running team restarts to take up its line, then shows in Terminal;
-    // a restart that fails is said, with the teams read again.
-    @Test(arguments: [false, true]) func aLineForARunningTeamRestartsIt(fails: Bool) async throws {
+    // A team kitchen lists as running restarts to take up its line, though
+    // the sheet saw it stopped, then shows in Terminal; a restart that fails
+    // is said, with the teams read again.
+    @Test(arguments: [false, true], [false, true]) func aLineForARunningTeamRestartsIt(wasRunning: Bool, fails: Bool) async throws {
         runner.failing = fails ? "open" : nil
-        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true)
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: wasRunning)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(#"{"attach_command":null,"cwd":"\#(team.cwd)","id":"t1","name":"research","running":true}"#)
         let gave: Void? = try? await app.giveLine(latch.lines[0], to: team)
         #expect((gave == nil) == fails)
         #expect(latch.said == ["new research ln_1 \(try kept(team.cwd))"])
@@ -132,13 +134,12 @@ final class TeamActionsTests {
         if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
     }
 
-    // A team started since the sheet read it as stopped restarts too.
-    @Test func aLineForATeamStartedSinceRestartsIt() async throws {
-        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false)
+    // A team kitchen doesn't list now isn't restarted, as the sheet saw it.
+    @Test func aLineForAnUnlistedTeamRestartsNothing() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
-        runner.add(#"{"attach_command":null,"cwd":"\#(team.cwd)","id":"t1","name":"research","running":true}"#)
         try await app.giveLine(latch.lines[0], to: team)
-        #expect(runner.runs.contains(ToolRun(arguments: ["suspend", "--kitchen-id", "t1"])) && !opened.isEmpty)
+        #expect(runner.runs == plowInstall + [ToolRun(arguments: ["ls"])] && opened.isEmpty)
     }
 
     // No free line: the sheet says so and can't give one, and a new team
