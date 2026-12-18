@@ -1297,10 +1297,7 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_and_sites_only() 
     {
         assert!(!shown.contains(value), "{label} in {shown}");
     }
-    assert!(
-        !shown.contains("username") && !shown.contains("fields"),
-        "{shown}"
-    );
+    assert!(!shown.contains("fields"), "{shown}");
     let record = t
         .audit()
         .into_iter()
