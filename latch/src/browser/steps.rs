@@ -1599,6 +1599,8 @@ mod tests {
         repriced["lines"][0] = json!("Total $100.00");
         repriced["title"] = json!("Other");
         repriced["region"] = json!(7);
+        // A row that holds a live quote, as a list item or table row may.
+        repriced["element"]["row"] = json!("ACME Bid $1.20");
         assert_ne!(fingerprint(&reviewed, false), fingerprint(&repriced, false));
         assert_eq!(fingerprint(&reviewed, true), fingerprint(&repriced, true));
         for (key, value) in [

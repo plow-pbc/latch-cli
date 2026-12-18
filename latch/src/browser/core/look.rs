@@ -164,8 +164,9 @@ impl<D: Driver> Core<D> {
     /// section around it, which name the item, amount or recipient; the
     /// page's title; and the document and element identity a confirmation
     /// is bound to. With `fields`, the fields it submits as the judge is
-    /// shown them (`values`), and their whole text hashed (`values_print`):
-    /// the values themselves stay here.
+    /// shown them (`values`), and, hashed with what submitting its form
+    /// sends and where (`values_print`), their whole text: the values
+    /// themselves stay here.
     pub(super) fn review(
         &mut self,
         snapshot: Option<&str>,
@@ -201,8 +202,8 @@ impl<D: Driver> Core<D> {
         if fields {
             let submitted = &read["submitted"];
             reviewed["values"] = json!(value_lines(submitted));
-            reviewed["values_print"] =
-                json!(to_hex(&Sha256::digest(submitted.to_string().as_bytes())));
+            let print = json!([submitted, read["sent"]]).to_string();
+            reviewed["values_print"] = json!(to_hex(&Sha256::digest(print.as_bytes())));
         }
         Ok(reviewed)
     }
@@ -595,23 +596,30 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the URL, the document, the element (its identity, state and row) and
-/// what it acts on, and either the part of the page its lines are read
-/// from, its title and every line as they are, or, for a confirmation
-/// (`form`), every value its action submits, so text the page changes on
-/// its own leaves it valid. A confirmation, and an action judged on that
-/// context, hold only while it is unchanged.
+/// the URL, the document, the element (its identity and state) and what it
+/// acts on, and either the element's row, the part of the page its lines
+/// are read from, its title and every line as they are, or, for a
+/// confirmation (`form`), every value its action submits and where, so
+/// text the page changes on its own leaves it valid. A confirmation, and
+/// an action judged on that context, hold only while it is unchanged.
 pub fn fingerprint(reviewed: &Value, form: bool) -> String {
+    let mut element = reviewed["element"].clone();
+    let row = element.as_object_mut().and_then(|e| e.remove("row"));
     let context = if form {
         json!([reviewed["values_print"]])
     } else {
-        json!([reviewed["region"], reviewed["title"], reviewed["lines"]])
+        json!([
+            row,
+            reviewed["region"],
+            reviewed["title"],
+            reviewed["lines"]
+        ])
     };
     let bound = json!([
         reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
-        reviewed["element"],
+        element,
         reviewed["acts_on"],
         context
     ]);

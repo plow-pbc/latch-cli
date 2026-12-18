@@ -362,6 +362,18 @@ impl Harness {
             .await
     }
 
+    /// Opens `url` and clicks its `button`, which stops for a
+    /// confirmation: the page as opened, and the confirmation.
+    async fn issue_click(&mut self, url: &str, button: &str) -> (Value, Value) {
+        let page = self.open(url).await;
+        let target = find(&page, "button", button);
+        let failure = self
+            .act(ActAction::Click, &[&target], None)
+            .await
+            .unwrap_err();
+        (page, confirmation(&failure))
+    }
+
     fn history(&self, request: &str) -> Value {
         steps::history(&self.browsers, &self.id, CALLER, request).unwrap()
     }
@@ -636,101 +648,110 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     assert_eq!(refused(&unknown), (Exit::Denied, "confirm_stale"));
     assert!(unknown.message.contains("does not exist"));
 
-    // A value its form submits, typed after it was issued: stale.
-    let page = h.open(&format!("{site}/order.html")).await;
-    let place = find(&page, "button", "Place order");
-    let note = find(&page, "textbox", "Gift note");
-    let failure = h.act(ActAction::Click, &[&place], None).await.unwrap_err();
-    assert_eq!(failure.code, "confirm_needed");
-    h.act(ActAction::Type, &[&note, "for Ada"], None)
-        .await
-        .unwrap();
-    let stale = h
-        .confirm(confirmation(&failure)["id"].as_str().unwrap())
-        .await
-        .unwrap_err();
-    stopped("b5-confirm-stale.json", &stale);
-    assert_eq!(refused(&stale), (Exit::Denied, "confirm_stale"));
-    // Nothing was sent: the answer reads no new snapshot, and says so.
-    assert!(
-        stale.details["page"]["note"].is_string(),
-        "{}",
-        stale.details
-    );
-    assert!(stale.details["page"].get("elements").is_none());
-    assert!(!h.text().await.contains("Order placed"));
-
-    // Every value the action submits is bound: a quantity, a limit price,
-    // a recipient or an amount typed after it was issued makes it stale.
-    for (page, button, field, value) in [
+    // Every value the action submits is bound: a note, a quantity, a limit
+    // price, a recipient or an amount typed after it was issued makes it
+    // stale, and nothing is sent.
+    for (url, button, field, value) in [
+        ("order.html", "Place order", "Gift note", "for Ada"),
         ("quote.html", "Place order", "Shares", "20"),
         ("quote.html", "Place order", "Limit price", "150.00"),
         ("send.html", "Send money", "Recipient", "eve@example.com"),
         ("send.html", "Send money", "Amount", "2500.00"),
     ] {
-        let page = h.open(&format!("{site}/{page}")).await;
-        let submit = find(&page, "button", button);
+        let (page, issued) = h.issue_click(&format!("{site}/{url}"), button).await;
         let field = find(&page, "textbox", field);
-        let issued = confirmation(&h.act(ActAction::Click, &[&submit], None).await.unwrap_err());
         h.act(ActAction::Type, &[&field, value], None)
             .await
             .unwrap();
-        let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-        assert_eq!(
-            refused(&changed),
-            (Exit::Denied, "confirm_stale"),
-            "{value}"
+        let stale = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+        if url == "order.html" {
+            stopped("b5-confirm-stale.json", &stale);
+        }
+        assert_eq!(refused(&stale), (Exit::Denied, "confirm_stale"), "{value}");
+        // The answer reads no new snapshot, and says so.
+        assert!(
+            stale.details["page"]["note"].is_string(),
+            "{}",
+            stale.details
         );
+        assert!(stale.details["page"].get("elements").is_none());
         assert!(!h.text().await.contains("Order placed"));
     }
-    // So is another choice behind the same label, or another page in the
-    // same document (an app's pushState).
-    for script in [
-        "document.getElementById('account').value = 'ind-2'",
-        "history.pushState(null, '', 'quote.html?account=other')",
-    ] {
-        let page = h.open(&format!("{site}/quote.html")).await;
-        let place = find(&page, "button", "Place order");
-        let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-        h.call("eval", json!({"script": script})).await;
-        let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-        assert_eq!(
-            refused(&changed),
-            (Exit::Denied, "confirm_stale"),
-            "{script}"
-        );
-    }
 
-    // Text the page changes, which the form does not submit, leaves it
-    // valid: a quote that ticks on its own, an ad, the title, an inserted
-    // line, and a total the page reprices.
-    for script in [
-        "0",
-        "document.getElementById('ad').textContent = 'Service fee $50.00'",
-        "document.title = 'Trade OTHER · Broker'",
-        "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))",
+    // What submitting sends, and where, is bound as the browser builds it:
+    // another choice behind the same label, a hidden value, another
+    // destination, or another page in the same document makes it stale.
+    // Text the page changes that the form does not submit leaves it valid:
+    // the quote, an ad, the title, an inserted line, a repriced total.
+    let quote = "document.getElementById('quote')";
+    for (url, script, stale) in [
+        (
+            "quote.html",
+            "document.getElementById('account').value = 'ind-2'",
+            true,
+        ),
+        (
+            "quote.html",
+            "document.getElementsByName('account_id')[0].value = 'acct-2'",
+            true,
+        ),
+        ("quote.html", "document.forms[0].action = 'elsewhere'", true),
+        (
+            "quote.html",
+            "history.pushState(null, '', 'quote.html?account=other')",
+            true,
+        ),
+        (
+            "quote.html",
+            &format!("{quote}.textContent = 'Nasdaq: Bid $125.00 • Ask $125.05'"),
+            false,
+        ),
+        (
+            "quote.html",
+            "document.getElementById('ad').textContent = 'Service fee $50.00'",
+            false,
+        ),
+        (
+            "quote.html",
+            "document.title = 'Trade OTHER · Broker'",
+            false,
+        ),
+        (
+            "quote.html",
+            &format!(
+                "{quote}.after(Object.assign(document.createElement('p'), {{textContent: 'Service fee $50.00'}}))"
+            ),
+            false,
+        ),
+        (
+            "order.html",
+            "document.getElementById('total').textContent = '$100.00'",
+            false,
+        ),
     ] {
-        let page = h.open(&format!("{site}/quote.html")).await;
-        let place = find(&page, "button", "Place order");
-        let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+        let (_, issued) = h.issue_click(&format!("{site}/{url}"), "Place order").await;
         h.call("eval", json!({"script": script})).await;
-        tokio::time::sleep(Duration::from_millis(1000)).await;
-        let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
-        assert_eq!(bought["steps"][0]["outcome"], "dispatched", "{script}");
-        assert_eq!(bought["page"]["title"], "Order · Shop");
+        let confirmed = h.confirm(issued["id"].as_str().unwrap()).await;
+        match confirmed {
+            Err(failure) if stale => {
+                assert_eq!(
+                    refused(&failure),
+                    (Exit::Denied, "confirm_stale"),
+                    "{script}"
+                );
+            }
+            Ok(placed) if !stale => {
+                assert_eq!(placed["steps"][0]["outcome"], "dispatched", "{script}");
+                assert_eq!(placed["page"]["title"], "Order · Shop", "{script}");
+            }
+            other => panic!("{script}: {:?}", other.map_err(|f| f.code)),
+        }
     }
-    let page = h.open(&format!("{site}/order.html")).await;
-    let place = find(&page, "button", "Place order");
-    let upgrade = find(&page, "button", "Upgrade to express shipping");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    h.act(ActAction::Click, &[&upgrade], None).await.unwrap();
-    let placed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
-    assert_eq!(placed["page"]["title"], "Order · Shop");
 
     // Issued on a page since replaced by a new load of it: stale.
-    let page = h.open(&format!("{site}/order.html")).await;
-    let place = find(&page, "button", "Place order");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+    let (_, issued) = h
+        .issue_click(&format!("{site}/order.html"), "Place order")
+        .await;
     h.open(&format!("{site}/order.html")).await;
     let replaced = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
     assert_eq!(refused(&replaced), (Exit::Denied, "confirm_stale"));

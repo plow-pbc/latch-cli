@@ -231,7 +231,6 @@ pub struct Guard {
     pub enter: bool,
     /// For a confirmation: bound to the values its form submits, not the
     /// lines around it (`look::fingerprint`).
-    #[serde(default)]
     pub form: bool,
 }
 

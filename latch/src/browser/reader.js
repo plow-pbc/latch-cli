@@ -752,9 +752,20 @@
       return text.trim() ? { label, text, ...value } : { label, state: 'empty', ...value };
     });
   };
+  // What submitting `form` from `submitter` sends, as the browser builds it
+  // (hidden inputs and each checked value included), and where: a secret or
+  // vault-filled field only as hidden.
+  const sent = (form, submitter) => {
+    if (!form) return null;
+    const data = new FormData(form, submitter?.form === form && submitter.matches(SUBMIT_BUTTONS) ? submitter : null);
+    for (const f of form.elements) if (f.name && (secret(f) || filled.has(f))) data.set(f.name, '(hidden)');
+    const entries = [...data].map(([k, v]) => [k, typeof v === 'string' ? v : [v.name, v.size]]);
+    return { form: uid(form), to: [form.action, form.method, form.target, submitter?.getAttribute('formaction'),
+      submitter?.getAttribute('formmethod')], entries };
+  };
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
-  // With `fields`, also the fields it submits.
+  // With `fields`, also the fields it submits, and what submitting sends.
   const review = (snap, index, enter, fields) => {
     const el = element(snap, index);
     if (!el) return null;
@@ -766,7 +777,8 @@
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
     const { region, lines } = contextOf(around, form);
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      region: uid(region), submitted: fields ? submitted(form, region) : undefined, secret: secret(el) };
+      region: uid(region), submitted: fields ? submitted(form, region) : undefined,
+      sent: fields ? sent(form, around) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
