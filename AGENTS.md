@@ -6,6 +6,7 @@ The goal is strong engineering judgment with low ceremony.
 
 ## Complexity Debt
 
+- Our goal is product-market fit. Build simple, generalized solutions; never one-off solutions for a specific user's needs. A fix for one person's case should become the general rule that serves everyone in that case, or not ship. A branch, flag or special case keyed to one user, account, agent, customer, site or vendor is blocking unless it is the general mechanism; a fix for one failing case names the general class it belongs to and fixes that.
 - Complexity debt is worse than a product that breaks for one user. Do not fix an edge case in a way that adds complexity.
 - Heuristic accretion is the canonical failure mode: one keyword exception, then another, then a special case. Avoid it absolutely.
 - Complexity debt is doubly harmful: it makes the core solution appear more capable than it is, masking whether the real approach actually works, and it makes the codebase slower and more fragile to change.
