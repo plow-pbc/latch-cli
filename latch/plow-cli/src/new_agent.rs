@@ -66,7 +66,11 @@ pub fn make(
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
     let default = default.unwrap_or_else(|| "Agent".into());
-    writeln!(out, "  Its name is on its contact card and in every chat.").ok();
+    writeln!(
+        out,
+        "  The name you choose appears on its contact card and in every chat."
+    )
+    .ok();
     let (name, folder) = loop {
         let name = ask(input, out, &format!("  Name your agent [{default}]: "))?;
         let name = if name.is_empty() {
