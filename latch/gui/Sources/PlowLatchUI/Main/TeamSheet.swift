@@ -93,14 +93,14 @@ struct TeamSheetView: View {
                                         .tag(Optional(line.uid))
                                 }
                             }
+                            if let team = flow.team, team.running {
+                                Text("\(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     } else if flow.error == nil {
                         ProgressView().controlSize(.small)
                     }
-                }
-                if let team = flow.team, team.running {
-                    Text("\(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
-                        .foregroundStyle(.secondary)
                 }
                 if let error = flow.error {
                     ErrorText(error: error)

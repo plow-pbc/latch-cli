@@ -957,8 +957,9 @@ final class AppModel {
             try Data(((rules.isEmpty || rules.hasSuffix("\n") ? rules : rules + "\n") + "*\n").utf8).write(to: ignore)
         }
         let name = URL(filePath: folder).lastPathComponent
-        // Kept in the app's private folder, which a host's workers can't
-        // read; the team's folder links to it, where kitchen and plow look.
+        // Kept in the app's private folder, which a release host's workers
+        // can't read (a dev build's sits under the checkout's .dev); the
+        // team's folder links to it, where kitchen and plow look.
         let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
         let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
         // Listed whatever follows, so it can be found and removed.
