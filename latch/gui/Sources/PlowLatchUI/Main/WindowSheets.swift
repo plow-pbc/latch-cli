@@ -36,7 +36,7 @@ enum Confirmation: Equatable {
         switch self {
         case .startHosting: "Start hosting on this Mac?"
         case .stopHost: "Stop Plow on this Mac?"
-        case let .removeAgent(agent): "Remove \(agent.name) (\(agent.phone ?? "no line"))?"
+        case let .removeAgent(agent): "Remove \(agent.name)?"
         case let .removeVaultItem(item, host): "Remove “\(item.title)” from \(host.name)?"
         case let .removeDevice(device): "Remove “\(device.name)” from your account?"
         }
@@ -47,7 +47,7 @@ enum Confirmation: Equatable {
         case .startHosting: "Plow runs in the background, and your agents can reach this Mac, judged by the gatekeeper."
         case .stopHost: "Your agents can't reach this Mac until you start it again."
         case let .removeAgent(agent):
-            "Its credential stops working at once, its phone line is freed and its chats are closed."
+            "\(agent.phone ?? "Its line") is freed, its credential stops working at once and its chats are closed."
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."

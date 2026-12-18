@@ -45,7 +45,9 @@ struct AgentsHubTests {
         let client = TwinsClient()
         let app = try await app(client)
         client.listing = listingFails ? .unreachable("Plow didn't answer") : nil
-        await app.removeAgent(try #require(app.agents?.last))
+        let twin = try #require(app.agents?.last)
+        #expect(Confirmation.removeAgent(twin).detail.hasPrefix(try #require(twin.phone)))
+        await app.removeAgent(twin)
         #expect(client.removals == ["00000000000000000000000000000002"])
         #expect(app.agents?.map(\.uid) == ["00000000000000000000000000000001"])
         #expect(app.agentRemoveError == nil)
