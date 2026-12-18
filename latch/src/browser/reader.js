@@ -744,9 +744,9 @@
     ...[...(form ? form.elements : region.querySelectorAll(NATIVE))].filter((f) => f.matches(NATIVE)),
     ...[...(form || region).querySelectorAll(CUSTOM)].filter((f) => !f.matches(NATIVE)),
   ];
-  // What a field holds: a native one's submitted value, even where its text
-  // is editable, else an editable region's text.
-  const fieldText = (f) => f.matches(NATIVE) ? f.value : f.isContentEditable ? f.innerText : '';
+  // What a field holds: a custom editable region's text, else its value, a
+  // native one's even where its text is editable.
+  const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText : f.value ?? '';
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
   const submitted = (controls) => controls.filter((f) => rendered(f) && FIELD_ROLES.includes(role(f))).map((f) => {
