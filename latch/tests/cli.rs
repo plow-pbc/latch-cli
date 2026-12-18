@@ -4833,6 +4833,22 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             "usage",
         ),
         (with(&["--own", "--token-file", "scout.token"]), 2, "usage"),
+        (
+            [
+                "agents",
+                "new",
+                "--own",
+                "--credential-file",
+                "x.env",
+                "--line",
+                "ln_free",
+            ]
+            .into_iter()
+            .chain(["--name", &*"n".repeat(65).leak()])
+            .collect(),
+            2,
+            "bad_name",
+        ),
         (with(&["--own"]), 2, "usage"),
         (with(&[]), 2, "usage"),
         (
