@@ -857,8 +857,7 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
         .iter()
         .filter_map(|c| c["purpose"].as_str())
         .collect();
-    assert_eq!(purposes[..3], ["decide", "risk", "terms"]);
-    assert!(purposes[3..].iter().all(|p| *p == "terms"), "{purposes:?}");
+    assert_eq!(purposes, ["decide", "risk"]);
     let refused = &audit["step_records"].as_array().unwrap()[0];
     assert_eq!(refused["risk_p"], json!(0.95));
     let id = details["stop"]["confirmation"]["id"]

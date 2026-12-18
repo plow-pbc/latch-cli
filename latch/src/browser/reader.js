@@ -694,7 +694,7 @@
       return `${item.role} "${item.name}": ${state}`;
     });
 
-  // What a consequential action acts on, as a confirmation is bound to it:
+  // What a consequential action acts on, as it is judged and confirmed:
   // the element (for Enter, its form's submit control, else the form), an
   // identity that tells it from every other element in this document, and
   // the lines of the section around it: the dialog, section, article or

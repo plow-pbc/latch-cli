@@ -20,10 +20,10 @@
 //! and journal.
 //!
 //! **A confirmation** is used once, in the session and document it was
-//! issued in, and only while what it approves is unchanged: the element,
-//! what it acts on, the fields it submits and the lines around it the model
-//! reads as the action's terms. Nothing else on the page is bound, so text
-//! the page updates on its own changes nothing; otherwise `confirm_stale`. It is carried out by
+//! issued in, and only while what it approves is unchanged: the page, the
+//! element, what it acts on and every value it submits. Nothing else on the
+//! page is bound, so text the page updates on its own changes nothing;
+//! otherwise `confirm_stale`. It is carried out by
 //! `do --confirm C` only, and never needs a new risk decision; a click sent
 //! any other way, on the same ref too, is judged again.
 //!
@@ -70,8 +70,6 @@ pub struct Confirmation {
     /// (`look::fingerprint`), and an agent's confirmation is judged on it,
     /// so nothing the page shows since reaches the judge.
     reviewed: Value,
-    /// Which lines around it are its terms (`look::fingerprint`).
-    terms: Vec<bool>,
     used: bool,
 }
 
@@ -765,9 +763,9 @@ impl Run<'_> {
         let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
         if p < RISKY_P {
             let guard = Guard {
-                fingerprint: fingerprint(&reviewed, None),
+                fingerprint: fingerprint(&reviewed, false),
                 enter,
-                terms: None,
+                form: false,
             };
             return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
                 Err(failure) if failure.code == "context_changed" => Err(stopped(
@@ -783,17 +781,7 @@ impl Run<'_> {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let judged = self
-            .model
-            .terms(
-                reviewed["title"].as_str().unwrap_or_default(),
-                &what,
-                &lines,
-            )
-            .await;
-        record_model(&self.model, self.audit);
-        let terms = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
-        let id = self.issue(kind, &reviewed, terms);
+        let id = self.issue(kind, &reviewed);
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
                                 "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
@@ -825,13 +813,12 @@ impl Run<'_> {
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
-    fn issue(&mut self, kind: Confirms, reviewed: &Value, terms: Vec<bool>) -> String {
+    fn issue(&mut self, kind: Confirms, reviewed: &Value) -> String {
         let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
         let confirmation = Confirmation {
             id: id.clone(),
             kind,
             reviewed: reviewed.clone(),
-            terms,
             used: false,
         };
         self.entry
@@ -865,7 +852,6 @@ impl Run<'_> {
         let Some(Confirmation {
             kind,
             reviewed: issued,
-            terms,
             used,
             ..
         }) = taken
@@ -902,8 +888,8 @@ impl Run<'_> {
         if reviewed["document"] != issued["document"] || reviewed["uid"] != issued["uid"] {
             return Err(stale("is for an element no longer on the page"));
         }
-        let print = fingerprint(&issued, Some(&terms));
-        if fingerprint(&reviewed, Some(&terms)) != print {
+        let print = fingerprint(&issued, true);
+        if fingerprint(&reviewed, true) != print {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
@@ -917,7 +903,7 @@ impl Run<'_> {
         let guard = Guard {
             fingerprint: print,
             enter,
-            terms: Some(terms),
+            form: true,
         };
         let sent = self
             .dispatch(n, &literal, None, Some(id), Some(guard))
@@ -1606,36 +1592,31 @@ mod tests {
     }
 
     #[test]
-    fn a_confirmation_is_bound_to_the_element_and_the_lines_around_it() {
-        let reviewed = json!({"document": "f/1", "uid": 4, "title": "Checkout",
+    fn a_confirmation_is_bound_to_the_element_and_the_values_it_submits() {
+        let reviewed = json!({"document": "f/1", "uid": 4, "title": "Checkout", "values_print": "v1",
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
-        assert_ne!(fingerprint(&reviewed, None), fingerprint(&repriced, None));
-        let terms = [true, false];
-        let bound = |lines: [&str; 2], title: &str| {
-            let mut now = reviewed.clone();
-            now["lines"] = json!(lines);
-            now["title"] = json!(title);
-            fingerprint(&now, Some(&terms))
-        };
-        let issued = bound(["Total $10.00", "Bid $1.00"], "ACME $1.00");
-        assert_eq!(issued, bound(["Total $10.00", "Bid $1.20"], "ACME $1.20"));
-        for changed in [
-            bound(["Total $100.00", "Bid $1.00"], "ACME $1.00"),
-            bound(["Total $10.00", "Fee $1.00"], "ACME $1.00"),
-            bound(["Total $10.00", "Bi d $1.00"], "ACME $1.00"),
-            bound(["Total $10.00", "Bid $1.00"], "OTHER $1.00"),
+        repriced["title"] = json!("Other");
+        repriced["region"] = json!(7);
+        assert_ne!(fingerprint(&reviewed, false), fingerprint(&repriced, false));
+        assert_eq!(fingerprint(&reviewed, true), fingerprint(&repriced, true));
+        for (key, value) in [
+            ("values_print", json!("v2")),
+            ("url", json!("https://shop.example/other")),
+            (
+                "element",
+                json!({"role": "button", "name": "Place 2 orders"}),
+            ),
         ] {
-            assert_ne!(issued, changed);
+            let mut changed = reviewed.clone();
+            changed[key] = value;
+            assert_ne!(
+                fingerprint(&reviewed, true),
+                fingerprint(&changed, true),
+                "{key}"
+            );
         }
-        // The same lines read from another part of the page are not the same.
-        let mut elsewhere = reviewed.clone();
-        elsewhere["region"] = json!(7);
-        assert_ne!(
-            fingerprint(&reviewed, Some(&terms)),
-            fingerprint(&elsewhere, Some(&terms))
-        );
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""

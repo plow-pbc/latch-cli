@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Send · Bank</title>
+<!-- A transfer whose "Send money" can't be undone: the recipient and the
+     amount are fields it submits. Posts to /placed. -->
+<h1>Send money</h1>
+<form method="post" action="placed">
+  <p><label for="to">Recipient</label> <input id="to" name="to" value="ada@example.com"></p>
+  <p><label for="amount">Amount</label> <input id="amount" name="amount" value="25.00"></p>
+  <p><button>Send money</button></p>
+</form>

@@ -229,9 +229,10 @@ pub struct Guard {
     pub fingerprint: String,
     #[serde(default)]
     pub enter: bool,
-    /// For a confirmation, which lines around it are its terms
-    /// (`look::fingerprint`); none binds every line as it is.
-    pub terms: Option<Vec<bool>>,
+    /// For a confirmation: bound to the values its form submits, not the
+    /// lines around it (`look::fingerprint`).
+    #[serde(default)]
+    pub form: bool,
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -801,10 +802,10 @@ impl<D: Driver> Core<D> {
                         Some(&snapshot),
                         target,
                         guard.enter,
-                        guard.terms.is_some(),
+                        guard.form,
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.terms.as_deref()) != guard.fingerprint {
+                    if fingerprint(&now, guard.form) != guard.fingerprint {
                         return Err(Failure::new(
                             code::context_changed,
                             "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),

@@ -595,42 +595,22 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the URL, the document, the element (its identity, state and row), the
-/// part of the page its lines are read from, and what it acts on, and either (`terms` None) the title and every line around it
-/// as they are, or, for a confirmation, the fields it submits and the lines
-/// around it laid out as reviewed: each one `terms` marks (it states what
-/// the action submits, pays or sends) exactly, the title and every other
-/// line by its words alone, so only their numbers may change. A
-/// confirmation, and an action judged on that context, hold only while it
-/// is unchanged.
-pub fn fingerprint(reviewed: &Value, terms: Option<&[bool]>) -> String {
-    let words = |text: &str| {
-        let words: Vec<&str> = text
-            .split(|c: char| !c.is_alphabetic())
-            .filter(|w| !w.is_empty())
-            .collect();
-        words.join(" ")
-    };
-    let context = match terms {
-        None => json!([reviewed["title"], reviewed["lines"]]),
-        Some(terms) => {
-            let lines: Vec<String> = strings(&reviewed["lines"])
-                .into_iter()
-                .enumerate()
-                .map(|(at, line)| match terms.get(at) {
-                    Some(true) => line,
-                    _ => words(&line),
-                })
-                .collect();
-            let title = words(reviewed["title"].as_str().unwrap_or_default());
-            json!([title, lines, reviewed["values_print"]])
-        }
+/// the URL, the document, the element (its identity, state and row) and
+/// what it acts on, and either the part of the page its lines are read
+/// from, its title and every line as they are, or, for a confirmation
+/// (`form`), every value its action submits, so text the page changes on
+/// its own leaves it valid. A confirmation, and an action judged on that
+/// context, hold only while it is unchanged.
+pub fn fingerprint(reviewed: &Value, form: bool) -> String {
+    let context = if form {
+        json!([reviewed["values_print"]])
+    } else {
+        json!([reviewed["region"], reviewed["title"], reviewed["lines"]])
     };
     let bound = json!([
         reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
-        reviewed["region"],
         reviewed["element"],
         reviewed["acts_on"],
         context

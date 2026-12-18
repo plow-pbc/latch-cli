@@ -124,9 +124,7 @@ struct Fake {
     judged: Mutex<Vec<String>>,
 }
 
-const FAKE_RISKY: [&str; 2] = ["Place order", "Pay $52.40"];
-/// Lines of the test site that are no term of any action: its quote and ad.
-const FAKE_NO_TERMS: [&str; 2] = ["Nasdaq:", "Sponsored:"];
+const FAKE_RISKY: [&str; 3] = ["Place order", "Pay $52.40", "Send money"];
 const FAKE_FACTS: [(&str, &str); 2] = [
     ("the draft was saved", "Draft saved"),
     ("the total is $100.00", "$100.00"),
@@ -177,11 +175,6 @@ impl Provider for Fake {
                 ("met", Kind::YesNo) => {
                     let shown = fact.is_some_and(|line| state["lines"].to_string().contains(line));
                     Answer::Yes(if shown { 0.95 } else { 0.05 })
-                }
-                (id, Kind::YesNo) if id.starts_with("term") => {
-                    let line = question.instructions["line"].as_str().unwrap_or_default();
-                    let term = !FAKE_NO_TERMS.iter().any(|l| line.starts_with(l));
-                    Answer::Yes(if term { 0.95 } else { 0.05 })
                 }
                 ("risky", Kind::YesNo) => {
                     let action = state["action"].as_str().unwrap_or_default();
@@ -643,13 +636,15 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
     assert_eq!(refused(&unknown), (Exit::Denied, "confirm_stale"));
     assert!(unknown.message.contains("does not exist"));
 
-    // Repriced from $10 to $100 on the same page, same ref and name: stale.
+    // A value its form submits, typed after it was issued: stale.
     let page = h.open(&format!("{site}/order.html")).await;
     let place = find(&page, "button", "Place order");
-    let upgrade = find(&page, "button", "Upgrade to express shipping");
+    let note = find(&page, "textbox", "Gift note");
     let failure = h.act(ActAction::Click, &[&place], None).await.unwrap_err();
     assert_eq!(failure.code, "confirm_needed");
-    h.act(ActAction::Click, &[&upgrade], None).await.unwrap();
+    h.act(ActAction::Type, &[&note, "for Ada"], None)
+        .await
+        .unwrap();
     let stale = h
         .confirm(confirmation(&failure)["id"].as_str().unwrap())
         .await
@@ -663,21 +658,36 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         stale.details
     );
     assert!(stale.details["page"].get("elements").is_none());
-    let text = h.text().await;
-    assert!(text.contains("$100.00") && !text.contains("Order placed"));
+    assert!(!h.text().await.contains("Order placed"));
 
-    // A quote that ticks on its own does not make it stale; new wording
-    // in a line that is no term (an ad turned into a fee), or in the
-    // title (another instrument), does, as does a change to the order.
+    // Every value the action submits is bound: a quantity, a limit price,
+    // a recipient or an amount typed after it was issued makes it stale.
+    for (page, button, field, value) in [
+        ("quote.html", "Place order", "Shares", "20"),
+        ("quote.html", "Place order", "Limit price", "150.00"),
+        ("send.html", "Send money", "Recipient", "eve@example.com"),
+        ("send.html", "Send money", "Amount", "2500.00"),
+    ] {
+        let page = h.open(&format!("{site}/{page}")).await;
+        let submit = find(&page, "button", button);
+        let field = find(&page, "textbox", field);
+        let issued = confirmation(&h.act(ActAction::Click, &[&submit], None).await.unwrap_err());
+        h.act(ActAction::Type, &[&field, value], None)
+            .await
+            .unwrap();
+        let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+        assert_eq!(
+            refused(&changed),
+            (Exit::Denied, "confirm_stale"),
+            "{value}"
+        );
+        assert!(!h.text().await.contains("Order placed"));
+    }
+    // So is another choice behind the same label, or another page in the
+    // same document (an app's pushState).
     for script in [
-        "document.getElementById('ad').textContent = 'Service fee $50.00'",
-        "document.title = 'Trade OTHER · Broker'",
-        // Another account behind the same label.
         "document.getElementById('account').value = 'ind-2'",
-        // Another page at the same document (an app's pushState).
         "history.pushState(null, '', 'quote.html?account=other')",
-        // A term that appears after it was issued.
-        "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))",
     ] {
         let page = h.open(&format!("{site}/quote.html")).await;
         let place = find(&page, "button", "Place order");
@@ -690,38 +700,32 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
             "{script}"
         );
     }
-    let page = h.open(&format!("{site}/quote.html")).await;
-    let place = find(&page, "button", "Place order");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    tokio::time::sleep(Duration::from_millis(1000)).await;
-    let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
-    assert_eq!(bought["steps"][0]["outcome"], "dispatched");
-    assert_eq!(bought["page"]["title"], "Order · Shop");
-    let page = h.open(&format!("{site}/quote.html")).await;
-    let place = find(&page, "button", "Place order");
-    let shares = find(&page, "textbox", "Shares");
-    let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    h.act(ActAction::Type, &[&shares, "20"], None)
-        .await
-        .unwrap();
-    let changed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-    assert_eq!(refused(&changed), (Exit::Denied, "confirm_stale"));
-    assert!(!h.text().await.contains("Order placed"));
 
-    // A total is a term, even one the page changes on its own: the
-    // confirmation stays bound to the total it showed.
+    // Text the page changes, which the form does not submit, leaves it
+    // valid: a quote that ticks on its own, an ad, the title, an inserted
+    // line, and a total the page reprices.
+    for script in [
+        "0",
+        "document.getElementById('ad').textContent = 'Service fee $50.00'",
+        "document.title = 'Trade OTHER · Broker'",
+        "document.getElementById('quote').after(Object.assign(document.createElement('p'), {textContent: 'Service fee $50.00'}))",
+    ] {
+        let page = h.open(&format!("{site}/quote.html")).await;
+        let place = find(&page, "button", "Place order");
+        let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
+        h.call("eval", json!({"script": script})).await;
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let bought = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(bought["steps"][0]["outcome"], "dispatched", "{script}");
+        assert_eq!(bought["page"]["title"], "Order · Shop");
+    }
     let page = h.open(&format!("{site}/order.html")).await;
     let place = find(&page, "button", "Place order");
-    let soon = find(&page, "button", "Reprice in a moment");
-    h.act(ActAction::Click, &[&soon], None).await.unwrap();
+    let upgrade = find(&page, "button", "Upgrade to express shipping");
     let issued = confirmation(&h.act(ActAction::Click, &[&place], None).await.unwrap_err());
-    assert!(issued["lines"].to_string().contains("$10.00"));
-    let repriced = h
-        .call("wait", json!({"text": "$100.00", "within": 5}))
-        .await;
-    assert_eq!(repriced["met"], true);
-    let repriced = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-    assert_eq!(refused(&repriced), (Exit::Denied, "confirm_stale"));
+    h.act(ActAction::Click, &[&upgrade], None).await.unwrap();
+    let placed = h.confirm(issued["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(placed["page"]["title"], "Order · Shop");
 
     // Issued on a page since replaced by a new load of it: stale.
     let page = h.open(&format!("{site}/order.html")).await;
