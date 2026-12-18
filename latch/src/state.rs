@@ -97,9 +97,9 @@ pub struct StateDir {
     pub path: PathBuf,
 }
 
-/// The state folder `home` uses when none is named: `~/.latch` where an
-/// earlier install made one, else `~/.plow/host`. A `~/.latch` holding only
-/// `agents/` is not an install's: registering an agent there makes one.
+/// The state folder `home` uses when none is named: `~/.latch` if it exists,
+/// even empty, else `~/.plow/host`. A `~/.latch` holding only `agents/` is
+/// not an install's: registering an agent there makes one.
 fn default_in(home: &Path) -> PathBuf {
     let earlier = home.join(".latch");
     let names: Vec<_> = fs::read_dir(&earlier)

@@ -137,7 +137,7 @@ while [ $# -gt 0 ]; do
       printf '%s\n' "$usage" '' \
         'Without a binary path, installs the latch next to this script.' \
         'Options may appear before or after the binary path.' \
-        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch if it holds an install (anything besides agents/) or with --client-only, else ~/.plow/host.' \
+        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch with --client-only or if it exists (even empty) unless all it holds is agents/, else ~/.plow/host.' \
         'The browser engine defaults to Camoufox; --browser chrome|camoufox' \
         'names the engines instead (repeat it for both), --no-browser installs none.' \
         '--client-only installs latch alone, for a machine that only asks hosts;' \
@@ -191,7 +191,7 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-# As latch picks it: an existing ~/.latch that holds more than agents/, else
+# As latch picks it: an existing ~/.latch (even empty) unless it holds only agents/, else
 # ~/.plow/host for a host. A client-only install keeps ~/.latch, where Plow's
 # plugin looks for its mark.
 state_given=${state_dir:+1}

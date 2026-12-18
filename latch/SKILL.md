@@ -45,7 +45,7 @@ as `latch status` lists it. Branch on
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
 - Your login lives in a state folder: `--state-dir DIR`, else
-  `$LATCH_STATE_DIR`, else `~/.latch` if it holds an install (anything besides `agents/`), else `~/.plow/host`. Where `HOME` is not your home,
+  `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
 - Never copy or borrow a device login (a machine's state folder or its
   token) onto another machine to act from there: hosts would take that

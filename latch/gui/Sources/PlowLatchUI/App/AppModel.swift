@@ -685,7 +685,7 @@ final class AppModel {
 
     /// `latch clis`, at launch and again on Retry; nothing else waits on it.
     func ensureClis() async {
-        guard !still, clis != .running else { return }
+        guard clis != .running else { return }
         clis = .running
         switch await Self.result({ try await self.client.clis() }) {
         case let .success(found)?: clis = .done(found)
