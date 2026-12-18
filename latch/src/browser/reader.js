@@ -755,13 +755,16 @@
   // What submitting `form` from `submitter` sends, as the browser builds it
   // (hidden inputs and each checked value included), and where: a secret or
   // vault-filled field only as hidden.
-  const sent = (form, submitter) => {
+  const sent = (form, around) => {
     if (!form) return null;
-    const data = new FormData(form, submitter?.form === form && submitter.matches(SUBMIT_BUTTONS) ? submitter : null);
+    const by = around.form === form && around.matches(SUBMIT_BUTTONS) ? around : null;
+    const data = new FormData(form, by);
     for (const f of form.elements) if (f.name && (secret(f) || filled.has(f))) data.set(f.name, '(hidden)');
     const entries = [...data].map(([k, v]) => [k, typeof v === 'string' ? v : [v.name, v.size]]);
-    return { form: uid(form), to: [form.action, form.method, form.target, submitter?.getAttribute('formaction'),
-      submitter?.getAttribute('formmethod')], entries };
+    // Resolved, as the browser submits them: the form's, and its submitter's overrides.
+    const to = [form.action, form.method, form.target, form.enctype,
+      by?.formAction, by?.formMethod, by?.formTarget, by?.formEnctype];
+    return { form: uid(form), to, entries };
   };
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
