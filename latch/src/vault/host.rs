@@ -237,18 +237,12 @@ fn switch(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result
 /// How an agent signs in with a login the owner saved, or pays with a card.
 const SIGN_IN: &str = "To sign in with a login, run `latch browser fill` without --item on its site's sign-in page (`latch skill`, \"Signing in\"); at a checkout, `observe` lists the cards under `fill.items` and `fill --item` takes one";
 
-/// The vault as an agent sees it: each item's id, kind, title, a login's
-/// username and saved sites, never a secret value, and how to use one.
+/// The vault as an agent sees it: each item's id, kind, title and saved
+/// sites, never a value or a username, and how to use one.
 fn for_agent(items: &[super::item::Meta]) -> Value {
     let items: Vec<Value> = items
         .iter()
-        .map(|meta| {
-            let mut row = json!({"item": meta.item, "kind": meta.kind, "title": meta.title, "sites": meta.sites});
-            if let Some(username) = &meta.username {
-                row["username"] = json!(username);
-            }
-            row
-        })
+        .map(|meta| json!({"item": meta.item, "kind": meta.kind, "title": meta.title, "sites": meta.sites}))
         .collect();
     json!({"items": items, "next": SIGN_IN})
 }
@@ -263,7 +257,7 @@ pub(super) fn owner_only(kind: &str) -> Result<(), Failure> {
     Err(Failure::new(
         code::owner_only,
         format!(
-            "the vault takes commands from the owner's own devices only, but for an agent's `latch vault list --host HOST`: each item's id, title, a login's username and saved sites, `latch vault link --kind login`, which asks the owner to type a login on their phone, and `latch vault create --kind login`, which makes a login to sign up with on the owner's ask. {SIGN_IN}"
+            "the vault takes commands from the owner's own devices only, but for an agent's `latch vault list --host HOST`: each item's id, title and saved sites, `latch vault link --kind login`, which asks the owner to type a login on their phone, and `latch vault create --kind login`, which makes a login to sign up with on the owner's ask. {SIGN_IN}"
         ),
     ))
 }

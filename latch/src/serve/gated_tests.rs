@@ -1219,11 +1219,11 @@ async fn an_outage_refuses_judged_operations_for_everyone_but_not_reads_or_the_o
 }
 
 /// An agent may list the vault, a read no judge is asked about, and sees
-/// each item's id, title, a login's username and saved sites, and how to
-/// sign in with one: never a field or a secret value. The owner's list shows
-/// all of its metadata; every other vault command stays theirs.
+/// each item's id, title and saved sites, and how to sign in with one:
+/// never a username, a field or a value. The owner's list shows all of its
+/// metadata; every other vault command stays theirs.
 #[tokio::test]
-async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sites_only() {
+async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_and_sites_only() {
     use crate::vault::item::{CARD, Item, LOGIN, Raw};
     use crate::vault::store::Backend;
     let t = start(judged_by(never_connected)).await;
@@ -1283,7 +1283,7 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     assert_eq!(
         listed["items"],
         json!([
-            {"item": "v1", "kind": "login", "title": "Parentsquare", "username": "morgan@example.com", "sites": ["parentsquare.com"]},
+            {"item": "v1", "kind": "login", "title": "Parentsquare", "sites": ["parentsquare.com"]},
             {"item": "v2", "kind": "card", "title": "Visa", "sites": []},
         ])
     );
@@ -1293,11 +1293,14 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     for (label, value) in login
         .iter()
         .chain(&card)
-        .filter(|(label, value)| *label != "username" && value.len() > 3)
+        .filter(|(_, value)| value.len() > 3)
     {
         assert!(!shown.contains(value), "{label} in {shown}");
     }
-    assert!(!shown.contains("fields"), "{shown}");
+    assert!(
+        !shown.contains("username") && !shown.contains("fields"),
+        "{shown}"
+    );
     let record = t
         .audit()
         .into_iter()

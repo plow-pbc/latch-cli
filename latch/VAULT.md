@@ -33,8 +33,8 @@ state folder or login is needed. Agents are refused with exit 4, but for
 back to the local vault.
 
 **An agent's `vault list --host NAME`** is a read, so it runs unjudged, and
-answers each item's id, title, a login's username and saved sites only,
-never a secret value. The owner's list is never judged.
+answers each item's id, title and saved sites only, never a username or a
+value. The owner's list is never judged.
 
 ```sh
 latch vault add --kind login --title Shop --site shop.example \
@@ -134,9 +134,8 @@ phone needs its live receiver. Without one, the command says to start
 `latch serve`. A private owner-only local socket creates the request in that
 receiver; the CLI can exit and the phone link stays live. It prints a link
 (and a QR code on a terminal) that adds the item from a phone, away from
-your machines. The values go from the phone straight to the host, never
-through Plow. An agent never receives a secret value; its `vault list`
-shows a login's username.
+your machines. The value goes from the phone straight to the host, never
+through Plow and never to an agent.
 
 ```sh
 latch vault link --host my-mac --kind login --title Shop --site shop.example \

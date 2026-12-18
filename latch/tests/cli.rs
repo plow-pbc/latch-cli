@@ -3939,9 +3939,8 @@ fn phone_request(
     })
 }
 
-/// An agent's list names each item's kind and a login's username, never a
-/// secret value, and narrows as the owner's does: the cards, or the logins
-/// saved for one site.
+/// An agent's list names each item's kind, never a value, and narrows as
+/// the owner's does: the cards, or the logins saved for one site.
 #[test]
 fn an_agents_vault_list_shows_kinds_and_narrows() {
     let plow = LivePlow::start();
@@ -3980,7 +3979,7 @@ fn an_agents_vault_list_shows_kinds_and_narrows() {
     );
     assert_eq!(
         list(&["--site", "crateandbarrel.com"])["items"],
-        json!([{"item": "v119", "kind": "login", "title": "Crate & Barrel", "username": "ada", "sites": ["crateandbarrel.com"]}])
+        json!([{"item": "v119", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com"]}])
     );
 }
 
@@ -4320,7 +4319,7 @@ fn an_agent_asks_for_a_login_by_phone_link_and_learns_only_its_state() {
     assert_eq!(code, Some(0), "{listed}");
     assert_eq!(
         listed["items"],
-        json!([{"item": "v1", "kind": "login", "title": "Shop (US)", "username": "ada@shop.example", "sites": ["shop.example"]}]),
+        json!([{"item": "v1", "kind": "login", "title": "Shop (US)", "sites": ["shop.example"]}]),
         "{listed}"
     );
 
