@@ -224,7 +224,6 @@ nonisolated struct AgentsList: Decodable, Equatable {
     struct Agent: Decodable, Equatable, Identifiable {
         struct Line: Decodable, Equatable {
             var number: String?
-            var name: String?
             /// Its persona's contact card (a vCard, photo included); nil
             /// for an unnamed line.
             var cardUrl: String?

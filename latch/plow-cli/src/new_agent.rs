@@ -1,5 +1,5 @@
 //! Setup's agent step: the person picks a free number, shown with its
-//! persona's name (the one on its contact card), and names their agent,
+//! persona's name, and names their agent (the name its contact card shows),
 //! that name by default;
 //! latch creates it with their owner login (plow never holds that login), the
 //! agent's line greets them, and its credential lands in
@@ -66,6 +66,11 @@ pub fn make(
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
     let default = default.unwrap_or_else(|| "Agent".into());
+    writeln!(
+        out,
+        "  The name you choose appears on its contact card and in every chat."
+    )
+    .ok();
     let (name, folder) = loop {
         let name = ask(input, out, &format!("  Name your agent [{default}]: "))?;
         let name = if name.is_empty() {
@@ -124,13 +129,6 @@ pub fn make(
                 let line = picked.take().ok_or_else(|| {
                     fail("Plow has no free number for an agent right now; try again later")
                 })?;
-                if !line.persona.is_empty() && line.persona != name {
-                    let persona = &line.persona;
-                    let note = format!(
-                        "  Note: {name}'s number goes by {persona}; its contact card shows that name."
-                    );
-                    writeln!(out, "{note}").ok();
-                }
                 let Line {
                     uid: line, number, ..
                 } = line;
@@ -546,6 +544,7 @@ esac
         assert!(said.contains("1) Elm      +15550000001\n"), "{said}");
         assert!(said.contains("2) Juniper  +15550000003\n"), "{said}");
         assert!(said.contains("Name your agent [Juniper]: "), "{said}");
+        assert!(said.contains("on its contact card"), "{said}");
         assert!(!said.contains("Note:"), "{said}");
         assert_eq!(made.unwrap().folder, dir.path().join("agents/juniper"));
         assert!(creates(dir.path())[0].contains("--name=Juniper --line ln_3"));
@@ -580,10 +579,6 @@ esac
         };
         assert!(refused.contains("--line ln_1") && replaced.contains("--line ln_3"));
         assert_ne!(key(refused), key(replaced));
-        assert!(
-            said.contains("Note: Robin's number goes by Juniper;"),
-            "{said}"
-        );
     }
 
     #[test]

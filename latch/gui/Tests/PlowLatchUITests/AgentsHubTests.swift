@@ -45,7 +45,9 @@ struct AgentsHubTests {
         let client = TwinsClient()
         let app = try await app(client)
         client.listing = listingFails ? .unreachable("Plow didn't answer") : nil
-        await app.removeAgent(try #require(app.agents?.last))
+        let twin = try #require(app.agents?.last)
+        #expect(Confirmation.removeAgent(twin).detail.hasPrefix(try #require(twin.phone)))
+        await app.removeAgent(twin)
         #expect(client.removals == ["00000000000000000000000000000002"])
         #expect(app.agents?.map(\.uid) == ["00000000000000000000000000000001"])
         #expect(app.agentRemoveError == nil)
@@ -72,18 +74,6 @@ struct AgentsHubTests {
         #expect(app.shownRow?.agent?.uid == "00000000000000000000000000000002")
         await app.removeAgent(try #require(app.shownRow?.agent))
         #expect(app.shownRow?.agent?.uid == "00000000000000000000000000000001")
-    }
-
-    // A line's name in Plow, else the handle, else the number (nil: as
-    // this Mac's region writes it).
-    @Test(arguments: [
-        (#"{"name":"Aspen","number":"+16505550136"}"#, "openclaw-test2", "Aspen"),
-        (#"{"name":"  ","number":"+16505550136"}"#, "openclaw-test2", "openclaw-test2"),
-        (#"{"name":null,"number":"+16505550136"}"#, "", nil),
-    ])
-    func anAgentIsCalledByItsLinesNameThenItsHandleThenItsNumber(_ line: String, _ handle: String, _ shown: String?) throws {
-        let agent: AgentsList.Agent = try Fixtures.decode(#"{"uid":"u1","name":"\#(handle)","kind":"cloud","line":\#(line)}"#)
-        #expect(agent.displayName == shown ?? PhoneNumber("+16505550136")?.formatted())
     }
 
     @Test func phoneNumbersAreWrittenAsTheirRegionWritesThem() {
@@ -160,7 +150,7 @@ struct NewAgentWaitTests {
         await flow.watch(app: app, waits: Array(repeating: .zero, count: polls))
         #expect(app.sheet == (found ? nil : .newAgent(flow)))
         #expect(app.selectedRow == (found ? "00000000000000000000000000000009" : nil))
-        #expect(app.shownRow?.agent?.displayName == (found ? "Willow" : "scout"))
+        #expect(app.shownRow?.name == (found ? "willow" : "scout"))
         #expect(client.listed == reads)
     }
 

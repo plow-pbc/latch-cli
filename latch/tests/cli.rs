@@ -4786,6 +4786,7 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
     let written = fs::read(&credential_file).unwrap();
     let unmakeable = credential_file.join("agent.env");
     let free = ["--name", "S", "--line", "ln_free"];
+    let long_name = "n".repeat(65);
     let with = |args: &[&'static str]| [&["agents", "new"], args, &free[..]].concat();
     let before = posts();
     for (args, exit, code) in [
@@ -4853,6 +4854,21 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
             "usage",
         ),
         (with(&["--own", "--token-file", "scout.token"]), 2, "usage"),
+        (
+            vec![
+                "agents",
+                "new",
+                "--own",
+                "--credential-file",
+                "x.env",
+                "--line",
+                "ln_free",
+                "--name",
+                &long_name,
+            ],
+            2,
+            "bad_name",
+        ),
         (with(&["--own"]), 2, "usage"),
         (with(&[]), 2, "usage"),
         (
