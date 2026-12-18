@@ -1,6 +1,6 @@
 # Install and first run
 
-Plow Computer Use lets your AI agents use a computer you trust: its files, programs,
+Plow for Mac lets your AI agents use a computer you trust: its files, programs,
 browser, Google account and, on a Mac, Messages and Contacts. That computer is
 a host. Its gatekeeper decides which of an agent's actions run: see
 [how it judges](how-latch-works.md#the-gatekeeper-and-the-device-rule).
@@ -9,7 +9,7 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 ## Install on a host
 
-On a Mac, [download Plow for Mac](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
+On a Mac, [download the app](https://releases.plow.co/latch-cli/Plow-Latch.dmg),
 open it and drag Plow Latch to Applications. It needs macOS 26 or later: on an
 older Mac, it shows you how to install in Terminal.
 
@@ -19,7 +19,7 @@ On Linux, or in Terminal on a Mac:
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh
 ```
 
-On a Mac, Plow for Mac installs as `/Applications/Plow Latch.app` and links `latch` to it
+On a Mac, the app installs as `/Applications/Plow Latch.app` and links `latch` to it
 at `~/.local/bin/latch`; on Linux, `latch` goes in `~/.local/bin`.
 The installer adds `~/.local/bin` to your `PATH`: open a new terminal to pick it up.
 
@@ -78,5 +78,5 @@ latch update
 ```
 
 An agent runs it with the `LATCH_STATE_DIR` it was installed with, if it has
-one. Plow Computer Use never updates on its own; Plow for Mac, each time it opens,
+one. `latch` never updates on its own; the app, each time it opens,
 installs `kitchen` and `plow` if missing and updates an older release.

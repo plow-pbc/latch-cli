@@ -135,7 +135,7 @@ it.
 When an agent acts on something you asked for, it cites your message, from
 any chat you share with it or from Swarm. For what a host judges, and how it
 reads that message, see
-[How Plow Computer Use works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How Plow for Mac works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 A Plow citation needs nothing more: the host reads it with its own Plow
 login. For Swarm citations, the host reads your messages as you: sign it
@@ -150,7 +150,7 @@ latch agents map my-agent @my-agent:plow.co
 
 Each host also keeps a device rule: what agents are always denied there,
 whatever a message says (“Never pay anyone or delete my photos”), for judged actions only. See
-[How Plow Computer Use works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How Plow for Mac works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 ## Built for agents
 
