@@ -46,10 +46,8 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 Spacer()
-                // Once this Mac's teams are listed, so none is made over one.
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
                     .help("Start a team on this Mac")
-                    .disabled(app.teams == nil)
                 Button("New Agent", systemImage: "plus") { app.sheet = .newAgent(NewAgent()) }
                     .help("Start a cloud agent by text")
             }
@@ -202,9 +200,6 @@ private struct TeamSection: View {
                     .help("Close \(team.name), keeping its folder and wiki")
             }
         }
-        // Nothing else while a start, stop or close runs, as a line given
-        // then would find the team as it was.
-        .disabled(app.teamsBusy.contains(team.id))
     }
 }
 

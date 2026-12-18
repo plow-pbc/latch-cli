@@ -132,7 +132,7 @@ pub(crate) fn write_kitchen_json(folder: &Path) -> Result<(), Failure> {
 
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
 /// none; any other file is refused, never replaced.
-pub(crate) fn kept_settings(folder: &Path) -> Result<Value, Failure> {
+fn kept_settings(folder: &Path) -> Result<Value, Failure> {
     let path = folder.join(".kitchen.json");
     // Never through a link: setup would copy whatever it points to here.
     let read = fs::File::options()
