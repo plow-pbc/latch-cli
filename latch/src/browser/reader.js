@@ -733,44 +733,40 @@
     }
     return { region, lines };
   };
-  // The fields an action submits, whole: every control its form submits,
-  // wherever it is drawn, else those of the part of the page it is in. A
-  // secret or vault-filled field shows only that it is hidden. All of them:
-  // the worker binds the confirmation to every one and shows the judge a few.
-  const submitted = (form, region) => {
-    const found = form ? new Set([...form.elements, ...form.querySelectorAll(INTERACTIVE)])
-      : region.querySelectorAll(INTERACTIVE);
-    const all = [...found].filter((f) => rendered(f) && FIELD_ROLES.includes(role(f)));
-    return all.map((f) => {
-      const item = describe(f);
-      const label = `${item.role} "${item.name}"`;
-      if (item.secret || item.filled) return { label, state: '(hidden)' };
-      if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-      const text = f.localName === 'select' ? item.value || ''
-        : f.isContentEditable ? f.innerText : f.value || '';
-      // A choice is bound by the value it submits too: two options may share a label.
-      const value = f.localName === 'select' ? { value: [...f.selectedOptions].map((o) => o.value) } : {};
-      return text.trim() ? { label, text, ...value } : { label, state: 'empty', ...value };
-    });
-  };
-  // What submitting sends: the state of every control of the form (else of
-  // the part of the page it is in), hidden ones included, read without
-  // running any of the page's code, a secret or vault-filled one only as
-  // hidden; and where to: the form's destination and, when one of its
-  // submit controls submits it, that control's overrides.
-  const sent = (form, region, around) => {
-    const controls = form ? new Set([...form.elements, ...form.querySelectorAll(INTERACTIVE)])
-      : region.querySelectorAll(INTERACTIVE);
-    const state = [...controls].map((f) => [f.name, f.type, f.disabled, f.checked,
+  // The controls an action submits, whole: every submittable control of its
+  // form, wherever it is drawn, and any other field in it; else every field
+  // and hidden input of the part of the page it is in.
+  const controlsOf = (form, region) => [...new Set(form
+    ? [...[...form.elements].filter((f) => f.matches('input, select, textarea, button')),
+      ...form.querySelectorAll(INTERACTIVE)]
+    : region.querySelectorAll(`${INTERACTIVE}, input[type=hidden]`))];
+  // The fields among them as the judge is shown them: a secret or
+  // vault-filled one only as hidden.
+  const submitted = (controls) => controls.filter((f) => rendered(f) && FIELD_ROLES.includes(role(f))).map((f) => {
+    const item = describe(f);
+    const label = `${item.role} "${item.name}"`;
+    if (item.secret || item.filled) return { label, state: '(hidden)' };
+    if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
+    const text = f.localName === 'select' ? item.value || ''
+      : f.isContentEditable ? f.innerText : f.value || '';
+    return text.trim() ? { label, text } : { label, state: 'empty' };
+  });
+  // What submitting sends, which the confirmation is bound to: the state of
+  // each control as it stands, a secret or vault-filled one only as hidden,
+  // a choice by the values it submits and a file as itself; and where: the
+  // form's destination attributes and its submitter's overrides, against
+  // the document's base. Read without running any of the page's code.
+  const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
+  const sent = (controls, form, by) => ({
+    form: form && uid(form),
+    to: form && [...attrs(form, ['action', 'method', 'target', 'enctype']),
+      ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI],
+    state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
       secret(f) || filled.has(f) ? '(hidden)'
-        : f.localName === 'select' ? [...f.selectedOptions].map((o) => o.value)
-          : f.files ? [...f.files].map((file) => [file.name, file.size])
-            : f.isContentEditable ? f.innerText : f.value]);
-    const by = form && around.form === form && around.matches(SUBMIT_BUTTONS) ? around : null;
-    const to = form && [form.action, form.method, form.target, form.enctype,
-      by?.formAction, by?.formMethod, by?.formTarget, by?.formEnctype];
-    return { form: form && uid(form), to, state };
-  };
+        : f.localName === 'select' ? [...f.selectedOptions].filter((o) => !o.matches(':disabled')).map((o) => o.value)
+          : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size])
+            : f.isContentEditable ? f.innerText : f.value]),
+  });
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
   // With `fields`, also the fields it submits, and what submitting sends.
@@ -784,9 +780,11 @@
     if (enter) ({ actsOn, around } = enterOn(el, form));
     else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
     const { region, lines } = contextOf(around, form);
+    const controls = fields ? controlsOf(form, region) : [];
+    const by = around.form === form && around.matches(SUBMIT_BUTTONS) ? around : null;
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      region: uid(region), submitted: fields ? submitted(form, region) : undefined,
-      sent: fields ? sent(form, region, around) : undefined, secret: secret(el) };
+      region: uid(region), submitted: fields ? submitted(controls) : undefined,
+      sent: fields ? sent(controls, form, by) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------

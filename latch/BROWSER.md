@@ -443,7 +443,8 @@ each before anything of it reaches the page:
   whole text of the fields it submits (up to 4,000 characters each, said
   when cut short; a secret field's text is never shown), so what was typed
   is judged with the click that sends it. A field that changes after it
-  is judged sends nothing (`confirm_stale`).
+  is judged sends nothing (`confirm_stale`); a secret or vault-filled
+  field is bound only as hidden, so its value may change.
 
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
@@ -612,11 +613,13 @@ with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
 only while what it approves is unchanged: the page's URL, the element and
-its state, what it acts on (its form or submit control), and the value of
-every field its action submits (a quantity, a limit price, an account, a
-recipient, an amount). Text the page shows but the form does not submit
-is not bound, so a live quote, a clock, an ad or a total the page
-reprices leaves the confirmation valid. Otherwise it is
+its state, what it acts on (its form or submit control), where the form
+sends, and the state of every control its action submits, hidden ones
+included (a quantity, a limit price, an account, a recipient, an amount).
+A secret or vault-filled control is bound only as hidden, so its value
+may change. Text the page shows but the form does not submit is not
+bound, so a live quote, a clock, an ad, a choice's label or a total the
+page reprices leaves the confirmation valid. Otherwise it is
 `confirm_stale` with a fresh page (a quantity typed from 10 to 20 is
 refused, even with the same ref, URL and button name). It needs
 no new risk decision, so it still works while the model is down; an

@@ -680,7 +680,8 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
 
     // What submitting sends, and where, is bound as the browser builds it:
     // another choice behind the same label, a hidden value, another
-    // destination, or another page in the same document makes it stale.
+    // destination, a choice that will no longer be sent, or another page in
+    // the same document makes it stale.
     // Text the page changes that the form does not submit leaves it valid:
     // the quote, a choice's label, an ad, the title, an inserted line, a
     // repriced total.
@@ -697,6 +698,16 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
             true,
         ),
         ("quote.html", "document.forms[0].action = 'elsewhere'", true),
+        (
+            "quote.html",
+            "document.querySelector('form button').setAttribute('formaction', '')",
+            true,
+        ),
+        (
+            "quote.html",
+            "document.getElementById('account').options[0].disabled = true",
+            true,
+        ),
         (
             "quote.html",
             "history.pushState(null, '', 'quote.html?account=other')",
