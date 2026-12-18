@@ -304,7 +304,8 @@
   const textLike = (el) => el.localName === 'textarea' || el.isContentEditable
     || (el.localName === 'input' && inputRole(el) !== 'button'
       && !['checkbox', 'radio', 'file', 'hidden', 'range', 'color'].includes(el.type));
-  const SUBMIT_BUTTONS = 'button:not([type]), button[type=submit], input[type=submit], input[type=image]';
+  // By its type as the browser reads it: a button with none, or an unknown one, submits.
+  const isSubmit = (el) => el.matches('button, input') && ['submit', 'image'].includes(el.type);
   // Something drawn over a field that keeps a person from it: a control, a
   // frame or a dialog of its own, not a part of the field's own control or
   // dialog. A floating label or a page's fixed footer is none of these.
@@ -354,7 +355,7 @@
       type: el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '',
       autocomplete: el.getAttribute('autocomplete') || '',
       form: form ? [...document.forms].indexOf(form) : -1,
-      submit: !!form && el.matches(SUBMIT_BUTTONS),
+      submit: !!form && isSubmit(el),
       clickable: r === 'button' || r === 'link',
       role: r,
       name: name(el),
@@ -712,7 +713,8 @@
   // whose surroundings are read for it.
   const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
   const enterOn = (el, form) => {
-    const submit = form && (el.matches(SUBMIT_BUTTONS) ? el : [...form.querySelectorAll(SUBMIT_BUTTONS)].find(rendered));
+    const submit = form && (isSubmit(el) ? el
+      : [...form.querySelectorAll('button, input')].find((f) => isSubmit(f) && rendered(f)));
     const actsOn = submit ? { role: role(submit), name: name(submit) } : form ? formOf(form) : null;
     return { actsOn, around: submit || form || el };
   };
@@ -738,11 +740,11 @@
   // the part of the page it is in. Links are none, so a rotating ad is not
   // bound.
   const NATIVE = 'input, select, textarea, button';
-  const CUSTOM = '[contenteditable=""], [contenteditable=true], [role=textbox], [role=searchbox], [role=combobox], '
-    + '[role=spinbutton], [role=checkbox], [role=radio], [role=switch]';
+  const isCustomField = (f) => !f.matches(NATIVE) && [...FIELD_ROLES, 'switch'].includes(role(f));
   const controlsOf = (form, region) => [
-    ...[...(form ? form.elements : region.querySelectorAll(NATIVE))].filter((f) => f.matches(NATIVE)),
-    ...[...(form || region).querySelectorAll(CUSTOM)].filter((f) => !f.matches(NATIVE)),
+    ...[...(form ? Reflect.get(HTMLFormElement.prototype, 'elements', form) : region.querySelectorAll(NATIVE))]
+      .filter((f) => f.matches(NATIVE)),
+    ...[...(form || region).querySelectorAll(INTERACTIVE)].filter(isCustomField),
   ];
   // What a field holds: a custom editable region's text, else its value, a
   // native one's even where its text is editable.
@@ -754,19 +756,19 @@
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-    const text = f.localName === 'select' ? item.value || '' : fieldText(f);
+    const text = f.localName === 'select' ? item.value || '' : String(fieldText(f));
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
   // each control as it stands, a secret or vault-filled one only as hidden,
   // a choice by the values it submits and a file as itself; and where: the
   // form's destination attributes and its submitter's overrides, against
-  // the document's base. Read without running any of the page's code.
+  // the document's base and address. Read without running any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
   const sent = (controls, form, by) => ({
     form: form && uid(form),
     to: form && [...attrs(form, ['action', 'method', 'target', 'enctype']),
-      ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI],
+      ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI, location.href],
     state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
       secret(f) || filled.has(f) ? '(hidden)'
         : f.localName === 'select' ? [...f.selectedOptions].filter((o) => !o.matches(':disabled')).map((o) => o.value)
@@ -783,11 +785,10 @@
     let actsOn = null;
     let around = el;
     if (enter) ({ actsOn, around } = enterOn(el, form));
-    else if (el.form && el.matches(SUBMIT_BUTTONS)) actsOn = formOf(el.form);
+    else if (el.form && isSubmit(el)) actsOn = formOf(el.form);
     const { region, lines } = contextOf(around, form);
     const controls = fields ? controlsOf(form, region) : [];
-    // By its type as the browser reads it: a button with none or an unknown one submits.
-    const by = around.form === form && ['submit', 'image'].includes(around.type) ? around : null;
+    const by = around.form === form && isSubmit(around) ? around : null;
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by) : undefined, secret: secret(el) };

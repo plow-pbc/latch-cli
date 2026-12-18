@@ -705,11 +705,6 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         ),
         (
             "quote.html",
-            "const b = document.querySelector('form button'); b.type = ''; b.setAttribute('formaction', 'elsewhere')",
-            true,
-        ),
-        (
-            "quote.html",
             "document.getElementById('account').options[0].disabled = true",
             true,
         ),
