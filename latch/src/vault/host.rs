@@ -237,13 +237,14 @@ fn switch(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result
 /// How an agent signs in with a login the owner saved, or pays with a card.
 const SIGN_IN: &str = "To sign in with a login, run `latch browser fill` without --item on its site's sign-in page (`latch skill`, \"Signing in\"); at a checkout, `observe` lists the cards under `fill.items` and `fill --item` takes one";
 
-/// The vault as an agent sees it: each item's id, kind, title and saved
-/// sites, never a value or a username, and how to use one.
+/// An item as an agent sees it: id, kind, title and sites, never a value.
+fn agent_item(meta: &super::item::Meta) -> Value {
+    json!({"item": meta.item, "kind": meta.kind, "title": meta.title, "sites": meta.sites})
+}
+
+/// The vault as an agent sees it, and how to use an item.
 fn for_agent(items: &[super::item::Meta]) -> Value {
-    let items: Vec<Value> = items
-        .iter()
-        .map(|meta| json!({"item": meta.item, "kind": meta.kind, "title": meta.title, "sites": meta.sites}))
-        .collect();
+    let items: Vec<Value> = items.iter().map(agent_item).collect();
     json!({"items": items, "next": SIGN_IN})
 }
 
@@ -369,8 +370,7 @@ pub(super) fn create(
     let item = json!({"kind": "login", "title": args["title"], "sites": args["sites"],
                       "values": values});
     let meta = vault.with(|store| store.add(item_from(&item)?))?;
-    let mut made = json!({"item": meta.item, "kind": meta.kind, "title": meta.title,
-                          "sites": meta.sites});
+    let mut made = agent_item(&meta);
     audit.extend(made.as_object().unwrap().clone());
     audit.insert("username".into(), json!(meta.username));
     audit.insert("revision".into(), json!(meta.revision));
