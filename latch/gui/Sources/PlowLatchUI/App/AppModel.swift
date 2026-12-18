@@ -145,6 +145,7 @@ final class AppModel {
         case .startHosting: await startHosting()
         case .stopHost: await stopHost()
         case let .removeAgent(agent): await removeAgent(agent)
+        case let .closeTeam(team, agent): await closeTeam(team, agent: agent)
         case let .removeVaultItem(item, host): await removeVaultItem(item, on: host)
         case let .removeDevice(device): await removeDevice(device.name)
         }
@@ -672,6 +673,27 @@ final class AppModel {
         await refreshStatus()
     }
 
+    /// kitchen and plow, which the app keeps installed and current beside
+    /// latch: while latch sees to them, what they are, or why it couldn't.
+    enum ClisState: Equatable {
+        case running
+        case done(Clis)
+        case failed(LatchError)
+    }
+
+    private(set) var clis: ClisState?
+
+    /// `latch clis`, at launch and again on Retry; nothing else waits on it.
+    func ensureClis() async {
+        guard !still, clis != .running else { return }
+        clis = .running
+        switch await Self.result({ try await self.client.clis() }) {
+        case let .success(found)?: clis = .done(found)
+        case let .failure(error)?: clis = .failed(error)
+        case nil: clis = nil
+        }
+    }
+
     /// Finishing an install `status --local` says is unfinished, as an
     /// app dragged from the disk image's is: while it runs, or how it failed.
     enum FinishInstall: Equatable {
@@ -858,10 +880,17 @@ final class AppModel {
     /// Starts a stopped team, or stops a running one; then the teams are
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
+        await changeTeam(team, running ? "start" : "stop") { kitchen in
+            running ? try await kitchen.start(team) : try await kitchen.stop(team)
+        }
+    }
+
+    /// Runs a start, stop or close of `team`, one at a time, saying why it
+    /// failed; then the teams are read again, whichever way it went.
+    private func changeTeam(_ team: Team, _ verb: String, _ run: (Kitchen) async throws -> Void) async {
         guard let kitchen, teamsBusy.insert(team.id).inserted else { return }
-        let done = await Self.result({ running ? try await kitchen.start(team) : try await kitchen.stop(team) })
-        if case let .failure(error)? = done {
-            teamFailure = TeamFailure(title: running ? "Couldn't start \(team.name)" : "Couldn't stop \(team.name)", error: error)
+        if case let .failure(error)? = await Self.result({ try await run(kitchen) }) {
+            teamFailure = TeamFailure(title: "Couldn't \(verb) \(team.name)", error: error)
         }
         await refreshTeams()
         teamsBusy.remove(team.id)
@@ -869,9 +898,9 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
-        guard let command = team.attachCommand, let kitchen else { return }
+        guard let kitchen else { return }
         do {
-            open(try kitchen.terminalScript(command, team: team.id))
+            open(try kitchen.terminalScript(team: team.id))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }
@@ -879,6 +908,95 @@ final class AppModel {
 
     /// For snapshots: as `kitchen ls` said.
     func stage(teams: [Team]) { self.teams = teams }
+
+    /// The lines a new agent of yours can take.
+    func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
+
+    /// A team in `folder`, made if it isn't there, its lead on `line` if one
+    /// is given; then Terminal shows the lead, for whatever Claude asks.
+    func newTeam(in folder: String, line: AgentLine?) async throws {
+        guard let kitchen else { return }
+        if teams?.contains(where: { $0.cwd == folder }) == true {
+            throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+        }
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        if let line { try await giveAgent(on: line, in: folder, using: kitchen) }
+        try await kitchen.open(folder)
+        await refreshTeams()
+        guard let team = teams?.first(where: { $0.cwd == folder }) else {
+            throw LatchError.unreachable("Kitchen didn't list the new team.")
+        }
+        openInTerminal(team)
+    }
+
+    /// Gives a team's lead an agent on `line`. A team kitchen lists as
+    /// running now, however it was when asked, restarts to take it up, then
+    /// Terminal shows the lead; any other takes it up when it starts.
+    func giveLine(_ line: AgentLine, to team: Team) async throws {
+        guard let kitchen else { return }
+        try await giveAgent(on: line, in: team.cwd, using: kitchen)
+        await refreshTeams()
+        guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
+        let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
+        await refreshTeams()
+        if case let .failure(error)? = restarted { throw error }
+        openInTerminal(team)
+    }
+
+    /// A new agent of yours on `line`, named after the folder, with its
+    /// credential in the folder's `.plow`, and the folder made ready for the
+    /// team's lead to speak as it (`Kitchen.prepare`).
+    private func giveAgent(on line: AgentLine, in folder: String, using kitchen: Kitchen) async throws {
+        // Checked first: kitchen missing, or plow missing or too old
+        // (`Kitchen.prepare`), stops this before a line is claimed.
+        let home = "\(folder)/.plow"
+        if (try? FileManager.default.attributesOfItem(atPath: "\(home)/agent.env")) != nil {
+            throw LatchError.unreachable("\(home)/agent.env already holds an agent's credential. No agent was created.")
+        }
+        _ = try kitchen.program()
+        try await kitchen.prepare(folder, check: true)
+        try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // The folder may be a git checkout: nothing in `.plow` is committed,
+        // unless the owner wrote ignore rules of their own there.
+        do {
+            try Data("*\n".utf8).write(to: URL(filePath: "\(home)/.gitignore"), options: .withoutOverwriting)
+        } catch CocoaError.fileWriteFileExists {}
+        let name = URL(filePath: folder).lastPathComponent
+        // Kept in the app's private folder, which a release host's workers
+        // can't read (a dev build's sits under the checkout's .dev); the
+        // team's folder links to it, where kitchen and plow look.
+        let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
+        _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        // Listed whatever follows, so it can be found and removed.
+        await refreshAgents()
+        do {
+            try FileManager.default.createSymbolicLink(atPath: "\(home)/agent.env", withDestinationPath: kept)
+            try await kitchen.prepare(folder)
+        } catch {
+            let cause = LatchError.from(error)
+            throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
+        }
+    }
+
+    /// Asks to close `team`, naming the agent its row shows, to be removed
+    /// with it: the account's agents are read again first if they lack the
+    /// one its folder names, and Close waits on a read that fails.
+    func askClose(_ team: Team) async {
+        if let uid = team.agentUID, agents?.contains(where: { $0.uid == uid }) != true {
+            await refreshAgentList()
+            if agentsError != nil { return }
+        }
+        ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
+    }
+
+    /// Closes a team (`kitchen close`; its folder and wiki stay) and
+    /// removes its lead's agent, if it has one, freeing its line.
+    func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
+        await changeTeam(team, "close") { kitchen in
+            try await kitchen.close(team)
+            if let agent { await removeAgent(agent) }
+        }
+    }
 
     /// Each cloud agent kind's name in Plow's catalog, by its id.
     private(set) var agentKinds: [String: String]?
@@ -921,6 +1039,11 @@ final class AppModel {
         self.installingUpdate = installingUpdate
         installUpdateError = error
         updateInstalled = installed
+    }
+
+    /// For snapshots: kitchen and plow as latch last saw to them.
+    func stage(clis: ClisState) {
+        self.clis = clis
     }
 
     /// For snapshots: the app finishing its install, or how that failed.

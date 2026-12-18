@@ -213,13 +213,13 @@ const ENTRIES: &[Entry] = &[
         connector: None,
         examples: &[
             ex(
-                "An agent you run yourself",
+                "An agent you run yourself (STATE_DIR: the state_dir `latch status --local` prints)",
                 &[
                     "agents",
                     "new",
                     "--own",
                     "--credential-file",
-                    "~/.latch/agents/scout.env",
+                    "STATE_DIR/agents/scout.env",
                     "--name",
                     "Scout",
                     "--line",
@@ -227,13 +227,13 @@ const ENTRIES: &[Entry] = &[
                 ],
             ),
             ex(
-                "An address a container can reach",
+                "An address a container can reach (STATE_DIR as above)",
                 &[
                     "agents",
                     "new",
                     "--own",
                     "--credential-file",
-                    "~/.latch/agents/scout.env",
+                    "STATE_DIR/agents/scout.env",
                     "--agent-api-url",
                     "http://host.docker.internal:18934",
                     "--name",

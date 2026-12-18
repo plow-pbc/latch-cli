@@ -22,12 +22,15 @@ extension LatchClient {
     func removeDevice(_ name: String) async throws { throw LatchError.unreachable("not scripted") }
     func updateCheck() async throws -> UpdateCheck { throw LatchError.unreachable("not scripted") }
     func update(tag: String?) async throws -> UpdateResult { throw LatchError.unreachable("not scripted") }
+    func clis() async throws -> Clis { throw LatchError.unreachable("not scripted") }
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { throw LatchError.unreachable("not scripted") }
     func agentCatalog() async throws -> AgentCatalog { throw LatchError.unreachable("not scripted") }
     func agentStartByText() async throws -> AgentStartByText { throw LatchError.unreachable("not scripted") }
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("not scripted") }
     func removeAgent(_ uid: String) async throws { throw LatchError.unreachable("not scripted") }
+    func agentLines() async throws -> [AgentLine] { throw LatchError.unreachable("not scripted") }
+    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent { throw LatchError.unreachable("not scripted") }
     func vaultImportPreview(_ file: URL, vaults: [String], host: String?) async throws -> ImportPreview { throw LatchError.unreachable("not scripted") }
     func vaultImport(_ file: URL, picks: [Int], expect: String, vaults: [String], host: String?) async throws -> ImportResult { throw LatchError.unreachable("not scripted") }
     func auditShot(_ record: String, shot: String, host: String?) async throws -> Data { throw LatchError.unreachable("not scripted") }

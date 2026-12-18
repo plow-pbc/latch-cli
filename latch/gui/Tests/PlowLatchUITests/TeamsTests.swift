@@ -56,9 +56,9 @@ struct TeamsTests {
         }
 
         var kitchen: Kitchen {
-            Kitchen(run: { arguments in
-                self.ran.withLock { $0.append(arguments) }
-                guard arguments == ["ls"] else { return Data("{}".utf8) }
+            Kitchen(run: { run in
+                self.ran.withLock { $0.append(run.arguments) }
+                guard run.arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
                 return Data(self.listed.utf8)
             }, program: { self.program }, scripts: folder)
@@ -113,16 +113,12 @@ struct TeamsTests {
     }
 
     // Open in Terminal opens a script that runs the team's attach command
-    // with the kitchen the app found, even on a PATH without it; a team
-    // with none opens nothing.
+    // with the kitchen the app found, even on a PATH without it.
     @Test func openInTerminalRunsTheTeamsAttachCommand() async throws {
         let app = await app(try Runner().kitchen)
         var opened: [URL] = []
         app.open = { opened.append($0) }
-        let teams = try #require(app.teams)
-        app.openInTerminal(teams[0])
-        #expect(opened.isEmpty)
-        app.openInTerminal(teams[2])
+        app.openInTerminal(try #require(app.teams?.last))
         let script = try #require(opened.first)
         #expect(script.path.contains("/.dev/tests/teams "))
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()

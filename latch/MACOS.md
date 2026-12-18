@@ -202,7 +202,7 @@ the link the installer checks is `~/.local/bin/latch`. The installer:
 
 So on macOS the app is replaced as a unit and the binary is never copied
 anywhere else. Every install and update also writes these outside the
-bundle, into the state folder (`~/.latch`, or `--state-dir`):
+bundle, into the state folder:
 
 - gog, `plugins/gog/<version>/`;
 - the Messages reader, `plugins/messages/<latch version>/latch-messages`: a
@@ -210,6 +210,17 @@ bundle, into the state folder (`~/.latch`, or `--state-dir`):
   its sha256 is the one latch was built with. The release workflow signs
   the reader with Plow's Developer ID and notarizes it with the app;
 - the browser engines, `plugins/cft/` and `plugins/camoufox/`.
+
+On each launch the app runs `latch clis` (internal, `src/update/clis.rs`):
+`kitchen` or `plow` missing from `~/.local/bin` is installed by its
+release's `install.sh` (plow's with `--no-setup`, editing no shell
+profile), run only once the release's signed `SHA256SUMS` lists it; an
+older one is updated by
+`kitchen update`, or for plow, which has no updater, by its newer release's
+`install.sh`. A plow from before releases were numbered (`0.1.0 (commit
+…)`) counts as older; a local build of either says `local` and is kept. A
+failure shows in Settings with Retry. A latch built from a
+checkout leaves both alone.
 
 ## Dev and CI builds
 

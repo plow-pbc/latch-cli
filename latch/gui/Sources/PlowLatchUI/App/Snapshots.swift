@@ -89,12 +89,17 @@ nonisolated struct FakeLatchClient: LatchClient {
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try Fixtures.decode(Fixtures.updateCheck) }
     func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
+    func clis() async throws -> Clis { try Fixtures.decode(Fixtures.clis) }
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("a still") }
     func agentStartByText() async throws -> AgentStartByText { try Fixtures.decode(Fixtures.startByText) }
     func removeAgent(_ uid: String) async throws {}
+    func agentLines() async throws -> [AgentLine] { [] }
+    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+        throw LatchError.unreachable("not here")
+    }
 }
 
 extension Fixtures {
@@ -224,6 +229,7 @@ nonisolated enum Fixtures {
     // `latch devices` (the studio account's, laptop logged in without hosting),
     // `update --check` and `agents catalog`: real runs.
     static let devices = #"{"devices":[{"key":"0cdaf3c7601ab886e37b9835cfe9902617aeed88ffd3d066b11bc77eef548b29","kind":"device","name":"laptop","relay_url":null,"last_seen_at":"2026-10-22T22:05:50.582906Z","online":true},{"key":"78d8cd12e343e28d70b1da3ac8a0bb8c37593b5f8d535a58b716b776a91f2edc","kind":"device","name":"pi-kitchen","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:30.037004Z","online":true},{"key":"b58ac41605d91211b1d5c052addea8d6e7b81702d4902f746e6d639e38909364","kind":"device","name":"sidecar","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:33.384336Z","online":true},{"key":"6b55a78fcd1400f6ac14f129cd1825744125406e25a2892be4abda157baaa23f","kind":"device","name":"studio","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:26.724881Z","online":true}]}"#
+    static let clis = #"{"clis":[{"name":"kitchen","build":37},{"name":"plow","build":15}]}"#
     static let updateCheck = #"{"available":false,"current":null,"latest":{"build":138,"tag":"v0.1.0-138"}}"#
     /// `audit`'s records moved so the newest is an hour old: today's, in a
     /// still taken any day.
@@ -794,6 +800,23 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
+            // New Team with a line picked, with no line free, and a line
+            // for a running team.
+            let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
+            let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
+            let sheets: [(String, TeamSheet, [AgentLine])] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
+            ]
+            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+                let app = try await app(Fixtures.trio)
+                sheet.name = sheet.team == nil ? "research" : ""
+                sheet.wantsLine = true
+                (sheet.lines, sheet.line) = (lines, lines.first?.uid)
+                try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
+                                 file: output.appending(path: "\(name)-\(mode).png"))
+            }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
             if wanted(menu) {
                 let app = try await app(Fixtures.trio)
@@ -1041,6 +1064,16 @@ package enum SnapshotRunner {
                 let app = try settingsApp(status: status, account: Fixtures.studioHosts, chosen: nil, checked: checked)
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 300), dark: dark,
                                        file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+            }
+            // kitchen and plow in Settings: installed, and a failed download.
+            let clisOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
+                message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json: error sending request"))
+            let clisStates: [(String, AppModel.ClisState)] = [("done", .done(try Fixtures.decode(Fixtures.clis))), ("failed", .failed(clisOffline))]
+            for (name, state) in clisStates {
+                let app = try settingsApp(status: Fixtures.serving, account: Fixtures.studioHosts, chosen: nil, checked: true)
+                app.stage(clis: state)
+                try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 400), dark: dark,
+                                       file: output.appending(path: "29-clis-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
             // A newer build found: the toolbar's pill, the sidebar's card,
             // Home and Settings; then installing it, and the install failing.

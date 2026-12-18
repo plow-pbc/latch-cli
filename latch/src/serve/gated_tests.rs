@@ -693,12 +693,23 @@ async fn a_get_reads_any_readable_path_in_home_and_never_a_hidden_one() {
     std::os::unix::fs::symlink(t.state.join("key"), home.join("key-link")).unwrap();
     std::fs::create_dir_all(home.join(".swarm/owner/sam")).unwrap();
     std::fs::write(home.join(".swarm/owner/sam/backup_key"), "made-up key").unwrap();
+    // On macOS, a team lead's credential kept in the Mac app's private
+    // folder, through the link to it in the team's folder.
+    let kept = home.join("Library/Application Support/Plow/agents/a1/agent.env");
+    std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+    std::fs::write(&kept, "PLOW_AGENT_TOKEN=made-up").unwrap();
+    std::fs::create_dir_all(home.join("team/.plow")).unwrap();
+    std::os::unix::fs::symlink(&kept, home.join("team/.plow/agent.env")).unwrap();
+    let lead = cfg!(target_os = "macos").then_some("~/team/.plow/agent.env");
     let key = t.state.join("key");
     for hidden in [
         key.to_str().unwrap(),
         "~/key-link",
         "~/.swarm/owner/sam/backup_key",
-    ] {
+    ]
+    .into_iter()
+    .chain(lead)
+    {
         let (answer, _) = t
             .call(&agent, "file_get", json!({"remote_path": hidden}))
             .await;

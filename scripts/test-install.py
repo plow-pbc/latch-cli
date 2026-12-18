@@ -106,7 +106,8 @@ class BinaryInstall(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             root = Path(directory)
             home = root / "home"
-            state = home / ".latch" if no_args else root / "state"
+            # A fresh host keeps its state in ~/.plow/host.
+            state = home / ".plow/host" if no_args else root / "state"
             # On this fixture OS Camoufox has no build: says so.
             setup, binary, tools = fixture(root, state, "#!/bin/sh\necho installed-fixture\n")
             options = [] if no_args else ["--state-dir", str(state)]
@@ -130,6 +131,7 @@ class BinaryInstall(unittest.TestCase):
             self.assertEqual(subprocess.check_output([str(destination)], text=True), "installed-fixture\n")
             if custom:
                 self.assertFalse((home / ".local/bin/latch").exists())
+            self.assertFalse((home / ".latch").exists())
             again = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(again.returncode, 0, again.stderr)
             self.assertIn("latch already installed", again.stdout)

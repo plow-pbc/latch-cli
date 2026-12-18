@@ -7,6 +7,8 @@ import UniformTypeIdentifiers
 /// action. The model keeps it; the window presents it.
 enum MainSheet: Equatable {
     case newAgent(NewAgent)
+    /// New Team, or a line for a team.
+    case team(TeamSheet)
     case vaultItem(VaultEditor)
     /// Import, walked through from where the passwords are now.
     case importGuide(ImportGuide)
@@ -16,6 +18,7 @@ enum MainSheet: Equatable {
     static func == (a: MainSheet, b: MainSheet) -> Bool {
         switch (a, b) {
         case let (.newAgent(a), .newAgent(b)): a === b
+        case let (.team(a), .team(b)): a === b
         case let (.vaultItem(a), .vaultItem(b)): a === b
         case let (.importGuide(a), .importGuide(b)): a === b
         case let (.confirm(a), .confirm(b)): a == b
@@ -29,6 +32,7 @@ enum Confirmation: Equatable {
     case startHosting
     case stopHost
     case removeAgent(AgentsList.Agent)
+    case closeTeam(Team, agent: AgentsList.Agent?)
     case removeVaultItem(VaultList.Item, on: HostEntry)
     case removeDevice(DeviceList.Device)
 
@@ -37,6 +41,7 @@ enum Confirmation: Equatable {
         case .startHosting: "Start hosting on this Mac?"
         case .stopHost: "Stop Plow on this Mac?"
         case let .removeAgent(agent): "Remove \(agent.name)?"
+        case let .closeTeam(team, _): "Close \(team.name)?"
         case let .removeVaultItem(item, host): "Remove “\(item.title)” from \(host.name)?"
         case let .removeDevice(device): "Remove “\(device.name)” from your account?"
         }
@@ -49,6 +54,9 @@ enum Confirmation: Equatable {
         case let .removeAgent(agent):
             "\(agent.phone ?? "Its line") is freed, its credential stops working at once and its chats are closed."
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
+        case let .closeTeam(_, agent):
+            "Its teammates, tickets and notes are deleted; its folder and wiki stay."
+                + (agent.map { " \($0.name) is removed from your account. Its chats close, its credential stops working and its line is freed." } ?? "")
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
@@ -59,6 +67,7 @@ enum Confirmation: Equatable {
         case .startHosting: "Start Hosting"
         case .stopHost: "Stop"
         case .removeAgent, .removeVaultItem, .removeDevice: "Remove"
+        case .closeTeam: "Close"
         }
     }
 
@@ -124,6 +133,7 @@ struct AppKitSheets: SheetPresenting {
         case .googleSignIn: present(GoogleSignInSheet(), wanted, over: controller)
         case .finishInstall: present(FinishInstallSheet(), wanted, over: controller)
         case let .sheet(.newAgent(flow)): present(NewAgentSheet(flow: flow), wanted, over: controller)
+        case let .sheet(.team(flow)): present(TeamSheetView(flow: flow), wanted, over: controller)
         case let .sheet(.vaultItem(editor)): present(VaultItemSheet(editor: editor), wanted, over: controller)
         case let .sheet(.importGuide(guide)):
             present(ImportGuideSheet(guide: guide) { [weak self, weak guide] in

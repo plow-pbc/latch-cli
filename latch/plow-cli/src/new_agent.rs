@@ -114,7 +114,7 @@ pub fn make(
     if env.exists() {
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
-            finish_create(&folder, &env)?;
+            finish_create(&folder)?;
         }
         let agent = existing(latch, folder, &env)?;
         ready(&agent, false, input)?;
@@ -183,7 +183,7 @@ pub fn make(
         });
         let failure = match made {
             Ok(made) => {
-                finish_create(&folder, &env)?;
+                finish_create(&folder)?;
                 let agent = Agent {
                     folder,
                     name: text(&made, "/agent/name"),
@@ -265,20 +265,44 @@ fn uid(env: &Path) -> Result<String, Failure> {
     Ok(uid.trim().to_string())
 }
 
-/// Ends the create pending in `folder`, whose credential latch saved: the
-/// new agent's first session there will deliver what was said to it since
-/// it was made (its record kept under the key kitchen's sous will use: the
-/// folder's real path, the base of the credential in its `.plow`). The
-/// credential's entry and that record are on disk before the pending
-/// create, the key that recovers them, goes.
-fn finish_create(folder: &Path, env: &Path) -> Result<(), Failure> {
+/// Ends the create pending in `folder`, whose credential latch saved
+/// (`seed`). The credential's entry and its record are on disk before the
+/// pending create, the key that recovers them, goes.
+fn finish_create(folder: &Path) -> Result<(), Failure> {
+    seed(folder)?;
+    let _ = fs::remove_file(folder.join(".plow").join("setup.json"));
+    Ok(())
+}
+
+/// For an agent just made in `folder` other than by setup, its credential
+/// in the folder's `.plow`: the folder's `.kitchen.json` and plow's plugin,
+/// as setup writes them, and its first session there delivers (`seed`).
+/// With `check`, before the agent is made, it writes nothing, and fails
+/// while a setup there is still making an agent, whose retry another
+/// agent's credential would end.
+pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
+    if !check {
+        seed(folder)?;
+        crate::background::write_kitchen_json(folder)?;
+    } else if folder.join(".plow").join("setup.json").exists() {
+        return Err(fail(format!(
+            "plow setup in {} hasn't finished; run it again there",
+            folder.display()
+        )));
+    }
+    Ok(serde_json::json!({"target": "claude", "folder": folder}))
+}
+
+/// For the agent whose credential is in `folder`'s `.plow`, just made:
+/// its first session there will deliver what was said to it since it was
+/// made (its record kept under the key kitchen's sous will use: the
+/// folder's real path, the base of the credential in its `.plow`).
+fn seed(folder: &Path) -> Result<(), Failure> {
     let home = folder.join(".plow");
     let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
     let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
     let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
-    crate::claude::seed(&home, &real, &base, &uid(env)?)?;
-    let _ = fs::remove_file(home.join("setup.json"));
-    Ok(())
+    crate::claude::seed(&home, &real, &base, &uid(&home.join("agent.env"))?)
 }
 
 /// The folder's agent, already made: shown by latch from the uid its file

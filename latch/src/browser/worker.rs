@@ -184,8 +184,15 @@ pub fn run(
         };
         Ok(match engine {
             "camoufox" => {
-                let browser =
-                    Camoufox::launch(&state_dir, &profile, &scratch, headless, display, &proxy()?)?;
+                let browser = Camoufox::launch(
+                    &state_dir,
+                    &profile,
+                    &scratch,
+                    headless,
+                    super::camoufox::screen(headless),
+                    display,
+                    &proxy()?,
+                )?;
                 let ready = json!({
                     "engine": CAMOUFOX.engine,
                     "version": CAMOUFOX.version,

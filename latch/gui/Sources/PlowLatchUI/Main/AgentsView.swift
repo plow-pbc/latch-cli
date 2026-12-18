@@ -46,6 +46,8 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 Spacer()
+                Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
+                    .help("Start a team on this Mac")
                 Button("New Agent", systemImage: "plus") { app.sheet = .newAgent(NewAgent()) }
                     .help("Start a cloud agent by text")
             }
@@ -177,6 +179,7 @@ private struct Row: View {
 /// A team's folder and state, with what can be done to it now.
 private struct TeamSection: View {
     var team: Team
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         Section("Team on this Mac") {
@@ -186,6 +189,15 @@ private struct TeamSection: View {
                 TeamActions(team: team)
             } label: {
                 TeamState(running: team.running)
+            }
+            HStack {
+                Spacer()
+                if team.agentUID == nil {
+                    Button("Give It a Line…") { app.sheet = .team(TeamSheet(team: team)) }
+                        .help("Give \(team.name)'s lead an iMessage line, so you can text it")
+                }
+                Button("Close…", role: .destructive) { Task { await app.askClose(team) } }
+                    .help("Close \(team.name), keeping its folder and wiki")
             }
         }
     }
