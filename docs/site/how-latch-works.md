@@ -58,7 +58,7 @@ run.
 denied there (“Never pay anyone or delete my photos”). It applies only to
 judged actions, so it can't stop an agent copying a file from the host. It grants nothing, and your
 own calls are judged only against it. `latch setup` asks “Always deny:”
-once; the Plow Mac app sets it in Rules. Edit
+once; the Mac app sets it in Rules. Edit
 it on the host, or from another of your computers with `--host`:
 
 ```sh host
