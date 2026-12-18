@@ -460,8 +460,9 @@ fn an_agents_status_offers_no_owners_command() {
 
 /// A machine whose commands run with a home that is not where latch's state
 /// lives (`HOME=/`) finds it through `LATCH_STATE_DIR`; `--state-dir` still wins.
-/// With neither, a home keeps an existing `~/.latch`, else uses `~/.plow/host`;
-/// a `~/.latch` holding only the `agents/` credential folder is not kept.
+/// With neither, a home keeps an existing `~/.latch`, even an empty one, else
+/// uses `~/.plow/host`; a `~/.latch` holding only the `agents/` credential
+/// folder is not kept.
 #[test]
 fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     let (dir, token_file, _server) = logged_in_agent(vec![]);
@@ -508,6 +509,13 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     );
     let named = status(&home, Some(&state), None);
     assert_eq!(named["state_dir"], json!(state.canonicalize().unwrap()));
+
+    fs::create_dir_all(dir.path().join("empty/.latch")).unwrap();
+    let empty = dir.path().join("empty").canonicalize().unwrap();
+    assert_eq!(
+        status(&empty, None, None)["state_dir"],
+        json!(empty.join(".latch"))
+    );
 }
 
 #[test]
@@ -10528,7 +10536,10 @@ struct Managed(PathBuf);
 #[cfg(any(target_os = "macos", feature = "systemd-tests"))]
 impl Drop for Managed {
     fn drop(&mut self) {
-        let _ = latch(&self.0, &["stop"], &[]);
+        // Best effort, never the asserting `latch`: a panic in a drop while a
+        // failed test unwinds aborts the whole test binary, and with it the
+        // stop every other running test's guard still owes.
+        let _ = latch_command(&self.0, &["stop"], &[]).output();
     }
 }
 

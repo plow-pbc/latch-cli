@@ -286,7 +286,7 @@ without a model call.
   `latch serve -d` starts it in the background, and `latch stop` stops it.
   `latch serve --foreground` runs it in the terminal's own process, logging
   to stderr, for CI, tests and containers. One host runs per state folder:
-  `--state-dir DIR`, else `$LATCH_STATE_DIR`, else `~/.latch` if it holds an install (anything besides `agents/`), else `~/.plow/host`.
+  `--state-dir DIR`, else `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`.
 - **The dashboard** lists each call and how it went: Done, Running, Refused
   (by the gatekeeper or your settings), Stopped (by a browser safety check)
   or Failed. Enter opens a call, and Tab switches between its steps, the
