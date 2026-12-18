@@ -68,7 +68,7 @@ uses yours, whatever the agent's credential says.
 With plow's Claude Code plugin, a `claude` session where plow holds the
 agent's token uses `$PLOW_HOME/latch` (default `~/.plow/latch`) as its
 state folder: give that as `LATCH_STATE_DIR` above instead of `~/latch-agent`.
-On a Mac that already runs the Plow Mac app, skip the install and just run `latch login`
+On a Mac that already runs the Plow desktop app, skip the install and just run `latch login`
 with that folder set.
 
 To revoke the agent, run `latch agents remove my-agent`.
@@ -135,7 +135,7 @@ it.
 When an agent acts on something you asked for, it cites your message, from
 any chat you share with it or from Swarm. For what a host judges, and how it
 reads that message, see
-[How the Plow Mac app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How the desktop app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 A Plow citation needs nothing more: the host reads it with its own Plow
 login. For Swarm citations, the host reads your messages as you: sign it
@@ -150,7 +150,7 @@ latch agents map my-agent @my-agent:plow.co
 
 Each host also keeps a device rule: what agents are always denied there,
 whatever a message says (“Never pay anyone or delete my photos”), for judged actions only. See
-[How the Plow Mac app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
+[How the desktop app works](how-latch-works.md#the-gatekeeper-and-the-device-rule).
 
 ## Built for agents
 
