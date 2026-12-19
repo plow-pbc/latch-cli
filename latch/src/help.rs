@@ -1020,7 +1020,7 @@ const ENTRIES: &[Entry] = &[
             Ok(Some(_)) => RunsOn::Host,
             _ => RunsOn::Either,
         },
-        output: "`items` lists each item's id, kind, title, saved sites and a login's username. Owners also see field labels and revision. Agents get `next`, how to use one. Listing runs unjudged. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
+        output: "`items` lists each item's id, kind, title and saved sites. Only the owner's list also shows a login's username, field labels and revision. An agent's list runs unjudged and adds `next`, how to use one. The first 50 that match --site, --search and --kind (every one with --all), `total`, how many matched, and `more` when some are left out. Never a secret value.",
         effect: ReadOnly,
         owner_only: false,
         connector: None,
