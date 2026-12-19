@@ -608,7 +608,9 @@ nothing sent. At p ≥ 0.5 the step stops with
 id, the target's ref and snapshot, the reviewed context, and a screenshot
 of the page as a handle (`{"request": R, "shot": "final"}`), which
 `do --history R --shot final --output F` streams to the client with
-matching sha256. The agent confirms
+matching sha256. In Safari, whose page can see latch's reader, such a step
+issues no confirmation: it stops with `needs_owner` (exit 1), and the owner
+makes it after `handoff --reason confirm`. Elsewhere the agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
