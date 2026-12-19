@@ -412,16 +412,16 @@ impl Browsers {
     ) -> Result<(String, Arc<Entry>), Failure> {
         // A session that idled out leaves its profile now, not at the sweep.
         self.sweep().await;
-        let owners = super::engine::owners(engine);
-        let lease = if engine == "safari" {
+        let (profile, lease) = match engine {
             // One app, the owner's: one session on it per host, so no two
             // sessions can take the same new window.
-            Some(PathBuf::from(engine))
-        } else if owners {
-            None
-        } else {
-            // Made only once the engine checks out (`start`).
-            Some(super::profile::of(&self.state_dir, principal, engine)?)
+            "safari" => (None, Some(PathBuf::from(engine))),
+            terminal_browser::ENGINE => (None, None),
+            _ => {
+                // Made only once the engine checks out (`start`).
+                let profile = super::profile::of(&self.state_dir, principal, engine)?;
+                (Some(profile.clone()), Some(profile))
+            }
         };
         let in_use = match lease {
             Some(profile)
@@ -439,10 +439,7 @@ impl Browsers {
             }),
         };
         let launching = Instant::now();
-        let profile = in_use.as_ref().filter(|_| !owners);
-        let started = self
-            .start(engine, profile.map(|lease| lease.profile.as_path()))
-            .await;
+        let started = self.start(engine, profile.as_deref()).await;
         add_time(|phases| &mut phases.launch_ms, launching.elapsed());
         let runtime = Arc::new(started?);
         let session = Session::new(runtime.clone());
@@ -1275,7 +1272,7 @@ fn profile_in_use(engine: &str) -> Failure {
         return Failure::new(
             code::profile_in_use,
             "a Safari session is already open on this host, which runs one at a time: wait for \
-             it to close (`latch browser sessions` lists it)"
+             it to close"
                 .into(),
         );
     }

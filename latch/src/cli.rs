@@ -508,8 +508,8 @@ pub enum BrowserCommand {
         action: Option<HandoffAction>,
         /// With `done`: the session's hash, when several are pending
         hash: Option<String>,
-        #[arg(long)]
-        reason: Option<HandoffReason>,
+        #[arg(long, value_parser = crate::browser::handoff::REASONS)]
+        reason: Option<String>,
         /// Seconds to wait for the owner (default 600)
         #[arg(long, value_name = "S")]
         within: Option<u64>,
@@ -682,28 +682,6 @@ pub enum ActAction {
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 pub enum HandoffAction {
     Done,
-}
-
-#[derive(clap::ValueEnum, Clone, Copy, Debug)]
-pub enum HandoffReason {
-    Captcha,
-    #[value(name = "2fa")]
-    TwoFactor,
-    Passkey,
-    Signin,
-    Confirm,
-}
-
-impl HandoffReason {
-    pub fn name(self) -> &'static str {
-        match self {
-            HandoffReason::Captcha => "captcha",
-            HandoffReason::TwoFactor => "2fa",
-            HandoffReason::Passkey => "passkey",
-            HandoffReason::Signin => "signin",
-            HandoffReason::Confirm => "confirm",
-        }
-    }
 }
 
 #[derive(Subcommand, Debug)]

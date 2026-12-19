@@ -342,11 +342,6 @@ pub fn default(state_dir: &Path) -> Result<&'static str, Failure> {
     Err(failure)
 }
 
-/// Whether `engine` is the owner's own browser, on no profile of latch's.
-pub fn owners(engine: &str) -> bool {
-    matches!(engine, terminal_browser::ENGINE | "safari")
-}
-
 /// Engine `engine` (`cft` or `camoufox`) as the commands name it.
 pub fn named(engine: &str) -> &str {
     if engine == "cft" { "chrome" } else { engine }
