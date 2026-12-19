@@ -339,8 +339,8 @@ pub enum Command {
         /// messages or contacts
         name: String,
     },
-    /// Internal: whether Safari takes this app's Accessibility presses and
-    /// keys as a person's, on a test page; as JSON
+    /// Internal: sends test input to Safari's test page and reports, as
+    /// JSON, Accessibility permission and each action's error code
     #[cfg(target_os = "macos")]
     #[command(hide = true)]
     AxProbe {
