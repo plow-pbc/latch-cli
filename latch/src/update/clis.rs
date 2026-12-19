@@ -121,7 +121,7 @@ impl Cli {
     async fn install(&self, state: &StateDir, home: &Path, tag: &str) -> Result<(), Failure> {
         let folder = format!("{}/{tag}", self.folder);
         let script = self.source.download(&folder, tag, "install.sh").await?;
-        let dir = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
+        let dir = tempfile::tempdir_in(home).map_err(|err| io_failure("a download folder", err))?;
         let path = dir.path().join("install.sh");
         std::fs::write(&path, &script).map_err(|err| io_failure("install.sh", err))?;
         let mut command = tokio::process::Command::new("sh");

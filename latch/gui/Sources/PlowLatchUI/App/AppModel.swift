@@ -1109,9 +1109,31 @@ final class AppModel {
     func removeAgent(_ agent: AgentsList.Agent) async {
         guard let removed = await Self.result({ try await self.client.removeAgent(agent.uid) }) else { return }
         // Gone even if the list can't be read again just now.
-        if case .success = removed { agents?.removeAll { $0.uid == agent.uid } }
+        if case .success = removed {
+            agents?.removeAll { $0.uid == agent.uid }
+            await unlinkCredential(of: agent.uid)
+        }
         await refreshAgentList()
         if case let .failure(error) = removed { agentRemoveError = error } else { agentRemoveError = nil }
+    }
+
+    /// Unlinks a removed agent's credential from each team folder that
+    /// links to it in the app's own store, so the folder can be given a
+    /// line again; a credential file there, or a link elsewhere, stays.
+    private func unlinkCredential(of uid: String) async {
+        guard let kitchen else { return }
+        let store = kitchen.credentials.standardizedFileURL.path + "/"
+        for team in teams ?? [] {
+            let link = "\(team.cwd)/.plow/agent.env"
+            guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
+                  URL(filePath: kept).standardizedFileURL.path.hasPrefix(store),
+                  await Team.agentUID(in: team.cwd) == uid,
+                  // Still that link after the read: not a file or folder put in its place.
+                  (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == kept else { continue }
+            // unlink(2) removes only the link, never a folder.
+            unlink(link)
+        }
+        await refreshTeams()
     }
 
     /// Reads a host's device rule again (Activity, after a save).
