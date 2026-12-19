@@ -614,7 +614,7 @@ with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
 only while what it approves is unchanged: the page's URL, the element and
 its state, what it acts on (its form or submit control), where the form
-sends, and the state of every control its action submits, hidden ones
+or link goes, and the state of every control its action submits, hidden ones
 included (a quantity, a limit price, an account, a recipient, an amount).
 A secret or vault-filled control is bound only as hidden, so its value
 may change. Text the page shows but the form does not submit is not

@@ -124,7 +124,7 @@ struct Fake {
     judged: Mutex<Vec<String>>,
 }
 
-const FAKE_RISKY: [&str; 3] = ["Place order", "Pay $52.40", "Send money"];
+const FAKE_RISKY: [&str; 4] = ["Place order", "Pay $52.40", "Send money", "Cancel transfer"];
 const FAKE_FACTS: [(&str, &str); 2] = [
     ("the draft was saved", "Draft saved"),
     ("the total is $100.00", "$100.00"),
@@ -697,6 +697,11 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
             "document.getElementsByName('account_id')[0].value = 'acct-2'",
             true,
         ),
+        (
+            "quote.html",
+            "document.getElementById('lots').setAttribute('aria-valuenow', '20')",
+            true,
+        ),
         ("quote.html", "document.forms[0].action = 'elsewhere'", true),
         (
             "quote.html",
@@ -769,6 +774,15 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
             other => panic!("{script}: {:?}", other.map_err(|f| f.code)),
         }
     }
+
+    // The same link, now to another record: stale.
+    let (_, issued) = h
+        .issue_click(&format!("{site}/send.html"), "Cancel transfer")
+        .await;
+    let script = "document.getElementById('cancel').href = 'placed?cancel=124'";
+    h.call("eval", json!({"script": script})).await;
+    let stale = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
+    assert_eq!(refused(&stale), (Exit::Denied, "confirm_stale"));
 
     // Issued on a page since replaced by a new load of it: stale.
     let (_, issued) = h

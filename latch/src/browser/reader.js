@@ -13,7 +13,8 @@
 
   const INTERACTIVE = [
     'a[href]', 'button', 'input:not([type=hidden])', 'select', 'textarea', 'summary',
-    '[contenteditable=""]', '[contenteditable=true]', '[tabindex]:not([tabindex="-1"])', '[onclick]',
+    '[contenteditable=""]', '[contenteditable=true]', '[contenteditable=plaintext-only]',
+    '[tabindex]:not([tabindex="-1"])', '[onclick]',
     '[role=button]', '[role=link]', '[role=checkbox]', '[role=radio]', '[role=tab]', '[role=menuitem]',
     '[role=option]', '[role=switch]', '[role=combobox]', '[role=textbox]', '[role=searchbox]',
     '[role=slider]', '[role=spinbutton]', '[role=treeitem]',
@@ -708,16 +709,7 @@
     if (!uids.has(el)) uids.set(el, ++nextUid);
     return uids.get(el);
   };
-  // What Enter in `el`, in `form`, acts on: `el` when it is a submit
-  // control, else its form's submit control, else the form; and the element
-  // whose surroundings are read for it.
   const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
-  const enterOn = (el, form) => {
-    const submit = form && (isSubmit(el) ? el
-      : [...form.querySelectorAll('button, input')].find((f) => isSubmit(f) && rendered(f)));
-    const actsOn = submit ? { role: role(submit), name: name(submit) } : form ? formOf(form) : null;
-    return { actsOn, around: submit || form || el };
-  };
   // The part of the page an action is judged in, and its first lines: the
   // dialog, section, article or main part `around` is in, else the form
   // `around` is in; or, when those lines miss a shown aside within that
@@ -735,24 +727,24 @@
     }
     return { region, lines };
   };
-  // The controls an action submits, whole: the native ones its form owns,
-  // wherever they are drawn, and any custom field drawn in it; else both in
-  // the part of the page it is in. Links are none, so a rotating ad is not
-  // bound.
+  // The native controls `form` owns, in document order, wherever they are drawn.
   const NATIVE = 'input, select, textarea, button';
-  const isCustomField = (f) => !f.matches(NATIVE)
-    && (f.isContentEditable || [...FIELD_ROLES, 'switch'].includes(role(f)));
+  const owned = (form) => [...form.getRootNode().querySelectorAll(NATIVE)].filter((f) => f.form === form);
+  const isField = (f) => f.isContentEditable || [...FIELD_ROLES, 'switch', 'slider'].includes(role(f));
+  // The controls an action submits, whole: the native ones its form owns and
+  // any custom field drawn in it; else both in the part of the page it is
+  // in. Links are none, so a rotating ad is not bound.
   const controlsOf = (form, region) => [
-    ...[...(form ? Reflect.get(HTMLFormElement.prototype, 'elements', form) : region.querySelectorAll(NATIVE))]
-      .filter((f) => f.matches(NATIVE)),
-    ...[...(form || region).querySelectorAll(INTERACTIVE)].filter(isCustomField),
+    ...(form ? owned(form) : region.querySelectorAll(NATIVE)),
+    ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
   ];
   // What a field holds: a custom editable region's text, else its value, a
   // native one's even where its text is editable.
-  const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText : f.value ?? '';
+  const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText
+    : f.value ?? f.getAttribute('aria-valuenow') ?? '';
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
-  const submitted = (controls) => controls.filter((f) => rendered(f) && FIELD_ROLES.includes(role(f))).map((f) => {
+  const submitted = (controls) => controls.filter((f) => rendered(f) && isField(f)).map((f) => {
     const item = describe(f);
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
@@ -763,10 +755,12 @@
   // What submitting sends, which the confirmation is bound to: the state of
   // each control as it stands, a secret or vault-filled one only as hidden,
   // a choice by the values it submits and a file as itself; and where: the
-  // form's destination attributes and its submitter's overrides, against
-  // the document's base and address. Read without running any of the page's code.
+  // link's target, or the form's destination attributes and its submitter's
+  // overrides, against the document's base and address. Read without running
+  // any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
-  const sent = (controls, form, by) => ({
+  const sent = (controls, form, by, el) => ({
+    link: el.closest('a[href]')?.href,
     form: form && uid(form),
     to: form && [...attrs(form, ['action', 'method', 'target', 'enctype']),
       ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI, location.href],
@@ -783,16 +777,16 @@
     if (!el) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
     const form = el.form || el.closest('form');
-    let actsOn = null;
-    let around = el;
-    if (enter) ({ actsOn, around } = enterOn(el, form));
-    else if (el.form && isSubmit(el)) actsOn = formOf(el.form);
+    // What submits it: the control itself, or for Enter in a field its
+    // form's first submit control, as the browser picks it.
+    const by = el.form && isSubmit(el) ? el : (enter && form && owned(form).find(isSubmit)) || null;
+    const around = enter ? by || form || el : el;
+    const actsOn = enter && by ? { role: role(by), name: name(by) } : form && (enter || by) ? formOf(form) : null;
     const { region, lines } = contextOf(around, form);
     const controls = fields ? controlsOf(form, region) : [];
-    const by = around.form === form && isSubmit(around) ? around : null;
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
-      sent: fields ? sent(controls, form, by) : undefined, secret: secret(el) };
+      sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------
