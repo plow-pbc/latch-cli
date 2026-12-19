@@ -34,6 +34,7 @@ const JXA: &str = r#"
 function run(argv) {
   const [op, w, arg] = JSON.parse(argv[0]);
   const s = Application('Safari');
+  if (op === 'start') return JSON.stringify(s.windows.length);
   if (op === 'open') {
     const before = s.windows.id();
     s.Document().make();
@@ -45,7 +46,7 @@ function run(argv) {
   const tab = win.currentTab;
   let out = null;
   switch (op) {
-    case 'page': out = {url: tab.url() || '', title: tab.name() || '', bounds: win.bounds()}; break;
+    case 'page': out = {url: tab.url() || '', title: tab.name() || ''}; break;
     case 'navigate': tab.url = arg; break;
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
@@ -83,6 +84,8 @@ struct Point {
 pub struct Safari {
     pid: i32,
     window: i64,
+    /// The session's window as accessibility sees it.
+    ax: CFType,
     deadline: Option<Instant>,
     pace: Pace,
 }
@@ -98,13 +101,27 @@ impl Safari {
             ));
         }
         // An Apple Event starts Safari if it isn't running, without showing it.
+        jxa(json!(["start", 0, null]), Instant::now() + EVENT)?;
+        let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
+        let app = ax_app(pid);
+        let before = ax_children(&app, "AXWindows");
         let window = jxa(json!(["open", 0, null]), Instant::now() + EVENT)?
             .as_i64()
             .ok_or_else(|| failed("Safari opened no window".into()))?;
-        let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
+        // The session's window is the one accessibility didn't list before.
+        let started = Instant::now();
+        let ax = loop {
+            let mut windows = ax_children(&app, "AXWindows").into_iter();
+            match windows.find(|w| !before.iter().any(|b| same(b, w))) {
+                Some(new) => break new,
+                None if started.elapsed() > EVENT => return Err(failed("no new window".into())),
+                None => std::thread::sleep(Duration::from_millis(100)),
+            }
+        };
         Ok(Safari {
             pid,
             window,
+            ax,
             deadline: None,
             pace: Pace::default(),
         })
@@ -157,22 +174,13 @@ impl Safari {
     /// there; answers it as accessibility sees it.
     fn raise(&self) -> Result<CFType, Failure> {
         self.safari("raise", Value::Null)?;
-        self.ax_window()
-    }
-
-    /// The session's window as accessibility sees it.
-    fn ax_window(&self) -> Result<CFType, Failure> {
-        let bounds = self.safari("page", Value::Null)?["bounds"].clone();
-        ax_children(&ax_app(self.pid), "AXWindows")
-            .into_iter()
-            .find(|window| ax_frame(window).is_some_and(|frame| same_bounds(frame, &bounds)))
-            .ok_or_else(|| failed("the session's Safari window is gone".into()))
+        Ok(self.ax.clone())
     }
 
     /// CSS point (`x`, `y`) in the page as a point on the screen, and the
     /// page's web area.
     fn on_screen(&self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
-        let area = find_web_area(&self.ax_window()?)
+        let area = find_web_area(&self.ax)
             .ok_or_else(|| failed("Safari shows no page in the session's window".into()))?;
         let (origin, size) = ax_frame(&area).ok_or_else(|| failed("no page frame".into()))?;
         let css_width = self.js("innerWidth")?.as_f64().unwrap_or(size.x);
@@ -513,12 +521,6 @@ fn to_screen(origin: Point, width: f64, css_width: f64, x: f64, y: f64) -> Point
     }
 }
 
-/// Whether an accessibility frame is the window bounds Safari reports.
-fn same_bounds((origin, size): (Point, Point), bounds: &Value) -> bool {
-    let near = |a: f64, key: &str| bounds[key].as_f64().is_some_and(|b| (a - b).abs() < 1.0);
-    near(origin.x, "x") && near(origin.y, "y") && near(size.x, "width") && near(size.y, "height")
-}
-
 fn post(pid: i32, event: CFTypeRef) {
     // SAFETY: `event` is a new event, released here once posted.
     unsafe {
@@ -708,9 +710,5 @@ mod tests {
         let at = |css_width| to_screen(origin, 800.0, css_width, 10.0, 20.0);
         assert_eq!(at(800.0), Point { x: 110.0, y: 220.0 });
         assert_eq!(at(400.0), Point { x: 120.0, y: 240.0 });
-        let bounds = json!({"x": 100, "y": 200, "width": 800, "height": 600});
-        let size = |width| Point { x: width, y: 600.0 };
-        assert!(same_bounds((origin, size(800.0)), &bounds));
-        assert!(!same_bounds((origin, size(801.5)), &bounds));
     }
 }
