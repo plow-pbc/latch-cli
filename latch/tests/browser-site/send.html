@@ -1,11 +1,18 @@
 <!doctype html><meta charset="utf-8"><title>Send · Bank</title>
 <!-- A transfer whose "Send money" can't be undone: the recipient and the
-     amount are fields it submits; and a past transfer whose cancel link is
-     for that record alone. Posts to /placed. -->
+     amount are fields it submits, and its label is drawn inside the button
+     that submits them; a past transfer whose cancel link, and a pending
+     one whose cancel button, is for that record alone; and a scheduled one
+     cancelled from an SVG link. Posts to /placed. -->
 <h1>Send money</h1>
 <form method="post" action="placed">
   <p><label for="to">Recipient</label> <input id="to" name="to" value="ada@example.com"></p>
   <p><label for="amount">Amount</label> <input id="amount" name="amount" value="25.00"></p>
-  <p><button>Send money</button></p>
+  <p><button aria-label="Submit"><span role="button">Send money</span></button></p>
 </form>
 <ul><li>Transfer 123 <a id="cancel" role="button" href="placed?cancel=123">Cancel transfer</a></li></ul>
+<form method="post" action="placed"><ul>
+  <li>Transfer 7 <button name="stop" value="7">Cancel transfer now</button></li>
+  <li>Transfer 8 <button name="stop" value="8">Cancel transfer now</button></li>
+</ul></form>
+<svg width="200" height="20"><a id="void" role="button" aria-label="Cancel transfer 9" xlink:href="placed?void=9"><text y="15">Cancel transfer 9</text></a></svg>

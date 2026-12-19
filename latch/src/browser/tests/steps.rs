@@ -680,83 +680,102 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
 
     // What submitting sends, and where, is bound as the browser builds it:
     // another choice behind the same label, a hidden value, another
-    // destination, a choice that will no longer be sent, or another page in
-    // the same document makes it stale.
+    // destination (the link's, the button's the label is drawn in, an SVG
+    // link's), the same values sent by another button, a choice that will no
+    // longer be sent, or another page in the same document makes it stale.
     // Text the page changes that the form does not submit leaves it valid:
     // the quote, a choice's label, an ad (a link too), the title, an
     // inserted line, a repriced total.
     let quote = "document.getElementById('quote')";
-    for (url, script, stale) in [
+    let trade = ("quote.html", "Place order");
+    let order = ("order.html", "Place order");
+    for ((url, button), script, stale) in [
         (
-            "quote.html",
+            trade,
             "document.getElementById('account').value = 'ind-2'",
             true,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementsByName('account_id')[0].value = 'acct-2'",
             true,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementById('lots').setAttribute('aria-valuenow', '20')",
             true,
         ),
-        ("quote.html", "document.forms[0].action = 'elsewhere'", true),
+        (trade, "document.forms[0].action = 'elsewhere'", true),
         (
-            "quote.html",
+            trade,
             "document.querySelector('form button').setAttribute('formaction', '')",
             true,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementById('account').options[0].disabled = true",
             true,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementById('ad').innerHTML = '<a href=\"#\">Try Gold</a>'",
             false,
         ),
         (
-            "quote.html",
+            trade,
             "history.pushState(null, '', 'quote.html?account=other')",
             true,
         ),
         (
-            "quote.html",
+            trade,
             &format!("{quote}.textContent = 'Nasdaq: Bid $125.00 • Ask $125.05'"),
             false,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementById('account').options[0].text = 'Individual ($5,120.00)'",
             false,
         ),
         (
-            "quote.html",
+            trade,
             "document.getElementById('ad').textContent = 'Service fee $50.00'",
             false,
         ),
+        (trade, "document.title = 'Trade OTHER · Broker'", false),
         (
-            "quote.html",
-            "document.title = 'Trade OTHER · Broker'",
-            false,
-        ),
-        (
-            "quote.html",
+            trade,
             &format!(
                 "{quote}.after(Object.assign(document.createElement('p'), {{textContent: 'Service fee $50.00'}}))"
             ),
             false,
         ),
         (
-            "order.html",
+            order,
             "document.getElementById('total').textContent = '$100.00'",
             false,
         ),
+        (
+            ("send.html", "Cancel transfer"),
+            "document.getElementById('cancel').href = 'placed?cancel=124'",
+            true,
+        ),
+        (
+            ("send.html", "Cancel transfer 9"),
+            "document.getElementById('void').setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', 'placed?void=8')",
+            true,
+        ),
+        (
+            ("send.html", "Send money"),
+            "document.querySelector('form button').formAction = 'elsewhere'",
+            true,
+        ),
+        (
+            ("send.html", "Cancel transfer now"),
+            "{ const [a, b] = document.getElementsByName('stop'); [a.value, b.value] = ['8', '7']; const at = a.parentNode; b.parentNode.append(a); at.append(b); }",
+            true,
+        ),
     ] {
-        let (_, issued) = h.issue_click(&format!("{site}/{url}"), "Place order").await;
+        let (_, issued) = h.issue_click(&format!("{site}/{url}"), button).await;
         h.call("eval", json!({"script": script})).await;
         let confirmed = h.confirm(issued["id"].as_str().unwrap()).await;
         match confirmed {
@@ -774,15 +793,6 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
             other => panic!("{script}: {:?}", other.map_err(|f| f.code)),
         }
     }
-
-    // The same link, now to another record: stale.
-    let (_, issued) = h
-        .issue_click(&format!("{site}/send.html"), "Cancel transfer")
-        .await;
-    let script = "document.getElementById('cancel').href = 'placed?cancel=124'";
-    h.call("eval", json!({"script": script})).await;
-    let stale = h.confirm(issued["id"].as_str().unwrap()).await.unwrap_err();
-    assert_eq!(refused(&stale), (Exit::Denied, "confirm_stale"));
 
     // Issued on a page since replaced by a new load of it: stale.
     let (_, issued) = h
