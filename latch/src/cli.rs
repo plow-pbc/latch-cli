@@ -339,15 +339,6 @@ pub enum Command {
         /// messages or contacts
         name: String,
     },
-    /// Internal: sends test input to Safari's test page and reports, as
-    /// JSON, Accessibility permission and each action's error code
-    #[cfg(target_os = "macos")]
-    #[command(hide = true)]
-    AxProbe {
-        /// Safari's process id
-        #[arg(long)]
-        pid: i32,
-    },
 }
 
 #[derive(Args, Debug)]
@@ -415,9 +406,11 @@ pub enum BrowserCommand {
     /// The answer lists the elements on screen and gives the session ID for
     /// later calls.
     Open {
-        /// The browser engine the session runs on: chrome, camoufox, or
+        /// The browser engine the session runs on: chrome, camoufox,
         /// terminal-browser (the owner's own browser and logins, if the host
-        /// has it running) [default: the host's `browser_engine` in host.json,
+        /// has it running), or safari (the owner's own Safari on a Mac host,
+        /// paced like a person; no screenshots, uploads, downloads or vault
+        /// fill) [default: the host's `browser_engine` in host.json,
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
@@ -509,14 +502,14 @@ pub enum BrowserCommand {
     /// Hand this session to the owner, and wait until they hand it back
     ///
     /// The owner acts in its window: a CAPTCHA, a texted code, a passkey, a
-    /// sign-in. On the host, `handoff done [HASH]` hands a session back.
+    /// sign-in, a step only they confirm. On the host, `handoff done [HASH]` hands a session back.
     Handoff {
         /// `done`: on the host, hand a pending session back to its agent
         action: Option<HandoffAction>,
         /// With `done`: the session's hash, when several are pending
         hash: Option<String>,
-        #[arg(long)]
-        reason: Option<HandoffReason>,
+        #[arg(long, value_parser = crate::browser::handoff::REASONS)]
+        reason: Option<String>,
         /// Seconds to wait for the owner (default 600)
         #[arg(long, value_name = "S")]
         within: Option<u64>,
@@ -661,6 +654,8 @@ pub enum EngineArg {
     /// their own profile; optional, from https://terminal-browser.sh
     #[value(name = "terminal-browser")]
     TerminalBrowser,
+    /// Safari, the owner's own on a Mac host
+    Safari,
 }
 
 impl EngineArg {
@@ -669,6 +664,7 @@ impl EngineArg {
             Self::Cft => "chrome",
             Self::Camoufox => "camoufox",
             Self::TerminalBrowser => crate::browser::terminal_browser::ENGINE,
+            Self::Safari => "safari",
         }
     }
 }
@@ -686,26 +682,6 @@ pub enum ActAction {
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 pub enum HandoffAction {
     Done,
-}
-
-#[derive(clap::ValueEnum, Clone, Copy, Debug)]
-pub enum HandoffReason {
-    Captcha,
-    #[value(name = "2fa")]
-    TwoFactor,
-    Passkey,
-    Signin,
-}
-
-impl HandoffReason {
-    pub fn name(self) -> &'static str {
-        match self {
-            HandoffReason::Captcha => "captcha",
-            HandoffReason::TwoFactor => "2fa",
-            HandoffReason::Passkey => "passkey",
-            HandoffReason::Signin => "signin",
-        }
-    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -1104,7 +1080,8 @@ pub enum RulesCommand {
 #[derive(Args, Debug)]
 pub struct BrowserWorkerArgs {
     /// The engine to launch: cft or camoufox; or terminal-browser, which
-    /// is not launched but attached to (`--cdp-port`, `--target`)
+    /// is not launched but attached to (`--cdp-port`, `--target`); or
+    /// safari, the owner's own, in a window of the session's
     #[arg(long)]
     pub engine: String,
     /// terminal-browser: the browser's DevTools port on 127.0.0.1

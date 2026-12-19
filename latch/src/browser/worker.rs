@@ -238,10 +238,33 @@ pub fn run(
                 });
                 serve(ready, browser, idle, call_limit, local)
             }
+            // The owner's own window, so never on a host whose browsers run headless.
+            #[cfg(target_os = "macos")]
+            "safari" if !headless => {
+                // Safari goes around the worker's proxy: only an owner who
+                // lets browsing reach local addresses gets it.
+                if !local {
+                    return Err(Failure::new(
+                        code::not_enabled,
+                        "Safari reaches this Mac's local network directly, so a host runs it only \
+                         with allow_local_browsing on in host.json"
+                            .into(),
+                    ));
+                }
+                let browser = super::safari::Safari::launch()?;
+                let ready = json!({
+                    "engine": "safari",
+                    "version": null,
+                    "driver_contract": super::driver::CONTRACT,
+                    "pid": browser.pid(),
+                    "groups": [],
+                });
+                serve(ready, browser, idle, call_limit, local)
+            }
             _ => {
                 return Err(Failure::new(
                     code::bad_engine,
-                    format!("no browser engine {engine}"),
+                    format!("no browser engine {engine} on this host"),
                 ));
             }
         })

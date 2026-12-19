@@ -10,8 +10,6 @@
 mod agents;
 mod app;
 mod audit;
-#[cfg(target_os = "macos")]
-mod ax_probe;
 mod browser;
 mod cli;
 mod credential;
@@ -569,8 +567,6 @@ async fn run(
                 messages::access::check_here(&state, connector).await?,
             )
         }
-        #[cfg(target_os = "macos")]
-        Command::AxProbe { pid } => json(pretty, ax_probe::run(pid)),
         Command::Worker(_)
         | Command::BrowserWorker(_)
         | Command::Help(_)

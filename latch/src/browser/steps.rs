@@ -777,16 +777,29 @@ impl Run<'_> {
                 acted => acted,
             };
         }
+        let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
+                                "risk_p": model::round(p), "dispatch": "refused"});
+        for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
+            record[key] = value.clone();
+        }
+        // Safari's reader shares the page's world, so the page could fake what
+        // a confirmation is bound to: the owner makes such a step there.
+        if self.entry.session.lock().await.ready["engine"] == "safari" {
+            self.records.push(record);
+            return Err(Failure::new(
+                code::needs_owner,
+                format!(
+                    "{what} looks like it can't be undone, and in Safari only the owner makes such a step; nothing was sent: {}",
+                    super::handoff::to_owner(true, "confirm")
+                ),
+            ));
+        }
         let kind = match literal.op {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
         let id = self.issue(kind, &reviewed);
-        let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
-                                "risk_p": model::round(p), "confirmation": id, "dispatch": "refused"});
-        for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
-            record[key] = value.clone();
-        }
+        record["confirmation"] = json!(id);
         self.records.push(record);
         let mut failure = Failure::new(
             code::confirm_needed,
