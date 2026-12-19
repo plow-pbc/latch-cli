@@ -109,7 +109,8 @@ class BinaryInstall(unittest.TestCase):
             # A fresh host keeps its state in ~/.plow/host.
             state = home / ".plow/host" if no_args else root / "state"
             # On this fixture OS Camoufox has no build: says so.
-            setup, binary, tools = fixture(root, state, "#!/bin/sh\necho installed-fixture\n")
+            setup, binary, tools = fixture(root, state, "#!/bin/sh\n"
+                '[ "${1-}" = state-dir ] && echo "$HOME/.plow/host" || echo installed-fixture\n')
             options = [] if no_args else ["--state-dir", str(state)]
             destination = home / ".local/bin/latch"
             if custom:
@@ -225,7 +226,8 @@ class BinaryInstall(unittest.TestCase):
                 (setup / "latch").unlink()
                 inner = setup / "Plow Latch.app/Contents/MacOS/latch"
                 inner.parent.mkdir(parents=True)
-                inner.write_text(f'#!/bin/sh\necho "$@" >> "{called}"\n')
+                inner.write_text(f'#!/bin/sh\n[ "$1" = state-dir ] && echo "{state}" && exit\n'
+                                 f'echo "$@" >> "{called}"\n')
                 inner.chmod(0o755)
                 (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
                 tool(tools, "open", f'echo "$@" >> "{opened}"\n')

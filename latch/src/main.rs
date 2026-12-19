@@ -254,6 +254,10 @@ async fn run(
     pretty: bool,
 ) -> Result<Printed, Failure> {
     let state = StateDir::new(state_dir)?;
+    // install-binary.sh reads the path as it is: not JSON.
+    if matches!(command, Command::StateDir) {
+        return Ok(Printed(state.path.display().to_string()));
+    }
     state.check_format()?;
     let foreground = matches!(&command, Command::Serve(args) if args.foreground);
     trace::init(&state, foreground)?;
@@ -563,8 +567,9 @@ async fn run(
         | Command::Help(_)
         | Command::Skill
         | Command::App
+        | Command::StateDir
         | Command::VerifySignature { .. } => {
-            unreachable!("handled in main")
+            unreachable!("handled before this")
         }
     }
 }

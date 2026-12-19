@@ -518,6 +518,33 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
     );
 }
 
+/// The installer's query prints the default folder's path alone, even one
+/// whose format every other command refuses, and makes nothing.
+#[test]
+fn state_dir_prints_the_state_folder_without_reading_or_making_it() {
+    let dir = test_dir();
+    let home = dir.path().canonicalize().unwrap();
+    let asked = || {
+        let output = latch_process()
+            .env("HOME", &home)
+            .env_remove("LATCH_STATE_DIR")
+            .arg("state-dir")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let host = format!("{}\n", home.join(".plow/host").display());
+    assert_eq!(asked(), host);
+    assert!(!home.join(".plow").exists());
+    let earlier = home.join(".latch");
+    fs::create_dir_all(earlier.join("agents")).unwrap();
+    assert_eq!(asked(), host);
+    fs::write(earlier.join("latch.json"), r#"{"format": 999}"#).unwrap();
+    assert_eq!(asked(), format!("{}\n", earlier.display()));
+    assert_eq!(fs::read_dir(&earlier).unwrap().count(), 2);
+}
+
 #[test]
 fn an_agent_plow_no_longer_lists_registers_again_before_calling() {
     // After a rotation Plow forgets the agent's key until it registers again.
