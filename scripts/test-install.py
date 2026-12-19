@@ -219,7 +219,7 @@ class BinaryInstall(unittest.TestCase):
             with tempfile.TemporaryDirectory(dir=parent) as directory:
                 root = Path(directory)
                 home = root / "home"
-                state = root / "state" if given else home / ".latch"
+                state = root / "state"
                 called, opened = root / "called", root / "opened"
                 setup, _, tools = fixture(root, state, "", system="Darwin", machine="arm64",
                                           macos=macos)
