@@ -757,10 +757,10 @@
     by: controls.indexOf(by),
     to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
       ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI, location.href],
-    state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked, ariaValue(f),
+    state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
       secret(f) || filled.has(f) ? '(hidden)'
         : f.localName === 'select' ? [...f.selectedOptions].filter((o) => !o.matches(':disabled')).map((o) => o.value)
-          : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size]) : fieldText(f)]),
+          : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size]) : [fieldText(f), ariaValue(f)]]),
   });
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
@@ -769,11 +769,11 @@
     const el = element(snap, index);
     if (!el) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
-    const form = el.form || el.closest('form');
-    const native = form && owned(form);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
     const button = el.closest('button') || el;
+    const form = button.form || el.closest('form');
+    const native = form && owned(form);
     const by = button.form && isSubmit(button) ? button : (enter && native?.find(isSubmit)) || null;
     const around = enter ? by || form || el : el;
     const actsOn = enter && by ? { role: role(by), name: name(by) } : form && (enter || by) ? formOf(form) : null;
