@@ -276,14 +276,19 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 
 /// For an agent just made in `folder` other than by setup, its credential
 /// in the folder's `.plow`: the folder's `.kitchen.json` and plow's plugin,
-/// as setup writes them, and its first session there delivers (`seed`).
+/// as setup writes them, and its first session there delivers (`seed`);
+/// for a folder with no credential, the `.kitchen.json` alone.
 /// With `check`, before the agent is made, it writes nothing, and fails
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
     if !check {
-        seed(folder)?;
-        crate::background::write_kitchen_json(folder)?;
+        // A team without a line has no credential, and nothing to receive.
+        let agent = folder.join(".plow/agent.env").exists();
+        if agent {
+            seed(folder)?;
+        }
+        crate::background::write_kitchen_json(folder, agent)?;
     } else if folder.join(".plow").join("setup.json").exists() {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",

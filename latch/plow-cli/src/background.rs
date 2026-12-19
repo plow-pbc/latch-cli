@@ -32,7 +32,7 @@ pub struct Tools {
 /// Starts the agent in `folder` and latch's host; returns what to tell the
 /// person, a line each.
 pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
-    write_kitchen_json(folder)?;
+    write_kitchen_json(folder, true)?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
     let said = |f: &Failure, what: &str| {
@@ -89,8 +89,9 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// credential the person's shell or tmux carries: the sous's to the agent's
 /// `.plow`, whose plugin also gives its latch the agent's own state folder;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
-/// `latch` never acts as the owner.
-pub(crate) fn write_kitchen_json(folder: &Path) -> Result<(), Failure> {
+/// `latch` never acts as the owner. Without an `agent`, the sous is set up
+/// as the cooks are.
+pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failure> {
     // Whole, as the sous may start in another folder.
     let home = &std::path::absolute(folder.join(".plow")).map_err(|e| cant(folder, e))?;
     let pinned = |home: &Path| {
@@ -104,17 +105,19 @@ pub(crate) fn write_kitchen_json(folder: &Path) -> Result<(), Failure> {
     let cooks = home.join("cooks");
     let mut cooks_env = pinned(&cooks);
     cooks_env["LATCH_STATE_DIR"] = json!(cooks.join("latch"));
-    let file = json!({
-        "sous": {"claude": {
+    let cooks = json!({"claude": {"settings": {
+        "enabledPlugins": {"plow@plow": false},
+        "deniedMcpServers": [{"serverName": "plow"}],
+        "env": cooks_env,
+    }}});
+    let sous = match agent {
+        true => json!({"claude": {
             "pluginDirs": [crate::claude::write_plugin(home)?.join("plow")],
             "settings": {"env": env},
-        }},
-        "cooks": {"claude": {"settings": {
-            "enabledPlugins": {"plow@plow": false},
-            "deniedMcpServers": [{"serverName": "plow"}],
-            "env": cooks_env,
-        }}},
-    });
+        }}),
+        false => cooks.clone(),
+    };
+    let file = json!({"sous": sous, "cooks": cooks});
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
     let mut kept = kept_settings(folder)?;

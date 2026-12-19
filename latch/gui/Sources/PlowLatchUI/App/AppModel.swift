@@ -913,19 +913,21 @@ final class AppModel {
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
     /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given; then Terminal shows the lead, for whatever Claude asks.
+    /// is given, else prepared to act as no one; then Terminal shows the
+    /// lead, for whatever Claude asks.
     func newTeam(in folder: String, line: AgentLine?) async throws {
         guard let kitchen else { return }
         if teams?.contains(where: { $0.cwd == folder }) == true {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line { try await giveAgent(on: line, in: folder, using: kitchen) }
+        if let line { try await giveAgent(on: line, in: folder, using: kitchen) } else { try await kitchen.prepare(folder) }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
             throw LatchError.unreachable("Kitchen didn't list the new team.")
         }
+        unlisted = unlisted.filter { $0.value != folder }
         openInTerminal(team)
     }
 
@@ -966,7 +968,8 @@ final class AppModel {
         // can't read (a dev build's sits under the checkout's .dev); the
         // team's folder links to it, where kitchen and plow look.
         let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
-        _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        let agent = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        unlisted[agent.uid] = folder
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
         do {
@@ -994,7 +997,10 @@ final class AppModel {
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
         await changeTeam(team, "close") { kitchen in
             try await kitchen.close(team)
-            if let agent { await removeAgent(agent) }
+            if let agent {
+                unlisted[agent.uid] = team.cwd
+                await removeAgent(agent)
+            }
         }
     }
 
@@ -1099,6 +1105,11 @@ final class AppModel {
                                                         uniquingKeysWith: { first, _ in first }) }
     }
 
+    /// Folders linked to an agent's credential that Kitchen may not list:
+    /// a new team not opened yet, or one closed while its agent stayed; by
+    /// the agent's uid, until it's removed.
+    private var unlisted: [String: String] = [:]
+
     /// Why the last removal of an agent failed, until it's dismissed.
     var agentRemoveError: LatchError?
 
@@ -1123,11 +1134,11 @@ final class AppModel {
     private func unlinkCredential(of uid: String) async {
         guard let kitchen else { return }
         let store = kitchen.credentials.standardizedFileURL.path + "/"
-        for team in teams ?? [] {
-            let link = "\(team.cwd)/.plow/agent.env"
+        for folder in (teams ?? []).map(\.cwd) + [unlisted.removeValue(forKey: uid)].compactMap({ $0 }) {
+            let link = "\(folder)/.plow/agent.env"
             guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
                   URL(filePath: kept).standardizedFileURL.path.hasPrefix(store),
-                  await Team.agentUID(in: team.cwd) == uid,
+                  await Team.agentUID(in: folder) == uid,
                   // Still that link after the read: not a file or folder put in its place.
                   (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == kept else { continue }
             // unlink(2) removes only the link, never a folder.
