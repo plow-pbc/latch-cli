@@ -731,17 +731,10 @@
   const NATIVE = 'input, select, textarea, button';
   const owned = (form) => [...form.getRootNode().querySelectorAll(NATIVE)].filter((f) => f.form === form);
   const isField = (f) => f.isContentEditable || [...FIELD_ROLES, 'switch', 'slider'].includes(role(f));
-  // The controls an action submits, whole: the native ones its form owns and
-  // any custom field drawn in it; else both in the part of the page it is
-  // in. Links are none, so a rotating ad is not bound.
-  const controlsOf = (form, region) => [
-    ...(form ? owned(form) : region.querySelectorAll(NATIVE)),
-    ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
-  ];
   // What a field holds: a custom editable region's text, else its value, a
   // native one's even where its text is editable.
-  const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText
-    : f.value ?? f.getAttribute('aria-valuenow') ?? '';
+  const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText : f.value ?? '';
+  const ariaValue = (f) => f.getAttribute('aria-valuenow');
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
   const submitted = (controls) => controls.filter((f) => rendered(f) && isField(f)).map((f) => {
@@ -749,21 +742,22 @@
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-    const text = f.localName === 'select' ? item.value || '' : String(fieldText(f));
+    const text = f.localName === 'select' ? item.value || '' : String(fieldText(f) || ariaValue(f) || '');
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
   // each control as it stands, a secret or vault-filled one only as hidden,
-  // a choice by the values it submits and a file as itself; and where: the
-  // link's target, or the form's destination attributes and its submitter's
-  // overrides, against the document's base and address. Read without running
-  // any of the page's code.
+  // a choice by the values it submits and a file as itself, and which of
+  // them submits it; and where: the link's target, or the form's destination
+  // attributes and its submitter's overrides, against the document's base
+  // and address. Read without running any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
   const sent = (controls, form, by, el) => ({
     form: form && uid(form),
-    to: [...attrs(el.closest('a[href]'), ['href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
+    by: controls.indexOf(by),
+    to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
       ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI, location.href],
-    state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
+    state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked, ariaValue(f),
       secret(f) || filled.has(f) ? '(hidden)'
         : f.localName === 'select' ? [...f.selectedOptions].filter((o) => !o.matches(':disabled')).map((o) => o.value)
           : f.files ? [...f.files].map((file) => [uid(file), file.name, file.size]) : fieldText(f)]),
@@ -776,13 +770,21 @@
     if (!el) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
     const form = el.form || el.closest('form');
-    // What submits it: the control itself, or for Enter in a field its
-    // form's first submit control, as the browser picks it.
-    const by = el.form && isSubmit(el) ? el : (enter && form && owned(form).find(isSubmit)) || null;
+    const native = form && owned(form);
+    // What submits it: the submit control it is or is drawn in, or for Enter
+    // in a field its form's first submit control, as the browser picks it.
+    const button = el.closest('button') || el;
+    const by = button.form && isSubmit(button) ? button : (enter && native?.find(isSubmit)) || null;
     const around = enter ? by || form || el : el;
     const actsOn = enter && by ? { role: role(by), name: name(by) } : form && (enter || by) ? formOf(form) : null;
     const { region, lines } = contextOf(around, form);
-    const controls = fields ? controlsOf(form, region) : [];
+    // The controls it submits, whole: the native ones its form owns and any
+    // custom field drawn in it; else both in the part of the page it is in.
+    // Links are none, so a rotating ad is not bound.
+    const controls = fields ? [
+      ...(native || region.querySelectorAll(NATIVE)),
+      ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
+    ] : [];
     return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
