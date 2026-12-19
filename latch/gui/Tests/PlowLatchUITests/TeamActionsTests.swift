@@ -239,4 +239,20 @@ final class TeamActionsTests {
         #expect(FileManager.default.fileExists(atPath: own))
         #expect(app.teams?.map(\.agentUID) == [nil, "a9"])
     }
+
+    // A line whose team setup failed once its credential was linked, so
+    // the team was never read again with it: removing the agent still
+    // unlinks it there.
+    @Test func removingAnAgentWhoseSetupFailedUnlinksItsCredential() async throws {
+        let team = "\(folder)/research"
+        try FileManager.default.createDirectory(atPath: team, withIntermediateDirectories: true)
+        runner.add(#"{"attach_command":null,"cwd":"\#(team)","id":"t1","name":"research","running":false}"#)
+        await app.refreshTeams()
+        runner.failing = team
+        _ = try? await app.giveLine(latch.lines[0], to: try #require(app.teams?.first))
+        _ = try kept(team)
+        await app.removeAgent(try #require(app.agents?.first))
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: "\(team)/.plow/agent.env")) == nil)
+        #expect(app.teams?.map(\.agentUID) == [nil])
+    }
 }
