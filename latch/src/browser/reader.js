@@ -760,9 +760,8 @@
   // any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
   const sent = (controls, form, by, el) => ({
-    link: el.closest('a[href]')?.href,
     form: form && uid(form),
-    to: form && [...attrs(form, ['action', 'method', 'target', 'enctype']),
+    to: [...attrs(el.closest('a[href]'), ['href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
       ...attrs(by, ['formaction', 'formmethod', 'formtarget', 'formenctype']), document.baseURI, location.href],
     state: controls.map((f) => [f.name, f.type, f.matches(':disabled'), describe(f).checked,
       secret(f) || filled.has(f) ? '(hidden)'
