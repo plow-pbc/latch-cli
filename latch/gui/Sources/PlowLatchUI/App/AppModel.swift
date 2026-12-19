@@ -913,14 +913,20 @@ final class AppModel {
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
     /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given; then Terminal shows the lead, for whatever Claude asks.
+    /// is given, else prepared to act as no one; then Terminal shows the
+    /// lead, for whatever Claude asks.
     func newTeam(in folder: String, line: AgentLine?) async throws {
         guard let kitchen else { return }
         if teams?.contains(where: { $0.cwd == folder }) == true {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line { try await giveAgent(on: line, in: folder, using: kitchen) }
+        if let line {
+            try await giveAgent(on: line, in: folder, using: kitchen)
+        } else {
+            try await clearCredential(in: folder, store: kitchen.credentials)
+            try await kitchen.prepare(folder)
+        }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
@@ -950,9 +956,7 @@ final class AppModel {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
-        if (try? FileManager.default.attributesOfItem(atPath: "\(home)/agent.env")) != nil {
-            throw LatchError.unreachable("\(home)/agent.env already holds an agent's credential. No agent was created.")
-        }
+        try await clearCredential(in: folder, store: kitchen.credentials)
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -976,6 +980,26 @@ final class AppModel {
             let cause = LatchError.from(error)
             throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
         }
+    }
+
+    /// Refuses `folder` if its `.plow/agent.env` holds a credential, unless
+    /// it's the app's own link to one whose agent the account no longer has
+    /// (removed while Kitchen didn't list the folder, or the app was
+    /// closed), which goes.
+    private func clearCredential(in folder: String, store: URL) async throws {
+        let link = "\(folder)/.plow/agent.env"
+        guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
+        if let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
+           URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/") {
+            let uid = await Team.agentUID(in: folder)
+            if uid != nil { await refreshAgentList() }
+            if uid == nil || (agentsError == nil && agents?.contains { $0.uid == uid } == false),
+               (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == kept {
+                unlink(link)
+                return
+            }
+        }
+        throw LatchError.unreachable("\(link) already holds an agent's credential. No agent was created.")
     }
 
     /// Asks to close `team`, naming the agent its row shows, to be removed

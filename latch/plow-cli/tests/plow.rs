@@ -185,7 +185,9 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
 // its first session there starts from a kept record, so what was said to
 // it before is delivered. Asked first with --check, it writes nothing, and
 // refuses a setup unfinished there, which is setup's to finish.
-// Settings that aren't a JSON object are refused, never replaced.
+// Settings that aren't a JSON object are refused, never replaced. A folder
+// with no credential, a team without a line, is set up as cooks are: no
+// plow, and a latch of its own with no login.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
@@ -224,4 +226,42 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     std::fs::write(&settings, "[1]").unwrap();
     assert!(!install(&[]).status.success());
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
+
+    // A folder switched between a team without a line and one with an
+    // agent, on the same file: each leaves none of the other's entries, and
+    // the person's own stay.
+    let kept = r#"{"sous":{"claude":{"settings":{"env":{"KEEP":"1"}}}}}"#;
+    std::fs::write(&settings, kept).unwrap();
+    let plugin = serde_json::json!(home.join("claude/plugin/plow"));
+    let state = serde_json::json!(home.join("cooks/latch"));
+    for agent in [false, true, false] {
+        match agent {
+            true => std::fs::write(home.join("agent.env"), env).unwrap(),
+            false => std::fs::remove_file(home.join("agent.env")).unwrap(),
+        }
+        let out = install(&[]);
+        assert!(out.status.success(), "{out:?}");
+        let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        let sous = &installed["sous"]["claude"];
+        let set = &sous["settings"];
+        let dirs = sous["pluginDirs"].as_array();
+        assert_eq!(
+            dirs.is_some_and(|dirs| dirs.contains(&plugin)),
+            agent,
+            "{installed}"
+        );
+        assert_eq!(
+            set["env"]["LATCH_STATE_DIR"] == state,
+            !agent,
+            "{installed}"
+        );
+        assert_eq!(
+            set["enabledPlugins"]["plow@plow"] == false,
+            !agent,
+            "{installed}"
+        );
+        let denied = set["deniedMcpServers"].as_array();
+        assert_eq!(denied.is_some_and(|d| !d.is_empty()), !agent, "{installed}");
+        assert_eq!(set["env"]["KEEP"], "1", "{installed}");
+    }
 }
