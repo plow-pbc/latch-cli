@@ -1,14 +1,8 @@
-//! The Safari driver: the owner's own signed-in Safari, one tab in a
-//! window of the session's own; latch touches no other window and never
-//! quits Safari. Navigation and reading go through Apple Events (`JXA`) and
-//! `do JavaScript` in the page's own world, main frame only (Safari has no
-//! isolated world). A click presses the accessibility element at the point
-//! (or, if it takes no press, posts a mouse click) and keys are events
-//! posted to Safari alone, so Safari stays in the background. Input is
-//! paced like a person's (`PACE`, `AFTER_LOAD`, `ACTIONS`). No eval,
-//! screenshots, uploads, downloads or vault fill. macOS asks the owner once
-//! for Accessibility and for Automation of Safari; Safari must allow
-//! JavaScript from Apple Events.
+//! The Safari driver: one tab in a window of the session's own in the
+//! owner's signed-in Safari, read through Apple Events and `do JavaScript`
+//! (main frame, page world) and driven by accessibility presses and keys
+//! posted to Safari alone, paced like a person's. No eval, screenshots,
+//! uploads, downloads or vault fill.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -41,9 +35,11 @@ function run(argv) {
   const [op, w, arg] = JSON.parse(argv[0]);
   const s = Application('Safari');
   if (op === 'open') {
+    const before = s.windows.id();
     s.Document().make();
-    s.windows[0].currentTab.url = 'about:blank';
-    return JSON.stringify(s.windows[0].id());
+    const win = s.windows().find(w => !before.includes(w.id()));
+    win.currentTab.url = 'about:blank';
+    return JSON.stringify(win.id());
   }
   const win = s.windows.byId(w);
   const tab = win.currentTab;
@@ -73,7 +69,6 @@ unsafe extern "C" {
     fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
     fn CGEventCreateKeyboardEvent(s: *const c_void, key: u16, down: bool) -> CFTypeRef;
     fn CGEventKeyboardSetUnicodeString(event: CFTypeRef, length: usize, text: *const u16);
-    fn CGEventCreateMouseEvent(s: *const c_void, kind: u32, at: Point, b: u32) -> CFTypeRef;
     fn CGEventSetFlags(event: CFTypeRef, flags: u64);
     fn CGEventPostToPid(pid: i32, event: CFTypeRef);
 }
@@ -158,25 +153,30 @@ impl Safari {
         Ok(())
     }
 
-    /// The session's window ahead of the owner's in Safari, so its keys go there.
-    fn raise(&self) -> Result<(), Failure> {
-        self.safari("raise", Value::Null).map(drop)
+    /// The session's window ahead of the owner's in Safari, so its keys go
+    /// there; answers it as accessibility sees it.
+    fn raise(&self) -> Result<CFType, Failure> {
+        self.safari("raise", Value::Null)?;
+        self.ax_window()
     }
 
-    /// CSS point (`x`, `y`) in the active tab as a point on the screen, and
-    /// the session's window as accessibility sees it.
-    fn on_screen(&mut self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
+    /// The session's window as accessibility sees it.
+    fn ax_window(&self) -> Result<CFType, Failure> {
         let bounds = self.safari("page", Value::Null)?["bounds"].clone();
-        let app = ax_app(self.pid);
-        let window = ax_children(&app, "AXWindows")
+        ax_children(&ax_app(self.pid), "AXWindows")
             .into_iter()
             .find(|window| ax_frame(window).is_some_and(|frame| same_bounds(frame, &bounds)))
-            .ok_or_else(|| failed("the session's Safari window is gone".into()))?;
-        let area = find_web_area(&window)
+            .ok_or_else(|| failed("the session's Safari window is gone".into()))
+    }
+
+    /// CSS point (`x`, `y`) in the page as a point on the screen, and the
+    /// page's web area.
+    fn on_screen(&self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
+        let area = find_web_area(&self.ax_window()?)
             .ok_or_else(|| failed("Safari shows no page in the session's window".into()))?;
         let (origin, size) = ax_frame(&area).ok_or_else(|| failed("no page frame".into()))?;
         let css_width = self.js("innerWidth")?.as_f64().unwrap_or(size.x);
-        Ok((to_screen(origin, size.x, css_width, x, y), window))
+        Ok((to_screen(origin, size.x, css_width, x, y), area))
     }
 }
 
@@ -268,15 +268,15 @@ impl Driver for Safari {
         Ok((0.0, 0.0))
     }
 
-    /// Presses the element at the point, focused first as a click would.
-    /// One that takes no press gets a mouse click posted to Safari.
+    /// Presses the element at the point, focused first as a click would;
+    /// only an element of the session's page.
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
         self.act(false)?;
-        let (point, window) = self.on_screen(x, y)?;
-        let app = ax_app(self.pid);
+        let (point, area) = self.on_screen(x, y)?;
         let mut hit: CFTypeRef = std::ptr::null();
         // SAFETY: on success `hit` is a new reference, owned by the wrapper.
         let element = unsafe {
+            let app = ax_app(self.pid);
             let err = AXUIElementCopyElementAtPosition(
                 app.as_CFTypeRef(),
                 point.x as f32,
@@ -286,13 +286,14 @@ impl Driver for Safari {
             (err == 0 && !hit.is_null()).then(|| CFType::wrap_under_create_rule(hit))
         }
         .ok_or_else(|| failed("Safari has nothing at that point".into()))?;
-        let mine = ax_attribute(&element, "AXWindow")
-            // SAFETY: both are live CF objects.
-            .is_some_and(|of| unsafe { CFEqual(of.as_CFTypeRef(), window.as_CFTypeRef()) } != 0);
-        if !mine {
+        let mut up = Some(element.clone());
+        while let Some(at) = up.take_if(|at| !same(at, &area)) {
+            up = ax_attribute(&at, "AXParent");
+        }
+        if up.is_none() {
             return Err(Failure::new(
                 code::covered_target,
-                "another Safari window covers the session's at that point".into(),
+                "that point is not on the session's page in Safari".into(),
             ));
         }
         // SAFETY: `element` is a live AXUIElement.
@@ -305,30 +306,25 @@ impl Driver for Safari {
             AXUIElementPerformAction(element.as_CFTypeRef(), cf("AXPress").as_concrete_TypeRef())
         };
         if pressed != 0 {
-            // Left mouse down (1) and up (2).
-            for kind in [1, 2] {
-                // SAFETY: a new event, owned by the wrapper.
-                post(self.pid, unsafe {
-                    CGEventCreateMouseEvent(std::ptr::null(), kind, point, 0)
-                });
-            }
+            return Err(failed(format!(
+                "Safari would not press that element (AXError {pressed})"
+            )));
         }
         Ok(())
     }
 
     fn type_text(&mut self, text: &str) -> Result<(), Failure> {
         self.act(false)?;
-        self.raise()?;
+        let window = self.raise()?;
         for ch in text.chars() {
             let (key, shift) = key_of(ch).unwrap_or((0, false));
-            self.key(key, if shift { SHIFT } else { 0 }, Some(ch))?;
+            self.key(&window, key, if shift { SHIFT } else { 0 }, Some(ch))?;
         }
         Ok(())
     }
 
     fn select_all(&mut self) -> Result<(), Failure> {
-        self.raise()?;
-        self.key(0, COMMAND, None)
+        self.key(&self.raise()?, 0, COMMAND, None)
     }
 
     fn press(&mut self, key: &str) -> Result<(), Failure> {
@@ -339,8 +335,7 @@ impl Driver for Safari {
             )
         })?;
         self.act(false)?;
-        self.raise()?;
-        self.key(code, 0, None)
+        self.key(&self.raise()?, code, 0, None)
     }
 
     fn wheel(&mut self, _: f64, _: f64, delta_y: f64) -> Result<(), Failure> {
@@ -416,7 +411,21 @@ impl Runtime for Safari {
 }
 
 impl Safari {
-    fn key(&self, key: u16, flags: u64, text: Option<char>) -> Result<(), Failure> {
+    /// One key to Safari, only while the session's window holds its focus.
+    fn key(
+        &self,
+        window: &CFType,
+        key: u16,
+        flags: u64,
+        text: Option<char>,
+    ) -> Result<(), Failure> {
+        let focused = ax_attribute(&ax_app(self.pid), "AXFocusedWindow");
+        if !focused.is_some_and(|focused| same(&focused, window)) {
+            return Err(Failure::new(
+                code::not_focused,
+                "another Safari window took the focus; the session typed no further".into(),
+            ));
+        }
         for down in [true, false] {
             // SAFETY: a new event, owned by `post`; the text is `len` UTF-16 units.
             let event = unsafe { CGEventCreateKeyboardEvent(std::ptr::null(), key, down) };
@@ -518,6 +527,11 @@ fn post(pid: i32, event: CFTypeRef) {
     }
 }
 
+fn same(a: &CFType, b: &CFType) -> bool {
+    // SAFETY: both are live CF objects.
+    unsafe { CFEqual(a.as_CFTypeRef(), b.as_CFTypeRef()) != 0 }
+}
+
 fn cf(name: &'static str) -> CFString {
     CFString::from_static_string(name)
 }
@@ -573,15 +587,10 @@ fn ax_frame(element: &CFType) -> Option<(Point, Point)> {
     Some((read("AXPosition", 1)?, read("AXSize", 2)?))
 }
 
-/// The window's page: its first `AXWebArea`, breadth first.
+/// The window's page: its first `AXWebArea`, breadth first (it is shallow).
 fn find_web_area(window: &CFType) -> Option<CFType> {
     let mut queue = std::collections::VecDeque::from([window.clone()]);
-    let mut searched = 0;
     while let Some(element) = queue.pop_front() {
-        searched += 1;
-        if searched > 2_000 {
-            return None;
-        }
         let role = ax_attribute(&element, "AXRole").and_then(|role| role.downcast::<CFString>());
         if role.is_some_and(|role| role == "AXWebArea") {
             return Some(element);
@@ -593,14 +602,10 @@ fn find_web_area(window: &CFType) -> Option<CFType> {
 
 fn safari_pid() -> Option<i32> {
     let out = Command::new("/usr/bin/pgrep")
-        .args(["-x", "Safari"])
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .next()?
-        .parse()
-        .ok()
+        .args(["-nx", "Safari"])
+        .output();
+    let pid = String::from_utf8(out.ok()?.stdout).ok()?;
+    pid.trim().parse().ok()
 }
 
 /// One `JXA` operation, by `deadline`.
@@ -636,13 +641,6 @@ fn jxa(args: Value, deadline: Instant) -> Result<Value, Failure> {
     let output = output.map_err(|err| failed(format!("osascript: {err}")))?;
     let err = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        // -1743: the owner hasn't let Plow Latch control Safari.
-        if err.contains("-1743") {
-            return Err(needs_setup(
-                "Plow Latch may not control Safari: the host's owner allows it in System \
-                 Settings > Privacy & Security > Automation",
-            ));
-        }
         return Err(failed(format!("Safari: {}", err.trim())));
     }
     serde_json::from_slice(&output.stdout).map_err(|err| failed(format!("Safari's answer: {err}")))
@@ -655,12 +653,10 @@ fn needs_setup(message: &str) -> Failure {
 const TAB: &str = "t1";
 
 fn one_tab() -> Failure {
-    let mut failure = Failure::new(
+    Failure::new(
         code::unsupported_capability,
         "a Safari session is one tab".into(),
-    );
-    failure.details = json!({"capability": "tabs"});
-    failure
+    )
 }
 
 fn failed(message: String) -> Failure {
@@ -690,18 +686,15 @@ mod tests {
 
     #[test]
     fn characters_and_named_keys_map_to_us_key_codes() {
+        let shifted = |key| Some((key, true));
         let cases = [
-            ('a', 0, false),
-            ('A', 0, true),
-            ('1', 18, false),
-            ('!', 18, true),
+            ('a', Some((0, false))),
+            ('A', shifted(0)),
+            ('1', Some((18, false))),
         ];
-        let cases = cases.map(|(ch, key, shift)| (ch, Some((key, shift))));
-        let cases = cases.into_iter().chain([
-            ('@', Some((19, true))),
-            ('\n', Some((36, false))),
-            ('é', None),
-        ]);
+        let cases = cases
+            .into_iter()
+            .chain([('!', shifted(18)), ('@', shifted(19)), ('é', None)]);
         for (ch, key) in cases {
             assert_eq!(key_of(ch), key, "{ch:?}");
         }

@@ -60,12 +60,8 @@ pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
         ));
     }
     if matches!(engine, EngineArg::Safari) {
-        return Ok(json!({
-            "engine": "safari",
-            "setup": "On the Mac: Safari > Settings > Advanced > Show features for web developers, \
-                      then Develop > Allow JavaScript from Apple Events. macOS asks once to let \
-                      Plow Latch use Accessibility and control Safari.",
-        }));
+        let setup = "Safari: Develop > Allow JavaScript from Apple Events; macOS asks for the rest";
+        return Ok(json!({"engine": "safari", "setup": setup}));
     }
     if matches!(engine, EngineArg::TerminalBrowser) {
         return Ok(json!({
