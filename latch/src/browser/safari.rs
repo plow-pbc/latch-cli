@@ -1,14 +1,14 @@
-//! The Safari driver: the owner's own signed-in Safari, in a window of the
-//! session's own; latch touches no other window and never quits Safari.
-//! Tabs, navigation and reading go through Apple Events (`JXA`) and `do
-//! JavaScript` in the page's own world, main frame only (Safari has no
+//! The Safari driver: the owner's own signed-in Safari, one tab in a
+//! window of the session's own; latch touches no other window and never
+//! quits Safari. Navigation and reading go through Apple Events (`JXA`) and
+//! `do JavaScript` in the page's own world, main frame only (Safari has no
 //! isolated world). A click presses the accessibility element at the point
-//! (or, if it takes no press, posts a mouse click), and keys and the wheel
-//! are events posted to Safari alone, so Safari stays in the background.
-//! Input is paced like a person's (`PACE`, `AFTER_LOAD`, `ACTIONS`). There
-//! are no screenshots, uploads or downloads, and vault fill is refused.
-//! macOS asks the owner once for Accessibility and for Automation of
-//! Safari; Safari must allow JavaScript from Apple Events.
+//! (or, if it takes no press, posts a mouse click) and keys are events
+//! posted to Safari alone, so Safari stays in the background. Input is
+//! paced like a person's (`PACE`, `AFTER_LOAD`, `ACTIONS`). No eval,
+//! screenshots, uploads, downloads or vault fill. macOS asks the owner once
+//! for Accessibility and for Automation of Safari; Safari must allow
+//! JavaScript from Apple Events.
 
 use std::ffi::c_void;
 use std::io::Write;
@@ -38,29 +38,22 @@ const LOADING: Duration = Duration::from_secs(20);
 /// Safari's side, one operation per run: `[op, window, tab, arg]` in, JSON out.
 const JXA: &str = r#"
 function run(argv) {
-  const [op, w, i, arg] = JSON.parse(argv[0]);
+  const [op, w, arg] = JSON.parse(argv[0]);
   const s = Application('Safari');
   if (op === 'open') {
     s.Document().make();
-    const win = s.windows[0];
-    win.currentTab.url = arg;
-    return JSON.stringify(win.id());
+    s.windows[0].currentTab.url = 'about:blank';
+    return JSON.stringify(s.windows[0].id());
   }
   const win = s.windows.byId(w);
-  const tab = () => win.tabs[i];
+  const tab = win.currentTab;
   let out = null;
   switch (op) {
-    case 'tabs':
-      out = {current: win.currentTab.index() - 1, bounds: win.bounds(),
-             tabs: win.tabs().map(t => ({url: t.url() || '', title: t.name() || ''}))};
-      break;
-    case 'new_tab': { const t = s.Tab({url: arg}); win.tabs.push(t); win.currentTab = t; break; }
-    case 'switch': win.currentTab = tab(); break;
-    case 'close_tab': tab().close(); break;
-    case 'navigate': tab().url = arg; break;
-    case 'js': out = s.doJavaScript(arg, {in: tab()}); break;
+    case 'page': out = {url: tab.url() || '', title: tab.name() || '', bounds: win.bounds()}; break;
+    case 'navigate': tab.url = arg; break;
+    case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
-    case 'front': win.index = 1; win.currentTab = tab(); s.activate(); break;
+    case 'front': win.index = 1; s.activate(); break;
     case 'close': win.close(); break;
   }
   return JSON.stringify(out === undefined ? null : out);
@@ -81,15 +74,6 @@ unsafe extern "C" {
     fn CGEventCreateKeyboardEvent(s: *const c_void, key: u16, down: bool) -> CFTypeRef;
     fn CGEventKeyboardSetUnicodeString(event: CFTypeRef, length: usize, text: *const u16);
     fn CGEventCreateMouseEvent(s: *const c_void, kind: u32, at: Point, b: u32) -> CFTypeRef;
-    fn CGEventCreateScrollWheelEvent2(
-        s: *const c_void,
-        u: u32,
-        n: u32,
-        y: i32,
-        x: i32,
-        z: i32,
-    ) -> CFTypeRef;
-    fn CGEventSetLocation(event: CFTypeRef, at: Point);
     fn CGEventSetFlags(event: CFTypeRef, flags: u64);
     fn CGEventPostToPid(pid: i32, event: CFTypeRef);
 }
@@ -104,11 +88,6 @@ struct Point {
 pub struct Safari {
     pid: i32,
     window: i64,
-    /// The session's ids for its window's tabs, in the window's order.
-    tabs: Vec<String>,
-    active: usize,
-    next_tab: u32,
-    events: Vec<Event>,
     deadline: Option<Instant>,
     pace: Pace,
 }
@@ -124,17 +103,13 @@ impl Safari {
             ));
         }
         // An Apple Event starts Safari if it isn't running, without showing it.
-        let window = jxa(json!(["open", 0, 0, "about:blank"]), Instant::now() + EVENT)?
+        let window = jxa(json!(["open", 0, null]), Instant::now() + EVENT)?
             .as_i64()
             .ok_or_else(|| failed("Safari opened no window".into()))?;
         let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
         Ok(Safari {
             pid,
             window,
-            tabs: vec!["t1".into()],
-            active: 0,
-            next_tab: 2,
-            events: Vec::new(),
             deadline: None,
             pace: Pace::default(),
         })
@@ -150,8 +125,8 @@ impl Safari {
             .map_or(wanted, |deadline| wanted.min(deadline))
     }
 
-    fn safari(&self, op: &str, tab: usize, arg: Value) -> Result<Value, Failure> {
-        jxa(json!([op, self.window, tab, arg]), self.by(EVENT))
+    fn safari(&self, op: &str, arg: Value) -> Result<Value, Failure> {
+        jxa(json!([op, self.window, arg]), self.by(EVENT))
     }
 
     /// Runs `script` in the active tab's page and answers its JSON value.
@@ -160,7 +135,7 @@ impl Safari {
             "JSON.stringify((() => {{ try {{ return {{ok: (() => {{ return {script}\n}})() ?? null}} }} \
              catch (e) {{ return {{error: String(e)}} }} }})())"
         );
-        let text = self.safari("js", self.active, json!(wrapped))?;
+        let text = self.safari("js", json!(wrapped))?;
         let answer: Value = text
             .as_str()
             .and_then(|text| serde_json::from_str(text).ok())
@@ -176,36 +151,6 @@ impl Safari {
         }
     }
 
-    /// The window's tabs, matched to the session's ids: tabs the page opened
-    /// get new ids (and a `NewTab` event), tabs that went lose theirs.
-    fn listed(&mut self) -> Result<(Vec<Value>, Value), Failure> {
-        let listed = self.safari("tabs", 0, Value::Null)?;
-        let tabs = listed["tabs"].as_array().cloned().unwrap_or_default();
-        while self.tabs.len() < tabs.len() {
-            let id = format!("t{}", self.next_tab);
-            self.next_tab += 1;
-            let at = self.tabs.len();
-            self.events.push(Event::NewTab {
-                tab: id.clone(),
-                url: tabs[at]["url"].as_str().unwrap_or_default().into(),
-                opener: Some(self.tabs[self.active].clone()),
-            });
-            self.tabs.push(id);
-        }
-        for gone in self.tabs.split_off(tabs.len()) {
-            self.events.push(Event::TabClosed { tab: gone });
-        }
-        self.active = listed["current"].as_u64().unwrap_or(0) as usize;
-        Ok((tabs, listed["bounds"].clone()))
-    }
-
-    fn index(&self, tab: &str) -> Result<usize, Failure> {
-        self.tabs
-            .iter()
-            .position(|id| id == tab)
-            .ok_or_else(|| Failure::new(code::no_such_tab, format!("no tab {tab} in this session")))
-    }
-
     /// Waits out the pace before an input, and counts it.
     fn act(&mut self, loads: bool) -> Result<(), Failure> {
         let wait = self.pace.next(Instant::now(), loads)?;
@@ -215,13 +160,13 @@ impl Safari {
 
     /// The session's window ahead of the owner's in Safari, so its keys go there.
     fn raise(&self) -> Result<(), Failure> {
-        self.safari("raise", self.active, Value::Null).map(drop)
+        self.safari("raise", Value::Null).map(drop)
     }
 
     /// CSS point (`x`, `y`) in the active tab as a point on the screen, and
     /// the session's window as accessibility sees it.
     fn on_screen(&mut self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
-        let (_, bounds) = self.listed()?;
+        let bounds = self.safari("page", Value::Null)?["bounds"].clone();
         let app = ax_app(self.pid);
         let window = ax_children(&app, "AXWindows")
             .into_iter()
@@ -240,58 +185,41 @@ impl Driver for Safari {
         self.deadline = deadline;
     }
 
+    /// The session is one tab: its window's current one.
     fn tabs(&mut self) -> Result<Vec<Tab>, Failure> {
-        let (tabs, _) = self.listed()?;
-        Ok(tabs
-            .iter()
-            .zip(&self.tabs)
-            .enumerate()
-            .map(|(at, (tab, id))| Tab {
-                tab: id.clone(),
-                url: tab["url"].as_str().unwrap_or_default().into(),
-                title: tab["title"].as_str().unwrap_or_default().into(),
-                opener: None,
-                active: at == self.active,
-            })
-            .collect())
+        let page = self.safari("page", Value::Null)?;
+        Ok(vec![Tab {
+            tab: TAB.into(),
+            url: page["url"].as_str().unwrap_or_default().into(),
+            title: page["title"].as_str().unwrap_or_default().into(),
+            opener: None,
+            active: true,
+        }])
     }
 
-    fn new_tab(&mut self, url: Option<&str>) -> Result<String, Failure> {
-        self.act(url.is_some())?;
-        self.listed()?;
-        self.safari("new_tab", 0, json!(url.unwrap_or("about:blank")))?;
-        let id = format!("t{}", self.next_tab);
-        self.next_tab += 1;
-        self.tabs.push(id.clone());
-        self.active = self.tabs.len() - 1;
-        Ok(id)
+    fn new_tab(&mut self, _: Option<&str>) -> Result<String, Failure> {
+        Err(one_tab())
     }
 
     fn switch_tab(&mut self, tab: &str) -> Result<(), Failure> {
-        let at = self.index(tab)?;
-        self.safari("switch", at, Value::Null)?;
-        self.active = at;
-        Ok(())
+        (tab == TAB).then_some(()).ok_or_else(one_tab)
     }
 
     fn front(&mut self) -> Result<(), Failure> {
-        self.safari("front", self.active, Value::Null).map(drop)
+        self.safari("front", Value::Null).map(drop)
     }
 
-    fn close_tab(&mut self, tab: &str) -> Result<(), Failure> {
-        let at = self.index(tab)?;
-        self.safari("close_tab", at, Value::Null)?;
-        self.tabs.remove(at);
-        self.listed().map(drop)
+    fn close_tab(&mut self, _: &str) -> Result<(), Failure> {
+        Err(one_tab())
     }
 
     fn active_tab(&self) -> String {
-        self.tabs[self.active].clone()
+        TAB.into()
     }
 
     fn navigate(&mut self, url: &str) -> Result<(), Failure> {
         self.act(true)?;
-        self.safari("navigate", self.active, json!(url))?;
+        self.safari("navigate", json!(url))?;
         self.settle().map(drop)
     }
 
@@ -415,18 +343,9 @@ impl Driver for Safari {
         self.key(code, 0, None)
     }
 
-    fn wheel(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), Failure> {
+    fn wheel(&mut self, _: f64, _: f64, delta_y: f64) -> Result<(), Failure> {
         self.act(false)?;
-        self.raise()?;
-        let (point, _) = self.on_screen(x, y)?;
-        // SAFETY: a new event (pixel units, one axis), owned by `post`.
-        let event = unsafe {
-            CGEventCreateScrollWheelEvent2(std::ptr::null(), 0, 1, -delta_y.round() as i32, 0, 0)
-        };
-        // SAFETY: a live event.
-        unsafe { CGEventSetLocation(event, point) };
-        post(self.pid, event);
-        Ok(())
+        self.js(&format!("scrollBy(0, {delta_y})")).map(drop)
     }
 
     fn settle(&mut self) -> Result<Vec<Event>, Failure> {
@@ -437,8 +356,7 @@ impl Driver for Safari {
         {
             std::thread::sleep(Duration::from_millis(250));
         }
-        self.listed()?;
-        Ok(std::mem::take(&mut self.events))
+        Ok(Vec::new())
     }
 
     fn dialog_open(&self) -> bool {
@@ -449,33 +367,11 @@ impl Driver for Safari {
         Err(Failure::new(code::no_dialog, "no dialog is open".into()))
     }
 
-    /// The agent's script, its promise awaited by polling the page.
-    fn eval(&mut self, script: &str) -> Result<Value, Failure> {
-        let script = serde_json::to_string(script).expect("a string");
-        self.js(&format!(
-            "(globalThis.__latchEval = null, Promise.resolve().then(() => (0, eval)({script})).then(\
-             v => __latchEval = {{ok: v ?? null}}, e => __latchEval = {{error: String(e)}}), null)"
-        ))?;
-        let deadline = self.by(LOADING);
-        loop {
-            let done = self.js("globalThis.__latchEval")?;
-            if let Some(error) = done["error"].as_str() {
-                return Err(Failure::new(code::eval_failed, error.into()));
-            }
-            if !done.is_null() {
-                return Ok(done["ok"].clone());
-            }
-            if Instant::now() >= deadline {
-                return Err(Failure::new(
-                    code::eval_failed,
-                    "the script did not finish".into(),
-                ));
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+    fn eval(&mut self, _: &str) -> Result<Value, Failure> {
+        unreachable!("no eval capability")
     }
 
-    // The core refuses these before dispatch: `capabilities` has neither.
+    // The core refuses these before dispatch: `capabilities` has none.
     fn set_files(&mut self, _: &Frame, _: &str, _: &[PathBuf]) -> Result<(), Failure> {
         unreachable!("no upload capability")
     }
@@ -493,7 +389,7 @@ impl Driver for Safari {
     }
 
     fn capabilities(&self) -> Vec<String> {
-        vec!["eval".into()]
+        Vec::new()
     }
 
     /// No Screen Recording: Safari sessions have no screenshots.
@@ -508,7 +404,7 @@ impl Driver for Safari {
 
     /// Closes the session's window; Safari itself keeps running.
     fn close(&mut self) -> Value {
-        let closed = self.safari("close", 0, Value::Null).is_ok();
+        let closed = self.safari("close", Value::Null).is_ok();
         json!({"closed": closed, "forced": false})
     }
 }
@@ -754,6 +650,17 @@ fn jxa(args: Value, deadline: Instant) -> Result<Value, Failure> {
 
 fn needs_setup(message: &str) -> Failure {
     Failure::new(code::needs_setup, message.into())
+}
+
+const TAB: &str = "t1";
+
+fn one_tab() -> Failure {
+    let mut failure = Failure::new(
+        code::unsupported_capability,
+        "a Safari session is one tab".into(),
+    );
+    failure.details = json!({"capability": "tabs"});
+    failure
 }
 
 fn failed(message: String) -> Failure {
