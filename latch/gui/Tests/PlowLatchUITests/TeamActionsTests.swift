@@ -71,14 +71,17 @@ final class TeamActionsTests {
     let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams-\(UUID().uuidString.prefix(8))").standardized.path
     let latch = Latch(), runner = Runner()
     var opened: [URL] = []
-    lazy var app: AppModel = {
+    lazy var app = makeApp()
+
+    /// The app as launched, a new one each time.
+    func makeApp() -> AppModel {
         var kitchen = runner.kitchen
         kitchen.scripts = URL(filePath: folder)
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
         let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.open = { [unowned self] in opened.append($0) }
         return app
-    }()
+    }
 
     deinit { try? FileManager.default.removeItem(atPath: folder) }
 
@@ -190,7 +193,8 @@ final class TeamActionsTests {
 
     // plow failing once the line is taken: said so, plow's words kept, the
     // agent listed for removal, and no Terminal. Once it's removed, though
-    // Kitchen never listed the folder, the folder can take a line again.
+    // Kitchen never listed the folder and the app was opened again since,
+    // the folder can take a line again.
     @Test func setupFailingAfterTheLineIsTakenSaysSo() async throws {
         runner.failing = "\(folder)/research"
         let error = await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
@@ -199,10 +203,21 @@ final class TeamActionsTests {
         // Nor is a second line taken there: the folder holds a credential.
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
         #expect(latch.said.count == 1)
-        await app.removeAgent(try #require(app.agents?.first))
+        let agent = try #require(app.agents?.first)
+        app = makeApp()
+        await app.removeAgent(agent)
         runner.failing = nil
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
         #expect(latch.said.count == 3 && app.teams?.first?.agentUID == "a9")
+    }
+
+    // A team without a line never takes up a credential already in its
+    // folder: New Team says so, and nothing runs.
+    @Test func noLineInAFolderHoldingACredentialIsRefused() async throws {
+        try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
+        try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.isEmpty)
     }
 
     // Close names the agent its team's folder names, read again if the

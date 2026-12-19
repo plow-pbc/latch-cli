@@ -104,7 +104,8 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     let env = pinned(home);
     let cooks = home.join("cooks");
     let mut cooks_env = pinned(&cooks);
-    cooks_env["LATCH_STATE_DIR"] = json!(cooks.join("latch"));
+    let state = json!(cooks.join("latch"));
+    cooks_env["LATCH_STATE_DIR"] = state.clone();
     let cooks = json!({"claude": {"settings": {
         "enabledPlugins": {"plow@plow": false},
         "deniedMcpServers": [{"serverName": "plow"}],
@@ -121,6 +122,8 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
     let mut kept = kept_settings(folder)?;
+    let plugin = json!(home.join("claude/plugin/plow"));
+    drop_other_mode(&mut kept, agent, &plugin, &state);
     merge(&mut kept, file);
     // A renderer chosen means Claude Code never asks which to try; the
     // person's choice, if the file has one, stands.
@@ -131,6 +134,45 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     let path = folder.join(".kitchen.json");
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
     crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+}
+
+/// Setup's own entries for the sous's other mode, gone from the saved
+/// settings, so a folder that gains or loses its agent keeps none: with an
+/// agent, the cooks' plow denial and latch state; without, the agent's
+/// plugin. The person's own entries stay.
+fn drop_other_mode(kept: &mut Value, agent: bool, plugin: &Value, state: &Value) {
+    let Some(sous) = kept
+        .pointer_mut("/sous/claude")
+        .and_then(Value::as_object_mut)
+    else {
+        return;
+    };
+    if !agent {
+        if let Some(dirs) = sous.get_mut("pluginDirs").and_then(Value::as_array_mut) {
+            dirs.retain(|dir| dir != plugin);
+        }
+        return;
+    }
+    let Some(settings) = sous.get_mut("settings").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if let Some(plugins) = settings
+        .get_mut("enabledPlugins")
+        .and_then(Value::as_object_mut)
+    {
+        plugins.remove("plow@plow");
+    }
+    if let Some(denied) = settings
+        .get_mut("deniedMcpServers")
+        .and_then(Value::as_array_mut)
+    {
+        denied.retain(|server| *server != json!({"serverName": "plow"}));
+    }
+    if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut)
+        && env.get("LATCH_STATE_DIR") == Some(state)
+    {
+        env.remove("LATCH_STATE_DIR");
+    }
 }
 
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's

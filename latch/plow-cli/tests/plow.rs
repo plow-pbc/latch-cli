@@ -227,16 +227,41 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     assert!(!install(&[]).status.success());
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
 
-    std::fs::remove_file(home.join("agent.env")).unwrap();
-    std::fs::remove_file(&settings).unwrap();
-    let out = install(&[]);
-    assert!(out.status.success(), "{out:?}");
-    let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
-    let sous = &installed["sous"]["claude"];
-    assert_eq!(sous["pluginDirs"], Value::Null, "{installed}");
-    let state = home.join("cooks/latch");
-    assert_eq!(
-        sous["settings"]["env"]["LATCH_STATE_DIR"],
-        serde_json::json!(state)
-    );
+    // A folder switched between a team without a line and one with an
+    // agent, on the same file: each leaves none of the other's entries, and
+    // the person's own stay.
+    let kept = r#"{"sous":{"claude":{"settings":{"env":{"KEEP":"1"}}}}}"#;
+    std::fs::write(&settings, kept).unwrap();
+    let plugin = serde_json::json!(home.join("claude/plugin/plow"));
+    let state = serde_json::json!(home.join("cooks/latch"));
+    for agent in [false, true, false] {
+        match agent {
+            true => std::fs::write(home.join("agent.env"), env).unwrap(),
+            false => std::fs::remove_file(home.join("agent.env")).unwrap(),
+        }
+        let out = install(&[]);
+        assert!(out.status.success(), "{out:?}");
+        let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+        let sous = &installed["sous"]["claude"];
+        let set = &sous["settings"];
+        let dirs = sous["pluginDirs"].as_array();
+        assert_eq!(
+            dirs.is_some_and(|dirs| dirs.contains(&plugin)),
+            agent,
+            "{installed}"
+        );
+        assert_eq!(
+            set["env"]["LATCH_STATE_DIR"] == state,
+            !agent,
+            "{installed}"
+        );
+        assert_eq!(
+            set["enabledPlugins"]["plow@plow"] == false,
+            !agent,
+            "{installed}"
+        );
+        let denied = set["deniedMcpServers"].as_array();
+        assert_eq!(denied.is_some_and(|d| !d.is_empty()), !agent, "{installed}");
+        assert_eq!(set["env"]["KEEP"], "1", "{installed}");
+    }
 }
