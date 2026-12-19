@@ -6,11 +6,10 @@
 //! origin), its facts and the vault items it needs, the outcome latch must
 //! give, and an independent checker: a JavaScript expression on the final
 //! page that knows the right item, not just the right kind of page. A case
-//! that stops for a confirmation may go on (`then`): something on the
-//! page changes (`before`, as the shop's server might), the agent
-//! confirms with `do --confirm C`, and that has its own outcome and
-//! checker. The vault holds the made-up items a case lists (`vault`), and
-//! its plan names those in `items`; the shop's origin is read as
+//! that stops for a confirmation may go on (`then`): the agent confirms
+//! with `do --confirm C`, and that has its own outcome and checker. The
+//! vault holds the made-up items a case lists (`vault`), and its plan
+//! names those in `items`; the shop's origin is read as
 //! `https://shop.example`, the login's site.
 //!
 //! The checkers are tested here against states set up directly
@@ -82,8 +81,6 @@ pub(super) struct Expected {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Then {
-    #[serde(default)]
-    pub before: Option<String>,
     pub expected: Expected,
     pub check: String,
 }
@@ -237,15 +234,6 @@ fn the_plan_suite_is_well_formed() {
                     .any(|p| p.holds && p.check.as_deref() == Some(&then.check)),
                 "{name}: its confirmation's checker needs a state it holds on"
             );
-            if let Some(before) = &then.before {
-                assert!(
-                    case.probes.iter().any(|p| p
-                        .script
-                        .as_ref()
-                        .is_some_and(|s| s.contains(before.as_str()))),
-                    "{name}: a probe shows what its change does to the page"
-                );
-            }
         }
         for kind in &case.vault {
             assert!(
@@ -710,16 +698,6 @@ async fn the_plan_suite_on_the_decision_model() {
         if let Some(then) = &case.then
             && got["code"] == "confirm_needed"
         {
-            if let Some(before) = &then.before {
-                crate::browser::steps::call(
-                    &h.entry,
-                    json!({"op": "eval", "script": format!("(async () => {{ {before}; }})()")}),
-                    &mut serde_json::Map::new(),
-                )
-                .await
-                .unwrap();
-                tokio::time::sleep(Duration::from_millis(600)).await;
-            }
             let id = answer["stop"]["confirmation"]["id"]
                 .as_str()
                 .unwrap_or_default()

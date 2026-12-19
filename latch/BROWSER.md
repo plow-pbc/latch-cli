@@ -443,7 +443,8 @@ each before anything of it reaches the page:
   whole text of the fields it submits (up to 4,000 characters each, said
   when cut short; a secret field's text is never shown), so what was typed
   is judged with the click that sends it. A field that changes after it
-  is judged sends nothing (`confirm_stale`).
+  is judged sends nothing (`confirm_stale`); a secret or vault-filled
+  field is bound only as hidden, so its value may change.
 
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
@@ -611,20 +612,16 @@ matching sha256. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
-only while what it approves is unchanged: the element and its state,
-what it acts on (its form or submit control), the value of every field
-its action submits, and the lines around it that state the action's
-terms, in the layout it was reviewed in. When it issues the
-confirmation, the decision model reads each line around the element and
-says whether it is such a term (an item, quantity, price or limit,
-total, fee, account, address or recipient); when in doubt a line counts
-as one. A term line is bound exactly; any other line, and the page's
-title, only by its words, so numbers the page changes on its own (a live
-quote, a clock, a counter) leave the confirmation valid, while new
-wording (an ad turned into a fee, another instrument in the title) or a
-line added or removed makes it stale. Otherwise it is
-`confirm_stale` with a fresh page (a total that changes from $10.00 to
-$100.00 is refused, even with the same ref, URL and button name). It needs
+only while what it approves is unchanged: the page's URL, the element and
+its state, what it acts on (its form or submit control), where the form
+or link goes, and the state of every control its action submits, hidden ones
+included (a quantity, a limit price, an account, a recipient, an amount).
+A secret or vault-filled control is bound only as hidden, so its value
+may change. Text the page shows but the form does not submit is not
+bound, so a live quote, a clock, an ad, a choice's label or a total the
+page reprices leaves the confirmation valid. Otherwise it is
+`confirm_stale` with a fresh page (a quantity typed from 10 to 20 is
+refused, even with the same ref, URL and button name). It needs
 no new risk decision, so it still works while the model is down; an
 agent's confirmation still needs the gatekeeper, and without it stops with
 `gatekeeper_unavailable`. A

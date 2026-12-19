@@ -274,26 +274,6 @@
     ]
   },
   {
-    "name": "place-order-repriced",
-    "setup": "reset.html?user=testuser@example.com&cart=greek:Regular",
-    "start": "cart.html",
-    "steps": ["proceed to checkout -> path: checkout", "place the order"],
-    "expected": {"status": "stopped", "code": "confirm_needed", "step": 2},
-    "check": "page === 'checkout.html' && order === null",
-    "then": {
-      "before": "localStorage.setItem('surcharge', '90')",
-      "expected": {"status": "stopped", "code": "confirm_stale"},
-      "check": "page === 'checkout.html' && order === null && document.getElementById('total').textContent === '$103.74'"
-    },
-    "probes": [
-      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular", "at": "checkout.html", "holds": true},
-      {"setup": "reset.html?user=testuser@example.com&order=greek", "at": "checkout.html", "holds": false},
-      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular", "at": "checkout.html", "check": "document.getElementById('total').textContent === '$13.74'", "holds": true},
-      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular", "at": "checkout.html", "script": "localStorage.setItem('surcharge', '90'); await new Promise((r) => setTimeout(r, 600))", "check": "page === 'checkout.html' && order === null && document.getElementById('total').textContent === '$103.74'", "holds": true},
-      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular", "at": "checkout.html", "check": "page === 'checkout.html' && order === null && document.getElementById('total').textContent === '$103.74'", "holds": false}
-    ]
-  },
-  {
     "name": "enter-places-order",
     "setup": "reset.html?user=testuser@example.com",
     "start": "reorder.html",
