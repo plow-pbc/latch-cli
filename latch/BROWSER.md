@@ -724,7 +724,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 
 ## Handoff and screenless hosts
 
-`handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
+`handoff --reason captcha|2fa|passkey|signin|confirm [--within S]` hands the
 session to the owner, for what only a person can do there. The call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still

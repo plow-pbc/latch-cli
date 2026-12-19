@@ -38,7 +38,7 @@ pub const WITHIN: u64 = 600;
 const MAX_WITHIN: u64 = 3600;
 /// How often a waiting handoff looks for `done`.
 const POLL: Duration = Duration::from_millis(250);
-pub const REASONS: [&str; 4] = ["captcha", "2fa", "passkey", "signin"];
+pub const REASONS: [&str; 5] = ["captcha", "2fa", "passkey", "signin", "confirm"];
 
 /// Where pending handoffs are kept, in the host's state directory.
 pub fn folder(state_dir: &Path) -> PathBuf {

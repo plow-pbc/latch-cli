@@ -452,7 +452,7 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
             let reason = reason.ok_or_else(|| {
                 Failure::new(
                     code::bad_arguments,
-                    "handoff needs --reason captcha|2fa|passkey|signin (or, on the host, `handoff done`)".into(),
+                    "handoff needs --reason captcha|2fa|passkey|signin|confirm (or, on the host, `handoff done`)".into(),
                 )
             })?;
             set(request, "reason", json!(reason.name()));
