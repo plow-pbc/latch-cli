@@ -417,6 +417,7 @@ impl Driver for Safari {
 
     fn wheel(&mut self, x: f64, y: f64, delta_y: f64) -> Result<(), Failure> {
         self.act(false)?;
+        self.raise()?;
         let (point, _) = self.on_screen(x, y)?;
         // SAFETY: a new event (pixel units, one axis), owned by `post`.
         let event = unsafe {
