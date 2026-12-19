@@ -708,7 +708,7 @@ async fn consequential_actions_stop_for_a_confirmation_bound_to_what_was_reviewe
         (trade, "document.forms[0].action = 'elsewhere'", true),
         (
             trade,
-            "document.querySelector('form button').setAttribute('formaction', '')",
+            "document.getElementById('place').setAttribute('formaction', '')",
             true,
         ),
         (
