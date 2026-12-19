@@ -354,14 +354,20 @@ fn exec(state: &Path, area: &Path, script: &str) -> (bool, String) {
     (out.status.success(), text)
 }
 
-#[test]
-fn exec_probe_can_reach_its_loopback_fixture() {
+/// A new, empty state directory, in a folder of its own.
+fn empty_state() -> (tempfile::TempDir, PathBuf) {
     let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
     fs::create_dir_all(&parent).unwrap();
     let dir = tempfile::tempdir_in(parent).unwrap();
     let state = dir.path().join("state");
-    let area = dir.path().join("area");
     fs::create_dir(&state).unwrap();
+    (dir, state)
+}
+
+#[test]
+fn exec_probe_can_reach_its_loopback_fixture() {
+    let (dir, state) = empty_state();
+    let area = dir.path().join("area");
     fs::create_dir(&area).unwrap();
     let port = serve(vec![("/".into(), b"loopback exec probe".to_vec())]);
     let (ok, output) = exec(
@@ -2095,11 +2101,7 @@ impl Host {
 /// that fails leaves no profile behind.
 #[tokio::test]
 async fn with_no_engine_a_call_names_the_owners_setup_and_downloads_nothing() {
-    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
-    fs::create_dir_all(&parent).unwrap();
-    let dir = tempfile::tempdir_in(parent).unwrap();
-    let state = dir.path().join("state");
-    fs::create_dir(&state).unwrap();
+    let (_dir, state) = empty_state();
     let mut h = Host::new(&state);
     let failure = h
         .call(
@@ -2155,11 +2157,7 @@ async fn with_no_engine_a_call_names_the_owners_setup_and_downloads_nothing() {
 /// whoever opens it, so no two sessions can take the same window.
 #[tokio::test]
 async fn a_host_runs_one_safari_session_whoever_opens_it() {
-    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
-    fs::create_dir_all(&parent).unwrap();
-    let dir = tempfile::tempdir_in(parent).unwrap();
-    let state = dir.path().join("state");
-    fs::create_dir(&state).unwrap();
+    let (dir, state) = empty_state();
     // A worker that says it drives Safari and answers every call.
     let worker = dir.path().join("safari-worker");
     fs::write(
