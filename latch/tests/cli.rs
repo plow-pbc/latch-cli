@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
@@ -516,6 +517,42 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
         status(&empty, None, None)["state_dir"],
         json!(empty.join(".latch"))
     );
+}
+
+/// The installer's query prints the default folder's path alone, even one
+/// whose format every other command refuses, and makes nothing.
+#[test]
+fn state_dir_prints_the_state_folder_without_reading_or_making_it() {
+    let dir = test_dir();
+    let home = dir.path().canonicalize().unwrap();
+    let asked = || {
+        let output = latch_process()
+            .env("HOME", &home)
+            .env_remove("LATCH_STATE_DIR")
+            .arg("state-dir")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let host = format!("{}\n", home.join(".plow/host").display());
+    assert_eq!(asked(), host);
+    assert!(!home.join(".plow").exists());
+    let earlier = home.join(".latch");
+    fs::create_dir_all(earlier.join("agents")).unwrap();
+    assert_eq!(asked(), host);
+    fs::write(earlier.join("latch.json"), r#"{"format": 999}"#).unwrap();
+    assert_eq!(asked(), format!("{}\n", earlier.display()));
+    assert_eq!(fs::read_dir(&earlier).unwrap().count(), 2);
+
+    // A home that is not UTF-8 comes back byte for byte.
+    let output = latch_process()
+        .env("HOME", std::ffi::OsStr::from_bytes(b"/nonexistent/\xff"))
+        .env_remove("LATCH_STATE_DIR")
+        .arg("state-dir")
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"/nonexistent/\xff/.plow/host\n");
 }
 
 #[test]

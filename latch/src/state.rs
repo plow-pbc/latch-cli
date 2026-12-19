@@ -102,13 +102,13 @@ pub struct StateDir {
 /// not an install's: registering an agent there makes one.
 fn default_in(home: &Path) -> PathBuf {
     let earlier = home.join(".latch");
-    let names: Vec<_> = fs::read_dir(&earlier)
+    let only_agents = fs::read_dir(&earlier)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.file_name())
-        .collect();
-    if earlier.exists() && names != ["agents"] {
+        .eq(["agents"]);
+    if earlier.exists() && !only_agents {
         earlier
     } else {
         home.join(".plow/host")

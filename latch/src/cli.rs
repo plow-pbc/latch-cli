@@ -301,6 +301,10 @@ pub enum Command {
     /// unless a host runs on the state folder; the installer runs it
     #[command(hide = true)]
     PruneHelpers,
+    /// Internal: prints the state folder's path alone, reading and making
+    /// nothing in it; the installer asks it where to install
+    #[command(hide = true)]
+    StateDir,
     /// Internal: the app's check that kitchen and plow are installed and
     /// current, each from its own signed releases
     #[command(hide = true)]
