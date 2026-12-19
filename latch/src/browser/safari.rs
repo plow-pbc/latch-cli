@@ -433,7 +433,8 @@ impl Safari {
         if !(window_focused && in_page) {
             return Err(Failure::new(
                 code::not_focused,
-                "the focus left the session's page in Safari; the session typed no further".into(),
+                "latch couldn't verify focus on the session's Safari page; keyboard input stopped"
+                    .into(),
             ));
         }
         for down in [true, false] {
