@@ -877,15 +877,15 @@ async fn a_check_that_never_answers_times_out() {
 }
 
 /// `cli`, released from this world's server: release 15 at its own paths,
-/// signed with this world's key. Its install.sh writes down its arguments
-/// and puts build 15 in ~/.local/bin.
+/// signed with this world's key. Its install.sh writes down its arguments,
+/// shell and own path, and puts build 15 in ~/.local/bin.
 fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
     cli.source.url = world.server.url.clone();
     cli.source.key = world.key.public();
     let name = cli.source.program;
     let tag = format!("{}v0.1.0-15", if name == "plow" { "plow-" } else { "" });
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" > \"$HOME/{name}-installer\"\n\
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" \"$0\" > \"$HOME/{name}-installer\"\n\
          mkdir -p \"$HOME/.local/bin\"\n\
          printf '#!/bin/sh\\necho \"{name} 0.1.0 (15)\"\\n' > \"$HOME/.local/bin/{name}\"\n\
          chmod 755 \"$HOME/.local/bin/{name}\"\n"
@@ -917,8 +917,11 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     let answer = plow.ensure(&world.state, &home).await.unwrap();
     assert_eq!(answer, json!({"name": "plow", "build": 15}));
     let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
-    // No setup, and no shell whose profile plow's installer would edit.
-    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh\n");
+    // No setup, and no shell whose profile plow's installer would edit;
+    // the script itself is staged in the given home, not the system's temp.
+    let (arguments, script) = arguments.trim_end().rsplit_once('\n').unwrap();
+    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh");
+    assert!(Path::new(script).starts_with(&home), "{script}");
 
     // kitchen 14, whose `update` takes it to 15.
     let kitchen = cli(&world, clis::Cli::kitchen());
