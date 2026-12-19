@@ -306,7 +306,8 @@ fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
         .ok_or_else(|| {
             Failure::new(
                 code::bad_host_settings,
-                "host.json: browser_engine must be chrome, camoufox or terminal-browser".into(),
+                "host.json: browser_engine must be chrome, camoufox, terminal-browser or safari"
+                    .into(),
             )
         })
 }
@@ -341,6 +342,11 @@ pub fn default(state_dir: &Path) -> Result<&'static str, Failure> {
     Err(failure)
 }
 
+/// Whether `engine` is the owner's own browser, on no profile of latch's.
+pub fn owners(engine: &str) -> bool {
+    matches!(engine, terminal_browser::ENGINE | "safari")
+}
+
 /// Engine `engine` (`cft` or `camoufox`) as the commands name it.
 pub fn named(engine: &str) -> &str {
     if engine == "cft" { "chrome" } else { engine }
@@ -352,6 +358,7 @@ pub fn unnamed(name: &str) -> Option<&'static str> {
         "chrome" => Some("cft"),
         "camoufox" => Some("camoufox"),
         terminal_browser::ENGINE => Some(terminal_browser::ENGINE),
+        "safari" => Some("safari"),
         _ => None,
     }
 }

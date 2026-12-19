@@ -238,10 +238,22 @@ pub fn run(
                 });
                 serve(ready, browser, idle, call_limit, local)
             }
+            #[cfg(target_os = "macos")]
+            "safari" => {
+                let browser = super::safari::Safari::launch()?;
+                let ready = json!({
+                    "engine": "safari",
+                    "version": null,
+                    "driver_contract": super::driver::CONTRACT,
+                    "pid": browser.pid(),
+                    "groups": [],
+                });
+                serve(ready, browser, idle, call_limit, local)
+            }
             _ => {
                 return Err(Failure::new(
                     code::bad_engine,
-                    format!("no browser engine {engine}"),
+                    format!("no browser engine {engine} on this host"),
                 ));
             }
         })

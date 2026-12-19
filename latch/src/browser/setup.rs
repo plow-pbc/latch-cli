@@ -59,6 +59,14 @@ pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
                 .to_string(),
         ));
     }
+    if matches!(engine, EngineArg::Safari) {
+        return Ok(json!({
+            "engine": "safari",
+            "setup": "On the Mac: Safari > Settings > Advanced > Show features for web developers, \
+                      then Develop > Allow JavaScript from Apple Events. macOS asks once to let \
+                      Plow Latch use Accessibility and control Safari.",
+        }));
+    }
     if matches!(engine, EngineArg::TerminalBrowser) {
         return Ok(json!({
             "engine": terminal_browser::ENGINE,
@@ -79,7 +87,7 @@ pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
             CAMOUFOX.verified(&state.path)?;
             (&CAMOUFOX.version, CAMOUFOX.folder(&state.path))
         }
-        EngineArg::TerminalBrowser => unreachable!("external engine"),
+        EngineArg::TerminalBrowser | EngineArg::Safari => unreachable!("external engine"),
     };
     Ok(json!({"engine": name, "version": version, "folder": folder}))
 }

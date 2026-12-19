@@ -412,7 +412,7 @@ impl Browsers {
     ) -> Result<(String, Arc<Entry>), Failure> {
         // A session that idled out leaves its profile now, not at the sweep.
         self.sweep().await;
-        let in_use = if engine == terminal_browser::ENGINE {
+        let in_use = if super::engine::owners(engine) {
             None
         } else {
             // Made only once the engine checks out (`start`).
