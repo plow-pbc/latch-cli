@@ -238,8 +238,9 @@ pub fn run(
                 });
                 serve(ready, browser, idle, call_limit, local)
             }
+            // The owner's own window, so never on a host whose browsers run headless.
             #[cfg(target_os = "macos")]
-            "safari" => {
+            "safari" if !headless => {
                 // Safari goes around the worker's proxy: only an owner who
                 // lets browsing reach local addresses gets it.
                 if !local {
