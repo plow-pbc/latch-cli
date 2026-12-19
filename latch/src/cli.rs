@@ -339,15 +339,6 @@ pub enum Command {
         /// messages or contacts
         name: String,
     },
-    /// Internal: sends test input to Safari's test page and reports, as
-    /// JSON, Accessibility permission and each action's error code
-    #[cfg(target_os = "macos")]
-    #[command(hide = true)]
-    AxProbe {
-        /// Safari's process id
-        #[arg(long)]
-        pid: i32,
-    },
 }
 
 #[derive(Args, Debug)]
@@ -415,9 +406,11 @@ pub enum BrowserCommand {
     /// The answer lists the elements on screen and gives the session ID for
     /// later calls.
     Open {
-        /// The browser engine the session runs on: chrome, camoufox, or
+        /// The browser engine the session runs on: chrome, camoufox,
         /// terminal-browser (the owner's own browser and logins, if the host
-        /// has it running) [default: the host's `browser_engine` in host.json,
+        /// has it running), or safari (the owner's own Safari on a Mac host,
+        /// paced like a person; no screenshots, uploads, downloads or vault
+        /// fill) [default: the host's `browser_engine` in host.json,
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
@@ -661,6 +654,8 @@ pub enum EngineArg {
     /// their own profile; optional, from https://terminal-browser.sh
     #[value(name = "terminal-browser")]
     TerminalBrowser,
+    /// Safari, the owner's own on a Mac host
+    Safari,
 }
 
 impl EngineArg {
@@ -669,6 +664,7 @@ impl EngineArg {
             Self::Cft => "chrome",
             Self::Camoufox => "camoufox",
             Self::TerminalBrowser => crate::browser::terminal_browser::ENGINE,
+            Self::Safari => "safari",
         }
     }
 }
@@ -1104,7 +1100,8 @@ pub enum RulesCommand {
 #[derive(Args, Debug)]
 pub struct BrowserWorkerArgs {
     /// The engine to launch: cft or camoufox; or terminal-browser, which
-    /// is not launched but attached to (`--cdp-port`, `--target`)
+    /// is not launched but attached to (`--cdp-port`, `--target`); or
+    /// safari, the owner's own, in a window of the session's
     #[arg(long)]
     pub engine: String,
     /// terminal-browser: the browser's DevTools port on 127.0.0.1
