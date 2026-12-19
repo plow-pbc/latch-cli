@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
@@ -543,6 +544,15 @@ fn state_dir_prints_the_state_folder_without_reading_or_making_it() {
     fs::write(earlier.join("latch.json"), r#"{"format": 999}"#).unwrap();
     assert_eq!(asked(), format!("{}\n", earlier.display()));
     assert_eq!(fs::read_dir(&earlier).unwrap().count(), 2);
+
+    // A home that is not UTF-8 comes back byte for byte.
+    let output = latch_process()
+        .env("HOME", std::ffi::OsStr::from_bytes(b"/nonexistent/\xff"))
+        .env_remove("LATCH_STATE_DIR")
+        .arg("state-dir")
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"/nonexistent/\xff/.plow/host\n");
 }
 
 #[test]

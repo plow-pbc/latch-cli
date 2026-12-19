@@ -70,6 +70,7 @@ mod worker;
 
 use crate::failure::code;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -254,9 +255,13 @@ async fn run(
     pretty: bool,
 ) -> Result<Printed, Failure> {
     let state = StateDir::new(state_dir)?;
-    // install-binary.sh reads the path as it is: not JSON.
+    // install-binary.sh reads the path as it is: not JSON, nor always UTF-8.
     if matches!(command, Command::StateDir) {
-        return Ok(Printed(state.path.display().to_string()));
+        let line = [state.path.as_os_str().as_bytes(), b"\n"].concat();
+        std::io::stdout()
+            .write_all(&line)
+            .expect("the path was printed");
+        return Ok(Printed(String::new()));
     }
     state.check_format()?;
     let foreground = matches!(&command, Command::Serve(args) if args.foreground);
