@@ -339,6 +339,15 @@ pub enum Command {
         /// messages or contacts
         name: String,
     },
+    /// Internal: sends test input to Safari's test page and reports, as
+    /// JSON, Accessibility permission and each action's error code
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    AxProbe {
+        /// Safari's process id
+        #[arg(long)]
+        pid: i32,
+    },
 }
 
 #[derive(Args, Debug)]
