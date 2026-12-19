@@ -294,13 +294,7 @@ impl Driver for Safari {
             (err == 0 && !hit.is_null()).then(|| CFType::wrap_under_create_rule(hit))
         }
         .ok_or_else(|| failed("Safari has nothing at that point".into()))?;
-        // The nearest page above it must be the session's own, never a
-        // frame's: the page can steer a press only within its own document.
-        let mut up = Some(element.clone());
-        while let Some(at) = up.take_if(|at| !web_area(at)) {
-            up = ax_attribute(&at, "AXParent");
-        }
-        if !up.is_some_and(|page| same(&page, &area)) {
+        if !in_page(&element, &area) {
             return Err(Failure::new(
                 code::covered_target,
                 "that point is not on the session's page in Safari".into(),
@@ -429,11 +423,17 @@ impl Safari {
         flags: u64,
         text: Option<char>,
     ) -> Result<(), Failure> {
-        let focused = ax_attribute(&ax_app(self.pid), "AXFocusedWindow");
-        if !focused.is_some_and(|focused| same(&focused, window)) {
+        let app = ax_app(self.pid);
+        let window_focused =
+            ax_attribute(&app, "AXFocusedWindow").is_some_and(|focused| same(&focused, window));
+        let page = find_web_area(window);
+        let in_page = ax_attribute(&app, "AXFocusedUIElement")
+            .zip(page)
+            .is_some_and(|(focused, page)| in_page(&focused, &page));
+        if !(window_focused && in_page) {
             return Err(Failure::new(
                 code::not_focused,
-                "another Safari window took the focus; the session typed no further".into(),
+                "the focus left the session's page in Safari; the session typed no further".into(),
             ));
         }
         for down in [true, false] {
@@ -591,17 +591,32 @@ fn ax_frame(element: &CFType) -> Option<(Point, Point)> {
     Some((read("AXPosition", 1)?, read("AXSize", 2)?))
 }
 
-fn web_area(element: &CFType) -> bool {
+/// Whether `element` is a page, or `None` when its role can't be read.
+fn web_area(element: &CFType) -> Option<bool> {
     ax_attribute(element, "AXRole")
         .and_then(|role| role.downcast::<CFString>())
-        .is_some_and(|role| role == "AXWebArea")
+        .map(|role| role == "AXWebArea")
+}
+
+/// Whether native input at `element` reaches the session's `page` and no
+/// frame's: the page can steer input only within its own document.
+fn in_page(element: &CFType, page: &CFType) -> bool {
+    let up = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"));
+    nearest_page_is_session(up.map(|at| (web_area(&at), same(&at, page))))
+}
+
+/// Walking up from an element, each step a page (`None`: unknown) and
+/// whether it is the session's: the nearest page must be the session's.
+fn nearest_page_is_session(mut up: impl Iterator<Item = (Option<bool>, bool)>) -> bool {
+    up.find(|&(web_area, _)| web_area != Some(false))
+        .is_some_and(|(web_area, session)| web_area == Some(true) && session)
 }
 
 /// The window's page: its first `AXWebArea`, breadth first (it is shallow).
 fn find_web_area(window: &CFType) -> Option<CFType> {
     let mut queue = std::collections::VecDeque::from([window.clone()]);
     while let Some(element) = queue.pop_front() {
-        if web_area(&element) {
+        if web_area(&element) == Some(true) {
             return Some(element);
         }
         queue.extend(ax_children(&element, "AXChildren"));
@@ -709,6 +724,29 @@ mod tests {
         }
         assert_eq!(named_key("Enter"), Some(36));
         assert_eq!(named_key("PageDown"), Some(121));
+    }
+
+    #[test]
+    fn input_reaches_only_the_sessions_own_page() {
+        let (node, page, session) = (
+            (Some(false), false),
+            (Some(true), false),
+            (Some(true), true),
+        );
+        let cases = [
+            (vec![node, session], true),
+            (vec![session], true),
+            (vec![node, page, node, session], false),
+            (vec![node, (None, false), session], false),
+            (vec![node, node], false),
+        ];
+        for (up, reaches) in cases {
+            assert_eq!(
+                nearest_page_is_session(up.clone().into_iter()),
+                reaches,
+                "{up:?}"
+            );
+        }
     }
 
     #[test]
