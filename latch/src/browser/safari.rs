@@ -294,11 +294,13 @@ impl Driver for Safari {
             (err == 0 && !hit.is_null()).then(|| CFType::wrap_under_create_rule(hit))
         }
         .ok_or_else(|| failed("Safari has nothing at that point".into()))?;
+        // The nearest page above it must be the session's own, never a
+        // frame's: the page can steer a press only within its own document.
         let mut up = Some(element.clone());
-        while let Some(at) = up.take_if(|at| !same(at, &area)) {
+        while let Some(at) = up.take_if(|at| !web_area(at)) {
             up = ax_attribute(&at, "AXParent");
         }
-        if up.is_none() {
+        if !up.is_some_and(|page| same(&page, &area)) {
             return Err(Failure::new(
                 code::covered_target,
                 "that point is not on the session's page in Safari".into(),
@@ -589,12 +591,17 @@ fn ax_frame(element: &CFType) -> Option<(Point, Point)> {
     Some((read("AXPosition", 1)?, read("AXSize", 2)?))
 }
 
+fn web_area(element: &CFType) -> bool {
+    ax_attribute(element, "AXRole")
+        .and_then(|role| role.downcast::<CFString>())
+        .is_some_and(|role| role == "AXWebArea")
+}
+
 /// The window's page: its first `AXWebArea`, breadth first (it is shallow).
 fn find_web_area(window: &CFType) -> Option<CFType> {
     let mut queue = std::collections::VecDeque::from([window.clone()]);
     while let Some(element) = queue.pop_front() {
-        let role = ax_attribute(&element, "AXRole").and_then(|role| role.downcast::<CFString>());
-        if role.is_some_and(|role| role == "AXWebArea") {
+        if web_area(&element) {
             return Some(element);
         }
         queue.extend(ax_children(&element, "AXChildren"));
