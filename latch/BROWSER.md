@@ -136,7 +136,7 @@ Latch checks for loopback, link-local and private addresses on `open`,
 `goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
 still reach local addresses through popups (`window.open`, `target=_blank`),
 shared workers, service workers and WebSockets, which bypass these checks.
-Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
+Terminal-browser ignores `allow_local_browsing`. Chromium does its own
 DNS lookup, so it can connect to a different address than Latch checked.
 When the host exits unexpectedly, DevTools disconnects and any remaining
 tab can be closed in the pane.
@@ -818,8 +818,8 @@ own sandbox on for every renderer, GPU and utility process
   (Tailscale's included) are refused, by number or by a name that resolves
   to one. An owner who wants the browser on local services sets
   `{"allow_local_browsing": true}` in the state folder's `host.json`; it
-  holds for every caller. A list of engines instead (`["safari"]`) allows
-  it for those engines' sessions only. A session keeps the setting it
+  holds for every caller. A list of engines instead (`chrome`, `camoufox`,
+  `safari`; `["safari"]`) allows it for those engines' sessions only. A session keeps the setting it
   started with: after narrowing it, close the open sessions.
 
 Engines run headed by default: on macOS the browser is a real window in the
