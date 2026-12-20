@@ -667,9 +667,10 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 }
 
 /// The text `element` shows, in reading order, one line per static text
-/// or image description, never what a field holds, with `TARGET` where
-/// `target` is; `None` when it shows more than `WITNESS_LINES` or holds
-/// more than `WITNESS_NODES` elements.
+/// or image description, never what a field holds nor a frame's page
+/// (which may be one latch would not read), with `TARGET` where `target`
+/// is; `None` when it shows more than `WITNESS_LINES` or holds more than
+/// `WITNESS_NODES` elements.
 fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     let mut shown_lines = 0;
@@ -682,7 +683,7 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
         if same(&at, target) {
             lines.push(TARGET.into());
         }
-        if FIELDS.contains(&role.as_str()) {
+        if FIELDS.contains(&role.as_str()) || (role == "AXWebArea" && !same(&at, element)) {
             continue;
         }
         let shown = match role.as_str() {
