@@ -13258,37 +13258,28 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
     }
 
-    // A Google read goes to the first of several hosts, or of
-    // `$LATCH_HOSTS`, that Plow doesn't list offline: here `awake`.
-    let google = |host: &str, env: &[(&str, &Path)]| {
-        let args = ["google", "--host", host, "--", "gmail", "search", "x"];
-        let output = latch(&state, &args, env);
-        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-        (
-            error["error"]["code"].clone(),
-            error["error"]["host"].clone(),
-            error,
-        )
+    // A Google read on a host `$LATCH_HOSTS` lists goes to the first of
+    // the list that is up: not this machine, whose host isn't running, but
+    // `awake`. A change, and every other command, goes only where it's sent.
+    let google = |host: &str, verb: &[&str], list: &str| {
+        let args = [&["google", "--host", host, "--"][..], verb].concat();
+        let output = latch(&state, &args, &[("LATCH_HOSTS", Path::new(list))]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        one_error_line(&stderr, output.status.code())["error"].take()
     };
-    let hosts = Path::new("asleep host awake");
-    for (host, env) in [
-        ("asleep,awake", &[][..]),
-        ("asleep", &[("LATCH_HOSTS", hosts)][..]),
-    ] {
-        let (code, host, error) = google(host, env);
-        assert_eq!(host, "awake", "{error}");
-        assert_ne!(code, "host_offline", "{error}");
-    }
-    // Every one offline: none is dialed. Other commands never fall back.
-    let (code, _, error) = google("asleep,typo", &[("LATCH_HOSTS", hosts)]);
-    assert_eq!(code, "unknown_host", "{error}");
-    let (code, _, error) = google("asleep,dozing", &[]);
-    assert_eq!(code, "host_offline", "{error}");
+    let (search, send) = (["gmail", "search", "x"], ["gmail", "send", "--to", "a@b.c"]);
+    let error = google("asleep", &search, "asleep host gone awake");
+    assert_eq!(error["host"], "awake", "{error}");
+    assert_ne!(error["code"], "host_offline", "{error}");
+    let error = google("asleep", &search, "asleep dozing");
+    assert_eq!(error["code"], "host_offline", "{error}");
     assert!(error.to_string().contains("asleep, dozing"), "{error}");
+    let error = google("asleep", &send, "asleep awake");
+    assert_eq!(error["host"], "asleep", "{error}");
     let output = latch(
         &state,
         &["vault", "list", "--host", "asleep"],
-        &[("LATCH_HOSTS", hosts)],
+        &[("LATCH_HOSTS", Path::new("asleep awake"))],
     );
     let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
     assert_eq!(error["error"]["host"], "asleep", "{error}");

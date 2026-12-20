@@ -53,11 +53,12 @@ then read each account's `status` too.
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
-- **Hosts that serve the same Google accounts.** `latch google --host
-  mba,mbp` goes to the first of them that is up, and so does `--host mba`
-  when `$LATCH_HOSTS` lists `mba` (say `LATCH_HOSTS='mba mbp'`). Read
-  `host` in the answer for the one that served it; exit 3 `host_offline`
-  then means every one is down. Other commands go only to the host named.
+- **Hosts that serve the same Google accounts.** When `$LATCH_HOSTS`
+  lists them (say `LATCH_HOSTS='mba mbp'`), a `latch google` read sent to
+  one goes to the first of the list that is up; read `host` in the answer
+  for the one that served it, and exit 3 `host_offline` means every one is
+  down. A send or other change, and every other command, goes only to the
+  host named.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
