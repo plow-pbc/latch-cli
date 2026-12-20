@@ -134,7 +134,7 @@ pub async fn resolve(state: &StateDir, asked: Option<String>) -> Result<Peer, Fa
     })
 }
 
-/// Like `resolve`, for a read of accounts several hosts serve alike (a
+/// Like `resolve`, for a call on accounts several hosts serve alike (a
 /// Google account): `asked` may list hosts (`mba,mbp`), and a host on
 /// `$LATCH_HOSTS` brings the rest of that list along. The first one up is
 /// chosen: this machine while its host runs, another while Plow doesn't list
