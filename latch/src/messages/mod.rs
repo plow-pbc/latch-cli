@@ -35,7 +35,8 @@ Messages and contacts (macOS hosts):
   someone is not in Contacts only when every word of the name finds nothing.
   An answer is one JSON object: its rows, `count`, `incomplete` (null,
   \"time_budget\" or \"size_budget\") and `next`, a cursor for the next page
-  (null at the end). Pass `--cursor NEXT` alone, with only --limit, to go on.
+  (null at the end). For the next page pass `--host HOST --cursor NEXT`, HOST
+  being the answer's `host`, with only --limit besides.
   A message whose text could not be read has `text: null` and `text_error`;
   in a phrase search it counts in `unchecked`, not as a match.";
 

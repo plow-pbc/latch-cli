@@ -479,7 +479,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "messages.chats",
         runs_on: |_| RunsOn::Host,
-        output: "`chats`: each with `id`, `kind`, `name`, `participants` and `last_message_at`.",
+        output: "`chats`: each with `id` (this host's) and `guid` (the same on every Mac), `kind`, `name`, `participants` and `last_message_at`.",
         effect: ReadOnly,
         owner_only: false,
         connector: Some("messages"),

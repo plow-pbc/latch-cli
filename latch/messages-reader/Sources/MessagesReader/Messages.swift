@@ -385,7 +385,7 @@ struct Context {
         }
         // Real rows only, or a chat's last tapback would be its last message.
         let sql = """
-            select c.ROWID, c.display_name, c.style, c.service_name, max(m.date)
+            select c.ROWID, c.display_name, c.style, c.service_name, max(m.date), c.guid
               from chat c
               join chat_message_join j on j.chat_id = c.ROWID
               join message m on m.ROWID = j.message_id
@@ -395,9 +395,9 @@ struct Context {
              order by max(m.date) desc, c.ROWID desc
              limit ?
             """
-        var chats: [(Int64, String?, Bool, String?, Int64)] = []
+        var chats: [(Int64, String?, Bool, String?, Int64, String?)] = []
         try store.query(sql, params + [.int(Int64(call.limit + 1))]) { row in
-            chats.append((row.int(0), row.string(1), row.int(2) == Int64(groupChatStyle), row.string(3), row.int(4)))
+            chats.append((row.int(0), row.string(1), row.int(2) == Int64(groupChatStyle), row.string(3), row.int(4), row.string(5)))
             return true
         }
         var answer = Answer("chats")
@@ -409,6 +409,7 @@ struct Context {
             }
             let object: [String: Any] = [
                 "id": chat.0,
+                "guid": chat.5 ?? NSNull(),
                 "kind": chat.2 ? "group" : "direct",
                 "name": chat.1.flatMap { $0.isEmpty ? nil : $0 } ?? NSNull(),
                 "participants": try participants(chat.0),

@@ -147,6 +147,7 @@ func chatsListParticipantsWithNamesByLastRealMessage() throws {
     let chats = read(f, ["chats"], now: now)
     #expect(chats.ids == [3, 1, 2])
     #expect(chats.rows.map { $0["kind"] as? String } == ["group", "direct", "direct"])
+    #expect(chats.rows.map { $0["guid"] as? String } == ["iMessage;-;chat333", "iMessage;-;+15550000001", "iMessage;-;bo@example.com"])
     let people = try #require(chats.rows[0]["participants"] as? [[String: Any]])
     #expect(people.map { $0["handle"] as? String } == ["+15550000001", "bo@example.com", "+15550000004"])
     #expect(people.map { $0["name"] as? String } == ["Ann Example", "Robert Sample", nil])

@@ -13285,16 +13285,6 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
     assert_eq!(error["host"], "awake", "{error}");
     let error = google("asleep", &send, "asleep awake");
     assert_eq!(error["host"], "asleep", "{error}");
-    let on = |words: &str| -> Vec<String> {
-        let (command, rest) = words.split_once(' ').unwrap();
-        let mut args = vec![
-            command.to_string(),
-            rest.split(' ').next().unwrap().to_string(),
-        ];
-        args.extend(["--host".to_string(), "asleep".to_string()]);
-        args.extend(rest.split(' ').skip(1).map(str::to_string));
-        args
-    };
     for (words, served) in [
         ("messages search -- --cursor", "awake"),
         ("messages unreplied", "awake"),
@@ -13306,8 +13296,8 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         ("contacts search --cursor c", "asleep"),
         ("vault list", "asleep"),
     ] {
-        let args = on(words);
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        let mut args: Vec<&str> = words.split_whitespace().collect();
+        args.splice(2..2, ["--host", "asleep"]);
         let error = host_error(&args, "asleep awake");
         assert_eq!(error["host"], served, "{words}: {error}");
     }
