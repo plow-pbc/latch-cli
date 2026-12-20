@@ -43,8 +43,8 @@ const LOADING: Duration = Duration::from_secs(20);
 
 /// Safari's side, one operation per run: `[op, window, tab, arg]` in, JSON out.
 const JXA: &str = r#"
-function run(argv) {
-  const [op, w, arg] = JSON.parse(argv[0]);
+function run() {
+  const [op, w, arg] = REQUEST;
   const s = Application('Safari');
   if (op === 'start') return JSON.stringify(s.windows.length);
   if (op === 'open') {
@@ -726,7 +726,6 @@ fn safari_pid() -> Option<i32> {
 fn jxa(args: Value, deadline: Instant) -> Result<Value, Failure> {
     let mut child = Command::new("/usr/bin/osascript")
         .args(["-l", "JavaScript", "-"])
-        .arg(args.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -737,7 +736,9 @@ fn jxa(args: Value, deadline: Instant) -> Result<Value, Failure> {
         .stdin
         .take()
         .expect("piped")
-        .write_all(JXA.as_bytes())
+        // The request goes in on stdin, never in argv, where other local
+        // processes could read a typed password or code.
+        .write_all(format!("const REQUEST = {args};\n{JXA}").as_bytes())
         .map_err(|err| failed(err.to_string()))?;
     // Read while it runs: a page's answer can be larger than a pipe holds.
     let (sent, done) = std::sync::mpsc::channel();

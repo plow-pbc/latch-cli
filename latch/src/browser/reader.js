@@ -934,9 +934,21 @@
     },
     // Sets a text field's value as input from the page's own scripts
     // would, without the focus, and answers what it then holds.
-    setText: (snap, index, value) => {
+    setText: (snap, index, value, keysRefused) => {
       const el = element(snap, index);
       if (!el) return null;
+      // Where the engine refused the keys, a secret is never handed to the
+      // page's own script.
+      if (keysRefused && (secret(el) || markedSecret(el))) return { secret: true };
+      if (value === null) return {};
+      // A read-only field, or one whose limit the value passes (one box of
+      // a split code), is left as it was.
+      if (el.readOnly || (el.maxLength >= 0 && value.length > el.maxLength)) return current(el);
+      // A value the field would sanitize away (text in a number field)
+      // would clear it: tried first on a detached copy.
+      const probe = el.cloneNode();
+      probe.value = value;
+      if (probe.value !== value) return current(el);
       setValue(el, value);
       return current(el);
     },
