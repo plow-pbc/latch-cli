@@ -655,11 +655,11 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
             return Some(lines);
         };
         let role = ax_text(&at, "AXRole").unwrap_or_default();
-        if FIELDS.contains(&role.as_str()) {
-            continue;
-        }
         if same(&at, target) {
             lines.push(TARGET.into());
+        }
+        if FIELDS.contains(&role.as_str()) {
+            continue;
         }
         let shown = match role.as_str() {
             "AXStaticText" => ax_text(&at, "AXValue"),
