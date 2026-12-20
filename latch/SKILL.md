@@ -52,6 +52,11 @@ error and keep the exit code:
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
+- **Hosts that stand in for each other.** `--host mba,mbp` goes to the
+  first of them Plow lists online, and so does `--host mba` when
+  `$LATCH_HOSTS` lists `mba` (say `LATCH_HOSTS='mba mbp'`). Read `host` in
+  the answer for the one that served it. Exit 3 `host_offline` then means
+  every one of them is offline.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.

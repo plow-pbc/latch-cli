@@ -147,6 +147,7 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
+        .env_remove("LATCH_HOSTS")
         .env_remove("LATCH_TRACE")
         .env_remove("LATCH_STATE_DIR")
         .arg("--state-dir")
@@ -13246,4 +13247,36 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
         assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
     }
+
+    // Several hosts, or `$LATCH_HOSTS`, fall back past an offline one: here
+    // to this machine, whose host isn't running.
+    let search = ["--", "gmail", "search", "anything"];
+    let google = |host: &str, env: &[(&str, &Path)]| {
+        let args = [&["google", "--host", host][..], &search[..]].concat();
+        let output = latch(&state, &args, env);
+        serde_json::from_slice::<Value>(&output.stderr).unwrap_or_else(|_| panic!("{output:?}"))
+    };
+    plow.state.lock().unwrap().peers[0].0["relay_url"] = json!("http://127.0.0.1:9/");
+    for (host, env) in [
+        ("asleep host", &[][..]),
+        ("asleep", &[("LATCH_HOSTS", Path::new("asleep host"))][..]),
+    ] {
+        let error = google(host, env);
+        assert_eq!(error["error"]["host"], "host", "{host:?}: {error}");
+        assert_ne!(error["error"]["code"], "host_offline", "{error}");
+    }
+    {
+        let mut plow_state = plow.state.lock().unwrap();
+        let (own, _) = &mut plow_state.peers[0];
+        own["online"] = json!(false);
+    }
+    let error = google("asleep,host", &[]);
+    assert_eq!(error["error"]["code"], "host_offline", "{error}");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("asleep, host"),
+        "{error}"
+    );
 }
