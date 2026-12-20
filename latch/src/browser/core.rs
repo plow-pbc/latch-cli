@@ -943,7 +943,7 @@ impl<D: Driver> Core<D> {
                 // go there: the value goes in as a page's own script sets one,
                 // with its input and change events.
                 if !self.takes_focus(&frame, snapshot, index)? {
-                    return self.set_text(&frame, snapshot, position, text);
+                    return self.set_text(&frame, snapshot, position, text, None);
                 }
                 let typed = format!("__latch.typedInto({snapshot:?}, {index})");
                 let before = self.driver.run(&frame, &typed)?;
@@ -959,7 +959,7 @@ impl<D: Driver> Core<D> {
                     Err(failure)
                         if failure.code == "not_focused" && !text.contains(['\n', '\r']) =>
                     {
-                        return self.set_text(&frame, snapshot, position, text);
+                        return self.set_text(&frame, snapshot, position, text, Some(failure));
                     }
                     keys => keys?,
                 }
@@ -1051,12 +1051,17 @@ impl<D: Driver> Core<D> {
         snapshot: &str,
         position: usize,
         text: &str,
+        keys_refused: Option<Failure>,
     ) -> Result<(), Failure> {
         let (_, index) = self.reference(snapshot, position)?;
         let origin = self.snapshot(snapshot)?.refs[position].origin.clone();
         // Checked in the same evaluation: a page that replaced the one read
         // never gets the text.
-        let set = format!("__latch.setText({snapshot:?}, {index}, {})", json!(text));
+        let set = format!(
+            "__latch.setText({snapshot:?}, {index}, {}, {})",
+            json!(text),
+            keys_refused.is_some()
+        );
         // The reader names a sandboxed frame's origin opaque, where its
         // location says "null"; a srcdoc frame's location names no origin.
         let expected = if origin == "opaque" { "null" } else { &origin };
@@ -1067,6 +1072,9 @@ impl<D: Driver> Core<D> {
         let held = self.driver.run(frame, &script)?;
         if held.is_null() {
             return Err(stale());
+        }
+        if let Some(refused) = keys_refused.filter(|_| held["secret"] == true) {
+            return Err(refused);
         }
         if held != json!(text) {
             return Err(Failure::new(
@@ -1693,6 +1701,9 @@ mod tests {
                         args.strip_suffix(") : null").unwrap()
                     ))
                     .unwrap();
+                    if args[3] == true && args[2] == "hunter2" {
+                        return Ok(json!({"secret": true}));
+                    }
                     let value = args[2].clone();
                     self.typed = Some(value.clone());
                     value
@@ -1832,6 +1843,12 @@ mod tests {
             .dispatch(Action::Type, "s1", 0, Some("123456"))
             .unwrap_err();
         assert_eq!(failure.code, "stale_snapshot");
+        // A password field never gets its value from the page's own script.
+        core.snapshots[0].refs[0].origin = "https://shop.example".into();
+        let failure = core
+            .dispatch(Action::Type, "s1", 0, Some("hunter2"))
+            .unwrap_err();
+        assert_eq!(failure.code, "not_focused");
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
     }
 
