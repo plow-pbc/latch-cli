@@ -700,6 +700,12 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
 
 async fn reads_scrolls_and_opens_ask_the_judge_nothing(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
+    // Local browsing allowed for this engine by the name the commands use.
+    std::fs::write(
+        state.join("host.json"),
+        json!({"allow_local_browsing": [named(engine)]}).to_string(),
+    )
+    .unwrap();
     let (site, _hits) = serve_site();
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
