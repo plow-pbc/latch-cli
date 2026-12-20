@@ -132,6 +132,15 @@ The owner can set `{"browser_engine": "terminal-browser"}` in `host.json`
 for calls without `--engine`. The setting also accepts `camoufox` or
 `chrome`. If omitted, Camoufox is the first choice, then Chrome.
 
+Latch checks for loopback, link-local and private addresses on `open`,
+`goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
+still reach local addresses through popups (`window.open`, `target=_blank`),
+shared workers, service workers and WebSockets, which bypass these checks.
+Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
+DNS lookup, so it can connect to a different address than Latch checked.
+When the host exits unexpectedly, DevTools disconnects and any remaining
+tab can be closed in the pane.
+
 ## Safari (macOS)
 
 `--engine safari` opens a window of its own in the **owner's own Safari**,
@@ -141,15 +150,6 @@ Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
 reaches the local network directly), and the Mac **unlocked**: on a locked
 screen `open` is `screen_locked`. It has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
-
-Latch checks for loopback, link-local and private addresses on `open`,
-`goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
-still reach local addresses through popups (`window.open`, `target=_blank`),
-shared workers, service workers and WebSockets, which bypass these checks.
-Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
-DNS lookup, so it can connect to a different address than Latch checked.
-When the host exits unexpectedly, DevTools disconnects and any remaining
-tab can be closed in the pane.
 
 ## Calling from the host itself
 

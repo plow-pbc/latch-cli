@@ -87,8 +87,8 @@ as `latch status` lists it. Branch on
 - `latch browser …` drives a real browser on the host: `open` a session,
   then name its id on every later call (`latch browser --host H --session
   ID observe`) and act on the refs it returns. `--engine safari` uses the
-  owner's own Safari and works only while that Mac is unlocked
-  (`screen_locked` otherwise).
+  owner's own Safari; opening a session on a locked Mac is
+  `screen_locked`.
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
   `--from` takes a handle, never a name: `latch contacts search --host M
