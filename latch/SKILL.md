@@ -19,8 +19,9 @@ as `latch status` lists it. Branch on
 `2>&1 | jq '[.items[]?]'` or `2>/dev/null` turns any failure, an
 offline host's `host_offline` included, into an empty list, and the pipe
 hides latch's exit code. An empty result means nothing was found only
-when latch exited 0. Keep stderr apart, or test first:
-`jq 'if .error then .error.code else [.items[]?] end'`.
+when latch exited 0. When you pipe latch into a filter, test for the
+error and keep the exit code:
+`set -o pipefail; latch ... 2>&1 | jq 'if .error then .error.code else [.items[]?] end'`.
 
 ## Start
 
