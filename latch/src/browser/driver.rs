@@ -188,6 +188,19 @@ pub trait Driver {
     /// before anything is dispatched.
     fn capabilities(&self) -> Vec<String>;
 
+    /// Whether the page can reach the reader (it runs in the page's own
+    /// world): a review then also carries what `witness` shows.
+    fn reader_in_page(&self) -> bool {
+        false
+    }
+
+    /// The element at the tab's CSS point (`x`, `y`) and the lines around
+    /// it, read from outside the page: `role`, `name` and `lines`.
+    fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
+        let _ = (x, y);
+        Ok(Value::Null)
+    }
+
     /// A PNG of the active tab's viewport and how its pixels map to CSS pixels.
     fn screenshot(&mut self) -> Result<(Value, Vec<u8>), Failure>;
 

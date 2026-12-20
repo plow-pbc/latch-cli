@@ -782,18 +782,6 @@ impl Run<'_> {
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
             record[key] = value.clone();
         }
-        // Safari's reader shares the page's world, so the page could fake what
-        // a confirmation is bound to: the owner makes such a step there.
-        if self.entry.session.lock().await.ready["engine"] == "safari" {
-            self.records.push(record);
-            return Err(Failure::new(
-                code::needs_owner,
-                format!(
-                    "{what} looks like it can't be undone, and in Safari only the owner makes such a step; nothing was sent: {}",
-                    super::handoff::to_owner(true, "confirm")
-                ),
-            ));
-        }
         let kind = match literal.op {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
@@ -1407,8 +1395,15 @@ fn condition(check: &Check, snapshot: Option<&str>, besides: Vec<String>) -> Val
 const UNCHANGED: &str = "latch sees no change after this: same address, same text, nothing newly disabled. It may have done nothing, or changed only how the page looks: take a screenshot before waiting on it";
 
 /// What a click or Enter would do, in one line, for the risk question.
+/// The target as a review names it: what the engine itself shows where
+/// the page can reach the reader, else the reader's element.
+fn reviewed_target(reviewed: &Value) -> &Value {
+    reviewed.get("witness").unwrap_or(&reviewed["element"])
+}
+
 fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
-    let element = &reviewed["element"];
+    let element = reviewed_target(reviewed);
+    let state = &reviewed["element"];
     let named = |e: &Value| {
         format!(
             "{} {:?}",
@@ -1442,7 +1437,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         // as a choice already made, and the model lets a payment through.
         let checks =
             ["checkbox", "radio", "switch"].contains(&element["role"].as_str().unwrap_or_default());
-        match (element["expanded"].as_bool(), element["checked"].as_bool()) {
+        match (state["expanded"].as_bool(), state["checked"].as_bool()) {
             (Some(true), _) => line.push_str(" (expanded)"),
             (Some(false), _) => line.push_str(" (collapsed)"),
             (_, Some(true)) if checks => line.push_str(" (checked)"),
@@ -1454,7 +1449,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         }
         line
     };
-    if let Some(row) = element["row"].as_str() {
+    if let Some(row) = state["row"].as_str() {
         line.push_str(&format!(" — in: {row}"));
     }
     line
@@ -1464,9 +1459,14 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
 /// it was reviewed in.
 fn reviewed_json(id: &str, reviewed: &Value) -> Value {
     let mut target = json!({"ref": reviewed["ref"], "snapshot": reviewed["snapshot"]});
-    for key in ["role", "name", "row"] {
-        if !reviewed["element"][key].is_null() {
-            target[key] = reviewed["element"][key].clone();
+    let named = reviewed_target(reviewed);
+    for (key, from) in [
+        ("role", named),
+        ("name", named),
+        ("row", &reviewed["element"]),
+    ] {
+        if !from[key].is_null() {
+            target[key] = from[key].clone();
         }
     }
     let mut shown =
@@ -1623,6 +1623,11 @@ mod tests {
                 "element",
                 json!({"role": "button", "name": "Place 2 orders"}),
             ),
+            // What the engine itself shows, where the page can reach the reader.
+            (
+                "witness",
+                json!({"role": "AXButton", "name": "Place order", "lines": ["Total $100.00"]}),
+            ),
         ] {
             let mut changed = reviewed.clone();
             changed[key] = value;
@@ -1635,6 +1640,18 @@ mod tests {
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""
+        );
+        // Where the page can reach the reader, the target is named as the
+        // engine itself shows it.
+        let mut witnessed = reviewed.clone();
+        witnessed["witness"] = json!({"role": "button", "name": "Pay $90.00", "lines": []});
+        assert_eq!(
+            action_line(&witnessed, false, false),
+            "click button \"Pay $90.00\""
+        );
+        assert_eq!(
+            reviewed_json("c1", &witnessed)["target"]["name"],
+            "Pay $90.00"
         );
         let submit = json!({"element": {"role": "button", "name": "Pay $52.40"},
                             "acts_on": {"role": "form", "name": ""}});

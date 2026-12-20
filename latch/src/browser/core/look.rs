@@ -199,6 +199,14 @@ impl<D: Driver> Core<D> {
             "title": page["title"],
             "url": page["url"],
         });
+        // A page that can reach the reader could fake its review: what is
+        // judged and bound is then what the engine shows from outside it.
+        if self.driver.reader_in_page() {
+            let at = self.locate(&snapshot, position)?;
+            let witness = self.driver.witness(at.x, at.y)?;
+            reviewed["lines"] = witness["lines"].clone();
+            reviewed["witness"] = witness;
+        }
         if fields {
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
@@ -595,8 +603,9 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the URL, the document, the element (its identity and state) and what it
-/// acts on, and either the element's row, the part of the page its lines
+/// the URL, the document, the element (its identity and state), what it
+/// acts on and what the engine itself shows there (`witness`, whose text
+/// stays bound even for a confirmation), and either the element's row, the part of the page its lines
 /// are read from, its title and every line as they are, or, for a
 /// confirmation (`form`), every value its action submits and where, so
 /// text the page changes on its own leaves it valid. A confirmation, and
@@ -620,6 +629,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
         reviewed["uid"],
         element,
         reviewed["acts_on"],
+        reviewed["witness"],
         context
     ]);
     to_hex(&Sha256::digest(bound.to_string().as_bytes()))

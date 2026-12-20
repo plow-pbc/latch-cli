@@ -39,7 +39,6 @@ conformance!(
     a_local_address_is_refused_before_the_judge_or_an_engine,
     an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs,
     a_confirmed_send_is_judged_and_goes,
-    in_safari_a_paused_send_goes_to_the_owner,
     one_approved_card_fill_covers_its_checkouts_address,
 );
 
@@ -1506,38 +1505,6 @@ async fn a_confirmed_send_is_judged_and_goes(engine: &str) {
         .agent("do", &id, act(&format!("click {send}")), None)
         .await;
     assert_eq!(again.unwrap_err().code, "confirm_needed");
-    host.look("close", &id, json!({})).await;
-}
-
-/// In Safari the page can see latch's reader, so it could fake what a
-/// confirmation is bound to: a send the risk decision pauses goes to the
-/// owner, with no confirmation an agent could release, and its record kept.
-async fn in_safari_a_paused_send_goes_to_the_owner(engine: &str) {
-    let (_dir, state, _area) = test_state(engine);
-    let (site, _) = serve_site();
-    let judge = Judge::new(|_| COVERED);
-    let mut host = Host::start(&state, &site, &judge);
-    host.browsers.provider = Some(Arc::new(Wary));
-    let (id, send) = composed(&host, &site, engine, "Any time after 2pm works").await;
-    let entry = host.browsers.session_for_test(&id).await;
-    entry.session.lock().await.ready["engine"] = json!("safari");
-    drop(entry);
-    let (clicked, audit) = host
-        .agent("do", &id, act(&format!("click {send}")), None)
-        .await;
-    let failure = clicked.unwrap_err();
-    println!(
-        "a paused send in Safari: {} {}",
-        failure.code, failure.message
-    );
-    assert_eq!(failure.code, "needs_owner", "{failure:?}");
-    assert!(failure.message.contains("handoff --reason confirm"));
-    let record = &audit["step_records"][0];
-    println!("its record: {record}");
-    assert_eq!(record["dispatch"], "refused");
-    assert!(record["risk_p"].is_number());
-    assert!(record.get("confirmation").is_none());
-    assert!(!shows(&host, &id).await.contains("sent:"));
     host.look("close", &id, json!({})).await;
 }
 
