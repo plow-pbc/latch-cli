@@ -608,9 +608,11 @@ nothing sent. At p ≥ 0.5 the step stops with
 id, the target's ref and snapshot, the reviewed context, and a screenshot
 of the page as a handle (`{"request": R, "shot": "final"}`), which
 `do --history R --shot final --output F` streams to the client with
-matching sha256. In Safari, whose page can reach latch's reader, the lines
-reviewed and bound are the ones macOS Accessibility shows around the element
-at the action's point, which no page script can change. The agent confirms
+matching sha256 (Safari has no screenshot). In Safari, whose page can reach
+latch's reader, the target's name and the lines reviewed and bound are the
+ones macOS Accessibility shows at the action's point and around it, which no
+page script can change; so there a total the page reprices does make the
+confirmation `confirm_stale`. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and

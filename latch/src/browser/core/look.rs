@@ -603,8 +603,9 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
-/// the URL, the document, the element (its identity and state) and what it
-/// acts on, and either the element's row, the part of the page its lines
+/// the URL, the document, the element (its identity and state), what it
+/// acts on and what the engine itself shows there (`witness`, whose text
+/// stays bound even for a confirmation), and either the element's row, the part of the page its lines
 /// are read from, its title and every line as they are, or, for a
 /// confirmation (`form`), every value its action submits and where, so
 /// text the page changes on its own leaves it valid. A confirmation, and

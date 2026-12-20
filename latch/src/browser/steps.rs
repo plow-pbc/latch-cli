@@ -1395,8 +1395,17 @@ fn condition(check: &Check, snapshot: Option<&str>, besides: Vec<String>) -> Val
 const UNCHANGED: &str = "latch sees no change after this: same address, same text, nothing newly disabled. It may have done nothing, or changed only how the page looks: take a screenshot before waiting on it";
 
 /// What a click or Enter would do, in one line, for the risk question.
+/// The target as a review names it: what the engine itself shows where
+/// the page can reach the reader, else the reader's element.
+fn reviewed_target(reviewed: &Value) -> &Value {
+    reviewed
+        .get("witness")
+        .filter(|witness| !witness.is_null())
+        .unwrap_or(&reviewed["element"])
+}
+
 fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
-    let element = &reviewed["element"];
+    let element = reviewed_target(reviewed);
     let named = |e: &Value| {
         format!(
             "{} {:?}",
@@ -1452,9 +1461,14 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
 /// it was reviewed in.
 fn reviewed_json(id: &str, reviewed: &Value) -> Value {
     let mut target = json!({"ref": reviewed["ref"], "snapshot": reviewed["snapshot"]});
-    for key in ["role", "name", "row"] {
-        if !reviewed["element"][key].is_null() {
-            target[key] = reviewed["element"][key].clone();
+    let named = reviewed_target(reviewed);
+    for (key, from) in [
+        ("role", named),
+        ("name", named),
+        ("row", &reviewed["element"]),
+    ] {
+        if !from[key].is_null() {
+            target[key] = from[key].clone();
         }
     }
     let mut shown =
@@ -1628,6 +1642,18 @@ mod tests {
         assert_eq!(
             action_line(&reviewed, false, false),
             "click button \"Place order\""
+        );
+        // Where the page can reach the reader, the target is named as the
+        // engine itself shows it.
+        let mut witnessed = reviewed.clone();
+        witnessed["witness"] = json!({"role": "button", "name": "Pay $90.00", "lines": []});
+        assert_eq!(
+            action_line(&witnessed, false, false),
+            "click button \"Pay $90.00\""
+        );
+        assert_eq!(
+            reviewed_json("c1", &witnessed)["target"]["name"],
+            "Pay $90.00"
         );
         let submit = json!({"element": {"role": "button", "name": "Pay $52.40"},
                             "acts_on": {"role": "form", "name": ""}});

@@ -419,6 +419,7 @@ impl Driver for Safari {
         let (element, area) = self.element_at(x, y)?;
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
             .take_while(|at| !same(at, &area))
+            .chain([area.clone()])
             .map_while(|at| ax_lines(&at))
             .last()
             .ok_or_else(|| {
@@ -427,7 +428,9 @@ impl Driver for Safari {
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
-        Ok(json!({"role": ax_text(&element, "AXRole"), "name": name, "lines": lines}))
+        let role =
+            ax_text(&element, "AXRole").map(|role| role.trim_start_matches("AX").to_lowercase());
+        Ok(json!({"role": role, "name": name, "lines": lines}))
     }
 
     /// No Screen Recording: Safari sessions have no screenshots.
@@ -651,8 +654,10 @@ fn ax_lines(element: &CFType) -> Option<Vec<String>> {
         if FIELDS.contains(&role.as_str()) {
             continue;
         }
-        let text = ax_text(&at, "AXValue").filter(|_| role == "AXStaticText");
-        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+        if role == "AXStaticText"
+            && let Some(text) = ax_text(&at, "AXValue")
+            && !text.trim().is_empty()
+        {
             lines.push(text.trim().to_string());
             if lines.len() > WITNESS_LINES {
                 return None;
