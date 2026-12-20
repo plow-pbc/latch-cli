@@ -611,7 +611,8 @@ of the page as a handle (`{"request": R, "shot": "final"}`), which
 matching sha256 (Safari has no screenshot). In Safari, whose page can reach
 latch's reader, the target's name and the lines reviewed and bound are the
 ones macOS Accessibility shows at the action's point and around it, which no
-page script can change; so there a total the page reprices does make the
+page script can change: the largest part of the page around the target that
+shows at most 60 lines. A total there that the page reprices makes the
 confirmation `confirm_stale`. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
