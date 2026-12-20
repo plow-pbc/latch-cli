@@ -568,7 +568,10 @@
     el.focus();
     if (!focused(el)) return { assign: true };
     filled.add(el);
-    if (current(el) !== head) setValue(el, head);
+    // A field the page shows something for while it holds text (X's Log in
+    // button) is never emptied on the way: the keys type over what it holds.
+    if (head === '' && current(el) !== '') el.select();
+    else if (current(el) !== head) setValue(el, head);
     return { caret: caretAt(el, head.length) };
   };
   // Before each key: the field still has the focus, and its caret is where
