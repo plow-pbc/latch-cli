@@ -13280,6 +13280,8 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         assert_ne!(code, "host_offline", "{error}");
     }
     // Every one offline: none is dialed. Other commands never fall back.
+    let (code, _, error) = google("asleep,typo", &[("LATCH_HOSTS", hosts)]);
+    assert_eq!(code, "unknown_host", "{error}");
     let (code, _, error) = google("asleep,dozing", &[]);
     assert_eq!(code, "host_offline", "{error}");
     assert!(error.to_string().contains("asleep, dozing"), "{error}");

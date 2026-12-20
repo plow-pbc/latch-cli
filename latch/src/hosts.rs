@@ -145,11 +145,14 @@ pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<P
     if names.len() < 2 {
         return resolve(state, asked).await;
     }
-    for (index, name) in names.iter().enumerate() {
+    let typed = candidates(asked.as_deref(), None);
+    for name in &names {
         let host = match resolve(state, Some(name.clone())).await {
             Ok(host) => host,
             // A name only `$LATCH_HOSTS` gave that Plow doesn't list.
-            Err(failure) if failure.code == code::unknown_host.name && index > 0 => continue,
+            Err(failure) if failure.code == code::unknown_host.name && !typed.contains(name) => {
+                continue;
+            }
             Err(failure) => return Err(failure),
         };
         let up = if host.this_machine {
