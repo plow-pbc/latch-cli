@@ -30,6 +30,13 @@ const PER_KEY: Duration = Duration::from_millis(80);
 const WITNESS_CONTEXT: usize = 4;
 const WITNESS_LINES: usize = 60;
 const WITNESS_NODES: usize = 2000;
+/// Roles whose text is what someone typed, kept out of a witness.
+const FIELDS: [&str; 4] = [
+    "AXTextField",
+    "AXTextArea",
+    "AXComboBox",
+    "AXSecureTextField",
+];
 /// How long one Apple Event may take; a page dialog blocks `do JavaScript`.
 const EVENT: Duration = Duration::from_secs(10);
 const LOADING: Duration = Duration::from_secs(20);
@@ -417,7 +424,7 @@ impl Driver for Safari {
             .map(|at| ax_lines(&at))
             .find(|lines| lines.len() >= WITNESS_CONTEXT)
             .unwrap_or_else(|| ax_lines(&area));
-        let name = ["AXTitle", "AXDescription", "AXValue"]
+        let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
         Ok(json!({"role": ax_text(&element, "AXRole"), "name": name, "lines": lines}))
@@ -630,15 +637,20 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
         .map(|text| text.to_string())
 }
 
-/// The text `element` shows, in reading order, one line per static text:
-/// at most `WITNESS_LINES`, from at most `WITNESS_NODES` elements.
+/// The text `element` shows, in reading order, one line per static text,
+/// never what a field holds: at most `WITNESS_LINES`, from at most
+/// `WITNESS_NODES` elements.
 fn ax_lines(element: &CFType) -> Vec<String> {
     let mut lines = Vec::new();
     let mut stack = vec![element.clone()];
     let mut read = 0;
     while let Some(at) = stack.pop().filter(|_| read < WITNESS_NODES) {
         read += 1;
-        if ax_text(&at, "AXRole").as_deref() == Some("AXStaticText") {
+        let role = ax_text(&at, "AXRole").unwrap_or_default();
+        if FIELDS.contains(&role.as_str()) {
+            continue;
+        }
+        if role == "AXStaticText" {
             let text = ax_text(&at, "AXValue").unwrap_or_default();
             if !text.trim().is_empty() {
                 lines.push(text.trim().to_string());
