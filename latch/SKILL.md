@@ -15,6 +15,15 @@ as `latch status` lists it. Branch on
 `audit` and `status --local --follow` print JSON lines instead, the first
 `hello`; `help` and `skill` print text.
 
+**Check for an error before you read a result.** A filter such as
+`2>&1 | jq '[.items[]?]'` or `2>/dev/null` turns any failure, an
+offline host's `host_offline` included, into an empty list, and the pipe
+hides latch's exit code. An empty result means nothing was found only
+when latch exited 0. When you pipe latch into a filter, test for the
+error and keep the exit code:
+`set -o pipefail; latch ... 2>&1 | jq 'if .error then .error else {host, accounts, items} end'`,
+then read each account's `status` too.
+
 ## Start
 
 - **On the host itself** (this machine runs `latch serve`), in your
@@ -44,6 +53,12 @@ as `latch status` lists it. Branch on
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
+- **Hosts that serve the same Google accounts.** When `$LATCH_HOSTS`
+  lists them (say `LATCH_HOSTS='mba mbp'`), a `latch google` read sent to
+  one goes to that host if it is up, else to the next one up in the list's
+  order; read `host` in the answer for the one that served it, and exit 3
+  `host_offline` means none is up. A send or other change, and every other command, goes only to the
+  host named.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.

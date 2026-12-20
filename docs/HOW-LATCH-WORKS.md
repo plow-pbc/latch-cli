@@ -303,7 +303,10 @@ without a model call.
 **Which host a command goes to.** `--host NAME`, or `LATCH_HOST`. (`rules`,
 `audit` and `status` read only `--host`.) Otherwise this machine, if it has
 ever run a host. Otherwise your only host. With no hosts you get `no_host`,
-and with several and none named `host_required` (both exit 2).
+and with several and none named `host_required` (both exit 2). A
+`latch google` read is the one exception: sent to a host that
+`LATCH_HOSTS` lists, it goes to that host if it is up, else to the next one
+up in the list's order.
 
 `--host default` (or `LATCH_HOST=default`) is the host `latch hosts default
 NAME` saved in this machine's state folder, its own or an agent's: a

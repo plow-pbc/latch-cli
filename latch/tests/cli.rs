@@ -147,6 +147,7 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
+        .env_remove("LATCH_HOSTS")
         .env_remove("LATCH_TRACE")
         .env_remove("LATCH_STATE_DIR")
         .arg("--state-dir")
@@ -320,6 +321,18 @@ fn me(name: &str) -> (u16, Value) {
 
 fn body(request: &str) -> Value {
     serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+/// A device host, `name`, that Plow lists offline, as `peers` holds it.
+fn offline_peer(name: &str, key: char, relay: &str) -> (Value, String) {
+    let mut asleep = peer(
+        json!(key.to_string().repeat(64)),
+        name,
+        "device",
+        json!(relay),
+    );
+    asleep["online"] = json!(false);
+    (asleep, "owner-login".to_string())
 }
 
 fn peer(key: Value, name: &str, kind: &str, relay_url: Value) -> Value {
@@ -3544,9 +3557,9 @@ fn status_asks_every_host_for_its_plugins_at_once_and_in_time() {
             let listed = peer(key, name, "device", json!(relay));
             state.peers.push((listed, "owner-login".to_string()));
         }
-        let mut asleep = peer(json!("d".repeat(64)), "asleep", "device", json!(relay));
-        asleep["online"] = json!(false);
-        state.peers.push((asleep, "owner-login".to_string()));
+        state
+            .peers
+            .push(offline_peer("asleep", 'd', relay.as_str()));
     }
     let rows = |status: &Value| -> Vec<(String, Value, Value)> {
         status["hosts"]
@@ -13197,4 +13210,80 @@ fn big_1pux(path: &Path) {
         }
     }
     zip.finish().unwrap();
+}
+
+/// Every command aimed at a host Plow lists offline fails at once with
+/// exit 3 `host_offline` on stderr and nothing on stdout, so no reader can
+/// take an empty answer for one that was checked.
+#[test]
+fn every_command_on_an_offline_host_fails_with_host_offline() {
+    let plow = LivePlow::start();
+    let dir = test_dir();
+    let state = owner_host_on(&plow, dir.path());
+    let nowhere = "http://127.0.0.1:9/";
+    {
+        let peers = &mut plow.state.lock().unwrap().peers;
+        peers.push(offline_peer("asleep", 'd', nowhere));
+        peers.push(offline_peer("dozing", 'e', nowhere));
+        // Online, with a key no endpoint can have: dialing it fails at once.
+        let awake = peer(json!("f"), "awake", "device", json!(nowhere));
+        peers.push((awake, "owner-login".to_string()));
+    }
+    let local = dir.path().join("got");
+    let local = local.to_str().unwrap();
+    let commands: &[&[&str]] = &[
+        &[
+            "google", "--host", "asleep", "--", "gmail", "search", "anything",
+        ],
+        &[
+            "google", "--host", "asleep", "--", "gmail", "thread", "get", "t1",
+        ],
+        &["google", "--host", "asleep", "--", "calendar", "events"],
+        &["messages", "search", "--host", "asleep", "anything"],
+        &["messages", "chats", "--host", "asleep"],
+        &["contacts", "search", "--host", "asleep", "Ada"],
+        &["file", "get", "--host", "asleep", "/tmp/x", local],
+        &["exec", "--host", "asleep", "--", "true"],
+        &["browser", "sessions", "--host", "asleep"],
+        &["browser", "open", "--host", "asleep", "https://example.com"],
+        &["audit", "--host", "asleep"],
+        &["vault", "list", "--host", "asleep"],
+        &["status", "--host", "asleep"],
+    ];
+    for args in commands {
+        let output = latch(&state, args, &[]);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
+        assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
+    }
+
+    // A Google read on a host `$LATCH_HOSTS` lists goes to the first of
+    // the list that is up: not this machine, whose host isn't running, but
+    // `awake`. A change, and every other command, goes only where it's sent.
+    let google = |host: &str, verb: &[&str], list: &str| {
+        let args = [&["google", "--host", host, "--"][..], verb].concat();
+        let output = latch(&state, &args, &[("LATCH_HOSTS", Path::new(list))]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        one_error_line(&stderr, output.status.code())["error"].take()
+    };
+    let (search, send) = (["gmail", "search", "x"], ["gmail", "send", "--to", "a@b.c"]);
+    let error = google("asleep", &search, "asleep host gone awake");
+    assert_eq!(error["host"], "awake", "{error}");
+    assert_ne!(error["code"], "host_offline", "{error}");
+    let error = google("asleep", &search, "asleep dozing");
+    assert_eq!(error["code"], "host_offline", "{error}");
+    assert!(error.to_string().contains("asleep, dozing"), "{error}");
+    fs::write(state.join("default-host"), "asleep").unwrap();
+    let error = google("default", &search, "asleep awake");
+    assert_eq!(error["host"], "awake", "{error}");
+    let error = google("asleep", &send, "asleep awake");
+    assert_eq!(error["host"], "asleep", "{error}");
+    let output = latch(
+        &state,
+        &["vault", "list", "--host", "asleep"],
+        &[("LATCH_HOSTS", Path::new("asleep awake"))],
+    );
+    let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
+    assert_eq!(error["error"]["host"], "asleep", "{error}");
 }

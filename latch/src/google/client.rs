@@ -30,7 +30,13 @@ pub async fn run(state: &StateDir, args: GoogleArgs) -> Result<Value, Failure> {
         files,
         plan,
     } = prepare(&args).await?;
-    let host = crate::hosts::resolve(state, args.host.host).await?;
+    // A read reaches any host that serves the account; anything else goes
+    // only to the host named, under that host's own rules.
+    let host = if plan.as_ref().is_some_and(policy::Plan::read_only) {
+        crate::hosts::resolve_shared(state, args.host.host).await?
+    } else {
+        crate::hosts::resolve(state, args.host.host).await?
+    };
     let link = dial::connect(state, &host).await?;
     let intent = args.host.intent;
     let result = exchange(&link.connection, intent, request, files, plan.as_ref()).await;
