@@ -96,11 +96,17 @@ nonisolated struct Kitchen: Sendable {
                 environment["PATH"] ?? ""].joined(separator: ":")
     }
 
-    /// The program (kitchen, plow) found first on `path`.
-    private static func locate(_ program: String) throws -> URL {
-        guard let found = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
+    /// The program (kitchen, plow) found first in `folders` (`path`). A link into a
+    /// `claude-kitchen` tool is the retired Python kitchen, which has none of
+    /// Kitchen's commands; `plow setup` replaces it.
+    static func locate(_ program: String, on folders: String = path()) throws -> URL {
+        guard let found = folders.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw LatchError.unreachable("Plow couldn't find \(program == "kitchen" ? "Kitchen" : "the \(program) command") on this Mac.")
+        }
+        if let target = try? FileManager.default.destinationOfSymbolicLink(atPath: found.path),
+           target.split(separator: "/").contains("claude-kitchen") {
+            throw LatchError.unreachable("\(found.path) is the old Python kitchen. Run plow setup in Terminal to replace it with Kitchen.")
         }
         return found
     }

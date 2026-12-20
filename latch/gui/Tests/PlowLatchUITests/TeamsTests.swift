@@ -149,6 +149,21 @@ struct TeamsTests {
         #expect(given["PATH"]?.hasSuffix(":/bin") == true)
     }
 
+    // The retired Python kitchen, a link into its `claude-kitchen` tool, is
+    // named for plow setup to replace, never run.
+    @Test func thePythonKitchenIsNamedNotRun() throws {
+        let runner = try Runner()
+        let tool = runner.folder.appending(path: "uv/tools/claude-kitchen/bin/kitchen"), bin = runner.folder.appending(path: "local-bin")
+        for folder in [tool.deletingLastPathComponent(), bin] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try "#!/bin/sh\n".write(to: tool, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        try FileManager.default.createSymbolicLink(at: bin.appending(path: "kitchen"), withDestinationURL: tool)
+        let error = #expect(throws: LatchError.self) { try Kitchen.locate("kitchen", on: bin.path) }
+        #expect(error == .unreachable("\(bin.path)/kitchen is the old Python kitchen. Run plow setup in Terminal to replace it with Kitchen."))
+    }
+
     // New Agent's wait names the page the agent shows up on.
     @Test func newAgentSaysWhereTheAgentShowsUp() {
         #expect(NewAgent.waiting.contains(AccountPage.agents.title))
