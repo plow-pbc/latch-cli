@@ -1056,14 +1056,18 @@ impl<D: Driver> Core<D> {
         let origin = self.snapshot(snapshot)?.refs[position].origin.clone();
         // Checked in the same evaluation: a page that replaced the one read
         // never gets the text.
-        let held = self.driver.run(
-            frame,
-            &format!(
-                "location.origin === {} ? __latch.setText({snapshot:?}, {index}, {}) : null",
-                json!(origin),
-                json!(text)
-            ),
-        )?;
+        let set = format!("__latch.setText({snapshot:?}, {index}, {})", json!(text));
+        // A sandboxed frame has no origin to check, and a srcdoc frame's
+        // location names none (its document takes its parent's).
+        let script = if origin.starts_with("http") {
+            format!(
+                "location.origin === {} || location.href === 'about:srcdoc' ? {set} : null",
+                json!(origin)
+            )
+        } else {
+            set
+        };
+        let held = self.driver.run(frame, &script)?;
         if held.is_null() {
             return Err(stale());
         }
@@ -1673,7 +1677,9 @@ mod tests {
             assert!(self.typed.is_some());
             let script = match script.split_once(" ? ") {
                 // The page shown is always https://shop.example.
-                Some((check, _)) if check != r#"location.origin === "https://shop.example""# => {
+                Some((check, _))
+                    if !check.starts_with(r#"location.origin === "https://shop.example""#) =>
+                {
                     return Ok(Value::Null);
                 }
                 Some((_, call)) => call,
