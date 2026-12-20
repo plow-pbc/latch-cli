@@ -1,0 +1,22 @@
+<!doctype html><title>latch button-while-typed test</title>
+<!-- A password stage whose Log in button exists only while the field
+     holds something, made anew each time it appears, as X's sign-in does.
+     Posts to /welcome. -->
+<h1>Enter your password</h1>
+<form method="post" action="welcome">
+  <p><label>Password <input type="password" name="password" autocomplete="current-password"></label></p>
+  <p id="actions"></p>
+</form>
+<script>
+  const field = document.querySelector('input[name=password]');
+  const actions = document.getElementById('actions');
+  field.addEventListener('input', () => {
+    if (!field.value) actions.replaceChildren();
+    else if (!actions.firstChild) {
+      const button = document.createElement('button');
+      button.type = 'submit';
+      button.textContent = 'Log in';
+      actions.append(button);
+    }
+  });
+</script>

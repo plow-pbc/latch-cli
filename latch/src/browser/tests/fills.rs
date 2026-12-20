@@ -38,6 +38,7 @@ conformance!(
     a_fill_that_cannot_finish_shows_no_value_and_keeps_the_agent_out,
     observe_lists_items_by_the_frames_that_hold_fields,
     a_login_goes_on_to_its_password_stage_in_one_pause,
+    a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits,
     observe_suggests_from_hints_and_the_checks_refuse_contradictions,
     a_fill_pauses_its_own_session_and_no_other,
     a_login_after_an_edit_fills_the_new_password,
@@ -1288,6 +1289,54 @@ async fn observe_lists_items_by_the_frames_that_hold_fields(engine: &str) {
     assert_eq!(listed, [embedded.item.as_str()]);
     assert_ne!(listed, [plain.item.as_str()]);
     h.call("close", json!({})).await.ok();
+}
+
+async fn a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits(engine: &str) {
+    let (_dir, state, _area) = test_state_alone(engine);
+    let vault = Vault::new(state.clone());
+    let login = vault
+        .with(|s| {
+            s.add(item(
+                LOGIN,
+                "Shop",
+                &["shop.example"],
+                &[("username", "ada@shop.example"), ("password", PASSWORD)],
+            ))
+        })
+        .unwrap();
+    let local = format!("http://127.0.0.1:{}", site());
+    let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
+    browsers.test = Some((
+        latch(),
+        vec![(local.clone(), "https://login.shop.example".into())],
+    ));
+    let mut h = Harness::start(browsers, engine).await;
+    let page = h
+        .call(
+            "open",
+            json!({"url": format!("{local}/button-while-typed.html")}),
+        )
+        .await
+        .unwrap();
+    // The agent types a character for the page to show its button.
+    let mut typed = super::act(&format!(
+        "type {} \"x\"",
+        find(&page, "textbox", "Password")
+    ));
+    typed["plan"]["steps"][0]["literal"]["snapshot"] = page["snapshot"].clone();
+    h.call("do", typed).await.unwrap();
+    let observed = h.call("observe", json!({})).await.unwrap();
+    let (signed_in, audit) = h
+        .fill(json!({
+            "item": login.item,
+            "fields": [["password", [find(&observed, "textbox", "Password")]]],
+            "press": find(&observed, "button", "Log in"),
+            "snapshot": observed["snapshot"],
+        }))
+        .await;
+    println!("fill: {signed_in:?}; audit {}", Value::Object(audit));
+    assert_eq!(signed_in.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("password accepted"));
 }
 
 async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
