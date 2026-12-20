@@ -132,6 +132,16 @@ The owner can set `{"browser_engine": "terminal-browser"}` in `host.json`
 for calls without `--engine`. The setting also accepts `camoufox` or
 `chrome`. If omitted, Camoufox is the first choice, then Chrome.
 
+## Safari (macOS)
+
+`--engine safari` opens a window of its own in the **owner's own Safari**,
+with their signed-in sites. It needs Plow Latch in Accessibility, the
+owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
+Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
+reaches the local network directly), and the Mac **unlocked**: on a locked
+screen `open` is `screen_locked`. It has no screenshots, downloads or
+`eval`; a file Safari downloads lands in the owner's Downloads folder.
+
 Latch checks for loopback, link-local and private addresses on `open`,
 `goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
 still reach local addresses through popups (`window.open`, `target=_blank`),

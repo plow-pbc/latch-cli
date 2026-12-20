@@ -71,6 +71,7 @@ function run(argv) {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> CFTypeRef;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
@@ -110,6 +111,14 @@ impl Safari {
             return Err(needs_setup(
                 "Plow Latch needs Accessibility to type and click in Safari: the host's owner \
                  switches it on in System Settings > Privacy & Security > Accessibility",
+            ));
+        }
+        // A locked screen lists no new window to Accessibility, so the
+        // session could never find its own.
+        if screen_locked() {
+            return Err(Failure::new(
+                code::screen_locked,
+                "this Mac's screen is locked: unlock this Mac to use Safari".into(),
             ));
         }
         // An Apple Event starts Safari if it isn't running, without showing it.
@@ -846,4 +855,20 @@ mod tests {
         assert_eq!(at(800.0), Point { x: 110.0, y: 220.0 });
         assert_eq!(at(400.0), Point { x: 120.0, y: 240.0 });
     }
+}
+
+/// Whether the login session's screen is locked.
+fn screen_locked() -> bool {
+    // SAFETY: a copy we own, or null outside a login session.
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return false;
+    }
+    // SAFETY: a CFDictionary, released when dropped.
+    let session: CFDictionary<CFString, CFType> =
+        unsafe { CFDictionary::wrap_under_create_rule(session as _) };
+    session
+        .find(CFString::from_static_string("CGSSessionScreenIsLocked"))
+        .and_then(|locked| locked.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
 }
