@@ -22,7 +22,7 @@ host. With several hosts and none named, it stops with `host_required`.
 computer, or for this agent. One exception: when `LATCH_HOSTS` lists
 computers that serve the same accounts (`LATCH_HOSTS='mba mbp'`), a read
 (`latch google` reads, `messages` and `contacts`, except by a host's own
-message or chat id) sent to one of them goes to that host if it is online,
+`--chat-id`, `--message-id` or `--cursor`) sent to one of them goes to that host if it is online,
 else to the next online one in `LATCH_HOSTS` order, and its answer names the
 host that served it.
 

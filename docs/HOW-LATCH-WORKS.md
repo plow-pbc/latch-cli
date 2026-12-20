@@ -307,7 +307,7 @@ and with several and none named `host_required` (both exit 2). A
 read of shared accounts (`latch google` reads, `messages`, `contacts`) is
 the one exception: sent to a host that `LATCH_HOSTS` lists, it goes to that
 host if it is up, else to the next one up in the list's order. A read by a
-host's own message or chat id stays on that host.
+host's own `--chat-id`, `--message-id` or `--cursor` stays on that host.
 
 `--host default` (or `LATCH_HOST=default`) is the host `latch hosts default
 NAME` saved in this machine's state folder, its own or an agent's: a

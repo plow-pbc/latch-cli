@@ -120,17 +120,6 @@ pub fn messages_request(command: &MessagesCommand) -> Value {
     json!({"action": action, "args": args})
 }
 
-/// Whether `request` (from `messages_request`) names a chat, message or
-/// page by the id one host's Messages gave it, which another host's
-/// numbers differently: it must go to that host and no other.
-pub fn host_local(request: &Value) -> bool {
-    request["action"] == "attachment"
-        || request["args"].as_array().is_some_and(|args| {
-            args.iter()
-                .any(|arg| arg == "--chat-id" || arg == "--cursor")
-        })
-}
-
 /// Writes each file of an `attachment` answer into `out` (made if need be)
 /// as `<message id>-<index>-<name>`, and gives the answer back with each
 /// file's `path` where its `data` was. The name is the sender's: only its

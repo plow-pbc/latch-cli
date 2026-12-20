@@ -480,10 +480,10 @@ async fn run(
                 }
                 _ => None,
             };
-            let shared = !messages::host_local(&request);
+            let (host, shared) = command.host();
             let answer = call_host(
                 &state,
-                command.host(),
+                host,
                 shared,
                 "messages",
                 request,
@@ -497,12 +497,13 @@ async fn run(
         }
         Command::Contacts(command) => {
             let request = messages::contacts_request(&command);
+            let (host, shared) = command.host();
             json(
                 pretty,
                 call_host(
                     &state,
-                    command.host(),
-                    true,
+                    host,
+                    shared,
                     "contacts",
                     request,
                     dial::ANSWER_WITHIN,
