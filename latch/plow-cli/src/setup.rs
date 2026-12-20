@@ -73,6 +73,8 @@ fn run() -> Result<(), Failure> {
     let [claude, latch, kitchen] = progress::spin("Checking your system…", || {
         TOOLS.map(|(name, ..)| find(name))
     });
+    let retired = kitchen.clone().filter(|path| python_kitchen(path));
+    let kitchen = kitchen.filter(|_| retired.is_none());
     let tmux = find("tmux");
     let brew = find("brew").is_some();
     done(match brew {
@@ -145,7 +147,16 @@ fn run() -> Result<(), Failure> {
     if kitchen.is_some() && tmux.is_none() {
         install("kitchen", || add_tmux().map(|()| true))?;
     }
-    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| add_tmux())?;
+    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| {
+        // Kitchen's installer won't replace the Python kitchen's link.
+        if let Some(link) = &retired {
+            std::fs::remove_file(link).map_err(|e| {
+                Failure::new(FAILED, format!("Can't remove {}.", link.display()))
+                    .detail("cause", e.to_string())
+            })?;
+        }
+        add_tmux()
+    })?;
     progress::heading("Claude");
     claude_signed_in(&claude)?;
     progress::heading("Plow");
@@ -550,6 +561,16 @@ fn find(name: &str) -> Option<PathBuf> {
     files
         .find(|file| file.is_file())
         .and_then(|file| std::path::absolute(file).ok())
+}
+
+/// Whether `path` is a link into the retired Python kitchen's
+/// `claude-kitchen` tool, which has none of Kitchen's commands.
+fn python_kitchen(path: &Path) -> bool {
+    std::fs::read_link(path).is_ok_and(|target| {
+        target
+            .components()
+            .any(|part| part.as_os_str() == "claude-kitchen")
+    })
 }
 
 /// What `PROGRAM --version` says, as `kitchen 0.1.0 (28)` or the version in
