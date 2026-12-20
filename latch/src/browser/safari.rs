@@ -419,8 +419,7 @@ impl Driver for Safari {
         let (element, area) = self.element_at(x, y)?;
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
             .take_while(|at| !same(at, &area))
-            .map(|at| ax_lines(&at))
-            .take_while(|lines| lines.len() <= WITNESS_LINES)
+            .map_while(|at| ax_lines(&at))
             .last()
             .ok_or_else(|| {
                 failed("the element at that point shows too much text to review".into())
@@ -639,30 +638,29 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 }
 
 /// The text `element` shows, in reading order, one line per static text,
-/// never what a field holds: past `WITNESS_LINES`, one line more says it
-/// shows too much. Reads at most `WITNESS_NODES` elements.
-fn ax_lines(element: &CFType) -> Vec<String> {
+/// never what a field holds; `None` when it shows more than
+/// `WITNESS_LINES` or holds more than `WITNESS_NODES` elements.
+fn ax_lines(element: &CFType) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     let mut stack = vec![element.clone()];
-    let mut read = 0;
-    while let Some(at) = stack.pop().filter(|_| read < WITNESS_NODES) {
-        read += 1;
+    for _ in 0..WITNESS_NODES {
+        let Some(at) = stack.pop() else {
+            return Some(lines);
+        };
         let role = ax_text(&at, "AXRole").unwrap_or_default();
         if FIELDS.contains(&role.as_str()) {
             continue;
         }
-        if role == "AXStaticText" {
-            let text = ax_text(&at, "AXValue").unwrap_or_default();
-            if !text.trim().is_empty() {
-                lines.push(text.trim().to_string());
-            }
+        let text = ax_text(&at, "AXValue").filter(|_| role == "AXStaticText");
+        if let Some(text) = text.filter(|text| !text.trim().is_empty()) {
+            lines.push(text.trim().to_string());
             if lines.len() > WITNESS_LINES {
-                break;
+                return None;
             }
         }
         stack.extend(ax_children(&at, "AXChildren").into_iter().rev());
     }
-    lines
+    stack.is_empty().then_some(lines)
 }
 
 /// Whether `element` is a page, or `None` when its role can't be read.
