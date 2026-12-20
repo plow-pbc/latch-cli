@@ -206,9 +206,9 @@ final class Fixture {
     ) {
         var stmt: OpaquePointer?
         let sql = """
-            insert into message (ROWID, handle_id, date, text, attributedBody, is_from_me,
+            insert into message (ROWID, guid, handle_id, date, text, attributedBody, is_from_me,
                                  associated_message_type, item_type, service)
-            values (?, ?, ?, ?, ?, ?, ?, ?, 'iMessage')
+            values (?1, 'message-' || ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'iMessage')
             """
         precondition(sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK)
         defer { sqlite3_finalize(stmt) }

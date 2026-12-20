@@ -25,7 +25,8 @@ func realRows(_ alias: String) -> String {
 let messageColumns = """
     select m.ROWID, c.ROWID, c.display_name, c.style, c.chat_identifier, h.id, m.is_from_me,
            m.date, m.text, m.attributedBody, m.service,
-           (select count(*) from message_attachment_join a where a.message_id = m.ROWID)
+           (select count(*) from message_attachment_join a where a.message_id = m.ROWID),
+           m.guid, c.guid
       from message m
       join chat_message_join j on j.message_id = m.ROWID
       join chat c on c.ROWID = j.chat_id
@@ -147,10 +148,12 @@ struct Context {
             "name": row.string(2).flatMap { $0.isEmpty ? nil : $0 } ?? NSNull(),
             // A direct chat's other party, which an outbound message is to.
             "with": direct ? person(row.string(4)) : NSNull(),
+            "guid": row.string(13) ?? NSNull(),
         ]
         let (body, error) = text
         var object: [String: Any] = [
             "id": row.int(0),
+            "guid": row.string(12) ?? NSNull(),
             "at": iso(seconds(row.int(7))),
             "from": from,
             "chat": chat,

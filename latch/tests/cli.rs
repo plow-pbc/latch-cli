@@ -13279,6 +13279,46 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
     assert_eq!(error["host"], "awake", "{error}");
     let error = google("asleep", &send, "asleep awake");
     assert_eq!(error["host"], "asleep", "{error}");
+    // A Messages or contacts read falls back the same way, unless it
+    // carries an id only the host that gave it knows.
+    let read = |args: &[&str]| {
+        let output = latch(&state, args, &[("LATCH_HOSTS", Path::new("asleep awake"))]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        one_error_line(&stderr, output.status.code())["error"].take()
+    };
+    for (args, served) in [
+        (
+            &["messages", "search", "--host", "asleep", "x"][..],
+            "awake",
+        ),
+        (&["messages", "unreplied", "--host", "asleep"][..], "awake"),
+        (
+            &["contacts", "search", "--host", "asleep", "Ada"][..],
+            "awake",
+        ),
+        (
+            &["messages", "thread", "--host", "asleep", "--chat-id", "5"][..],
+            "asleep",
+        ),
+        (
+            &["messages", "chats", "--host", "asleep", "--cursor", "c"][..],
+            "asleep",
+        ),
+        (
+            &[
+                "messages",
+                "attachment",
+                "--host",
+                "asleep",
+                "--message-id",
+                "7",
+            ][..],
+            "asleep",
+        ),
+    ] {
+        let error = read(args);
+        assert_eq!(error["host"], served, "{args:?}: {error}");
+    }
     let output = latch(
         &state,
         &["vault", "list", "--host", "asleep"],

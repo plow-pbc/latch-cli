@@ -54,6 +54,9 @@ func searchFindsTextWhereverItLivesWithNamesInline() throws {
     let chat = try #require(row["chat"] as? [String: Any])
     #expect(chat["kind"] as? String == "direct")
     #expect((chat["with"] as? [String: Any])?["name"] as? String == "Ann Example")
+    // Every Mac numbers a message and chat its own way; the guids are the same.
+    #expect(row["guid"] as? String == "message-103")
+    #expect(chat["guid"] as? String == "iMessage;-;+15550000001")
     #expect(row["service"] as? String == "iMessage")
     #expect(row["attachments"] as? Int == 1)
     #expect(row["text_error"] == nil)
