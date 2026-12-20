@@ -135,7 +135,11 @@ impl Safari {
             let mut windows = ax_children(&app, "AXWindows").into_iter();
             match windows.find(|w| !before.iter().any(|b| same(b, w))) {
                 Some(new) => break new,
-                None if started.elapsed() > EVENT => return Err(failed("no new window".into())),
+                None if started.elapsed() > EVENT => {
+                    // Never leave the owner a window no session holds.
+                    let _ = jxa(json!(["close", window, null]), Instant::now() + EVENT);
+                    return Err(failed("no new window".into()));
+                }
                 None => std::thread::sleep(Duration::from_millis(100)),
             }
         };
