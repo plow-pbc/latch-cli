@@ -101,12 +101,14 @@ pub struct Safari {
     ax: CFType,
     deadline: Option<Instant>,
     pace: Pace,
+    /// Whether the owner lets browsing reach local addresses.
+    local: bool,
 }
 
 impl Safari {
     /// A window of the session's own in the owner's Safari, started in the
     /// background if it isn't running, on a blank page.
-    pub fn launch() -> Result<Self, Failure> {
+    pub fn launch(local: bool) -> Result<Self, Failure> {
         if !trusted() {
             return Err(needs_setup(
                 "Plow Latch needs Accessibility to type and click in Safari: the host's owner \
@@ -149,6 +151,7 @@ impl Safari {
             ax,
             deadline: None,
             pace: Pace::default(),
+            local,
         })
     }
 
@@ -426,6 +429,11 @@ impl Driver for Safari {
     /// `do JavaScript` runs the reader in the page's own world.
     fn reader_in_page(&self) -> bool {
         true
+    }
+
+    /// Safari connects on its own, around the worker's proxy.
+    fn unproxied_local(&self) -> Option<bool> {
+        Some(self.local)
     }
 
     /// The element at the point and all the text of the largest part of the

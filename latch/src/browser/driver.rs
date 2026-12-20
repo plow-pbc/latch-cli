@@ -188,6 +188,13 @@ pub trait Driver {
     /// before anything is dispatched.
     fn capabilities(&self) -> Vec<String>;
 
+    /// For an engine that goes around the worker's proxy (Safari), whether
+    /// the owner lets browsing reach local addresses; if not, latch never
+    /// reads a tab on one. `None`: the proxy refuses them before they load.
+    fn unproxied_local(&self) -> Option<bool> {
+        None
+    }
+
     /// Whether the page can reach the reader (it runs in the page's own
     /// world): a review then also carries what `witness` shows.
     fn reader_in_page(&self) -> bool {

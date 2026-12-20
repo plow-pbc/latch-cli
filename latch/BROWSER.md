@@ -136,7 +136,7 @@ Latch checks for loopback, link-local and private addresses on `open`,
 `goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
 still reach local addresses through popups (`window.open`, `target=_blank`),
 shared workers, service workers and WebSockets, which bypass these checks.
-Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
+It ignores `allow_local_browsing`. Chromium does its own
 DNS lookup, so it can connect to a different address than Latch checked.
 When the host exits unexpectedly, DevTools disconnects and any remaining
 tab can be closed in the pane.
@@ -146,9 +146,12 @@ tab can be closed in the pane.
 `--engine safari` opens a window of its own in the **owner's own Safari**,
 with their signed-in sites. It needs Plow Latch in Accessibility, the
 owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
-Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
-reaches the local network directly), and the Mac **unlocked**: on a locked
-screen `open` is `screen_locked`. It has no screenshots, downloads or
+Apple Events, and the Mac **unlocked**: on a locked screen `open` is
+`screen_locked`. Safari connects on its own, around latch's proxy, so
+unless `allow_local_browsing` is on, latch refuses to open a local address
+and refuses to read a tab that ends up on one (a link or redirect),
+leaving it blank. The page still loaded, and its scripts can still reach
+local addresses. It has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
 
 ## Calling from the host itself

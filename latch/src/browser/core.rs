@@ -1265,8 +1265,14 @@ impl<D: Driver> Core<D> {
             .ok_or_else(|| Failure::new(code::browser_gone, "the session has no tab".into()))?;
         audit.insert("tab".into(), json!(active.tab));
         audit.insert("origin".into(), json!(audited(&active.url)));
-        if !super::egress::shown(&active.url) {
-            let failure = super::egress::not_shown(&active.url);
+        let refused = if super::egress::shown(&active.url) {
+            self.driver
+                .unproxied_local()
+                .and_then(|local| super::egress::requested(&active.url, local).err())
+        } else {
+            Some(super::egress::not_shown(&active.url))
+        };
+        if let Some(failure) = refused {
             self.driver.navigate("about:blank")?;
             return Err(failure);
         }
@@ -1641,6 +1647,7 @@ mod tests {
         url: String,
         typed: Option<Value>,
         secret: bool,
+        unproxied_local: Option<bool>,
     }
 
     impl Driver for Bare {
@@ -1659,6 +1666,9 @@ mod tests {
         }
         fn dialog_open(&self) -> bool {
             false
+        }
+        fn unproxied_local(&self) -> Option<bool> {
+            self.unproxied_local
         }
         fn active_tab(&self) -> String {
             "t1".into()
@@ -1812,6 +1822,33 @@ mod tests {
             );
             assert!(failure.message.contains(scheme), "{}", failure.message);
             assert_eq!(core.driver.url, "about:blank");
+        }
+    }
+
+    #[test]
+    fn an_engine_around_the_proxy_never_reads_a_local_page_unless_the_owner_allows_it() {
+        for (unproxied_local, refused) in [(None, false), (Some(false), true), (Some(true), false)]
+        {
+            let mut core = Core::new(Bare {
+                url: "http://127.0.0.1:8080/admin".into(),
+                unproxied_local,
+                ..Bare::default()
+            });
+            match core.call(Call::Page, None) {
+                Err(failure) => {
+                    assert!(refused, "{unproxied_local:?}: {}", failure.message);
+                    assert_eq!(
+                        (failure.exit, failure.code.as_str()),
+                        (Exit::Denied, "url_refused")
+                    );
+                    assert!(failure.message.contains("127.0.0.1"), "{}", failure.message);
+                    assert_eq!(core.driver.url, "about:blank");
+                }
+                Ok(page) => {
+                    assert!(!refused, "{unproxied_local:?}");
+                    assert_eq!(page.result["url"], "http://127.0.0.1:8080/admin");
+                }
+            }
         }
     }
 
