@@ -805,7 +805,7 @@ fn screen_locked() -> bool {
 /// Whether a login session's description says its screen is locked.
 fn locked(session: &CFDictionary<CFString, CFType>) -> bool {
     session
-        .find(&CFString::from_static_string("CGSSessionScreenIsLocked"))
+        .find(CFString::from_static_string("CGSSessionScreenIsLocked"))
         .and_then(|locked| locked.downcast::<CFBoolean>())
         .is_some_and(bool::from)
 }
