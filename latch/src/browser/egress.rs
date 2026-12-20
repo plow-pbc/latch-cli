@@ -12,7 +12,8 @@
 //!   the host's loopback, link-local or private networks is refused, as is
 //!   such an address written out. The owner allows those for every caller
 //!   with `{"allow_local_browsing": true}` in the state directory's
-//!   `host.json`.
+//!   `host.json`, or for some engines only by naming them
+//!   (`["safari"]`).
 
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
@@ -55,15 +56,23 @@ pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     })
 }
 
-/// Whether the owner lets the host's pinned engines reach local addresses.
-pub fn local_allowed(state_dir: &Path) -> Result<bool, Failure> {
-    match host_settings(state_dir)?["allow_local_browsing"] {
+/// Whether the owner lets `engine` (`cft`, `camoufox`, `safari`; `None`:
+/// any engine) reach local addresses: `allow_local_browsing` is true,
+/// false, or the engines it holds for, as the commands name them.
+pub fn local_allowed(state_dir: &Path, engine: Option<&str>) -> Result<bool, Failure> {
+    match &host_settings(state_dir)?["allow_local_browsing"] {
         Value::Null => Ok(false),
-        Value::Bool(allowed) => Ok(allowed),
+        Value::Bool(allowed) => Ok(*allowed),
+        Value::Array(engines) if engines.iter().all(Value::is_string) => Ok(match engine {
+            Some(engine) => engines
+                .iter()
+                .any(|named| named == super::engine::named(engine)),
+            None => !engines.is_empty(),
+        }),
         _ => Err(Failure::new(
             code::bad_host_settings,
             format!(
-                "{}: allow_local_browsing is true or false",
+                "{}: allow_local_browsing is true, false or a list of engines",
                 state_dir.join(SETTINGS).display()
             ),
         )),
@@ -625,16 +634,29 @@ mod tests {
     #[test]
     fn the_owners_setting_is_read_from_host_json() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(!local_allowed(dir.path()).unwrap());
+        let allowed = |engine| local_allowed(dir.path(), engine).unwrap();
+        assert!(!allowed(None));
         let file = dir.path().join(SETTINGS);
         std::fs::write(&file, r#"{"allow_local_browsing": true}"#).unwrap();
-        assert!(local_allowed(dir.path()).unwrap());
+        assert!(allowed(None) && allowed(Some("chrome")));
         std::fs::write(&file, r#"{"allow_local_browsing": false, "other": 1}"#).unwrap();
-        assert!(!local_allowed(dir.path()).unwrap());
-        for bad in [r#"{"allow_local_browsing": "yes"}"#, "not json"] {
+        assert!(!allowed(None));
+        // Safari's sessions only: Chrome's and Camoufox's stay off the network.
+        std::fs::write(&file, r#"{"allow_local_browsing": ["safari"]}"#).unwrap();
+        assert!(allowed(Some("safari")) && allowed(None));
+        assert!(!allowed(Some("cft")) && !allowed(Some("camoufox")));
+        std::fs::write(&file, r#"{"allow_local_browsing": ["chrome"]}"#).unwrap();
+        assert!(allowed(Some("cft")) && !allowed(Some("safari")));
+        std::fs::write(&file, r#"{"allow_local_browsing": []}"#).unwrap();
+        assert!(!allowed(None));
+        for bad in [
+            r#"{"allow_local_browsing": "yes"}"#,
+            r#"{"allow_local_browsing": [true]}"#,
+            "not json",
+        ] {
             std::fs::write(&file, bad).unwrap();
             assert_eq!(
-                local_allowed(dir.path()).unwrap_err().code,
+                local_allowed(dir.path(), None).unwrap_err().code,
                 "bad_host_settings"
             );
         }

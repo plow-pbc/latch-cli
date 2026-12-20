@@ -167,7 +167,7 @@ impl Runtime {
                 .arg("--target")
                 .arg(&tab.target);
         } else {
-            if super::egress::local_allowed(state_dir)? {
+            if super::egress::local_allowed(state_dir, Some(engine))? {
                 command.arg("--allow-local-browsing");
             }
             if super::display::for_runtime(headless) {

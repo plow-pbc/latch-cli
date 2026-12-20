@@ -136,7 +136,7 @@ Latch checks for loopback, link-local and private addresses on `open`,
 `goto` and ordinary HTTP and HTTPS loads in its tab. Page scripts can
 still reach local addresses through popups (`window.open`, `target=_blank`),
 shared workers, service workers and WebSockets, which bypass these checks.
-Only Chrome and Camoufox honor `allow_local_browsing`. Chromium does its own
+Terminal-browser ignores `allow_local_browsing`. Chromium does its own
 DNS lookup, so it can connect to a different address than Latch checked.
 When the host exits unexpectedly, DevTools disconnects and any remaining
 tab can be closed in the pane.
@@ -146,8 +146,10 @@ tab can be closed in the pane.
 `--engine safari` opens a window of its own in the **owner's own Safari**,
 with their signed-in sites. It needs Plow Latch in Accessibility, the
 owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
-Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
-reaches the local network directly), and the Mac **unlocked**: on a locked
+Apple Events, local browsing allowed for it in `host.json` (Safari
+reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
+allows it for Safari's sessions alone, and Chrome and Camoufox stay off
+the local network. It also needs the Mac **unlocked**: on a locked
 screen `open` is `screen_locked`. It has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
 
@@ -816,7 +818,9 @@ own sandbox on for every renderer, GPU and utility process
   (Tailscale's included) are refused, by number or by a name that resolves
   to one. An owner who wants the browser on local services sets
   `{"allow_local_browsing": true}` in the state folder's `host.json`; it
-  holds for every caller.
+  holds for every caller. A list of engines instead (`chrome`, `camoufox`,
+  `safari`; `["safari"]`) allows it for those engines' sessions only. A session keeps the setting it
+  started with: after narrowing it, close the open sessions.
 
 Engines run headed by default: on macOS the browser is a real window in the
 owner's session, so the host must run in the logged-in desktop session.

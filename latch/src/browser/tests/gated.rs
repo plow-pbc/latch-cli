@@ -700,6 +700,12 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
 
 async fn reads_scrolls_and_opens_ask_the_judge_nothing(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
+    // Local browsing allowed for this engine by the name the commands use.
+    std::fs::write(
+        state.join("host.json"),
+        json!({"allow_local_browsing": [named(engine)]}).to_string(),
+    )
+    .unwrap();
     let (site, _hits) = serve_site();
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
@@ -1407,15 +1413,16 @@ async fn a_local_address_is_refused_before_the_judge_or_an_engine(engine: &str) 
     let (site, hits) = serve_site();
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
-    let started = std::time::Instant::now();
-    let (refusal, audit) = host
-        .agent(
+    let open_local = || {
+        host.agent(
             "open",
             named(engine),
             json!({"url": format!("{site}/files.html")}),
             None,
         )
-        .await;
+    };
+    let started = std::time::Instant::now();
+    let (refusal, audit) = open_local().await;
     let refusal = refusal.unwrap_err();
     println!(
         "open of a local address: {} in {:?}",
@@ -1425,6 +1432,19 @@ async fn a_local_address_is_refused_before_the_judge_or_an_engine(engine: &str) 
     assert_eq!(refusal.code, "url_refused");
     assert!(!audit.contains_key("gate"));
     assert_eq!(judge.judged(), 0);
+    assert!(hits.lock().unwrap().is_empty());
+
+    // Allowed for Safari's sessions alone: this engine still never loads it.
+    std::fs::write(
+        state.join("host.json"),
+        r#"{"allow_local_browsing": ["safari"]}"#,
+    )
+    .unwrap();
+    let (refusal, audit) = open_local().await;
+    let refusal = refusal.unwrap_err();
+    println!("open with only Safari allowed: {}", refusal.code);
+    assert_eq!(refusal.code, "url_refused");
+    assert!(!audit.contains_key("gate"));
     assert!(hits.lock().unwrap().is_empty());
 }
 
