@@ -71,6 +71,7 @@ function run() {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn CGSessionCopyCurrentDictionary() -> CFTypeRef;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
     fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     fn AXUIElementCreateApplication(pid: i32) -> CFTypeRef;
@@ -112,6 +113,14 @@ impl Safari {
                  switches it on in System Settings > Privacy & Security > Accessibility",
             ));
         }
+        // A locked screen lists no new window to Accessibility, so the
+        // session could never find its own.
+        if screen_locked() {
+            return Err(Failure::new(
+                code::screen_locked,
+                "the host Mac's screen is locked: unlock it to use Safari".into(),
+            ));
+        }
         // An Apple Event starts Safari if it isn't running, without showing it.
         jxa(json!(["start", 0, null]), Instant::now() + EVENT)?;
         let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
@@ -126,7 +135,11 @@ impl Safari {
             let mut windows = ax_children(&app, "AXWindows").into_iter();
             match windows.find(|w| !before.iter().any(|b| same(b, w))) {
                 Some(new) => break new,
-                None if started.elapsed() > EVENT => return Err(failed("no new window".into())),
+                None if started.elapsed() > EVENT => {
+                    // Never leave the owner a window no session holds.
+                    jxa(json!(["close", window, null]), Instant::now() + EVENT)?;
+                    return Err(failed("no new window".into()));
+                }
                 None => std::thread::sleep(Duration::from_millis(100)),
             }
         };
@@ -778,6 +791,25 @@ fn failed(message: String) -> Failure {
     Failure::new(code::engine_failed, message)
 }
 
+/// Whether the login session's screen is locked.
+fn screen_locked() -> bool {
+    // SAFETY: a copy we own, or null outside a login session.
+    let session = unsafe { CGSessionCopyCurrentDictionary() };
+    if session.is_null() {
+        return false;
+    }
+    // SAFETY: a CFDictionary, released when dropped.
+    locked(&unsafe { CFDictionary::wrap_under_create_rule(session as _) })
+}
+
+/// Whether a login session's description says its screen is locked.
+fn locked(session: &CFDictionary<CFString, CFType>) -> bool {
+    session
+        .find(&CFString::from_static_string("CGSSessionScreenIsLocked"))
+        .and_then(|locked| locked.downcast::<CFBoolean>())
+        .is_some_and(bool::from)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,5 +878,20 @@ mod tests {
         let at = |css_width| to_screen(origin, 800.0, css_width, 10.0, 20.0);
         assert_eq!(at(800.0), Point { x: 110.0, y: 220.0 });
         assert_eq!(at(400.0), Point { x: 120.0, y: 240.0 });
+    }
+
+    #[test]
+    fn a_locked_session_is_told_apart() {
+        let pair = |value: bool| {
+            CFDictionary::from_CFType_pairs(&[(
+                CFString::from_static_string("CGSSessionScreenIsLocked"),
+                CFBoolean::from(value).as_CFType(),
+            )])
+        };
+        assert!(locked(&pair(true)));
+        assert!(!locked(&pair(false)));
+        assert!(!locked(
+            &CFDictionary::<CFString, CFType>::from_CFType_pairs(&[])
+        ));
     }
 }

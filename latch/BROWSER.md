@@ -141,6 +141,16 @@ DNS lookup, so it can connect to a different address than Latch checked.
 When the host exits unexpectedly, DevTools disconnects and any remaining
 tab can be closed in the pane.
 
+## Safari (macOS)
+
+`--engine safari` opens a window of its own in the **owner's own Safari**,
+with their signed-in sites. It needs Plow Latch in Accessibility, the
+owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
+Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
+reaches the local network directly), and the Mac **unlocked**: on a locked
+screen `open` is `screen_locked`. It has no screenshots, downloads or
+`eval`; a file Safari downloads lands in the owner's Downloads folder.
+
 ## Calling from the host itself
 
 Use the host's own state folder and its existing `serve`:
