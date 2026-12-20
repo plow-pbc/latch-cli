@@ -1407,15 +1407,16 @@ async fn a_local_address_is_refused_before_the_judge_or_an_engine(engine: &str) 
     let (site, hits) = serve_site();
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
-    let started = std::time::Instant::now();
-    let (refusal, audit) = host
-        .agent(
+    let open_local = || {
+        host.agent(
             "open",
             named(engine),
             json!({"url": format!("{site}/files.html")}),
             None,
         )
-        .await;
+    };
+    let started = std::time::Instant::now();
+    let (refusal, audit) = open_local().await;
     let refusal = refusal.unwrap_err();
     println!(
         "open of a local address: {} in {:?}",
@@ -1433,17 +1434,11 @@ async fn a_local_address_is_refused_before_the_judge_or_an_engine(engine: &str) 
         r#"{"allow_local_browsing": ["safari"]}"#,
     )
     .unwrap();
-    let (refusal, _) = host
-        .agent(
-            "open",
-            named(engine),
-            json!({"url": format!("{site}/files.html")}),
-            None,
-        )
-        .await;
+    let (refusal, audit) = open_local().await;
     let refusal = refusal.unwrap_err();
     println!("open with only Safari allowed: {}", refusal.code);
     assert_eq!(refusal.code, "url_refused");
+    assert!(!audit.contains_key("gate"));
     assert!(hits.lock().unwrap().is_empty());
 }
 

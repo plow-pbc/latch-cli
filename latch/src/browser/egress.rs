@@ -56,15 +56,17 @@ pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     })
 }
 
-/// Whether the owner lets `engine` reach local addresses (`None`: any
-/// engine): `allow_local_browsing` is true, false, or the engines it holds
-/// for.
+/// Whether the owner lets `engine` (`cft`, `camoufox`, `safari`; `None`:
+/// any engine) reach local addresses: `allow_local_browsing` is true,
+/// false, or the engines it holds for, as the commands name them.
 pub fn local_allowed(state_dir: &Path, engine: Option<&str>) -> Result<bool, Failure> {
     match &host_settings(state_dir)?["allow_local_browsing"] {
         Value::Null => Ok(false),
         Value::Bool(allowed) => Ok(*allowed),
         Value::Array(engines) if engines.iter().all(Value::is_string) => Ok(match engine {
-            Some(engine) => engines.iter().any(|named| named == engine),
+            Some(engine) => engines
+                .iter()
+                .any(|named| named == super::engine::named(engine)),
             None => !engines.is_empty(),
         }),
         _ => Err(Failure::new(
@@ -642,7 +644,9 @@ mod tests {
         // Safari's sessions only: Chrome's and Camoufox's stay off the network.
         std::fs::write(&file, r#"{"allow_local_browsing": ["safari"]}"#).unwrap();
         assert!(allowed(Some("safari")) && allowed(None));
-        assert!(!allowed(Some("chrome")) && !allowed(Some("camoufox")));
+        assert!(!allowed(Some("cft")) && !allowed(Some("camoufox")));
+        std::fs::write(&file, r#"{"allow_local_browsing": ["chrome"]}"#).unwrap();
+        assert!(allowed(Some("cft")) && !allowed(Some("safari")));
         std::fs::write(&file, r#"{"allow_local_browsing": []}"#).unwrap();
         assert!(!allowed(None));
         for bad in [

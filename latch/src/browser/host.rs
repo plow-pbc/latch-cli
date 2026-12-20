@@ -858,7 +858,7 @@ async fn answer(
     if matches!(command, "goto" | "tab")
         && let Some(url) = args["url"].as_str()
     {
-        off_web(browsers, url).await?;
+        off_web(browsers, url, entry.runtime.ready["engine"].as_str()).await?;
     }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
@@ -981,11 +981,11 @@ async fn judged_action(
 }
 
 /// Refuses an address the host's browser does not go to (another scheme,
-/// or a local address the owner has allowed no engine) before a session,
-/// an engine or the gatekeeper is involved. The worker checks it again,
-/// for its own engine.
-async fn off_web(browsers: &Browsers, url: &str) -> Result<(), Failure> {
-    let local = super::egress::local_allowed(&browsers.state_dir, None)?;
+/// or a local address the owner has not allowed `engine`, or any engine
+/// when it is not known yet) before a session, an engine or the
+/// gatekeeper is involved. The worker checks it again, for its own engine.
+async fn off_web(browsers: &Browsers, url: &str, engine: Option<&str>) -> Result<(), Failure> {
+    let local = super::egress::local_allowed(&browsers.state_dir, engine)?;
     let url = url.to_string();
     tokio::task::spawn_blocking(move || super::egress::requested(&url, local))
         .await
@@ -1015,7 +1015,7 @@ async fn open(
     };
     let url = args["url"].as_str();
     if let Some(url) = url {
-        off_web(browsers, url).await?;
+        off_web(browsers, url, named).await?;
     }
     if let Some(url) = url {
         let action = judged::open_site(browsers, url);

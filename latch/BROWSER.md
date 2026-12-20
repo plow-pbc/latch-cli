@@ -819,7 +819,8 @@ own sandbox on for every renderer, GPU and utility process
   to one. An owner who wants the browser on local services sets
   `{"allow_local_browsing": true}` in the state folder's `host.json`; it
   holds for every caller. A list of engines instead (`["safari"]`) allows
-  it for those engines' sessions only.
+  it for those engines' sessions only. A session keeps the setting it
+  started with: after narrowing it, close the open sessions.
 
 Engines run headed by default: on macOS the browser is a real window in the
 owner's session, so the host must run in the logged-in desktop session.
