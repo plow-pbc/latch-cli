@@ -608,9 +608,9 @@ nothing sent. At p ≥ 0.5 the step stops with
 id, the target's ref and snapshot, the reviewed context, and a screenshot
 of the page as a handle (`{"request": R, "shot": "final"}`), which
 `do --history R --shot final --output F` streams to the client with
-matching sha256. In Safari, whose page can see latch's reader, such a step
-issues no confirmation: it stops with `needs_owner` (exit 1), and the owner
-makes it after `handoff --reason confirm`. Elsewhere the agent confirms
+matching sha256. In Safari, whose page can reach latch's reader, the lines
+reviewed and bound are the ones macOS Accessibility shows around the element
+at the action's point, which no page script can change. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
@@ -726,7 +726,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 
 ## Handoff and screenless hosts
 
-`handoff --reason captcha|2fa|passkey|signin|confirm [--within S]` hands the
+`handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
 session to the owner, for what only a person can do there. The call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still

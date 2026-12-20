@@ -25,6 +25,11 @@ pub const PACE: Duration = Duration::from_secs(2);
 pub const AFTER_LOAD: Duration = Duration::from_secs(5);
 pub const ACTIONS: u32 = 40;
 const PER_KEY: Duration = Duration::from_millis(80);
+/// A witness's lines come from the nearest element around the target that
+/// shows this many, and are capped at `WITNESS_LINES`.
+const WITNESS_CONTEXT: usize = 4;
+const WITNESS_LINES: usize = 60;
+const WITNESS_NODES: usize = 2000;
 /// How long one Apple Event may take; a page dialog blocks `do JavaScript`.
 const EVENT: Duration = Duration::from_secs(10);
 const LOADING: Duration = Duration::from_secs(20);
@@ -177,6 +182,32 @@ impl Safari {
         Ok(self.ax.clone())
     }
 
+    /// The element at CSS point (`x`, `y`), and the page's web area; only
+    /// an element of the session's page.
+    fn element_at(&self, x: f64, y: f64) -> Result<(CFType, CFType), Failure> {
+        let (point, area) = self.on_screen(x, y)?;
+        let mut hit: CFTypeRef = std::ptr::null();
+        // SAFETY: on success `hit` is a new reference, owned by the wrapper.
+        let element = unsafe {
+            let app = ax_app(self.pid);
+            let err = AXUIElementCopyElementAtPosition(
+                app.as_CFTypeRef(),
+                point.x as f32,
+                point.y as f32,
+                &mut hit,
+            );
+            (err == 0 && !hit.is_null()).then(|| CFType::wrap_under_create_rule(hit))
+        }
+        .ok_or_else(|| failed("Safari has nothing at that point".into()))?;
+        if !in_page(&element, &area) {
+            return Err(Failure::new(
+                code::covered_target,
+                "that point is not on the session's page in Safari".into(),
+            ));
+        }
+        Ok((element, area))
+    }
+
     /// CSS point (`x`, `y`) in the page as a point on the screen, and the
     /// page's web area.
     fn on_screen(&self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
@@ -280,26 +311,7 @@ impl Driver for Safari {
     /// only an element of the session's page.
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
         self.act(false)?;
-        let (point, area) = self.on_screen(x, y)?;
-        let mut hit: CFTypeRef = std::ptr::null();
-        // SAFETY: on success `hit` is a new reference, owned by the wrapper.
-        let element = unsafe {
-            let app = ax_app(self.pid);
-            let err = AXUIElementCopyElementAtPosition(
-                app.as_CFTypeRef(),
-                point.x as f32,
-                point.y as f32,
-                &mut hit,
-            );
-            (err == 0 && !hit.is_null()).then(|| CFType::wrap_under_create_rule(hit))
-        }
-        .ok_or_else(|| failed("Safari has nothing at that point".into()))?;
-        if !in_page(&element, &area) {
-            return Err(Failure::new(
-                code::covered_target,
-                "that point is not on the session's page in Safari".into(),
-            ));
-        }
+        let (element, _) = self.element_at(x, y)?;
         // SAFETY: `element` is a live AXUIElement.
         let pressed = unsafe {
             AXUIElementSetAttributeValue(
@@ -389,6 +401,26 @@ impl Driver for Safari {
 
     fn capabilities(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// `do JavaScript` runs the reader in the page's own world.
+    fn reader_in_page(&self) -> bool {
+        true
+    }
+
+    /// The element at the point and the text of the nearest part of the
+    /// page around it that shows enough, as Accessibility reads them.
+    fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
+        let (element, area) = self.element_at(x, y)?;
+        let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
+            .take_while(|at| !same(at, &area))
+            .map(|at| ax_lines(&at))
+            .find(|lines| lines.len() >= WITNESS_CONTEXT)
+            .unwrap_or_else(|| ax_lines(&area));
+        let name = ["AXTitle", "AXDescription", "AXValue"]
+            .into_iter()
+            .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
+        Ok(json!({"role": ax_text(&element, "AXRole"), "name": name, "lines": lines}))
     }
 
     /// No Screen Recording: Safari sessions have no screenshots.
@@ -592,11 +624,37 @@ fn ax_frame(element: &CFType) -> Option<(Point, Point)> {
     Some((read("AXPosition", 1)?, read("AXSize", 2)?))
 }
 
+fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
+    ax_attribute(element, name)
+        .and_then(|value| value.downcast::<CFString>())
+        .map(|text| text.to_string())
+}
+
+/// The text `element` shows, in reading order, one line per static text:
+/// at most `WITNESS_LINES`, from at most `WITNESS_NODES` elements.
+fn ax_lines(element: &CFType) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut stack = vec![element.clone()];
+    let mut read = 0;
+    while let Some(at) = stack.pop().filter(|_| read < WITNESS_NODES) {
+        read += 1;
+        if ax_text(&at, "AXRole").as_deref() == Some("AXStaticText") {
+            let text = ax_text(&at, "AXValue").unwrap_or_default();
+            if !text.trim().is_empty() {
+                lines.push(text.trim().to_string());
+            }
+            if lines.len() == WITNESS_LINES {
+                break;
+            }
+        }
+        stack.extend(ax_children(&at, "AXChildren").into_iter().rev());
+    }
+    lines
+}
+
 /// Whether `element` is a page, or `None` when its role can't be read.
 fn web_area(element: &CFType) -> Option<bool> {
-    ax_attribute(element, "AXRole")
-        .and_then(|role| role.downcast::<CFString>())
-        .map(|role| role == "AXWebArea")
+    ax_text(element, "AXRole").map(|role| role == "AXWebArea")
 }
 
 /// Whether native input at `element` reaches the session's `page` and no

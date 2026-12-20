@@ -502,7 +502,7 @@ pub enum BrowserCommand {
     /// Hand this session to the owner, and wait until they hand it back
     ///
     /// The owner acts in its window: a CAPTCHA, a texted code, a passkey, a
-    /// sign-in, a step only they confirm. On the host, `handoff done [HASH]` hands a session back.
+    /// sign-in. On the host, `handoff done [HASH]` hands a session back.
     Handoff {
         /// `done`: on the host, hand a pending session back to its agent
         action: Option<HandoffAction>,

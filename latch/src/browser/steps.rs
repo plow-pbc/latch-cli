@@ -782,18 +782,6 @@ impl Run<'_> {
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
             record[key] = value.clone();
         }
-        // Safari's reader shares the page's world, so the page could fake what
-        // a confirmation is bound to: the owner makes such a step there.
-        if self.entry.session.lock().await.ready["engine"] == "safari" {
-            self.records.push(record);
-            return Err(Failure::new(
-                code::needs_owner,
-                format!(
-                    "{what} looks like it can't be undone, and in Safari only the owner makes such a step; nothing was sent: {}",
-                    super::handoff::to_owner(true, "confirm")
-                ),
-            ));
-        }
         let kind = match literal.op {
             Op::Click => Confirms::Click,
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
@@ -1622,6 +1610,11 @@ mod tests {
             (
                 "element",
                 json!({"role": "button", "name": "Place 2 orders"}),
+            ),
+            // What the engine itself shows, where the page can reach the reader.
+            (
+                "witness",
+                json!({"role": "AXButton", "name": "Place order", "lines": ["Total $100.00"]}),
             ),
         ] {
             let mut changed = reviewed.clone();

@@ -199,6 +199,14 @@ impl<D: Driver> Core<D> {
             "title": page["title"],
             "url": page["url"],
         });
+        // A page that can reach the reader could fake its review: what is
+        // judged and bound is then what the engine shows from outside it.
+        if self.driver.reader_in_page() {
+            let at = self.locate(&snapshot, position)?;
+            let witness = self.driver.witness(at.x, at.y)?;
+            reviewed["lines"] = witness["lines"].clone();
+            reviewed["witness"] = witness;
+        }
         if fields {
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
@@ -620,6 +628,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
         reviewed["uid"],
         element,
         reviewed["acts_on"],
+        reviewed["witness"],
         context
     ]);
     to_hex(&Sha256::digest(bound.to_string().as_bytes()))
