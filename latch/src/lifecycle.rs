@@ -213,7 +213,7 @@ pub fn other_version(state_dir: &Path) -> Option<u32> {
 
 /// Whether something takes connections on the socket at `path`, within
 /// `PROBE_WITHIN`.
-fn listening(path: &Path) -> bool {
+pub(crate) fn listening(path: &Path) -> bool {
     let path = path.to_path_buf();
     let (said, answer) = mpsc::channel();
     std::thread::spawn(move || {

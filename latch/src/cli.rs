@@ -1807,13 +1807,25 @@ pub enum MessagesCommand {
 }
 
 impl MessagesCommand {
-    pub fn host(self) -> HostArg {
+    /// Its host, and whether another host on `$LATCH_HOSTS` may answer it:
+    /// not when it names a chat, message or page by one host's own ids.
+    pub fn host(self) -> (HostArg, bool) {
         match self {
-            MessagesCommand::Search { host, .. }
-            | MessagesCommand::Thread { host, .. }
-            | MessagesCommand::Chats { host, .. }
-            | MessagesCommand::Attachment { host, .. }
-            | MessagesCommand::Unreplied { host, .. } => host,
+            MessagesCommand::Search {
+                host,
+                chat_id,
+                cursor,
+                ..
+            }
+            | MessagesCommand::Thread {
+                host,
+                chat_id,
+                cursor,
+                ..
+            } => (host, chat_id.is_none() && cursor.is_none()),
+            MessagesCommand::Chats { host, cursor, .. }
+            | MessagesCommand::Unreplied { host, cursor, .. } => (host, cursor.is_none()),
+            MessagesCommand::Attachment { host, .. } => (host, false),
         }
     }
 }
@@ -1849,9 +1861,12 @@ pub enum ContactsCommand {
 }
 
 impl ContactsCommand {
-    pub fn host(self) -> HostArg {
+    /// Its host, and whether another host on `$LATCH_HOSTS` may answer it:
+    /// not a next page, whose cursor counts in one host's address book.
+    pub fn host(self) -> (HostArg, bool) {
         match self {
-            ContactsCommand::Search { host, .. } | ContactsCommand::Lookup { host, .. } => host,
+            ContactsCommand::Search { host, cursor, .. } => (host, cursor.is_none()),
+            ContactsCommand::Lookup { host, .. } => (host, true),
         }
     }
 }

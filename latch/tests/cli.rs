@@ -13258,16 +13258,24 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
     }
 
-    // A Google read on a host `$LATCH_HOSTS` lists goes to the first of
-    // the list that is up: not this machine, whose host isn't running, but
-    // `awake`. A change, and every other command, goes only where it's sent.
-    let google = |host: &str, verb: &[&str], list: &str| {
-        let args = [&["google", "--host", host, "--"][..], verb].concat();
-        let output = latch(&state, &args, &[("LATCH_HOSTS", Path::new(list))]);
+    // A read on a host `$LATCH_HOSTS` lists goes to the first of the list
+    // that is up: not this machine, whose host isn't running, but `awake`.
+    // A change, a read by one host's own ids, and every other command go
+    // only where they're sent.
+    let host_error = |args: &[&str], list: &str| {
+        let output = latch(&state, args, &[("LATCH_HOSTS", Path::new(list))]);
         let stderr = String::from_utf8_lossy(&output.stderr);
         one_error_line(&stderr, output.status.code())["error"].take()
     };
+    let google = |host: &str, verb: &[&str], list: &str| {
+        host_error(
+            &[&["google", "--host", host, "--"][..], verb].concat(),
+            list,
+        )
+    };
     let (search, send) = (["gmail", "search", "x"], ["gmail", "send", "--to", "a@b.c"]);
+    // A socket left by a crashed host, which nothing answers on.
+    drop(std::os::unix::net::UnixListener::bind(state.join("serve-v4.sock")).unwrap());
     let error = google("asleep", &search, "asleep host gone awake");
     assert_eq!(error["host"], "awake", "{error}");
     assert_ne!(error["code"], "host_offline", "{error}");
@@ -13279,11 +13287,20 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
     assert_eq!(error["host"], "awake", "{error}");
     let error = google("asleep", &send, "asleep awake");
     assert_eq!(error["host"], "asleep", "{error}");
-    let output = latch(
-        &state,
-        &["vault", "list", "--host", "asleep"],
-        &[("LATCH_HOSTS", Path::new("asleep awake"))],
-    );
-    let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
-    assert_eq!(error["error"]["host"], "asleep", "{error}");
+    for (words, served) in [
+        ("messages search -- --cursor", "awake"),
+        ("messages unreplied", "awake"),
+        ("contacts search Ada", "awake"),
+        ("contacts lookup +15550000001", "awake"),
+        ("messages thread --chat-id 5", "asleep"),
+        ("messages chats --cursor c", "asleep"),
+        ("messages attachment --message-id 7", "asleep"),
+        ("contacts search --cursor c", "asleep"),
+        ("vault list", "asleep"),
+    ] {
+        let mut args: Vec<&str> = words.split_whitespace().collect();
+        args.splice(2..2, ["--host", "asleep"]);
+        let error = host_error(&args, "asleep awake");
+        assert_eq!(error["host"], served, "{words}: {error}");
+    }
 }

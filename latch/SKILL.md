@@ -53,12 +53,14 @@ then read each account's `status` too.
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
-- **Hosts that serve the same Google accounts.** When `$LATCH_HOSTS`
-  lists them (say `LATCH_HOSTS='mba mbp'`), a `latch google` read sent to
-  one goes to that host if it is up, else to the next one up in the list's
-  order; read `host` in the answer for the one that served it, and exit 3
-  `host_offline` means none is up. A send or other change, and every other command, goes only to the
-  host named.
+- **Hosts that serve the same accounts.** When `$LATCH_HOSTS` lists them
+  (say `LATCH_HOSTS='mba mbp'`), a read sent to one (`latch google` reads,
+  `messages`, `contacts`) goes to that host if it is up, else to the next
+  one up in the list's order; read `host` in the answer for the one that
+  served it, and exit 3 `host_offline` means none is up. A Google change,
+  a read by `--chat-id`, `--cursor` or `--message-id`, and every other
+  command go only to the host named: each Mac numbers messages and chats
+  its own way. Keep a message's or chat's `guid` to know it on any Mac.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
