@@ -469,7 +469,10 @@ fn the_retired_python_kitchen_is_replaced_by_kitchen() {
     said(&mac.setup());
     // `uv tool install claude-kitchen`: a link into its tool, which has
     // none of Kitchen's commands.
-    let tool = mac.home.path().join(".local/share/uv/tools/claude-kitchen/bin");
+    let tool = mac
+        .home
+        .path()
+        .join(".local/share/uv/tools/claude-kitchen/bin");
     std::fs::create_dir_all(&tool).unwrap();
     let python = "#!/bin/sh\necho 'kitchen: error: invalid choice' >&2; exit 2\n";
     std::fs::write(tool.join("kitchen"), python).unwrap();
@@ -485,7 +488,10 @@ fn the_retired_python_kitchen_is_replaced_by_kitchen() {
     assert!(calls.contains("kitchen install.sh"), "{calls}");
     assert!(!std::fs::symlink_metadata(&bin).unwrap().is_symlink());
     // The Python tool itself is left for uv.
-    assert_eq!(std::fs::read_to_string(tool.join("kitchen")).unwrap(), python);
+    assert_eq!(
+        std::fs::read_to_string(tool.join("kitchen")).unwrap(),
+        python
+    );
 }
 
 #[test]
