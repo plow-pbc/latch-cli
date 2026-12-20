@@ -926,13 +926,8 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     // kitchen 14, whose `update` takes it to 15.
     let kitchen = cli(&world, clis::Cli::kitchen());
     let script = "#!/bin/sh\ncase \"$1\" in --version) echo \"kitchen 0.1.0 ($(cat \"$0.build\"))\" ;; update) echo 15 > \"$0.build\" ;; esac\n";
-    std::fs::write(bin.join("kitchen"), script).unwrap();
+    write_executable(&bin.join("kitchen"), script);
     std::fs::write(bin.join("kitchen.build"), "14").unwrap();
-    let mut permissions = std::fs::metadata(bin.join("kitchen"))
-        .unwrap()
-        .permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    std::fs::set_permissions(bin.join("kitchen"), permissions).unwrap();
     let answer = kitchen.ensure(&world.state, &home).await.unwrap();
     assert_eq!(answer["build"], 15);
     assert!(!home.join("kitchen-installer").exists());
@@ -958,6 +953,12 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     }
 }
 
+fn write_executable(path: &Path, script: &str) {
+    std::fs::write(path, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(path, mode).unwrap();
+}
+
 /// The retired Python kitchen, a link into its `claude-kitchen` uv tool,
 /// which says no build: Kitchen's installer takes its place, and the tool
 /// is left as it was.
@@ -970,12 +971,7 @@ async fn the_retired_python_kitchen_is_replaced_by_kitchen() {
     std::fs::create_dir_all(&tool).unwrap();
     std::fs::create_dir_all(&bin).unwrap();
     let python = "#!/bin/sh\necho 'kitchen: error: invalid choice' >&2; exit 2\n";
-    std::fs::write(tool.join("kitchen"), python).unwrap();
-    let mut permissions = std::fs::metadata(tool.join("kitchen"))
-        .unwrap()
-        .permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    std::fs::set_permissions(tool.join("kitchen"), permissions).unwrap();
+    write_executable(&tool.join("kitchen"), python);
     std::os::unix::fs::symlink(tool.join("kitchen"), bin.join("kitchen")).unwrap();
 
     let kitchen = cli(&world, clis::Cli::kitchen());
