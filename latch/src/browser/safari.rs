@@ -651,6 +651,7 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 /// more than `WITNESS_NODES` elements.
 fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
     let mut lines = Vec::new();
+    let mut shown_lines = 0;
     let mut stack = vec![element.clone()];
     for _ in 0..WITNESS_NODES {
         let Some(at) = stack.pop() else {
@@ -672,7 +673,8 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
             && !text.trim().is_empty()
         {
             lines.push(text.trim().to_string());
-            if lines.iter().filter(|line| *line != TARGET).count() > WITNESS_LINES {
+            shown_lines += 1;
+            if shown_lines > WITNESS_LINES {
                 return None;
             }
         }
