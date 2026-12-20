@@ -431,8 +431,10 @@ impl Driver for Safari {
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
-        let role =
-            ax_text(&element, "AXRole").map(|role| role.trim_start_matches("AX").to_lowercase());
+        let role = ax_text(&element, "AXRole").map(|role| match role.as_str() {
+            "AXRadioButton" => "radio".to_string(),
+            _ => role.trim_start_matches("AX").to_lowercase(),
+        });
         Ok(json!({"role": role, "name": name, "lines": lines}))
     }
 
@@ -670,7 +672,7 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
             && !text.trim().is_empty()
         {
             lines.push(text.trim().to_string());
-            if lines.len() > WITNESS_LINES {
+            if lines.iter().filter(|line| *line != TARGET).count() > WITNESS_LINES {
                 return None;
             }
         }
