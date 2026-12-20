@@ -941,23 +941,23 @@ impl<D: Driver> Core<D> {
                 // go there: the value goes in as a page's own script sets one,
                 // with its input and change events.
                 if !self.takes_focus(&frame, snapshot, index)? {
-                    return self.set_text(&frame, snapshot, index, text);
+                    let held = self.driver.run(
+                        &frame,
+                        &format!("__latch.setText({snapshot:?}, {index}, {})", json!(text)),
+                    )?;
+                    if held != json!(text) {
+                        return Err(Failure::new(
+                            code::type_failed,
+                            "the field would not take the focus, nor keep the value set in it"
+                                .into(),
+                        ));
+                    }
+                    return Ok(());
                 }
                 let typed = format!("__latch.typedInto({snapshot:?}, {index})");
                 let before = self.driver.run(&frame, &typed)?;
-                // Keys go only where the engine can verify its page holds the
-                // focus; where it can't (Safari behind another window or
-                // app), the value goes in the same way.
-                match self
-                    .driver
-                    .select_all()
-                    .and_then(|()| self.driver.type_text(text))
-                {
-                    Err(failure) if failure.code == "not_focused" => {
-                        return self.set_text(&frame, snapshot, index, text);
-                    }
-                    keys => keys?,
-                }
+                self.driver.select_all()?;
+                self.driver.type_text(text)?;
                 // A dialog the keys opened, or a page they replaced (an
                 // Enter that sent the form), shows they were taken.
                 if self.driver.dialog_open() {
@@ -1033,28 +1033,6 @@ impl<D: Driver> Core<D> {
                 code::not_focused,
                 "that element did not take the focus (hidden, disabled, not focusable, or a dialog keeps the focus to itself); no key was sent"
                     .into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// The field's value set as a page's own script sets one, with its input
-    /// and change events.
-    fn set_text(
-        &mut self,
-        frame: &Frame,
-        snapshot: &str,
-        index: usize,
-        text: &str,
-    ) -> Result<(), Failure> {
-        let held = self.driver.run(
-            frame,
-            &format!("__latch.setText({snapshot:?}, {index}, {})", json!(text)),
-        )?;
-        if held != json!(text) {
-            return Err(Failure::new(
-                code::type_failed,
-                "the field would not take the keys, nor keep the value set in it".into(),
             ));
         }
         Ok(())
@@ -1601,13 +1579,9 @@ mod tests {
     }
 
     /// An engine with no optional features: only enough of the contract
-    /// to say where it is, and to go somewhere else; with `typed`, a page
-    /// whose one text field the engine can't verify holds the focus, as
-    /// Safari behind another window, and the value last set in it.
-    #[derive(Default)]
+    /// to say where it is, and to go somewhere else.
     struct Bare {
         url: String,
-        typed: Option<Value>,
     }
 
     impl Driver for Bare {
@@ -1652,27 +1626,8 @@ mod tests {
         fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
             unreachable!()
         }
-        fn run(&mut self, _: &Frame, script: &str) -> Result<Value, Failure> {
-            assert!(self.typed.is_some());
-            let (call, args) = script.split_once('(').unwrap();
-            Ok(match call {
-                "__latch.locate" => json!({"x": 10, "y": 10, "kind": "text"}),
-                "__latch.focus" => json!(true),
-                "__latch.typedInto" => json!({"focused": true, "value": ""}),
-                "__latch.setText" => {
-                    let value: Value = serde_json::from_str(
-                        args.splitn(3, ", ")
-                            .nth(2)
-                            .unwrap()
-                            .strip_suffix(')')
-                            .unwrap(),
-                    )
-                    .unwrap();
-                    self.typed = Some(value.clone());
-                    value
-                }
-                _ => unreachable!("{script}"),
-            })
+        fn run(&mut self, _: &Frame, _: &str) -> Result<Value, Failure> {
+            unreachable!()
         }
         fn call(&mut self, _: &Frame, _: &str, _: Vec<Value>) -> Result<Value, Failure> {
             unreachable!()
@@ -1681,21 +1636,19 @@ mod tests {
             Ok(true)
         }
         fn reaches(&mut self, _: &Frame, _: f64, _: f64) -> Result<bool, Failure> {
-            Ok(self.typed.is_some())
+            unreachable!()
         }
         fn frame_offset(&mut self, _: &Frame) -> Result<(f64, f64), Failure> {
-            Ok((0.0, 0.0))
+            unreachable!()
         }
         fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
-            assert!(self.typed.is_some());
-            Ok(())
+            unreachable!()
         }
         fn type_text(&mut self, _: &str) -> Result<(), Failure> {
             unreachable!()
         }
         fn select_all(&mut self) -> Result<(), Failure> {
-            assert!(self.typed.is_some());
-            Err(Failure::new(code::not_focused, "not focused".into()))
+            unreachable!()
         }
         fn press(&mut self, _: &str) -> Result<(), Failure> {
             unreachable!()
@@ -1743,7 +1696,7 @@ mod tests {
     #[test]
     fn a_tab_a_page_took_off_the_web_is_never_read() {
         // Reading it would panic: the refusal comes first, and leaves it blank.
-        let mut core = Core::new(Bare::default());
+        let mut core = Core::new(Bare { url: String::new() });
         for (call, url, scheme) in [
             (
                 Call::Text,
@@ -1769,38 +1722,10 @@ mod tests {
     }
 
     #[test]
-    fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
-        let mut core = Core::new(Bare {
-            typed: Some(Value::Null),
-            ..Bare::default()
-        });
-        let frame = Frame {
-            id: "F0".into(),
-            parent: None,
-            document: "D".into(),
-        };
-        core.snapshots.push_back(Snapshot {
-            id: "s1".into(),
-            tab: "t1".into(),
-            refs: vec![Ref {
-                frame,
-                index: 0,
-                number: 1,
-                role: "textbox".into(),
-                name: "Name".into(),
-            }],
-        });
-        core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
-            .unwrap();
-        assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
-    }
-
-    #[test]
     fn a_missing_capability_is_refused_before_dispatch_and_audited() {
         // Every driver method that would dispatch panics: refusing must come first.
         let mut core = Core::new(Bare {
             url: "https://shop.example/cart?id=7".into(),
-            ..Bare::default()
         });
         for (call, capability) in [
             (Call::Eval { script: "1".into() }, "eval"),
@@ -1844,7 +1769,6 @@ mod tests {
         fn tabs(&mut self) -> Result<Vec<super::super::driver::Tab>, Failure> {
             Bare {
                 url: "https://shop.example/cart?id=7".into(),
-                ..Bare::default()
             }
             .tabs()
         }
