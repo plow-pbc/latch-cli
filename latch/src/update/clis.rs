@@ -77,6 +77,18 @@ impl Cli {
         let name = self.source.program;
         let path = home.join(".local/bin").join(name);
         let tag = self.latest().await?;
+        // The retired Python kitchen's link into its `claude-kitchen` uv
+        // tool says no build, and Kitchen's installer won't replace it: it
+        // goes, and the tool stays.
+        let retired = std::fs::read_link(&path).is_ok_and(|target| {
+            target
+                .components()
+                .any(|part| part.as_os_str() == "claude-kitchen")
+        });
+        if retired {
+            std::fs::remove_file(&path)
+                .map_err(|err| io_failure(&path.display().to_string(), err))?;
+        }
         let newest = build_in(&tag);
         if !path.is_file() {
             self.install(state, home, &tag).await?;

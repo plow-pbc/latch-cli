@@ -958,6 +958,40 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     }
 }
 
+/// The retired Python kitchen, a link into its `claude-kitchen` uv tool,
+/// which says no build: Kitchen's installer takes its place, and the tool
+/// is left as it was.
+#[tokio::test]
+async fn the_retired_python_kitchen_is_replaced_by_kitchen() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    let tool = home.join(".local/share/uv/tools/claude-kitchen/bin");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&tool).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = "#!/bin/sh\necho 'kitchen: error: invalid choice' >&2; exit 2\n";
+    std::fs::write(tool.join("kitchen"), python).unwrap();
+    let mut permissions = std::fs::metadata(tool.join("kitchen"))
+        .unwrap()
+        .permissions();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+    std::fs::set_permissions(tool.join("kitchen"), permissions).unwrap();
+    std::os::unix::fs::symlink(tool.join("kitchen"), bin.join("kitchen")).unwrap();
+
+    let kitchen = cli(&world, clis::Cli::kitchen());
+    let answer = kitchen.ensure(&world.state, &home).await.unwrap();
+    assert_eq!(answer, json!({"name": "kitchen", "build": 15}));
+    assert!(
+        !std::fs::symlink_metadata(bin.join("kitchen"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.join("kitchen")).unwrap(),
+        python
+    );
+}
+
 /// An install.sh its release's signed SHA256SUMS lists with another digest,
 /// or leaves out, never runs.
 #[tokio::test]
