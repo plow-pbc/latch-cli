@@ -1057,16 +1057,13 @@ impl<D: Driver> Core<D> {
         // Checked in the same evaluation: a page that replaced the one read
         // never gets the text.
         let set = format!("__latch.setText({snapshot:?}, {index}, {})", json!(text));
-        // A sandboxed frame has no origin to check, and a srcdoc frame's
-        // location names none (its document takes its parent's).
-        let script = if origin.starts_with("http") {
-            format!(
-                "location.origin === {} || location.href === 'about:srcdoc' ? {set} : null",
-                json!(origin)
-            )
-        } else {
-            set
-        };
+        // The reader names a sandboxed frame's origin opaque, where its
+        // location says "null"; a srcdoc frame's location names no origin.
+        let expected = if origin == "opaque" { "null" } else { &origin };
+        let script = format!(
+            "location.origin === {} || location.href === 'about:srcdoc' ? {set} : null",
+            json!(expected)
+        );
         let held = self.driver.run(frame, &script)?;
         if held.is_null() {
             return Err(stale());
