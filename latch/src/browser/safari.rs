@@ -25,9 +25,6 @@ pub const PACE: Duration = Duration::from_secs(2);
 pub const AFTER_LOAD: Duration = Duration::from_secs(5);
 pub const ACTIONS: u32 = 40;
 const PER_KEY: Duration = Duration::from_millis(80);
-/// A witness's lines come from the nearest element around the target that
-/// shows this many, and are capped at `WITNESS_LINES`.
-const WITNESS_CONTEXT: usize = 4;
 const WITNESS_LINES: usize = 60;
 const WITNESS_NODES: usize = 2000;
 /// Roles whose text is what someone typed, kept out of a witness.
@@ -415,15 +412,19 @@ impl Driver for Safari {
         true
     }
 
-    /// The element at the point and the text of the nearest part of the
-    /// page around it that shows enough, as Accessibility reads them.
+    /// The element at the point and all the text of the largest part of the
+    /// page around it that shows at most `WITNESS_LINES`, as Accessibility
+    /// reads them.
     fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
         let (element, area) = self.element_at(x, y)?;
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
             .take_while(|at| !same(at, &area))
             .map(|at| ax_lines(&at))
-            .find(|lines| lines.len() >= WITNESS_CONTEXT)
-            .unwrap_or_else(|| ax_lines(&area));
+            .take_while(|lines| lines.len() <= WITNESS_LINES)
+            .last()
+            .ok_or_else(|| {
+                failed("the element at that point shows too much text to review".into())
+            })?;
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
@@ -638,8 +639,8 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 }
 
 /// The text `element` shows, in reading order, one line per static text,
-/// never what a field holds: at most `WITNESS_LINES`, from at most
-/// `WITNESS_NODES` elements.
+/// never what a field holds: past `WITNESS_LINES`, one line more says it
+/// shows too much. Reads at most `WITNESS_NODES` elements.
 fn ax_lines(element: &CFType) -> Vec<String> {
     let mut lines = Vec::new();
     let mut stack = vec![element.clone()];
@@ -655,7 +656,7 @@ fn ax_lines(element: &CFType) -> Vec<String> {
             if !text.trim().is_empty() {
                 lines.push(text.trim().to_string());
             }
-            if lines.len() == WITNESS_LINES {
+            if lines.len() > WITNESS_LINES {
                 break;
             }
         }
