@@ -381,8 +381,7 @@ pub struct HelpArgs {
 #[derive(Args, Debug)]
 pub struct BrowserArgs {
     /// Name of the host to use; `default` is the one `latch hosts default`
-    /// saved. Several (`mba,mbp`) go to the first Plow lists online, as a
-    /// host on `$LATCH_HOSTS` falls back to the rest of that list
+    /// saved
     #[arg(long, env = "LATCH_HOST", global = true)]
     pub host: Option<String>,
     /// The session to use: the id `open` answered
@@ -1655,8 +1654,7 @@ pub struct LoginArgs {
 #[derive(Args, Debug)]
 pub struct HostArg {
     /// Name of the host to use; `default` is the one `latch hosts default`
-    /// saved. Several (`mba,mbp`) go to the first Plow lists online, as a
-    /// host on `$LATCH_HOSTS` falls back to the rest of that list
+    /// saved
     #[arg(long, env = "LATCH_HOST")]
     pub host: Option<String>,
     /// The owner's message this agent acts on, as <chat>/<message> from a

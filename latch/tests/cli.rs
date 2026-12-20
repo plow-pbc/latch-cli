@@ -323,6 +323,18 @@ fn body(request: &str) -> Value {
     serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
 }
 
+/// A device host, `name`, that Plow lists offline, as `peers` holds it.
+fn offline_peer(name: &str, key: char, relay: &str) -> (Value, String) {
+    let mut asleep = peer(
+        json!(key.to_string().repeat(64)),
+        name,
+        "device",
+        json!(relay),
+    );
+    asleep["online"] = json!(false);
+    (asleep, "owner-login".to_string())
+}
+
 fn peer(key: Value, name: &str, kind: &str, relay_url: Value) -> Value {
     json!({"key": key, "kind": kind, "name": name, "relay_url": relay_url,
            "last_seen_at": "2026-10-15T01:30:12Z", "online": true})
@@ -3545,9 +3557,9 @@ fn status_asks_every_host_for_its_plugins_at_once_and_in_time() {
             let listed = peer(key, name, "device", json!(relay));
             state.peers.push((listed, "owner-login".to_string()));
         }
-        let mut asleep = peer(json!("d".repeat(64)), "asleep", "device", json!(relay));
-        asleep["online"] = json!(false);
-        state.peers.push((asleep, "owner-login".to_string()));
+        state
+            .peers
+            .push(offline_peer("asleep", 'd', relay.as_str()));
     }
     let rows = |status: &Value| -> Vec<(String, Value, Value)> {
         status["hosts"]
@@ -13208,16 +13220,14 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
     let plow = LivePlow::start();
     let dir = test_dir();
     let state = owner_host_on(&plow, dir.path());
+    let nowhere = "http://127.0.0.1:9/";
     {
-        let mut plow_state = plow.state.lock().unwrap();
-        let mut asleep = peer(
-            json!("d".repeat(64)),
-            "asleep",
-            "device",
-            json!("http://127.0.0.1:9/"),
-        );
-        asleep["online"] = json!(false);
-        plow_state.peers.push((asleep, "owner-login".to_string()));
+        let peers = &mut plow.state.lock().unwrap().peers;
+        peers.push(offline_peer("asleep", 'd', nowhere));
+        peers.push(offline_peer("dozing", 'e', nowhere));
+        // Online, with a key no endpoint can have: dialing it fails at once.
+        let awake = peer(json!("f"), "awake", "device", json!(nowhere));
+        peers.push((awake, "owner-login".to_string()));
     }
     let local = dir.path().join("got");
     let local = local.to_str().unwrap();
@@ -13248,35 +13258,36 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
     }
 
-    // Several hosts, or `$LATCH_HOSTS`, fall back past an offline one: here
-    // to this machine, whose host isn't running.
-    let search = ["--", "gmail", "search", "anything"];
+    // A Google read goes to the first of several hosts, or of
+    // `$LATCH_HOSTS`, that Plow doesn't list offline: here `awake`.
     let google = |host: &str, env: &[(&str, &Path)]| {
-        let args = [&["google", "--host", host][..], &search[..]].concat();
+        let args = ["google", "--host", host, "--", "gmail", "search", "x"];
         let output = latch(&state, &args, env);
-        serde_json::from_slice::<Value>(&output.stderr).unwrap_or_else(|_| panic!("{output:?}"))
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        (
+            error["error"]["code"].clone(),
+            error["error"]["host"].clone(),
+            error,
+        )
     };
-    plow.state.lock().unwrap().peers[0].0["relay_url"] = json!("http://127.0.0.1:9/");
+    let hosts = Path::new("asleep host awake");
     for (host, env) in [
-        ("asleep host", &[][..]),
-        ("asleep", &[("LATCH_HOSTS", Path::new("asleep host"))][..]),
+        ("asleep,awake", &[][..]),
+        ("asleep", &[("LATCH_HOSTS", hosts)][..]),
     ] {
-        let error = google(host, env);
-        assert_eq!(error["error"]["host"], "host", "{host:?}: {error}");
-        assert_ne!(error["error"]["code"], "host_offline", "{error}");
+        let (code, host, error) = google(host, env);
+        assert_eq!(host, "awake", "{error}");
+        assert_ne!(code, "host_offline", "{error}");
     }
-    {
-        let mut plow_state = plow.state.lock().unwrap();
-        let (own, _) = &mut plow_state.peers[0];
-        own["online"] = json!(false);
-    }
-    let error = google("asleep,host", &[]);
-    assert_eq!(error["error"]["code"], "host_offline", "{error}");
-    assert!(
-        error["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("asleep, host"),
-        "{error}"
+    // Every one offline: none is dialed. Other commands never fall back.
+    let (code, _, error) = google("asleep,dozing", &[]);
+    assert_eq!(code, "host_offline", "{error}");
+    assert!(error.to_string().contains("asleep, dozing"), "{error}");
+    let output = latch(
+        &state,
+        &["vault", "list", "--host", "asleep"],
+        &[("LATCH_HOSTS", hosts)],
     );
+    let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
+    assert_eq!(error["error"]["host"], "asleep", "{error}");
 }

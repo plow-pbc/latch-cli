@@ -30,7 +30,7 @@ pub async fn run(state: &StateDir, args: GoogleArgs) -> Result<Value, Failure> {
         files,
         plan,
     } = prepare(&args).await?;
-    let host = crate::hosts::resolve(state, args.host.host).await?;
+    let host = crate::hosts::resolve_shared(state, args.host.host).await?;
     let link = dial::connect(state, &host).await?;
     let intent = args.host.intent;
     let result = exchange(&link.connection, intent, request, files, plan.as_ref()).await;

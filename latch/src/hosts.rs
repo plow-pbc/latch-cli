@@ -5,12 +5,9 @@
 //! in the directory, if there is exactly one. The name `default` is the
 //! host `latch hosts default` saved in this state folder: a choice of this
 //! machine or agent, which reaches no host it couldn't name itself.
-//! Anything else is a usage error (exit 2) that lists the hosts. A name may
-//! be a list (`mba,mbp`), and a host on `$LATCH_HOSTS` (the hosts that
-//! serve the same accounts) brings the rest of that list along: the first
-//! one Plow doesn't list offline is chosen. Otherwise whether the host is
-//! up isn't checked here: `dial::connect` refuses one Plow lists as offline
-//! without dialing, and learns about any other by dialing it.
+//! Anything else is a usage error (exit 2) that lists the hosts. Whether the
+//! host is up isn't checked here: `dial::connect` refuses one Plow lists as
+//! offline without dialing, and learns about any other by dialing it.
 
 use crate::failure::{Failure, code};
 use crate::login;
@@ -137,6 +134,70 @@ pub async fn resolve(state: &StateDir, asked: Option<String>) -> Result<Peer, Fa
     })
 }
 
+/// Like `resolve`, for a read of accounts several hosts serve alike (a
+/// Google account): `asked` may list hosts (`mba,mbp`), and a host on
+/// `$LATCH_HOSTS` brings the rest of that list along. The first one up is
+/// chosen: this machine while its host runs, another while Plow doesn't list
+/// it offline. With all of them down, nothing is dialed.
+pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<Peer, Failure> {
+    let fallback = std::env::var("LATCH_HOSTS").ok();
+    let names = candidates(asked.as_deref(), fallback.as_deref());
+    if names.len() < 2 {
+        return resolve(state, asked).await;
+    }
+    for (index, name) in names.iter().enumerate() {
+        let host = match resolve(state, Some(name.clone())).await {
+            Ok(host) => host,
+            // A name only `$LATCH_HOSTS` gave that Plow doesn't list.
+            Err(failure) if failure.code == code::unknown_host.name && index > 0 => continue,
+            Err(failure) => return Err(failure),
+        };
+        let up = if host.this_machine {
+            crate::transport::local_socket_path(&state.path).exists()
+        } else {
+            host.online != Some(false)
+        };
+        if up {
+            return Ok(host);
+        }
+    }
+    let message = format!(
+        "hosts {} are all offline; nothing was sent. Start `latch serve` on one",
+        names.join(", ")
+    );
+    Err(Failure::new(code::host_offline, message))
+}
+
+/// The hosts to try, in order: those `asked` lists (split on commas), then,
+/// if one of them is on `fallback` (split on spaces or commas), the rest of
+/// it. Each once.
+fn candidates(asked: Option<&str>, fallback: Option<&str>) -> Vec<String> {
+    let Some(asked) = asked else {
+        return Vec::new();
+    };
+    let words = |list: &str, separators: &[char]| -> Vec<String> {
+        list.split(separators)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect()
+    };
+    let mut names = words(asked, &[',']);
+    let fallback = fallback
+        .map(|list| words(list, &[' ', ',']))
+        .unwrap_or_default();
+    if names.iter().any(|name| fallback.contains(name)) {
+        names.extend(fallback);
+    }
+    let mut seen = Vec::new();
+    names.retain(|name| {
+        let fresh = !seen.contains(name);
+        seen.push(name.clone());
+        fresh
+    });
+    names
+}
+
 /// What a saved default host does, said with it.
 const SAVED_USE: &str = "saved; use --host default (or LATCH_HOST=default) to use it; commands without --host are unchanged";
 
@@ -201,57 +262,13 @@ pub fn only_hosts(peers: Vec<Peer>, own_key: &str) -> Vec<Peer> {
 }
 
 pub fn pick(asked: Option<&str>, hosts: &[Peer]) -> Result<Peer, Failure> {
-    choose(asked, std::env::var("LATCH_HOSTS").ok().as_deref(), hosts)
-}
-
-/// `asked` may name several hosts (`mba mbp` or `mba,mbp`): the first one
-/// Plow doesn't list offline is chosen. `fallback` (`$LATCH_HOSTS`) lists
-/// hosts that serve the same accounts; a host on it falls back to the rest
-/// of it, in order. When every one is offline nothing is dialed.
-fn choose(asked: Option<&str>, fallback: Option<&str>, hosts: &[Peer]) -> Result<Peer, Failure> {
-    if let Some(asked) = asked {
-        let split = |list: &str| -> Vec<String> {
-            list.split([' ', ','])
-                .filter(|name| !name.is_empty())
-                .map(str::to_string)
-                .collect()
-        };
-        let fallback = fallback.map(split).unwrap_or_default();
-        let asked = split(asked);
-        let mut listed: Vec<&Peer> = Vec::new();
-        for name in &asked {
-            let Some(host) = hosts.iter().find(|host| &host.name == name) else {
+    if let Some(name) = asked {
+        return match hosts.iter().find(|host| host.name == name) {
+            Some(host) => Ok(host.clone()),
+            None => {
                 let message = format!("no host named {name:?}; hosts: {}", names(hosts));
-                return Err(Failure::new(code::unknown_host, message));
-            };
-            listed.push(host);
-        }
-        // A name on `$LATCH_HOSTS` that Plow doesn't list is passed over:
-        // the hosts the caller named still work.
-        if asked.iter().any(|name| fallback.contains(name)) {
-            listed.extend(
-                fallback
-                    .iter()
-                    .filter_map(|name| hosts.iter().find(|host| &host.name == name)),
-            );
-        }
-        let mut seen = Vec::new();
-        listed.retain(|host| {
-            let fresh = !seen.contains(&host.name);
-            seen.push(host.name.clone());
-            fresh
-        });
-        return match listed.iter().find(|host| host.online != Some(false)) {
-            Some(host) => Ok((*host).clone()),
-            // One host: `dial::connect` says it is offline, and since when.
-            None if listed.len() == 1 => Ok(listed[0].clone()),
-            None => Err(Failure::new(
-                code::host_offline,
-                format!(
-                    "hosts {} are all offline; nothing was sent. Start `latch serve` on one",
-                    seen.join(", ")
-                ),
-            )),
+                Err(Failure::new(code::unknown_host, message))
+            }
         };
     }
     match hosts {
@@ -345,35 +362,21 @@ mod tests {
     }
 
     #[test]
-    fn a_list_or_latch_hosts_falls_back_past_hosts_plow_lists_offline() {
-        let asleep = |name| Peer {
-            online: Some(false),
-            ..host(name)
-        };
-        let up = [host("mba"), host("mbp"), host("pi")];
-        let mba_down = [asleep("mba"), host("mbp"), asleep("pi")];
-        let chosen = |asked, fallback, hosts: &[Peer]| choose(Some(asked), fallback, hosts);
-        for (asked, fallback, hosts, expected) in [
-            ("mba mbp", None, &up, "mba"),
-            ("mba mbp", None, &mba_down, "mbp"),
-            ("mba,mbp", None, &mba_down, "mbp"),
-            ("mba", Some("mba mbp"), &mba_down, "mbp"),
-            ("mba", Some("mba mbp"), &up, "mba"),
-            ("mbp", Some("mba mbp"), &mba_down, "mbp"),
-            // Only a host on the list falls back to the list.
-            ("pi", Some("mba mbp"), &mba_down, "pi"),
-            ("mba", None, &mba_down, "mba"),
+    fn hosts_to_try_are_the_list_asked_then_latch_hosts_when_it_names_one() {
+        for (asked, fallback, expected) in [
+            (None, Some("mba mbp"), &[][..]),
+            (Some("mba"), None, &["mba"][..]),
+            (Some("Ada's Mac"), None, &["Ada's Mac"][..]),
+            (Some("mba,mbp"), None, &["mba", "mbp"][..]),
+            (Some("mba"), Some("mba mbp"), &["mba", "mbp"][..]),
+            (Some("mbp"), Some("mba,mbp"), &["mbp", "mba"][..]),
+            (Some("pi"), Some("mba mbp"), &["pi"][..]),
         ] {
-            let host = chosen(asked, fallback, hosts).unwrap();
-            assert_eq!(host.name, expected, "{asked:?} {fallback:?}");
+            assert_eq!(
+                candidates(asked, fallback),
+                expected,
+                "{asked:?} {fallback:?}"
+            );
         }
-        let all_down = [asleep("mba"), asleep("mbp")];
-        let failure = chosen("mba", Some("mba mbp"), &all_down).unwrap_err();
-        assert_eq!(failure.code, "host_offline");
-        assert!(failure.message.contains("mba, mbp"), "{}", failure.message);
-        let failure = chosen("mba mbq", None, &mba_down).unwrap_err();
-        assert_eq!(failure.code, "unknown_host");
-        let host = chosen("mba", Some("mba gone mbp"), &mba_down).unwrap();
-        assert_eq!(host.name, "mbp");
     }
 }

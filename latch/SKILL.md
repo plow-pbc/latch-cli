@@ -21,7 +21,8 @@ offline host's `host_offline` included, into an empty list, and the pipe
 hides latch's exit code. An empty result means nothing was found only
 when latch exited 0. When you pipe latch into a filter, test for the
 error and keep the exit code:
-`set -o pipefail; latch ... 2>&1 | jq 'if .error then .error.code else [.items[]?] end'`.
+`set -o pipefail; latch ... 2>&1 | jq 'if .error then .error else {host, accounts, items} end'`,
+then read each account's `status` too.
 
 ## Start
 
@@ -52,11 +53,11 @@ error and keep the exit code:
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
-- **Hosts that stand in for each other.** `--host mba,mbp` goes to the
-  first of them Plow lists online, and so does `--host mba` when
-  `$LATCH_HOSTS` lists `mba` (say `LATCH_HOSTS='mba mbp'`). Read `host` in
-  the answer for the one that served it. Exit 3 `host_offline` then means
-  every one of them is offline.
+- **Hosts that serve the same Google accounts.** `latch google --host
+  mba,mbp` goes to the first of them that is up, and so does `--host mba`
+  when `$LATCH_HOSTS` lists `mba` (say `LATCH_HOSTS='mba mbp'`). Read
+  `host` in the answer for the one that served it; exit 3 `host_offline`
+  then means every one is down. Other commands go only to the host named.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
