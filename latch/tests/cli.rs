@@ -13274,6 +13274,8 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
         )
     };
     let (search, send) = (["gmail", "search", "x"], ["gmail", "send", "--to", "a@b.c"]);
+    // A socket left by a crashed host, which nothing answers on.
+    drop(std::os::unix::net::UnixListener::bind(state.join("serve-v4.sock")).unwrap());
     let error = google("asleep", &search, "asleep host gone awake");
     assert_eq!(error["host"], "awake", "{error}");
     assert_ne!(error["code"], "host_offline", "{error}");

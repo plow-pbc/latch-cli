@@ -142,9 +142,9 @@ async fn directory(state: &StateDir) -> Result<Vec<Peer>, Failure> {
 /// Like `resolve`, for a read of accounts several hosts serve alike (a
 /// Google account): a host on `$LATCH_HOSTS` stands in for the others
 /// there. `asked` is tried first, then the rest of the list in its order,
-/// and the first one up is chosen: this machine while its host runs,
-/// another while Plow doesn't list it offline. With all of them down,
-/// nothing is dialed.
+/// and the first one up is chosen: this machine while its host answers on
+/// its socket, another while Plow doesn't list it offline. With all of them
+/// down, nothing is dialed.
 pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<Peer, Failure> {
     let asked = pinned(state, asked)?;
     let list = std::env::var("LATCH_HOSTS").unwrap_or_default();
@@ -156,7 +156,7 @@ pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<P
     let hosts = directory(state).await?;
     for name in &names {
         if *name == config.peer.name {
-            if crate::transport::local_socket_path(&state.path).exists() {
+            if crate::lifecycle::listening(&crate::transport::local_socket_path(&state.path)) {
                 return Ok(Peer {
                     this_machine: true,
                     ..config.peer
