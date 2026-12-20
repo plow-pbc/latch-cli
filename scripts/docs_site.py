@@ -69,8 +69,9 @@ host. With several hosts and none named, it stops with `host_required`.
 `--host default` is the host `latch hosts default NAME` saved on this
 computer, or for this agent. One exception: when `LATCH_HOSTS` lists
 computers that serve the same Google accounts (`LATCH_HOSTS='mba mbp'`), a
-`latch google` read sent to one of them goes to the first of the list that is
-online, and its answer names that host.
+`latch google` read sent to one of them goes to that host if it is online,
+else to the next online one in `LATCH_HOSTS` order, and its answer names the
+host that served it.
 
 `rules`, `vault` and `audit` work on this computer's own host, or on another
 of your hosts with `--host NAME`. Bare `latch status` reports this computer

@@ -13274,6 +13274,9 @@ fn every_command_on_an_offline_host_fails_with_host_offline() {
     let error = google("asleep", &search, "asleep dozing");
     assert_eq!(error["code"], "host_offline", "{error}");
     assert!(error.to_string().contains("asleep, dozing"), "{error}");
+    fs::write(state.join("default-host"), "asleep").unwrap();
+    let error = google("default", &search, "asleep awake");
+    assert_eq!(error["host"], "awake", "{error}");
     let error = google("asleep", &send, "asleep awake");
     assert_eq!(error["host"], "asleep", "{error}");
     let output = latch(

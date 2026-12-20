@@ -146,6 +146,7 @@ async fn directory(state: &StateDir) -> Result<Vec<Peer>, Failure> {
 /// another while Plow doesn't list it offline. With all of them down,
 /// nothing is dialed.
 pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<Peer, Failure> {
+    let asked = pinned(state, asked)?;
     let list = std::env::var("LATCH_HOSTS").unwrap_or_default();
     let names = stand_ins(asked.as_deref(), &list);
     if names.len() < 2 {
@@ -169,7 +170,7 @@ pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<P
         }
     }
     let message = format!(
-        "hosts {} are all offline; nothing was sent. Start `latch serve` on one",
+        "no available host among {}; nothing was sent. Start `latch serve` on one of them",
         names.join(", ")
     );
     Err(Failure::new(code::host_offline, message))
