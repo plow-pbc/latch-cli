@@ -27,6 +27,9 @@ pub const ACTIONS: u32 = 40;
 const PER_KEY: Duration = Duration::from_millis(80);
 const WITNESS_LINES: usize = 60;
 const WITNESS_NODES: usize = 2000;
+/// Marks where the target is among a witness's lines, so two alike
+/// controls in different rows are told apart.
+const TARGET: &str = "▶ (the action's target)";
 /// Roles whose text is what someone typed, kept out of a witness.
 const FIELDS: [&str; 4] = [
     "AXTextField",
@@ -420,7 +423,7 @@ impl Driver for Safari {
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
             .take_while(|at| !same(at, &area))
             .chain([area.clone()])
-            .map_while(|at| ax_lines(&at))
+            .map_while(|at| ax_lines(&at, &element))
             .last()
             .ok_or_else(|| {
                 failed("the element at that point shows too much text to review".into())
@@ -640,10 +643,11 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
         .map(|text| text.to_string())
 }
 
-/// The text `element` shows, in reading order, one line per static text,
-/// never what a field holds; `None` when it shows more than
-/// `WITNESS_LINES` or holds more than `WITNESS_NODES` elements.
-fn ax_lines(element: &CFType) -> Option<Vec<String>> {
+/// The text `element` shows, in reading order, one line per static text
+/// or image description, never what a field holds, with `TARGET` where
+/// `target` is; `None` when it shows more than `WITNESS_LINES` or holds
+/// more than `WITNESS_NODES` elements.
+fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     let mut stack = vec![element.clone()];
     for _ in 0..WITNESS_NODES {
@@ -654,8 +658,15 @@ fn ax_lines(element: &CFType) -> Option<Vec<String>> {
         if FIELDS.contains(&role.as_str()) {
             continue;
         }
-        if role == "AXStaticText"
-            && let Some(text) = ax_text(&at, "AXValue")
+        if same(&at, target) {
+            lines.push(TARGET.into());
+        }
+        let shown = match role.as_str() {
+            "AXStaticText" => ax_text(&at, "AXValue"),
+            "AXImage" => ax_text(&at, "AXDescription"),
+            _ => None,
+        };
+        if let Some(text) = shown
             && !text.trim().is_empty()
         {
             lines.push(text.trim().to_string());

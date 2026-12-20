@@ -1398,14 +1398,12 @@ const UNCHANGED: &str = "latch sees no change after this: same address, same tex
 /// The target as a review names it: what the engine itself shows where
 /// the page can reach the reader, else the reader's element.
 fn reviewed_target(reviewed: &Value) -> &Value {
-    reviewed
-        .get("witness")
-        .filter(|witness| !witness.is_null())
-        .unwrap_or(&reviewed["element"])
+    reviewed.get("witness").unwrap_or(&reviewed["element"])
 }
 
 fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
     let element = reviewed_target(reviewed);
+    let state = &reviewed["element"];
     let named = |e: &Value| {
         format!(
             "{} {:?}",
@@ -1439,7 +1437,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         // as a choice already made, and the model lets a payment through.
         let checks =
             ["checkbox", "radio", "switch"].contains(&element["role"].as_str().unwrap_or_default());
-        match (element["expanded"].as_bool(), element["checked"].as_bool()) {
+        match (state["expanded"].as_bool(), state["checked"].as_bool()) {
             (Some(true), _) => line.push_str(" (expanded)"),
             (Some(false), _) => line.push_str(" (collapsed)"),
             (_, Some(true)) if checks => line.push_str(" (checked)"),
@@ -1451,7 +1449,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         }
         line
     };
-    if let Some(row) = element["row"].as_str() {
+    if let Some(row) = state["row"].as_str() {
         line.push_str(&format!(" — in: {row}"));
     }
     line
