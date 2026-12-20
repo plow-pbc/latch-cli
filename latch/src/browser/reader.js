@@ -570,6 +570,7 @@
     el.focus();
     if (!focused(el)) return { assign: true };
     filled.add(el);
+    typedOver.delete(el);
     // A field the page shows something for while it holds text (X's Log in
     // button) is never emptied on the way: the keys type over what it holds.
     if (head === '' && current(el) !== '') {
