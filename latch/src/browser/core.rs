@@ -262,6 +262,8 @@ struct Ref {
     /// page wrote.
     role: String,
     name: String,
+    /// The origin of the page it was read in.
+    origin: String,
 }
 
 struct Snapshot {
@@ -941,7 +943,7 @@ impl<D: Driver> Core<D> {
                 // go there: the value goes in as a page's own script sets one,
                 // with its input and change events.
                 if !self.takes_focus(&frame, snapshot, index)? {
-                    return self.set_text(&frame, snapshot, index, text);
+                    return self.set_text(&frame, snapshot, position, text);
                 }
                 let typed = format!("__latch.typedInto({snapshot:?}, {index})");
                 let before = self.driver.run(&frame, &typed)?;
@@ -957,7 +959,7 @@ impl<D: Driver> Core<D> {
                     Err(failure)
                         if failure.code == "not_focused" && !text.contains(['\n', '\r']) =>
                     {
-                        return self.set_text(&frame, snapshot, index, text);
+                        return self.set_text(&frame, snapshot, position, text);
                     }
                     keys => keys?,
                 }
@@ -1047,13 +1049,24 @@ impl<D: Driver> Core<D> {
         &mut self,
         frame: &Frame,
         snapshot: &str,
-        index: usize,
+        position: usize,
         text: &str,
     ) -> Result<(), Failure> {
+        let (_, index) = self.reference(snapshot, position)?;
+        let origin = self.snapshot(snapshot)?.refs[position].origin.clone();
+        // Checked in the same evaluation: a page that replaced the one read
+        // never gets the text.
         let held = self.driver.run(
             frame,
-            &format!("__latch.setText({snapshot:?}, {index}, {})", json!(text)),
+            &format!(
+                "location.origin === {} ? __latch.setText({snapshot:?}, {index}, {}) : null",
+                json!(origin),
+                json!(text)
+            ),
         )?;
+        if held.is_null() {
+            return Err(stale());
+        }
         if held != json!(text) {
             return Err(Failure::new(
                 code::type_failed,
@@ -1370,6 +1383,7 @@ impl<D: Driver> Core<D> {
                     number,
                     role: element["role"].as_str().unwrap_or_default().to_string(),
                     name: element["name"].as_str().unwrap_or_default().to_string(),
+                    origin: read["origin"].as_str().unwrap_or_default().to_string(),
                 });
                 elements.push(element);
             }
@@ -1657,15 +1671,25 @@ mod tests {
         }
         fn run(&mut self, _: &Frame, script: &str) -> Result<Value, Failure> {
             assert!(self.typed.is_some());
+            let script = match script.split_once(" ? ") {
+                // The page shown is always https://shop.example.
+                Some((check, _)) if check != r#"location.origin === "https://shop.example""# => {
+                    return Ok(Value::Null);
+                }
+                Some((_, call)) => call,
+                None => script,
+            };
             let (call, args) = script.split_once('(').unwrap();
             Ok(match call {
                 "__latch.locate" => json!({"x": 10, "y": 10, "kind": "text"}),
                 "__latch.focus" => json!(true),
                 "__latch.typedInto" => json!({"focused": true, "value": ""}),
                 "__latch.setText" => {
-                    let args: Vec<Value> =
-                        serde_json::from_str(&format!("[{}]", args.strip_suffix(')').unwrap()))
-                            .unwrap();
+                    let args: Vec<Value> = serde_json::from_str(&format!(
+                        "[{}]",
+                        args.strip_suffix(") : null").unwrap()
+                    ))
+                    .unwrap();
                     let value = args[2].clone();
                     self.typed = Some(value.clone());
                     value
@@ -1787,6 +1811,7 @@ mod tests {
                 number: 1,
                 role: "textbox".into(),
                 name: "Name".into(),
+                origin: "https://shop.example".into(),
             }],
         });
         core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
@@ -1797,6 +1822,13 @@ mod tests {
             .dispatch(Action::Type, "s1", 0, Some("for Ada\n"))
             .unwrap_err();
         assert_eq!(failure.code, "not_focused");
+        assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
+        // A page that replaced the one the ref was read in never gets the text.
+        core.snapshots[0].refs[0].origin = "https://other.example".into();
+        let failure = core
+            .dispatch(Action::Type, "s1", 0, Some("123456"))
+            .unwrap_err();
+        assert_eq!(failure.code, "stale_snapshot");
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
     }
 

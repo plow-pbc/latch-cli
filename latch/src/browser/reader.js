@@ -940,6 +940,11 @@
       // A read-only field, or one whose limit the value passes (one box of
       // a split code), is left as it was.
       if (el.readOnly || (el.maxLength >= 0 && value.length > el.maxLength)) return current(el);
+      // A value the field would sanitize away (text in a number field)
+      // would clear it: tried first on a detached copy.
+      const probe = el.cloneNode();
+      probe.value = value;
+      if (probe.value !== value) return current(el);
       setValue(el, value);
       return current(el);
     },
