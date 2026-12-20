@@ -981,10 +981,11 @@ async fn judged_action(
 }
 
 /// Refuses an address the host's browser does not go to (another scheme,
-/// or a local address the owner has not allowed) before a session, an
-/// engine or the gatekeeper is involved. The worker checks it again.
+/// or a local address the owner has allowed no engine) before a session,
+/// an engine or the gatekeeper is involved. The worker checks it again,
+/// for its own engine.
 async fn off_web(browsers: &Browsers, url: &str) -> Result<(), Failure> {
-    let local = super::egress::local_allowed(&browsers.state_dir)?;
+    let local = super::egress::local_allowed(&browsers.state_dir, None)?;
     let url = url.to_string();
     tokio::task::spawn_blocking(move || super::egress::requested(&url, local))
         .await

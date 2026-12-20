@@ -146,8 +146,10 @@ tab can be closed in the pane.
 `--engine safari` opens a window of its own in the **owner's own Safari**,
 with their signed-in sites. It needs Plow Latch in Accessibility, the
 owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
-Apple Events, `{"allow_local_browsing": true}` in `host.json` (Safari
-reaches the local network directly), and the Mac **unlocked**: on a locked
+Apple Events, local browsing allowed for it in `host.json` (Safari
+reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
+allows it for Safari's sessions alone, and Chrome and Camoufox stay off
+the local network. It also needs the Mac **unlocked**: on a locked
 screen `open` is `screen_locked`. It has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
 
@@ -816,7 +818,8 @@ own sandbox on for every renderer, GPU and utility process
   (Tailscale's included) are refused, by number or by a name that resolves
   to one. An owner who wants the browser on local services sets
   `{"allow_local_browsing": true}` in the state folder's `host.json`; it
-  holds for every caller.
+  holds for every caller. A list of engines instead (`["safari"]`) allows
+  it for those engines' sessions only.
 
 Engines run headed by default: on macOS the browser is a real window in the
 owner's session, so the host must run in the logged-in desktop session.

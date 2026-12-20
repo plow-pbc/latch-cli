@@ -247,7 +247,7 @@ pub fn run(
                     return Err(Failure::new(
                         code::not_enabled,
                         "Safari reaches this Mac's local network directly, so a host runs it only \
-                         with allow_local_browsing on in host.json"
+                         with allow_local_browsing on for it in host.json (true, or [\"safari\"])"
                             .into(),
                     ));
                 }
