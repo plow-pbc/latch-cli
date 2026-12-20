@@ -1426,6 +1426,25 @@ async fn a_local_address_is_refused_before_the_judge_or_an_engine(engine: &str) 
     assert!(!audit.contains_key("gate"));
     assert_eq!(judge.judged(), 0);
     assert!(hits.lock().unwrap().is_empty());
+
+    // Allowed for Safari's sessions alone: this engine still never loads it.
+    std::fs::write(
+        state.join("host.json"),
+        r#"{"allow_local_browsing": ["safari"]}"#,
+    )
+    .unwrap();
+    let (refusal, _) = host
+        .agent(
+            "open",
+            named(engine),
+            json!({"url": format!("{site}/files.html")}),
+            None,
+        )
+        .await;
+    let refusal = refusal.unwrap_err();
+    println!("open with only Safari allowed: {}", refusal.code);
+    assert_eq!(refusal.code, "url_refused");
+    assert!(hits.lock().unwrap().is_empty());
 }
 
 /// A risk decision that finds every click and Enter can't be undone, so
