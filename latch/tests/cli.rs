@@ -13198,3 +13198,52 @@ fn big_1pux(path: &Path) {
     }
     zip.finish().unwrap();
 }
+
+/// Every command aimed at a host Plow lists offline fails at once with
+/// exit 3 `host_offline` on stderr and nothing on stdout, so no reader can
+/// take an empty answer for one that was checked.
+#[test]
+fn every_command_on_an_offline_host_fails_with_host_offline() {
+    let plow = LivePlow::start();
+    let dir = test_dir();
+    let state = owner_host_on(&plow, dir.path());
+    {
+        let mut plow_state = plow.state.lock().unwrap();
+        let mut asleep = peer(
+            json!("d".repeat(64)),
+            "asleep",
+            "device",
+            json!("http://127.0.0.1:9/"),
+        );
+        asleep["online"] = json!(false);
+        plow_state.peers.push((asleep, "owner-login".to_string()));
+    }
+    let local = dir.path().join("got");
+    let local = local.to_str().unwrap();
+    let commands: &[&[&str]] = &[
+        &[
+            "google", "--host", "asleep", "--", "gmail", "search", "anything",
+        ],
+        &[
+            "google", "--host", "asleep", "--", "gmail", "thread", "get", "t1",
+        ],
+        &["google", "--host", "asleep", "--", "calendar", "events"],
+        &["messages", "search", "--host", "asleep", "anything"],
+        &["messages", "chats", "--host", "asleep"],
+        &["contacts", "search", "--host", "asleep", "Ada"],
+        &["file", "get", "--host", "asleep", "/tmp/x", local],
+        &["exec", "--host", "asleep", "--", "true"],
+        &["browser", "sessions", "--host", "asleep"],
+        &["browser", "open", "--host", "asleep", "https://example.com"],
+        &["audit", "--host", "asleep"],
+        &["vault", "list", "--host", "asleep"],
+        &["status", "--host", "asleep"],
+    ];
+    for args in commands {
+        let output = latch(&state, args, &[]);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
+        assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
+    }
+}

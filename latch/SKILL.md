@@ -15,6 +15,13 @@ as `latch status` lists it. Branch on
 `audit` and `status --local --follow` print JSON lines instead, the first
 `hello`; `help` and `skill` print text.
 
+**Check for an error before you read a result.** A filter such as
+`2>&1 | jq '[.items[]?]'` or `2>/dev/null` turns any failure, an
+offline host's `host_offline` included, into an empty list, and the pipe
+hides latch's exit code. An empty result means nothing was found only
+when latch exited 0. Keep stderr apart, or test first:
+`jq 'if .error then .error.code else [.items[]?] end'`.
+
 ## Start
 
 - **On the host itself** (this machine runs `latch serve`), in your
