@@ -353,8 +353,9 @@ out of the agent's sight. While a dialog is open, every call but `dialog` is ref
 or disabled one, or one a dialog keeps the focus from, is refused
 (`not_focused`). `type` into a field a dialog keeps the focus from (a
 dialog's focus lock left active under one stacked on it), or one the
-engine can't see holding the focus (Safari behind another window or app),
-sets the value as a page's own script would, with its input and change events, so not
+engine can't see holding the focus (Safari behind another window or app;
+there a text with a line break, or longer than the field takes, is still
+refused), sets the value as a page's own script would, with its input and change events, so not
 with trusted keys; `type` that leaves the field as it was, its keys turned
 away, is `type_failed`.
 

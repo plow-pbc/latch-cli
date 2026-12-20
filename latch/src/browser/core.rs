@@ -947,13 +947,16 @@ impl<D: Driver> Core<D> {
                 let before = self.driver.run(&frame, &typed)?;
                 // Keys go only where the engine can verify its page holds the
                 // focus; where it can't (Safari behind another window or
-                // app), the value goes in the same way.
+                // app), the value goes in the same way, unless it carries a
+                // line break: a set value would drop the Enter it presses.
                 match self
                     .driver
                     .select_all()
                     .and_then(|()| self.driver.type_text(text))
                 {
-                    Err(failure) if failure.code == "not_focused" => {
+                    Err(failure)
+                        if failure.code == "not_focused" && !text.contains(['\n', '\r']) =>
+                    {
                         return self.set_text(&frame, snapshot, index, text);
                     }
                     keys => keys?,
@@ -1054,7 +1057,7 @@ impl<D: Driver> Core<D> {
         if held != json!(text) {
             return Err(Failure::new(
                 code::type_failed,
-                "the field would not take the keys, nor keep the value set in it".into(),
+                "the field did not retain the requested value".into(),
             ));
         }
         Ok(())
@@ -1660,14 +1663,10 @@ mod tests {
                 "__latch.focus" => json!(true),
                 "__latch.typedInto" => json!({"focused": true, "value": ""}),
                 "__latch.setText" => {
-                    let value: Value = serde_json::from_str(
-                        args.splitn(3, ", ")
-                            .nth(2)
-                            .unwrap()
-                            .strip_suffix(')')
-                            .unwrap(),
-                    )
-                    .unwrap();
+                    let args: Vec<Value> =
+                        serde_json::from_str(&format!("[{}]", args.strip_suffix(')').unwrap()))
+                            .unwrap();
+                    let value = args[2].clone();
                     self.typed = Some(value.clone());
                     value
                 }
@@ -1792,6 +1791,12 @@ mod tests {
         });
         core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
             .unwrap();
+        assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
+        // A line break presses Enter, which a set value can't: it stays refused.
+        let failure = core
+            .dispatch(Action::Type, "s1", 0, Some("for Ada\n"))
+            .unwrap_err();
+        assert_eq!(failure.code, "not_focused");
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
     }
 

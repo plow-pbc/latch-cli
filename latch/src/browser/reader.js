@@ -937,6 +937,9 @@
     setText: (snap, index, value) => {
       const el = element(snap, index);
       if (!el) return null;
+      // A value past the field's limit belongs to more than this field
+      // (one box of a split code): it is left as it was.
+      if (el.maxLength >= 0 && value.length > el.maxLength) return current(el);
       setValue(el, value);
       return current(el);
     },
