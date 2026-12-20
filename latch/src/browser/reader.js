@@ -940,6 +940,7 @@
       // Where the engine refused the keys, a secret is never handed to the
       // page's own script.
       if (keysRefused && (secret(el) || markedSecret(el))) return { secret: true };
+      if (value === null) return {};
       // A read-only field, or one whose limit the value passes (one box of
       // a split code), is left as it was.
       if (el.readOnly || (el.maxLength >= 0 && value.length > el.maxLength)) return current(el);

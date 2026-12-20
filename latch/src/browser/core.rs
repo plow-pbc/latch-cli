@@ -1055,26 +1055,32 @@ impl<D: Driver> Core<D> {
     ) -> Result<(), Failure> {
         let (_, index) = self.reference(snapshot, position)?;
         let origin = self.snapshot(snapshot)?.refs[position].origin.clone();
-        // Checked in the same evaluation: a page that replaced the one read
-        // never gets the text.
-        let set = format!(
-            "__latch.setText({snapshot:?}, {index}, {}, {})",
-            json!(text),
-            keys_refused.is_some()
-        );
-        // The reader names a sandboxed frame's origin opaque, where its
-        // location says "null"; a srcdoc frame's location names no origin.
+        // Checked in the same evaluation, so a page that replaced the one
+        // read never gets the text. The reader names a sandboxed frame's
+        // origin opaque, where its location says "null"; a srcdoc frame's
+        // location names no origin.
         let expected = if origin == "opaque" { "null" } else { &origin };
-        let script = format!(
-            "location.origin === {} || location.href === 'about:srcdoc' ? {set} : null",
-            json!(expected)
-        );
-        let held = self.driver.run(frame, &script)?;
+        let refused_keys = keys_refused.is_some();
+        let guarded = |value: &Value| {
+            format!(
+                "location.origin === {} || location.href === 'about:srcdoc' ? \
+                 __latch.setText({snapshot:?}, {index}, {value}, {}) : null",
+                json!(expected),
+                refused_keys
+            )
+        };
+        // Where the engine refused the keys, the field is asked first, with no
+        // value, whether it is a secret, which never goes to the page's script.
+        if let Some(refused) = keys_refused {
+            match self.driver.run(frame, &guarded(&Value::Null))? {
+                Value::Null => return Err(stale()),
+                held if held["secret"] == true => return Err(refused),
+                _ => {}
+            }
+        }
+        let held = self.driver.run(frame, &guarded(&json!(text)))?;
         if held.is_null() {
             return Err(stale());
-        }
-        if let Some(refused) = keys_refused.filter(|_| held["secret"] == true) {
-            return Err(refused);
         }
         if held != json!(text) {
             return Err(Failure::new(
@@ -1634,6 +1640,7 @@ mod tests {
     struct Bare {
         url: String,
         typed: Option<Value>,
+        secret: bool,
     }
 
     impl Driver for Bare {
@@ -1701,8 +1708,11 @@ mod tests {
                         args.strip_suffix(") : null").unwrap()
                     ))
                     .unwrap();
-                    if args[3] == true && args[2] == "hunter2" {
+                    if args[3] == true && self.secret {
                         return Ok(json!({"secret": true}));
+                    }
+                    if args[2].is_null() {
+                        return Ok(json!({}));
                     }
                     let value = args[2].clone();
                     self.typed = Some(value.clone());
@@ -1845,10 +1855,12 @@ mod tests {
         assert_eq!(failure.code, "stale_snapshot");
         // A password field never gets its value from the page's own script.
         core.snapshots[0].refs[0].origin = "https://shop.example".into();
+        core.driver.secret = true;
         let failure = core
             .dispatch(Action::Type, "s1", 0, Some("hunter2"))
             .unwrap_err();
         assert_eq!(failure.code, "not_focused");
+        assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
     }
 
