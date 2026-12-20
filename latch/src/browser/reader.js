@@ -301,6 +301,8 @@
   // so latch can tell whether one is still on the page, and clear them.
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const filled = new Set();
+  // What a field held when a fill's keys were to type over it.
+  const typedOver = new WeakMap();
 
   const textLike = (el) => el.localName === 'textarea' || el.isContentEditable
     || (el.localName === 'input' && inputRole(el) !== 'button'
@@ -570,7 +572,10 @@
     filled.add(el);
     // A field the page shows something for while it holds text (X's Log in
     // button) is never emptied on the way: the keys type over what it holds.
-    if (head === '' && current(el) !== '') el.select();
+    if (head === '' && current(el) !== '') {
+      typedOver.set(el, current(el));
+      el.select();
+    }
     else if (current(el) !== head) setValue(el, head);
     return { caret: caretAt(el, head.length) };
   };
@@ -591,7 +596,7 @@
     const el = element(snap, index);
     if (!el || expected !== token) return { refused: 'the field is gone' };
     const now = current(el);
-    if (now !== value && value.startsWith(now)) {
+    if (now !== value && (value.startsWith(now) || now === typedOver.get(el))) {
       if (!focused(el)) return { refused: 'the keys went into another field' };
       setValue(el, value);
     }
