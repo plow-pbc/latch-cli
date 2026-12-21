@@ -149,8 +149,8 @@ Spotlight: delete the other one when you no longer use it, and the next
 update moves latch to `/Applications` when you can write there. The installer never asks for sudo on macOS. It
 replaces the copy there unless every file is the same (a new window with the
 same latch is a new app), and makes `~/.local/bin/latch` (or `--bin-dir`'s)
-a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once the
-new copy is in place it removes this user's copy in the other folder, such
+a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once
+the rest of the install is done it removes this user's copy in the other folder, such
 as one an earlier latch put in `~/Applications`, so only one app has latch's
 bundle id; a link to latch that led into it, other than
 the one the installer makes, must be made again. macOS keeps "Start when you
@@ -184,20 +184,20 @@ the link the installer checks is `~/.local/bin/latch`. The installer:
    the copy in the other folder), with the new latch;
 2. quits a window open from the app being replaced, which would otherwise
    keep running the old app until opened again (if it has not quit 10
-   seconds on, the update goes on and says to quit and open Latch again);
+   seconds on, the update goes on and says to quit and open Plow again);
    then copies the new app beside the old one, moves the old one aside,
    moves the new one into its place, then removes the old one. If a move
    fails the old app goes back, still working;
-3. links `~/.local/bin/latch` into it, if the link is not there already,
-   and removes this user's copy in the other folder, quitting a window
-   open from it first;
+3. links `~/.local/bin/latch` into it, if the link is not there already;
 4. installs what lives outside the bundle (below);
 5. starts a host that `serve -d` had started again, with what it was
    given. A host that ran in a terminal stays stopped, and the update says
    to run `latch serve` there again;
-6. turns "Start when you log in" on again for the new copy if it was on
-   for the one removed in step 3, and opens the new app if a window was
-   quit in step 2 or 3.
+6. removes this user's copy in the other folder, quitting a window open
+   from it first, and turns "Start when you log in" on again for the new
+   copy if it was on for that one: a run that fails before this leaves that
+   copy, so the next one still does both;
+7. opens the new app if a window was quit in step 2 or 6.
 
 So on macOS the app is replaced as a unit and the binary is never copied
 anywhere else. Every install and update also writes these outside the

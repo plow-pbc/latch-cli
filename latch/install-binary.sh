@@ -39,7 +39,7 @@
 # inside it. Another app by the same name (another bundle id) is never
 # quit, moved or removed: the app goes in the other folder, and with no
 # other folder the install stops before anything changes. This user's copy in the other folder, from an earlier install,
-# is removed once the new one is in place, so only one app has latch's
+# is removed once the rest of the install is done, so only one app has latch's
 # bundle id; "Start when you log in", if it was on for that copy, is turned
 # on again for the new one, and a window open from it is quit first and the
 # new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
@@ -107,7 +107,7 @@ quit_windows() {
     for pid in $pids; do kill -0 "$pid" 2>/dev/null && open_still=1; done
     if [ -z "$open_still" ]; then
       reopen=1
-      say "quit Latch's window that ran from $1"
+      say "quit ${name%.app}'s window that ran from $1"
       return 0
     fi
     sleep 1
@@ -312,7 +312,6 @@ fi
 # before one `serve -d` started runs again, show the command for one
 # explicit start.
 restart_host=""
-login_again=""
 reopen=""
 terminal_host=""
 left_running=""
@@ -324,7 +323,7 @@ on_exit() {
     say "the host on $state_dir is stopped; start once with: $restart_host (plus any --deny-exec or --headless-browsers flags you need)" >&2
   fi
   if [ "$ended" -ne 0 ] && [ -n "$reopen" ]; then
-    say "Latch's window was quit for the install; open Latch again" >&2
+    say "${name%.app}'s window was quit for the install; open ${name%.app} again" >&2
   fi
 }
 trap on_exit EXIT
@@ -383,7 +382,7 @@ if [ -n "$app" ]; then
     # until it is opened again: it is quit here, after the host is stopped,
     # and opened again from the new app (step 9).
     if ! quit_windows "$installed"; then
-      say "Latch's window did not quit; quit it and open Latch again to see the new version"
+      say "${name%.app}'s window did not quit; quit it and open ${name%.app} again to see the new version"
     fi
     # Copied beside the old one first. The old one then moves aside, not
     # away, until the new one has its path: if that fails, the old one goes
@@ -417,28 +416,6 @@ if [ -n "$app" ]; then
     ln -sf "$link" "$dest.tmp"
     mv -f "$dest.tmp" "$dest"
     say "linked $dest to $link"
-  fi
-  # The copy in the other folder goes, with what a run cut short left
-  # beside it, unless a host this latch could not stop may run from it.
-  # macOS keeps "Start when you log in" for the copy it was turned on in, so
-  # the new copy turns it on again once that one is gone (step 8). A window
-  # open from that copy runs its latch by path, which would be gone: it is
-  # quit first, and the new copy's window opened in its place (step 9).
-  if [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
-    login_item=""
-    case "$("$link" login-item 2>/dev/null)" in
-      *'"login_item":"enabled"'*) login_item=1 ;;
-    esac
-    if [ -n "$left_running" ]; then
-      say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
-    elif ! quit_windows "$other"; then
-      say "left $other in place, since Latch's window from it did not quit; quit it, then remove $other"
-    elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
-      say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
-      [ -n "$login_item" ] && login_again=1
-    else
-      say "could not remove $other; remove it, so only one $name is left"
-    fi
   fi
 elif [ -z "$replace" ]; then
   say "latch already installed at $dest"
@@ -659,24 +636,44 @@ if [ -n "$terminal_host" ]; then
   say "the host on $state_dir ran in a terminal and was stopped: run \`latch serve\` there again to start it with the new latch"
 fi
 
-# 8. "Start when you log in", on for the copy removed in step 1, turned on
-# for the new one. Turning it on runs it once, as at login, so this comes
-# after step 7: run first, it would start the host step 7 then finds running.
-if [ -n "$login_again" ]; then
-  case "$("$link" login-item --again 2>/dev/null)" in
-    *'"login_item":"enabled"'*) say "Start when you log in now starts latch from $installed" ;;
-    *) say "could not turn Start when you log in on again for $installed; turn it on in Latch's window" ;;
-  esac
+# 8. The copy in the other folder goes, with what a run cut short left
+# beside it, unless a host this latch could not stop may run from it. macOS
+# keeps "Start when you log in" for the copy it was turned on in, so the new
+# copy turns it on again once that one is gone. That copy is what tells a
+# rerun to do so, so it stays until every step that can fail is done. Turning
+# it on runs it once, as at login, so this comes after step 7: run first, it
+# would start the host step 7 then finds running. A window open from that copy
+# runs its latch by path, which would be gone: it is quit first, and the new
+# copy's window opened in its place (step 9).
+if [ -n "$app" ] && [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
+  login_item=$("$link" login-item 2>/dev/null) || login_item=""
+  if [ -n "$left_running" ]; then
+    say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
+  elif ! quit_windows "$other"; then
+    say "left $other in place, since ${name%.app}'s window from it did not quit; quit it, then remove $other"
+  elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
+    say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
+    case "$login_item" in
+      *'"login_item":"enabled"'*)
+        case "$("$link" login-item --again 2>/dev/null)" in
+          *'"login_item":"enabled"'*) say "Start when you log in now starts latch from $installed" ;;
+          *) say "could not turn Start when you log in on again for $installed; turn it on in ${name%.app}'s window" ;;
+        esac
+        ;;
+    esac
+  else
+    say "could not remove $other; remove it, so only one $name is left"
+  fi
 fi
 
-# 9. A window quit in step 1, opened again from the new app. With no
+# 9. A window quit in step 1 or 8, opened again from the new app. With no
 # arguments: the window goes back to the state folder it last ran on, which
 # need not be the one this install was given.
 if [ -n "$reopen" ]; then
   if open "$installed"; then
-    say "opened Latch's window again from $installed"
+    say "opened ${name%.app}'s window again from $installed"
   else
-    say "could not open $installed; open Latch again"
+    say "could not open $installed; open ${name%.app} again"
   fi
   reopen=""
 fi
@@ -706,7 +703,7 @@ first_install=""
 # What this macOS can't run, said before setup.
 if [ -n "${macos:-}" ] && [ -z "$client_only" ]; then
   [ "$macos" -ge 15 ] || say "macOS $macos_version: Google accounts (gog) need macOS 15 or later and won't work on this Mac"
-  [ "$macos" -ge 26 ] || say "macOS $macos_version: Latch's window needs macOS 26 or later; set up in Terminal with \`latch setup\`"
+  [ "$macos" -ge 26 ] || say "macOS $macos_version: the app's window needs macOS 26 or later; set up in Terminal with \`latch setup\`"
 fi
 
 # On a first install at a terminal, `latch setup` takes it from here,

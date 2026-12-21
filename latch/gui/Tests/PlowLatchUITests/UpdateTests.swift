@@ -93,7 +93,7 @@ struct UpdateTests {
         await app.installUpdate()
         #expect(app.installUpdateError == nil)
         // Installed, with this window not quit for it: no longer offered,
-        // and it says to open Latch again.
+        // and it says to open Plow again.
         #expect(app.updateInstalled && !app.updateAvailable)
         #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
     }

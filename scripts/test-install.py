@@ -294,7 +294,7 @@ class BinaryInstall(unittest.TestCase):
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
         gog = "macOS {}: Google accounts (gog) need macOS 15 or later and won't work on this Mac"
-        window = "macOS {}: Latch's window needs macOS 26 or later; set up in Terminal with `latch setup`"
+        window = "macOS {}: the app's window needs macOS 26 or later; set up in Terminal with `latch setup`"
         for macos, said in [("14.6", [gog, window]), ("15.7.1", [window]), ("26.0", [])]:
             with tempfile.TemporaryDirectory(dir=parent) as directory:
                 root = Path(directory)
@@ -870,7 +870,7 @@ class MacAppFolder(unittest.TestCase):
     ~/Applications; and this user's copy in the other folder goes."""
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
-                login_item="not_registered", window=None, another_app=None):
+                login_item="not_registered", window=None, another_app=None, engines_fail_first=False):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -879,7 +879,8 @@ class MacAppFolder(unittest.TestCase):
         window open from the ~/Applications copy, or from `another_app`'s.
         `another_app`, if given, is the folder ("shared" or "own") holding
         another app named Plow.app, with a bundle id that isn't
-        latch's. Returns the result, the stops, starts and opens, HOME and
+        latch's. `engines_fail_first` runs the install once before, stopped
+        by its browser engines. Returns the result, the stops, starts and opens, HOME and
         the stand-in /Applications."""
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
@@ -947,8 +948,14 @@ class MacAppFolder(unittest.TestCase):
             (tools / tool).chmod(0o755)
         env = {**os.environ, "HOME": str(home), "LATCH_APPLICATIONS": str(applications),
                "PATH": f"{tools}:{os.environ['PATH']}"}
-        result = subprocess.run(["sh", str(setup / "install-binary.sh"), "--state-dir", str(state),
-                                 str(setup / "latch")], cwd=root, env=env, capture_output=True, text=True)
+        args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
+        if engines_fail_first:
+            engines = setup / "browser-engines.sh"
+            engines.rename(setup / "engines")
+            engines.write_text("exit 42\n")
+            self.assertEqual(subprocess.run(args, cwd=root, env=env, capture_output=True).returncode, 42)
+            (setup / "engines").rename(engines)
+        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
 
@@ -1015,6 +1022,13 @@ class MacAppFolder(unittest.TestCase):
                 said = f"Start when you log in now starts latch from {applications}/Plow.app"
                 self.assertEqual(said in result.stdout, again, result.stdout)
 
+    def test_a_login_item_is_turned_on_again_by_the_rerun_of_an_install_that_failed(self):
+        result, calls, home, _ = self.install(own="0.1.0 (1)", login_item="enabled",
+                                              engines_fail_first=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["0.1.0 (2) login-item --again"])
+        self.assertFalse((home / "Applications/Plow.app").exists())
+
     def window(self, command):
         """The pid of `command` run as an app is: not this test's child, so
         launchd, not this test, reaps it once it ends."""
@@ -1049,7 +1063,7 @@ class MacAppFolder(unittest.TestCase):
         self.assert_installed_in(applications, home, result)
         self.assertTrue(self.is_running(window))
         self.assertTrue((home / "Applications/Plow.app/Contents/MacOS/latch").exists())
-        self.assertIn("since Latch's window from it did not quit", result.stdout)
+        self.assertIn("since Plow's window from it did not quit", result.stdout)
         self.assertFalse(any(call.startswith("open") for call in calls), calls)
 
     def test_a_window_open_from_the_app_replaced_in_place_is_quit_and_opened_again(self):
@@ -1067,7 +1081,7 @@ class MacAppFolder(unittest.TestCase):
                 self.assertEqual(self.is_running(window), not replaced)
                 opened = f"open {installed}"
                 self.assertEqual(opened in calls, replaced, calls)
-                self.assertEqual(f"opened Latch's window again from {installed}" in result.stdout,
+                self.assertEqual(f"opened Plow's window again from {installed}" in result.stdout,
                                  replaced, result.stdout)
 
     def test_a_window_that_does_not_quit_for_an_in_place_update_is_left_to_the_user(self):
@@ -1075,7 +1089,7 @@ class MacAppFolder(unittest.TestCase):
         result, calls, home, _ = self.install(shared="absent", own="0.1.0 (1)", window=window)
         self.assert_installed_in(home / "Applications", home, result)
         self.assertTrue(self.is_running(window))
-        self.assertIn("Latch's window did not quit; quit it and open Latch again to see the new version",
+        self.assertIn("Plow's window did not quit; quit it and open Plow again to see the new version",
                       result.stdout)
         self.assertFalse(any(call.startswith("open") for call in calls), calls)
 
