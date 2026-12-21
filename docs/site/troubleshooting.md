@@ -23,7 +23,7 @@ latch logs -f
 | `exec_denied` | This host doesn't let agents run programs. | Asking again won't help. |
 | `not_enabled` | That connector is off on the host. | On the host, run the `latch plugins enable` command the error gives. |
 | `outcome_unknown` | Sent, but no answer came back. | Check before you send it again. |
-| `state_format` | The state folder was made by another version of Latch. | Update Latch, or run the command the error gives. |
+| `state_format` | The state folder was made by another version of `latch`, or has no format marker. | Follow the error: run the command it gives, or use the `latch` it names, or pass another `--state-dir`. |
 
 ## Something else
 
