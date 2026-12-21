@@ -135,9 +135,9 @@ one, narrow the list rather than reading all of it: `latch vault list
 --site shop.example` (the items saved for that site), `--kind card`, or
 `--search WORD` (in titles and sites, not usernames). It shows each
 item's id, kind, title, sites and a login's username, never a secret
-value, at most 50 at a time; `more` says when some are left out. Before you
-say an item is missing, look with `--site` or `--search`, or list with
-`--all`: a plain list is only the first page.
+value, at most 50 at a time, searches included; `more` says when some are
+left out. While it does, don't say an item is missing: narrow further, or
+list with `--all`.
 
 When no login is saved for the site, ask the owner for one with a phone
 link; never ask for a password in chat:
