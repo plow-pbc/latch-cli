@@ -151,11 +151,15 @@ replaces the copy there unless every file is the same (a new window with the
 same latch is a new app), and makes `~/.local/bin/latch` (or `--bin-dir`'s)
 a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once the
 new copy is in place it removes this user's other copies of latch's app in
-either folder, by bundle id, whatever their name: one an earlier latch put
-in `~/Applications`, or `Plow Latch.app`, the name releases gave the app
-before it was `Plow.app`. So only one app has latch's bundle id, and an
-update from a `Plow Latch.app` leaves a `Plow.app` with the same identity,
-so the same Full Disk Access and Keychain items; a link to latch that led into it, other than
+either folder that carry latch's bundle id and Plow's signature (team
+`3559PD337Z`), whatever their name: one an earlier latch put in
+`~/Applications`, or `Plow Latch.app`, the name releases gave the app
+before it was `Plow.app`; never the installed app under another spelling.
+So only one app has latch's bundle id, and an update from a `Plow
+Latch.app` leaves a `Plow.app` with the same identity, so the same Full
+Disk Access and Keychain items. Latches from before `Plow.app` look for
+`Plow Latch.app` in the release they update from, so every release archive
+holds a `Plow Latch.app` link to `Plow.app`; a link to latch that led into it, other than
 the one the installer makes, must be made again. macOS keeps "Start when you
 log in" for the copy it was turned on in, so when it was on there, the new
 copy's latch turns it on again (`latch login-item --again`, internal) once

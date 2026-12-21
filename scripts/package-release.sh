@@ -17,6 +17,7 @@ case "$target" in
   # `latch` beside install-binary.sh leads into it. Latches from before
   # the app was Plow.app check the signature of `Plow Latch.app` in the
   # archive before they update from it: a link to the app answers them.
+  # Every release keeps it, since an owner may update from any older one.
   *-apple-darwin)
     . latch/macos/identity.sh
     sh scripts/macos-app-bundle.sh "$version" "$binary" "$out/$LATCH_APP_NAME.app"

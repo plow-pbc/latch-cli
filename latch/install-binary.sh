@@ -39,13 +39,14 @@
 # inside it. Another app by the same name (another bundle id) is never
 # quit, moved or removed: the app goes in the other folder, and with no
 # other folder the install stops before anything changes. This user's other
-# copies of the app in either folder, whatever their name (one from an
-# earlier install in the other folder, or Plow Latch.app, as releases named
-# it before Plow.app), are removed once the new one is in place, so only one
-# app has latch's bundle id; "Start when you log in", if it was on for one,
-# is turned on again for the new one, and a window open from one is quit
-# first and the new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
-# /Applications (tests and dev installs, which never touch the real one).
+# copies of the app, as Plow signs it, in either folder and whatever their
+# name (one from an earlier install in the other folder, or Plow Latch.app,
+# as releases named it before Plow.app), are removed once the new one is in
+# place, so only one app has latch's bundle id; "Start when you log in", if
+# it was on for one, is turned on again for the new one, and a window open
+# from one is quit first and the new one opened in its place.
+# $LATCH_APPLICATIONS names a folder to use in place of /Applications
+# (tests and dev installs, which never touch the real one).
 #
 # It also installs gog, the Google CLI a host runs for `latch google`: the
 # release pinned in src/google/pin.json next to this script (the pin latch
@@ -119,6 +120,12 @@ quit_windows() {
 
 # The bundle id of the app at $1, or nothing if it has none.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
+
+# Whether the app at $1 is latch's as Plow signs it: the requirement
+# install.sh checks a release's app against.
+plow_signed() {
+  codesign --verify '-R=anchor apple generic and identifier "co.plow.latch.cli" and certificate leaf[subject.OU] = "3559PD337Z"' "$1" 2>/dev/null
+}
 
 usage="usage: sh install-binary.sh [--bin-dir DIR] [--state-dir DIR] [--browser chrome|camoufox]... [--no-browser] [--client-only] [--no-login] [--non-interactive] [--no-modify-path] [path/to/latch]"
 # HOME=/ (a container's root) gives /.local/bin, not //.local/bin.
@@ -259,29 +266,27 @@ if [ -n "$app" ]; then
   if [ -e "$installed" ] && [ "$(bundle_id "$installed")" != "$ours" ]; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
-  # This user's other copies of latch's app, one a line: in either folder
-  # (one folder when both are one, as for a user whose HOME is /), by any
-  # name, with what a run cut short left beside one (APP.old or APP.new);
-  # never another user's or another app's.
-  others=""
+  # The latch there now: the installed app's, else another copy's.
+  old="$installed/Contents/MacOS/$(basename "$inner")"
+  # This user's other copies of latch's app, as the positional parameters:
+  # in either folder (one folder when both are one, as for a user whose
+  # HOME is /), by any name, with what a run cut short left beside one
+  # (APP.old or APP.new). Never the installed app under another spelling
+  # (a case-insensitive volume), another user's, or an app Plow did not
+  # sign as latch's.
+  set --
   for folder in "$shared" "$own"; do
     if [ "$folder" = "$own" ] && [ "$own" = "$shared" ]; then break; fi
     for found in "$folder"/*.app "$folder"/*.app.old "$folder"/*.app.new; do
-      case "$found" in "$installed" | "$installed".old | "$installed".new) continue ;; esac
       if [ -d "$found" ] && [ ! -L "$found" ] && [ -O "$found" ] &&
-        [ "$(bundle_id "$found")" = "$ours" ]; then
-        others="$others$found
-"
+        ! [ "$found" -ef "$installed" ] && ! [ "$found" -ef "$installed.old" ] &&
+        ! [ "$found" -ef "$installed.new" ] &&
+        [ "$(bundle_id "$found")" = "$ours" ] && plow_signed "$found"; then
+        set -- "$@" "$found"
+        if [ ! -x "$old" ]; then old="$found/Contents/MacOS/$(basename "$inner")"; fi
       fi
     done
   done
-  # The latch there now: the installed app's, else one of the others'.
-  old="$installed/Contents/MacOS/$(basename "$inner")"
-  while IFS= read -r found; do
-    if [ -n "$found" ] && [ ! -x "$old" ]; then old="$found/Contents/MacOS/$(basename "$inner")"; fi
-  done <<OTHERS
-$others
-OTHERS
 fi
 # Whether the install replaces the latch there. On macOS the whole app
 # counts: a new window with the same latch is a new app. cksum, unlike cmp,
@@ -291,7 +296,7 @@ replace=1
 # first, as for a replaced one.
 moving=""
 if [ -n "$app" ]; then
-  if [ -n "$others" ]; then
+  if [ $# -gt 0 ]; then
     moving=1
   fi
   if [ -d "$installed" ] && diff -rq "$app" "$installed" >/dev/null 2>&1; then
@@ -417,14 +422,15 @@ if [ -n "$app" ]; then
   # on in, so the new copy turns it on again once that one is gone (step 8).
   # A window open from one runs its latch by path, which would be gone: it
   # is quit first, and the new copy's window opened in its place (step 9).
-  if [ -n "$others" ]; then
+  if [ $# -gt 0 ]; then
     login_item=""
     case "$("$link" login-item 2>/dev/null)" in
       *'"login_item":"enabled"'*) login_item=1 ;;
     esac
-    while IFS= read -r other; do
-      [ -n "$other" ] || continue
-      if [ -n "$left_running" ]; then
+    for other do
+      if [ "$other" -ef "$installed" ]; then
+        continue
+      elif [ -n "$left_running" ]; then
         say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
       elif ! quit_windows "$other"; then
         say "left $other in place, since Latch's window from it did not quit; quit it, then remove $other"
@@ -434,9 +440,7 @@ if [ -n "$app" ]; then
       else
         say "could not remove $other; remove it, so only $installed is left"
       fi
-    done <<OTHERS
-$others
-OTHERS
+    done
   fi
 elif [ -z "$replace" ]; then
   say "latch already installed at $dest"

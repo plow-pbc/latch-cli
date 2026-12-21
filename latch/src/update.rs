@@ -384,9 +384,9 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
     Err(Failure::new(code::owner_only, message.into()))
 }
 
-/// The latch an update replaces: this one, and on macOS the app in each
-/// folder the installer puts it in, which it moves this one into: the
-/// shared one (`$LATCH_APPLICATIONS`, as the installer reads it, else
+/// The latch an update replaces: this one, and on macOS each app the
+/// installer may replace, in each folder it puts the app in: the shared
+/// one (`$LATCH_APPLICATIONS`, as the installer reads it, else
 /// /Applications) and the user's own.
 fn installations() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
@@ -397,16 +397,32 @@ fn installations() -> Vec<PathBuf> {
             Some(PathBuf::from(shared)),
             home.map(|home| home.join("Applications")),
         ];
-        found.extend(
-            folders
-                .into_iter()
-                .flatten()
-                .map(|folder| folder.join(crate::app::APP).join("Contents/MacOS/latch")),
-        );
+        found.extend(folders.into_iter().flatten().flat_map(|f| latches_in(&f)));
     }
     found
         .into_iter()
         .filter_map(|path| path.canonicalize().ok())
+        .collect()
+}
+
+/// The latch of each app in `folder` by any name, with what an install cut
+/// short left beside one (APP.old, APP.new): every app there the installer
+/// may replace, which it picks by bundle id and signer, and no fewer.
+fn latches_in(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|app| {
+            let name = app.file_name().unwrap_or_default().to_string_lossy();
+            [".app", ".app.old", ".app.new"]
+                .iter()
+                .any(|end| name.ends_with(end))
+        })
+        .map(|app| app.join("Contents/MacOS/latch"))
+        .filter(|latch| latch.is_file())
         .collect()
 }
 

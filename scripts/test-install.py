@@ -829,7 +829,8 @@ class MacAppFolder(unittest.TestCase):
     ~/Applications; and this user's copy in the other folder goes."""
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
-                login_item="not_registered", window=None, another_app=None, former=None):
+                login_item="not_registered", window=None, another_app=None, former=None,
+                own_at=None, own_signer="3559PD337Z", prepare=None):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -840,8 +841,11 @@ class MacAppFolder(unittest.TestCase):
         another app named Plow.app, with a bundle id that isn't
         latch's. `former`, if given, is the folder ("shared" or "own") where
         the `own` copy is instead, named Plow Latch.app, as releases named
-        the app before Plow.app. Returns the result, the stops, starts and opens, HOME and
-        the stand-in /Applications."""
+        the app before Plow.app. `own_at`, if given, is where the `own` copy is
+        instead, under the test's folder, and `own_signer` the team that
+        signed it. `prepare`, if given, is called with the test's folder
+        before the install. Returns the result, the stops, starts and opens,
+        HOME and the stand-in /Applications."""
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
         directory = tempfile.TemporaryDirectory(dir=parent)
@@ -858,6 +862,8 @@ class MacAppFolder(unittest.TestCase):
         own_app = home / "Applications/Plow.app"
         if former:
             own_app = (applications if former == "shared" else home / "Applications") / "Plow Latch.app"
+        if own_at:
+            own_app = root / own_at
         if own:
             apps.append((own_app,
                          new if own == "0.1.0 (2)" else fake_latch(own, log)))
@@ -867,6 +873,7 @@ class MacAppFolder(unittest.TestCase):
             (app / "Contents/MacOS/latch").chmod(0o755)
             (app / "Contents/Info.plist").write_bytes(
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
+            (app / "Contents/signer").write_text(own_signer if app == own_app else "3559PD337Z")
         (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         if cut_short:
             (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
@@ -886,6 +893,8 @@ class MacAppFolder(unittest.TestCase):
             (window_app / "Contents/MacOS/Plow").write_text("#!/bin/sh\n")
             (window_app / "Contents/Info.plist").write_bytes(
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.domo-desktop"}))
+        if prepare:
+            prepare(root)
         # What macOS says is open from an app folder, and opening one; and
         # plutil, reading an app's bundle id.
         (tools / "lsappinfo").write_text(
@@ -903,7 +912,15 @@ class MacAppFolder(unittest.TestCase):
             "    print(plistlib.load(open(path, 'rb'))[key])\n"
             "except (OSError, KeyError, plistlib.InvalidFileException):\n"
             "    sys.exit(1)\n")
-        for tool in ["lsappinfo", "open", "plutil"]:
+        # codesign, checking an app's signer: the team in its Contents/signer.
+        (tools / "codesign").write_text(
+            "#!/usr/bin/env python3\n"
+            "import pathlib, sys\n"
+            "_, verify, requirement, path = sys.argv\n"
+            "assert verify == '--verify' and requirement.startswith('-R='), sys.argv\n"
+            "signer = pathlib.Path(path, 'Contents/signer')\n"
+            "sys.exit(0 if signer.is_file() and f'\"{signer.read_text()}\"' in requirement else 1)\n")
+        for tool in ["lsappinfo", "open", "plutil", "codesign"]:
             (tools / tool).chmod(0o755)
         env = {**os.environ, "HOME": str(home), "LATCH_APPLICATIONS": str(applications),
                "PATH": f"{tools}:{os.environ['PATH']}"}
@@ -1094,6 +1111,41 @@ class MacAppFolder(unittest.TestCase):
                 self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
                 self.assertFalse((home / "Applications").exists() and
                                  list((home / "Applications").iterdir()))
+
+    def test_a_copy_whose_name_holds_a_newline_goes_and_nothing_else(self):
+        # Its path stays one path: never cut at the newline into a folder
+        # that isn't latch's.
+        def unrelated(root):
+            (root / "home/Applications/Archive").mkdir(parents=True)
+            (root / "home/Applications/Archive/keep").write_text("mine")
+        result, _, home, applications = self.install(
+            own="0.1.0 (1)", own_at="home/Applications/Archive\nCopy.app", prepare=unrelated)
+        self.assert_installed_in(applications, home, result)
+        self.assertEqual((home / "Applications/Archive/keep").read_text(), "mine")
+        self.assertFalse((home / "Applications/Archive\nCopy.app").exists())
+
+    def test_the_installed_app_under_another_spelling_is_never_removed(self):
+        # On a case-insensitive volume plow.app is Plow.app: replaced in
+        # place, never removed as another copy once the new one is there.
+        probe = ROOT / ".dev/tests/Case-Probe"
+        probe.mkdir(parents=True, exist_ok=True)
+        self.addCleanup(probe.rmdir)
+        if not (ROOT / ".dev/tests/case-probe").exists():
+            self.skipTest("this volume tells names apart by case")
+        result, _, home, applications = self.install(own="0.1.0 (1)", own_at="Applications/plow.app")
+        self.assert_installed_in(applications, home, result)
+        self.assertEqual(len(list(applications.iterdir())), 1, list(applications.iterdir()))
+        self.assertNotIn("removed", result.stdout)
+
+    def test_an_app_claiming_latchs_id_that_plow_did_not_sign_is_left_running_and_in_place(self):
+        window = self.window("sleep 60")
+        result, calls, home, applications = self.install(
+            own="0.1.0 (1)", former="own", own_signer="OTHERTEAM1", host="managed", window=window)
+        self.assert_installed_in(applications, home, result)
+        theirs = home / "Applications/Plow Latch.app"
+        self.assertTrue((theirs / "Contents/MacOS/latch").exists())
+        self.assertTrue(self.is_running(window))
+        self.assertNotIn(f"removed {theirs}", result.stdout)
 
     def test_a_host_the_new_latch_cannot_stop_keeps_the_copy_it_may_run_from(self):
         result, calls, home, applications = self.install(own="0.1.0 (1)", host="other_version")
