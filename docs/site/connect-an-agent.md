@@ -88,7 +88,7 @@ chat there too.
 ## Moving from plow-agents
 
 Use `latch` to create, list and remove agents. Keep using `plow-agents`, with
-its own login, for profiles and image publishing. Its agent commands
+its own login, for profiles and image publishing. `latch agents` commands
 print JSON, and every new agent needs a `--name`. Removing an agent asks
 first; `--yes` skips the question.
 

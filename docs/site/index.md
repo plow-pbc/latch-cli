@@ -19,7 +19,7 @@ On Linux, or in Terminal on a Mac:
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh
 ```
 
-On a Mac, the desktop app installs as `/Applications/Plow Latch.app` and links `latch` to it
+On a Mac, the desktop app installs as `Plow Latch.app` in `/Applications` (`~/Applications` if you can't write there) and links `latch` to it
 at `~/.local/bin/latch`; on Linux, `latch` goes in `~/.local/bin`.
 The installer adds `~/.local/bin` to your `PATH`: open a new terminal to pick it up.
 
