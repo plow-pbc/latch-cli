@@ -382,6 +382,7 @@ class BinaryInstall(unittest.TestCase):
             app = setup / "Plow.app"
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
+            (app / "Contents/signer").write_text("3559PD337Z")
             inner = app / "Contents/MacOS/latch"
             binary.symlink_to("Plow.app/Contents/MacOS/latch")
             home = root / "home"
@@ -449,7 +450,6 @@ class BinaryInstall(unittest.TestCase):
             # a folder where a run cut short leaves one, or an app claiming
             # latch's id that the release's team did not sign.
             shutil.rmtree(installed)
-            (app / "Contents/signer").write_text("3559PD337Z")
             for unrelated in ["Plow.app.old", "Plow.app.new", "Plow.app"]:
                 candidate = installed.parent / unrelated
                 shutil.copytree(app, candidate)
@@ -908,6 +908,10 @@ class MacAppFolder(unittest.TestCase):
             (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
         if shared == "writable":
             applications.mkdir()
+        elif shared == "linked":
+            applications.mkdir()
+            home.mkdir()
+            (home / "Applications").symlink_to(applications)
         elif shared == "read-only":
             applications.mkdir(mode=0o555)
             self.addCleanup(applications.chmod, 0o755)
@@ -961,6 +965,10 @@ class MacAppFolder(unittest.TestCase):
         self.assert_installed_in(applications, home, result)
         self.assertFalse((home / "Applications").exists())
         self.assertEqual(calls, [])
+
+    def test_an_install_stays_when_the_users_folder_is_a_link_to_applications(self):
+        result, _, home, applications = self.install(shared="linked")
+        self.assert_installed_in(applications, home, result)
 
     def test_a_first_install_goes_to_the_users_own_folder_otherwise(self):
         if os.geteuid() == 0:

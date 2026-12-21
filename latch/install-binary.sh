@@ -271,9 +271,10 @@ if [ -n "$app" ]; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
   # This user's copy in the other folder, never another user's or another
-  # app's (and none when both folders are one, as for a user whose HOME is /).
+  # app's (and none when both folders are one, as for a user whose HOME is /
+  # or whose ~/Applications is a link to /Applications).
   if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  if [ "$other" = "$installed" ] || { present "$other" && ! ours_at "$other"; }; then
+  if [ "$other" = "$installed" ] || [ "$own" -ef "$shared" ] || { present "$other" && ! ours_at "$other"; }; then
     other=""
   fi
   # What a run cut short left beside a copy, which this run restores or
