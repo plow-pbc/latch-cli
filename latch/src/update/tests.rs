@@ -606,7 +606,7 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
 fn an_app_copied_into_place_says_what_its_install_lacks() {
     let world = World::new();
     let state = &world.state.path;
-    let home = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir_in(world.dir.path()).unwrap();
     let app = home.path().join("Applications/Plow.app/Contents/MacOS");
     std::fs::create_dir_all(&app).unwrap();
     let exe = app.join("latch");

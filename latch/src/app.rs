@@ -95,6 +95,13 @@ fn could_not_open(app: &Path, why: &str) -> Failure {
 mod tests {
     use super::*;
 
+    /// A temporary folder in .dev/tests.
+    fn scratch() -> tempfile::TempDir {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        tempfile::tempdir_in(parent).unwrap()
+    }
+
     /// A bundle laid out as a release's, in a temporary folder.
     fn bundle(root: &Path) -> PathBuf {
         let macos = root.join("Apps/Plow.app/Contents/MacOS");
@@ -108,7 +115,7 @@ mod tests {
     /// `~/.local/bin/latch` is.
     #[test]
     fn the_app_is_the_bundle_around_this_latch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         let exe = bundle(dir.path());
         let link = dir.path().join("latch");
         std::os::unix::fs::symlink(&exe, &link).unwrap();
@@ -121,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_latch_outside_an_app_has_none() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         for path in [
             "target/debug/latch",
             "Contents/MacOS/latch",
@@ -138,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_state_folder_is_refused_not_passed_on() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         let exe = bundle(dir.path());
         let failure = app_of("macos", &exe, Some(Path::new("/Users/me/dev"))).unwrap_err();
         assert_eq!(failure.code, "bad_arguments");

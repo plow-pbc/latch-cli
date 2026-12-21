@@ -139,7 +139,7 @@ nonisolated struct InstallPlaceTests {
     /// An app on a disk image, mounted read-only as Finder mounts one, is
     /// asked to move; the same app in a writable folder isn't.
     @Test func onlyAnAppOnAReadOnlyVolumeIsAskedToMove() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "move-\(UUID().uuidString)")
+        let folder = ContractTests.latchDir.appending(path: "../.dev/tests/move-\(UUID().uuidString.prefix(8))").standardized
         let app = folder.appending(path: "image/Plow.app/Contents")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
