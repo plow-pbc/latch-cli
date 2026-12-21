@@ -60,7 +60,8 @@ def number(data):
 def fake_tools(tools, served, machine, signed):
     """Writes into TOOLS a curl that serves FIXTURE's files for the
     releases.plow.co paths that start with one of SERVED, a uname for
-    SYSTEM on MACHINE, and the codesign and Gatekeeper that judge the
+    SYSTEM on MACHINE, a mktemp whose bare -d makes its folder in TMPDIR (a
+    Mac's own ignores it), and the codesign and Gatekeeper that judge the
     release's program SIGNED or not."""
     urls = "\n".join(f'  https://releases.plow.co/{path}*) cp "$FIXTURE/${{url##*/}}" "$out" ;;'
                      for path in served)
@@ -80,6 +81,10 @@ case "$url" in
 esac
 ''')
     (tools / "uname").write_text(f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n')
+    (tools / "mktemp").write_text('''#!/bin/sh
+[ "$*" != -d ] || set -- -d "$TMPDIR/tmp.XXXXXX"
+exec /usr/bin/mktemp "$@"
+''')
     for tool in ["codesign", "spctl"]:
         (tools / tool).write_text(f"#!/bin/sh\nexit {0 if signed else 1}\n")
     for tool in tools.iterdir():
@@ -169,8 +174,6 @@ fi
             latest = b'{"tag":"v0.1.0","build":1}\n'
             (root / "latest.json").write_bytes(latest)
             (root / "latest.json.minisig").write_text(latest_key.sign(latest, latest_comment))
-            # A Mac's own `mktemp -d` ignores TMPDIR.
-            (tools / "mktemp").write_text('#!/bin/sh\nexec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"\n')
             fake_tools(tools, ["latch-cli/latest.json", "latch-cli/releases/v0.1.0/"], machine, app_signed)
             result_file = root / "result"
             options = ["--state-dir", state_arg]

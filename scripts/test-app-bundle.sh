@@ -5,7 +5,8 @@
 # resolves a relative CARGO_TARGET_DIR.
 set -eu
 root="$(cd "$(dirname "$0")/.." && pwd)"
-tmp="$(mktemp -d)"
+mkdir -p "$root/.dev/tests"
+tmp="$(mktemp -d "$root/.dev/tests/app-bundle.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 . "$root/latch/macos/identity.sh"
 app="$tmp/$LATCH_APP_NAME.app"
