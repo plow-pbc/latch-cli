@@ -135,7 +135,9 @@ one, narrow the list rather than reading all of it: `latch vault list
 --site shop.example` (the items saved for that site), `--kind card`, or
 `--search WORD` (in titles and sites, not usernames). It shows each
 item's id, kind, title, sites and a login's username, never a secret
-value, at most 50 at a time; `more` says when some are left out.
+value, at most 50 at a time, searches included; `more` says when some are
+left out. While it does, don't say an item is missing: narrow further, or
+list with `--all`.
 
 When no login is saved for the site, ask the owner for one with a phone
 link; never ask for a password in chat:
@@ -333,6 +335,8 @@ fixes it.
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
   with the cookies and sign-ins your earlier sessions left. If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
+  The profile is yours alone: signing in there signs in no other agent, so
+  the agent that will use a site must sign in itself.
 - `open` uses the host's default engine, usually Camoufox, then Chrome if
   Camoufox is unavailable. The answer's `engine` says which ran, and
   `--engine` chooses one explicitly.
