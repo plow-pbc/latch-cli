@@ -333,7 +333,6 @@ nonisolated struct SyntheticLatchClient: LatchClient {
     }
     func agentCatalog() async throws -> AgentCatalog { try await read(Fixtures.catalog) }
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("no card on the synthetic latch") }
-    func agentStartByText() async throws -> AgentStartByText { try await read(Fixtures.startByText) }
     func removeAgent(_ uid: String) async throws {}
     func agentLines() async throws -> [AgentLine] { [] }
     func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {

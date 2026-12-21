@@ -2,11 +2,10 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// What the main window shows over itself, one at a time: New Agent, a
-/// vault item's New Item or Edit, Import's guide, or a question before an
-/// action. The model keeps it; the window presents it.
+/// What the main window shows over itself, one at a time: New Team or a
+/// team's line, a vault item's New Item or Edit, Import's guide, or a
+/// question before an action. The model keeps it; the window presents it.
 enum MainSheet: Equatable {
-    case newAgent(NewAgent)
     /// New Team, or a line for a team.
     case team(TeamSheet)
     case vaultItem(VaultEditor)
@@ -17,7 +16,6 @@ enum MainSheet: Equatable {
     /// The same sheet: the same flow, whatever it holds by now.
     static func == (a: MainSheet, b: MainSheet) -> Bool {
         switch (a, b) {
-        case let (.newAgent(a), .newAgent(b)): a === b
         case let (.team(a), .team(b)): a === b
         case let (.vaultItem(a), .vaultItem(b)): a === b
         case let (.importGuide(a), .importGuide(b)): a === b
@@ -132,7 +130,6 @@ struct AppKitSheets: SheetPresenting {
         switch wanted {
         case .googleSignIn: present(GoogleSignInSheet(), wanted, over: controller)
         case .finishInstall: present(FinishInstallSheet(), wanted, over: controller)
-        case let .sheet(.newAgent(flow)): present(NewAgentSheet(flow: flow), wanted, over: controller)
         case let .sheet(.team(flow)): present(TeamSheetView(flow: flow), wanted, over: controller)
         case let .sheet(.vaultItem(editor)): present(VaultItemSheet(editor: editor), wanted, over: controller)
         case let .sheet(.importGuide(guide)):
