@@ -870,7 +870,8 @@ class MacAppFolder(unittest.TestCase):
     ~/Applications; and this user's copy in the other folder goes."""
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
-                login_item="not_registered", window=None, another_app=None, engines_fail_first=False):
+                login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
+                arrives=None):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -880,8 +881,10 @@ class MacAppFolder(unittest.TestCase):
         `another_app`, if given, is the folder ("shared" or "own") holding
         another app named Plow.app, with a bundle id that isn't
         latch's. `engines_fail_first` runs the install once before, stopped
-        by its browser engines. Returns the result, the stops, starts and opens, HOME and
-        the stand-in /Applications."""
+        by its browser engines. `arrives`, if given, is the name of an
+        unrelated folder that gets to ~/Applications while they install.
+        Returns the result, the stops, starts and opens, HOME and the
+        stand-in /Applications."""
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
         directory = tempfile.TemporaryDirectory(dir=parent)
@@ -955,6 +958,8 @@ class MacAppFolder(unittest.TestCase):
             engines.write_text("exit 42\n")
             self.assertEqual(subprocess.run(args, cwd=root, env=env, capture_output=True).returncode, 42)
             (setup / "engines").rename(engines)
+        if arrives:
+            (setup / "browser-engines.sh").write_text(f'mkdir -p "$HOME/Applications/{arrives}/theirs"\n')
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
@@ -1119,6 +1124,17 @@ class MacAppFolder(unittest.TestCase):
                     self.assertIn(f"{theirs} is a different app; leaving it in place and "
                                   f"installing to {home}/Applications, for this user only",
                                   result.stdout)
+
+    def test_what_gets_to_the_users_folder_during_an_install_is_left_there(self):
+        for own, arrives in [(None, "Plow.app"), (None, "Plow.app.old"), ("0.1.0 (1)", "Plow.app.new")]:
+            with self.subTest(own=own, arrives=arrives):
+                window = self.window("sleep 60")
+                result, _, home, applications = self.install(own=own, arrives=arrives, window=window)
+                self.assert_installed_in(applications, home, result)
+                self.assertTrue((home / "Applications" / arrives / "theirs").exists())
+                self.assertEqual((home / "Applications/Plow.app").exists(), arrives == "Plow.app" or own is not None)
+                self.assertTrue(self.is_running(window))
+                self.assertIn(f"{home}/Applications/{arrives} is not latch's app", result.stdout)
 
     def test_another_app_in_the_only_folder_latch_can_use_stops_the_install(self):
         window = self.window("sleep 60")

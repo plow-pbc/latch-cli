@@ -161,7 +161,8 @@ from that copy runs that copy's latch by path, so the installer quits it
 (SIGTERM to the pid `lsappinfo` gives for it) before removing the copy, and
 opens the new copy once the install is done. It keeps that copy only while
 a host from another latch version, which it could not stop, may run from it,
-or a window from it has not quit 10 seconds on. `$LATCH_APPLICATIONS` names a folder to use in place of
+or a window from it has not quit 10 seconds on, or while something that isn't
+latch's app is at its path or beside it (`Plow.app.new`, `Plow.app.old`). `$LATCH_APPLICATIONS` names a folder to use in place of
 `/Applications`: the installer tests and dev installs use one, so they never
 touch the real one.
 

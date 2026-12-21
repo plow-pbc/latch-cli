@@ -637,7 +637,8 @@ if [ -n "$terminal_host" ]; then
 fi
 
 # 8. The copy in the other folder goes, with what a run cut short left
-# beside it, unless a host this latch could not stop may run from it. macOS
+# beside it, unless a host this latch could not stop may run from it, or
+# something that isn't latch's app got there since the checks above. macOS
 # keeps "Start when you log in" for the copy it was turned on in, so the new
 # copy turns it on again once that one is gone. That copy is what tells a
 # rerun to do so, so it stays until every step that can fail is done. Turning
@@ -647,8 +648,14 @@ fi
 # copy's window opened in its place (step 9).
 if [ -n "$app" ] && [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
   login_item=$("$link" login-item 2>/dev/null) || login_item=""
+  unrelated=""
+  for copy in "$other" "$other.new" "$other.old"; do
+    if present "$copy" && ! ours_at "$copy"; then unrelated=$copy; fi
+  done
   if [ -n "$left_running" ]; then
     say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
+  elif [ -n "$unrelated" ]; then
+    say "$unrelated is not latch's app, so nothing in $(dirname "$other") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
   elif ! quit_windows "$other"; then
     say "left $other in place, since ${name%.app}'s window from it did not quit; quit it, then remove $other"
   elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
