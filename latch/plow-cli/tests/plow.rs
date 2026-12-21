@@ -3,7 +3,7 @@
 
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn plow(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_plow"))
@@ -227,19 +227,17 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     assert!(!install(&[]).status.success());
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
 
-    // A folder switched between a team without a line and one with an
-    // agent, on the same file: each leaves none of the other's entries, and
-    // the person's own stay, restrictions on plow among them.
-    let mine =
-        r#"{"enabledPlugins":{"plow@plow":false},"deniedMcpServers":[{"serverName":"plow"}],"#;
-    let plugin = serde_json::json!(home.join("claude/plugin/plow"));
-    let state = serde_json::json!(home.join("cooks/latch"));
-    for owned in [false, true] {
-        let kept = format!(
-            r#"{{"sous":{{"claude":{{"settings":{}"env":{{"KEEP":"1"}}}}}}}}}}"#,
-            if owned { mine } else { "{" }
-        );
-        std::fs::write(&settings, kept).unwrap();
+    // A folder switched between no line and an agent keeps none of the other
+    // mode's entries, pins latch to each one's state, and keeps the person's.
+    let plugin = json!(home.join("claude/plugin/plow"));
+    let denial = json!([{"serverName": "plow"}]);
+    let mine = json!({"enabledPlugins": {"plow@plow": false}, "deniedMcpServers": denial});
+    let on = json!({"enabledPlugins": {"plow@plow": true}});
+    for mut set in [json!({}), mine, on] {
+        let owned = set.clone();
+        set["env"] = json!({"KEEP": "1"});
+        let kept = json!({"sous": {"claude": {"settings": set}}});
+        std::fs::write(&settings, kept.to_string()).unwrap();
         for agent in [true, false, true, false] {
             match agent {
                 true => std::fs::write(home.join("agent.env"), env).unwrap(),
@@ -250,19 +248,27 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
             let installed: Value =
                 serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
             let set = &installed["sous"]["claude"]["settings"];
-            let dirs = installed["sous"]["claude"]["pluginDirs"].as_array();
             let got = [
-                dirs.is_some_and(|d| d.contains(&plugin)),
-                set["env"]["LATCH_STATE_DIR"] == state,
-                set["enabledPlugins"]["plow@plow"] == false,
-                set["deniedMcpServers"][0]["serverName"] == "plow",
-                set["env"]["KEEP"] == "1",
+                json!(
+                    installed["sous"]["claude"]["pluginDirs"]
+                        .as_array()
+                        .is_some_and(|d| d.contains(&plugin))
+                ),
+                set["env"]["LATCH_STATE_DIR"].clone(),
+                set["enabledPlugins"]["plow@plow"].clone(),
+                json!(set["deniedMcpServers"] == denial),
+                set["env"]["KEEP"].clone(),
             ];
-            assert_eq!(
-                got,
-                [agent, !agent, !agent || owned, !agent || owned, true],
-                "{installed}"
-            );
+            let want = [
+                json!(agent),
+                json!(home.join(if agent { "latch" } else { "cooks/latch" })),
+                agent
+                    .then(|| owned["enabledPlugins"]["plow@plow"].clone())
+                    .unwrap_or(json!(false)),
+                json!(!agent || owned["deniedMcpServers"] == denial),
+                json!("1"),
+            ];
+            assert_eq!(got, want, "{installed}");
         }
     }
 }

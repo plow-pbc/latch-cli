@@ -86,8 +86,8 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// cooks' lack of it in case plow is installed for every folder.
 ///
 /// Each role's plow and latch are pinned to a folder here, over whatever
-/// credential the person's shell or tmux carries: the sous's to the agent's
-/// `.plow`, whose plugin also gives its latch the agent's own state folder;
+/// credential the person's shell or tmux carries, latch to `latch` in each:
+/// the sous's to the agent's `.plow`, whose plugin also gives latch its token;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
 /// `latch` never acts as the owner. Without an `agent`, the sous is set up
 /// as the cooks are.
@@ -95,7 +95,7 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     // Whole, as the sous may start in another folder.
     let home = &std::path::absolute(folder.join(".plow")).map_err(|e| cant(folder, e))?;
     let pinned = |home: &Path| {
-        let mut env = json!({"PLOW_HOME": home});
+        let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch")});
         for name in PLOW_SESSION_ENV {
             env[name] = json!("");
         }
@@ -103,28 +103,15 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     };
     let env = pinned(home);
     let cooks = home.join("cooks");
-    let mut cooks_env = pinned(&cooks);
-    cooks_env["LATCH_STATE_DIR"] = json!(cooks.join("latch"));
+    let denial = json!({"serverName": "plow"});
     let cooks = json!({"claude": {"settings": {
         "enabledPlugins": {"plow@plow": false},
-        "deniedMcpServers": [{"serverName": "plow"}],
-        "env": cooks_env,
+        "deniedMcpServers": [denial],
+        "env": pinned(&cooks),
     }}});
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
     let mut kept = kept_settings(folder)?;
-    // Which plow restrictions a sous without an agent gets from setup, not
-    // the person, named in its env, so gaining an agent takes only those.
-    let set = &kept["sous"]["claude"]["settings"];
-    let denial = json!({"serverName": "plow"});
-    let added = set["env"]["PLOW_SETUP_ADDED"].as_str().map(String::from);
-    let added = added.unwrap_or_else(|| {
-        let plugin = set["enabledPlugins"]["plow@plow"] != false;
-        let mcp = !set["deniedMcpServers"]
-            .as_array()
-            .is_some_and(|d| d.contains(&denial));
-        format!("plugin={plugin} mcp={mcp}")
-    });
     let sous = match agent {
         true => json!({"claude": {
             "pluginDirs": [crate::claude::write_plugin(home)?.join("plow")],
@@ -132,7 +119,15 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
         }}),
         false => {
             let mut sous = cooks.clone();
-            sous["claude"]["settings"]["env"]["PLOW_SETUP_ADDED"] = json!(added);
+            // What the person had for plow, kept in the env the first time,
+            // so gaining an agent puts back only that.
+            let set = &kept["sous"]["claude"]["settings"];
+            if set["env"]["PLOW_SETUP_ADDED"].is_null() {
+                let mcp =
+                    !matches!(&set["deniedMcpServers"], Value::Array(d) if d.contains(&denial));
+                let added = format!("mcp={mcp} plugin={}", set["enabledPlugins"]["plow@plow"]);
+                sous["claude"]["settings"]["env"]["PLOW_SETUP_ADDED"] = json!(added);
+            }
             sous
         }
     };
@@ -141,23 +136,21 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     let sous = &mut kept["sous"]["claude"];
     if !agent {
         let plugin = json!(home.join("claude/plugin/plow"));
-        if let Some(dirs) = sous.get_mut("pluginDirs").and_then(Value::as_array_mut) {
+        if let Some(Value::Array(dirs)) = sous.get_mut("pluginDirs") {
             dirs.retain(|dir| *dir != plugin);
         }
     } else if let Some(env) = sous["settings"]["env"].as_object_mut()
-        && env.remove("PLOW_SETUP_ADDED").is_some()
+        && let Some(Value::String(added)) = env.remove("PLOW_SETUP_ADDED")
     {
-        env.remove("LATCH_STATE_DIR");
         let set = &mut sous["settings"];
-        if let Some(on) = set.get_mut("enabledPlugins").and_then(Value::as_object_mut)
-            && added.contains("plugin=true")
-        {
-            on.remove("plow@plow");
+        let had = added.rsplit('=').next().unwrap_or_default();
+        if let Some(Value::Object(on)) = set.get_mut("enabledPlugins") {
+            match serde_json::from_str(had).unwrap_or_default() {
+                Value::Null => on.remove("plow@plow"),
+                had => on.insert("plow@plow".into(), had),
+            };
         }
-        if let Some(denied) = set
-            .get_mut("deniedMcpServers")
-            .and_then(Value::as_array_mut)
-        {
+        if let Some(Value::Array(denied)) = set.get_mut("deniedMcpServers") {
             denied.retain(|server| !added.contains("mcp=true") || *server != denial);
         }
     }
@@ -403,6 +396,7 @@ mod tests {
         let unset = json!({"PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""});
         let mut env = unset.clone();
         env["PLOW_HOME"] = json!(home);
+        env["LATCH_STATE_DIR"] = json!(home.join("latch"));
         let mut cooks = unset;
         cooks["PLOW_HOME"] = json!(home.join("cooks"));
         cooks["LATCH_STATE_DIR"] = json!(home.join("cooks/latch"));
