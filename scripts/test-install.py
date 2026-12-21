@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import tarfile
 import termios
@@ -19,6 +20,11 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The calling session's own latch and plow settings (its state folder, plow
+# home, an agent's credential) would send an install to real state: no
+# install here sees them.
+for name in [name for name in os.environ if name.startswith(("LATCH_", "PLOW_"))]:
+    del os.environ[name]
 # No install here reaches the real /Applications: it stands in for it with a
 # folder that doesn't exist, so a Mac app goes to the fake HOME's
 # ~/Applications, unless a test names a folder of its own.
@@ -465,7 +471,7 @@ class BinaryInstall(unittest.TestCase):
                 else:
                     tool(setup, "latch", latch.removeprefix("#!/bin/sh\n"))
                     installed = home / ".local/bin/latch"
-                env = {**without_agent_credential(), "HOME": str(home), "PATH": str(tools)}
+                env = {**os.environ, "HOME": str(home), "PATH": str(tools)}
                 result = at_terminal(["sh", str(setup / "install-binary.sh"), "--client-only"],
                                      root, env)
                 self.assertEqual(result.returncode, 0, system)
@@ -513,7 +519,7 @@ class BinaryInstall(unittest.TestCase):
 
             def install(name, *options, terminal=True, **extra):
                 home = root / name
-                env = {**without_agent_credential(), "HOME": str(home), "PATH": str(tools),
+                env = {**os.environ, "HOME": str(home), "PATH": str(tools),
                        "PLOW_AGENT_TOKEN": "agent-credential", **extra}
                 args = ["sh", str(setup / "install-binary.sh"), "--client-only", *options]
                 if called.exists():
@@ -1142,13 +1148,6 @@ esac
 """)
 
 
-def without_agent_credential():
-    """This process's environment, without the agent credential `latch login`
-    would find in it."""
-    return {name: value for name, value in os.environ.items()
-            if name not in ("PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE")}
-
-
 def tool(folder, name, body):
     path = folder / name
     path.write_text("#!/bin/sh\n" + body)
@@ -1562,6 +1561,23 @@ esac; done
         self.assertEqual(again.returncode, 0, again.stderr)
         installs = [line for line in log.read_text().splitlines() if line.startswith("apt-get install")]
         self.assertEqual(len(installs), 1, "installed once")
+
+
+class CallingSession(unittest.TestCase):
+    def test_the_calling_sessions_latch_and_plow_settings_reach_no_install(self):
+        """Run from an agent's session, with its latch state folder, plow home
+        and credential set, an install still goes only where its test says."""
+        parent = ROOT / ".dev/tests"
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            real = Path(directory) / "real"
+            env = {**os.environ, "LATCH_STATE_DIR": str(real / "latch"), "PLOW_HOME": str(real / "plow"),
+                   "PLOW_AGENT_TOKEN": "session-credential"}
+            run = subprocess.run([sys.executable, __file__,
+                                  "BinaryInstall.test_no_arguments_installs_the_adjacent_binary"],
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertFalse(real.exists())
 
 
 if __name__ == "__main__":
