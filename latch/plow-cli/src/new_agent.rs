@@ -111,7 +111,7 @@ pub fn make(
         );
         return Err(fail(message));
     }
-    if env.exists() {
+    if credential(&env)? {
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
             finish_create(&folder)?;
@@ -119,10 +119,6 @@ pub fn make(
         let agent = existing(latch, folder, &env)?;
         ready(&agent, false, input)?;
         return Ok(agent);
-    }
-    if env.symlink_metadata().is_ok() {
-        let gone = format!("{}: can't read credential. Check the link.", env.display());
-        return Err(fail(gone));
     }
     loop {
         let saved = pending(&folder);
@@ -288,7 +284,7 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
     if !check {
         // A team without a line has no credential, and nothing to receive.
-        let agent = folder.join(".plow/agent.env").exists();
+        let agent = credential(&folder.join(".plow/agent.env"))?;
         if agent {
             seed(folder)?;
         }
@@ -300,6 +296,15 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
         )));
     }
     Ok(serde_json::json!({"target": "claude", "folder": folder}))
+}
+
+/// Whether `env` is a credential; a link to one that's gone is refused.
+fn credential(env: &Path) -> Result<bool, Failure> {
+    if env.symlink_metadata().is_ok() && !env.exists() {
+        let gone = format!("{}: can't read credential. Check the link.", env.display());
+        return Err(fail(gone));
+    }
+    Ok(env.exists())
 }
 
 /// For the agent whose credential is in `folder`'s `.plow`, just made:

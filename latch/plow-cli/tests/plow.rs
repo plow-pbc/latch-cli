@@ -271,4 +271,9 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
             assert_eq!(got, want, "{installed}");
         }
     }
+    // A link to a credential that's gone is refused, never taken for no line.
+    std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
+    let out = install(&[]);
+    let said = String::from_utf8_lossy(&out.stderr).contains("can't read credential");
+    assert!(!out.status.success() && said, "{out:?}");
 }
