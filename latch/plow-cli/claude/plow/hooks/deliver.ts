@@ -28,7 +28,7 @@ const RETRY = 5_000
 const FAILED = 3
 const FIX = 'Check that plow is on the PATH this session was started with, then restart it the same way (/exit, then claude --resume).'
 
-// The id of the last turn this session took. A turn's id is its message's,
+// The id of the last turn this session took. A turn's id is its newest message's,
 // so it is the same however often it is offered. Shaped: a change of what is
 // kept declines an earlier version's value.
 const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-1' })
@@ -65,7 +65,7 @@ export const register: Register = on => {
     } catch {}
 
     const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const result = await $.mcp.call(server, INBOX, { protocol: PROTOCOL, ...args })
+      const result = await $.mcp.call(server, INBOX, { protocol: PROTOCOL, last: await read($, last), ...args })
       const block = result.content[0]
       const text = (block?.type === 'text' ? block.text : undefined) ?? ''
       let answer: Record<string, unknown>

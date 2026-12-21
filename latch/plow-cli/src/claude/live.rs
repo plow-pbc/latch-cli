@@ -207,6 +207,7 @@ impl Source for Live {
                 direction: "inbound".into(),
                 body: quote,
                 sender: sender(reaction["actor"].clone()),
+                sent: None,
                 attachments: Vec::new(),
                 reaction: Some(emoji.to_owned()),
             };
@@ -282,6 +283,7 @@ fn message(message: api::Message) -> Message {
         direction: message.direction,
         body: message.body,
         sender: sender(message.sender),
+        sent: message.created_at.parse().ok(),
         attachments: message.attachments,
         reaction: None,
     }
