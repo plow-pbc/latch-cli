@@ -70,6 +70,7 @@ const cases: [string, Record<string, string>, string | undefined, boolean, strin
   ['a state folder the session was started with is replaced', { ...installed, LATCH_STATE_DIR: '/owner' }, undefined, false, isolated],
   ["another of the agent's own state folders, set for the session, is kept", { ...installed, LATCH_STATE_DIR: '/h/.plow/latch-jobs' }, undefined, false, ['run ls']],
   ["the owner's host folder is replaced, even in the same Plow home", { ...installed, LATCH_STATE_DIR: '/h/.plow/host' }, undefined, false, isolated],
+  ['so is a path that only passes through one of its own', { ...installed, LATCH_STATE_DIR: '/h/.plow/latch-jobs/../host' }, undefined, false, isolated],
 ]
 for (const [name, env, agentEnv, clientOnly, expected] of cases) {
   test(name, async ($, on) => {
