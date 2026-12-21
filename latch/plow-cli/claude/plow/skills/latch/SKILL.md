@@ -15,7 +15,8 @@ browser: the host opens pages, reads them and acts on them for you.
 - Where plow holds your own agent token (your owner's Mac, or a Linux
   host running several agents), plow's Claude Code plugin sets
   this session's `LATCH_STATE_DIR` to your own folder, `latch` in your
-  Plow home (on a shared host, each agent has its own). Leave it set.
+  Plow home (on a shared host, each agent has its own), or keeps the
+  `latch-NAME` there that the session was started with. Leave it set.
   Never pass `--state-dir` or point latch at `~/.latch` there: that
   folder belongs to your owner, or another agent. If `latch status` says
   `not_logged_in` or `plow_denied`, ask your owner to check your Plow

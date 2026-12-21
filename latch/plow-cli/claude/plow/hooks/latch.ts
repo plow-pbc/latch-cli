@@ -37,8 +37,10 @@ export function giveLatch(on: On): void {
         await $.env.set('LATCH_STATE_DIR', `${home}/.latch`)
         return
       }
-      // Even over a folder the session was started with: that may be the owner's.
-      await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
+      // Another folder may be the owner's or another agent's. One beside this,
+      // `latch-NAME`, is the agent's own: replacing it would put a second key on
+      // the agent's login, and Plow keeps one key a login.
+      if (!(await $.env.get('LATCH_STATE_DIR'))?.startsWith(`${plow}/latch-`)) await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
       // As plow resolves it: the file's token goes with the file's base, and
       // not at all where the environment sets another base.
       const bare = (url?: string) => url?.replace(/\/+$/, '')
