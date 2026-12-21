@@ -20,6 +20,11 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# The calling session's own latch and plow settings (its state folder, plow
+# home, an agent's credential) would send an install to real state: no
+# install here sees them.
+for name in [name for name in os.environ if name.startswith(("LATCH_", "PLOW_"))]:
+    del os.environ[name]
 # No install here reaches the real /Applications: it stands in for it with a
 # folder that doesn't exist, so a Mac app goes to the fake HOME's
 # ~/Applications, unless a test names a folder of its own.
@@ -466,7 +471,7 @@ class BinaryInstall(unittest.TestCase):
                 else:
                     tool(setup, "latch", latch.removeprefix("#!/bin/sh\n"))
                     installed = home / ".local/bin/latch"
-                env = {**without_agent_credential(), "HOME": str(home), "PATH": str(tools)}
+                env = {**os.environ, "HOME": str(home), "PATH": str(tools)}
                 result = at_terminal(["sh", str(setup / "install-binary.sh"), "--client-only"],
                                      root, env)
                 self.assertEqual(result.returncode, 0, system)
@@ -514,7 +519,7 @@ class BinaryInstall(unittest.TestCase):
 
             def install(name, *options, terminal=True, **extra):
                 home = root / name
-                env = {**without_agent_credential(), "HOME": str(home), "PATH": str(tools),
+                env = {**os.environ, "HOME": str(home), "PATH": str(tools),
                        "PLOW_AGENT_TOKEN": "agent-credential", **extra}
                 args = ["sh", str(setup / "install-binary.sh"), "--client-only", *options]
                 if called.exists():
@@ -1141,13 +1146,6 @@ def link_basic_tools(folder):
   *) exec "{shutil.which("cat")}" "$@" ;;
 esac
 """)
-
-
-def without_agent_credential():
-    """This process's environment, without the agent credential `latch login`
-    would find in it."""
-    return {name: value for name, value in os.environ.items()
-            if name not in ("PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE")}
 
 
 def tool(folder, name, body):
