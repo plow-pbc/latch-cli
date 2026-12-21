@@ -37,7 +37,6 @@ final class ChangesClient: LatchClient, @unchecked Sendable {
     func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: [], google: Fixtures.googleConnected(["morgan@example.com"]))) }
     func devices() async throws -> DeviceList { try await synthetic.devices() }
     func agentCatalog() async throws -> AgentCatalog { try await synthetic.agentCatalog() }
-    func agentStartByText() async throws -> AgentStartByText { try await synthetic.agentStartByText() }
 
     func vaultAdd(_ draft: VaultDraft, host: String?) async throws -> VaultList.Item {
         await addGate?.wait()
@@ -457,21 +456,6 @@ struct SheetTests {
         #expect(opened.client.asked.isEmpty)
     }
 
-    // New Agent shows what to text Plow, and changes nothing itself: no
-    // agent is created from this Mac.
-    @Test func newAgentCreatesNothing() async throws {
-        let opened = try await open(.account(.agents))
-        defer { opened.close() }
-        let flow = NewAgent()
-        opened.app.sheet = .newAgent(flow)
-        await waitUntil { opened.sheets.sheetName?.contains("NewAgentSheet") == true }
-        await flow.load(app: opened.app)
-        #expect(flow.picked?.phrase == "Create an agent for me")
-        opened.app.sheet = nil
-        await waitUntil { opened.sheets.sheet == nil }
-        #expect(opened.client.asked.isEmpty)
-    }
-
     // Connect Google: the sign-in sheet over the window while latch waits,
     // gone once Google is on; Cancel stops the wait; a refusal is said in
     // the sheet.
@@ -502,8 +486,8 @@ struct SheetTests {
     @Test func aReplacedSheetGoesFirst() async throws {
         let opened = try await open(.host(.vault))
         defer { opened.close() }
-        opened.app.sheet = .newAgent(NewAgent())
-        await waitUntil { opened.sheets.sheetName?.contains("NewAgentSheet") == true }
+        opened.app.sheet = .team(TeamSheet())
+        await waitUntil { opened.sheets.sheetName?.contains("TeamSheetView") == true }
         opened.app.ask(.stopHost)
         await waitUntil { opened.sheets.alert != nil }
         #expect(opened.sheets.sheet == nil)

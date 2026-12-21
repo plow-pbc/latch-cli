@@ -211,8 +211,6 @@ enum TestHooks {
             Task { await app.removeDevice(name) }
         }
         on("logout") { _ in Task { try? await app.logOut() } }
-        // New Agent: open it.
-        on("new-agent") { _ in app.sheet = .newAgent(NewAgent()) }
         // The main window's open sheet, as the window server shows it.
         on("snapshot-sheet") { path in
             guard let path, let sheet = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })?.attachedSheet else { return }

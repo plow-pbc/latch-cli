@@ -1006,8 +1006,6 @@ final class AppModel {
         agentKinds = Dictionary(catalog.kinds.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
 
-    func agentStartByText() async throws -> AgentStartByText { try await client.agentStartByText() }
-
     /// Each persona's photo, by its card's URL: read once a session, when an
     /// agent with that card is first shown. One that couldn't be read isn't
     /// asked again; its agent keeps its monogram.
