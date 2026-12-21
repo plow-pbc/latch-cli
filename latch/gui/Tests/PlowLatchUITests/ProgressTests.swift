@@ -4,6 +4,9 @@ import Synchronization
 import Testing
 @testable import PlowLatchUI
 
+nonisolated private let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
+                                      settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
+
 struct ResumeTests {
     @Test func aFreshMacStartsAtWelcome() {
         #expect(Progress().destination(loggedIn: false) == .onboarding(.welcome))
@@ -375,8 +378,6 @@ struct ClosingTests {
     }
 
     @Test func leavingContactsAndMessagesStopsItsChecks() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
-                                      settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let client = ScriptedClient { _ in throw LatchError.failed(notGranted) }
         let reply = Gate()
         client.holds["enable 1"] = reply
@@ -399,8 +400,6 @@ struct ClosingTests {
     }
 
     @Test func theHelperFloatsUntilAccessLands() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
-                                      settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let calls = Mutex(0)
         let client = ScriptedClient { _ in
             // Messages and Contacts both wait for the grant once, then have it.
@@ -434,8 +433,6 @@ struct ClosingTests {
     }
 
     @Test func leavingContactsAndMessagesTakesTheHelperAway() async throws {
-        let notGranted = LatchFailure(code: "needs_setup", message: "no Full Disk Access", grant: "/Applications/Plow.app",
-                                      settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")
         let client = ScriptedClient { _ in throw LatchError.failed(notGranted) }
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         app.open = { _ in }

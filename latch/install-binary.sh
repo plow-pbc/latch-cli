@@ -118,6 +118,14 @@ quit_windows() {
 # The bundle id of the app at $1, or nothing if it has none.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
 
+# Whether the app at $1 is this user's copy of latch's app: a folder this
+# user owns, signed with the bundle id $ours by the team that signed the app
+# being installed ($team: Plow's, for a release).
+ours_at() {
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] &&
+    codesign --verify "-R=identifier \"$ours\"${team:+ and anchor apple generic and certificate leaf[subject.OU] = \"$team\"}" "$1" 2>/dev/null
+}
+
 usage="usage: sh install-binary.sh [--bin-dir DIR] [--state-dir DIR] [--browser chrome|camoufox]... [--no-browser] [--client-only] [--no-login] [--non-interactive] [--no-modify-path] [path/to/latch]"
 # HOME=/ (a container's root) gives /.local/bin, not //.local/bin.
 bin_dir="${HOME%/}/.local/bin"
@@ -242,10 +250,12 @@ if [ -n "$app" ]; then
   shared=${LATCH_APPLICATIONS:-/Applications}
   own="${HOME%/}/Applications"
   ours=$(bundle_id "$app")
+  team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
+  [ "$team" != "not set" ] || team=""
   if [ -e "$shared/$name" ] && [ ! -O "$shared/$name" ]; then
     say "$shared/$name is another user's; installing to $own, for this user only"
     apps=$own
-  elif [ -e "$shared/$name" ] && [ "$(bundle_id "$shared/$name")" != "$ours" ]; then
+  elif [ -e "$shared/$name" ] && ! ours_at "$shared/$name"; then
     say "$shared/$name is a different app; leaving it in place and installing to $own, for this user only"
     apps=$own
   elif [ -d "$shared" ] && [ -w "$shared" ]; then
@@ -254,16 +264,22 @@ if [ -n "$app" ]; then
     apps=$own
   fi
   installed="$apps/$name"
-  if [ -e "$installed" ] && [ "$(bundle_id "$installed")" != "$ours" ]; then
+  if [ -e "$installed" ] && ! ours_at "$installed"; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
   # This user's copy in the other folder, never another user's or another
   # app's (and none when both folders are one, as for a user whose HOME is /).
   if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  if [ "$other" = "$installed" ] || { [ -e "$other" ] && { [ ! -O "$other" ] ||
-    [ "$(bundle_id "$other")" != "$ours" ]; }; }; then
+  if [ "$other" = "$installed" ] || { [ -e "$other" ] && ! ours_at "$other"; }; then
     other=""
   fi
+  # What a run cut short left beside a copy, which this run restores or
+  # removes, must be latch's app too.
+  for staged in "$installed.new" "$installed.old" "${other:-$installed}.new" "${other:-$installed}.old"; do
+    if { [ -e "$staged" ] || [ -L "$staged" ]; } && ! ours_at "$staged"; then
+      die "$staged is not latch's app, so nothing was installed; move it out of $(dirname "$staged"), then install again"
+    fi
+  done
   old="$installed/Contents/MacOS/$(basename "$inner")"
   if [ ! -x "$old" ] && [ -n "$other" ]; then
     old="$other/Contents/MacOS/$(basename "$inner")"

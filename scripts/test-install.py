@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import tarfile
 import termios
@@ -71,7 +72,28 @@ def fixture(root, state, binary_script, system="FixtureOS", machine="x86_64", ma
     sw_vers = tools / "sw_vers"
     sw_vers.write_text(f'#!/bin/sh\necho {macos}\n')
     sw_vers.chmod(0o755)
+    fake_codesign(tools)
     return setup, binary, tools
+
+
+def fake_codesign(tools):
+    """codesign as the installer asks it: an app's team is the one its
+    Contents/signer names (none: not set), and a requirement holds for an
+    app whose Info.plist has its identifier (if it names one: no bundle id
+    is read without plutil) and whose team is any it names."""
+    (tools / "codesign").write_text(f"#!{sys.executable}\n" + r'''import pathlib, re, sys
+app = pathlib.Path(sys.argv[-1])
+signer = app / "Contents/signer"
+team = signer.read_text() if signer.is_file() else "not set"
+if sys.argv[1] == "-dv":
+    sys.exit(print(f"TeamIdentifier={team}", file=sys.stderr))
+plist = app / "Contents/Info.plist"
+ident = re.search(r'identifier "([^"]*)"', sys.argv[2]).group(1)
+teams = re.findall(r'subject\.OU\] = "([^"]*)"', sys.argv[2])
+named = not ident or plist.is_file() and f">{ident}<" in plist.read_text()
+sys.exit(0 if named and team in (teams or [team]) else 1)
+''')
+    (tools / "codesign").chmod(0o755)
 
 
 def drain(terminal):
@@ -355,7 +377,7 @@ class BinaryInstall(unittest.TestCase):
             # A release's layout: the app, and `latch` beside install-binary.sh leading into it.
             app = setup / "Plow.app"
             (app / "Contents/MacOS").mkdir(parents=True)
-            (app / "Contents/Info.plist").write_text("<plist>co.plow.latch.cli</plist>\n")
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
             inner = app / "Contents/MacOS/latch"
             (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
             home = root / "home"
@@ -369,6 +391,7 @@ class BinaryInstall(unittest.TestCase):
             uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
             uname.chmod(0o755)
             tool(tools, "sw_vers", "echo 26.0\n")
+            fake_codesign(tools)
             env = {**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
             args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
             installed = home / "Applications/Plow.app"
@@ -383,8 +406,8 @@ class BinaryInstall(unittest.TestCase):
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(os.readlink(link), str(installed / "Contents/MacOS/latch"))
                 self.assertEqual(subprocess.check_output([str(link)], text=True), f"app-{build}\n")
-                self.assertEqual((installed / "Contents/Info.plist").read_text(),
-                                 "<plist>co.plow.latch.cli</plist>\n")
+                self.assertEqual((installed / "Contents/Info.plist").read_bytes(),
+                                 (app / "Contents/Info.plist").read_bytes())
             self.assertFalse((home / "Applications/Plow.app.new").exists())
             # The same build again, as the app's own `latch update TAG`
             # installs it to finish an install dragged from the disk image:
@@ -429,6 +452,21 @@ class BinaryInstall(unittest.TestCase):
             leftovers = sorted(path.name for path in (home / "Applications").iterdir())
             self.assertEqual(leftovers, ["Plow.app"])
 
+            # What isn't latch's app is never restored, replaced or removed:
+            # a folder where a run cut short leaves one, or an app claiming
+            # latch's id that the release's team did not sign.
+            (app / "Contents/signer").write_text("3559PD337Z")
+            for unrelated in ["Plow.app.old", "Plow.app.new", "Plow.app"]:
+                (home / "Applications").rename(root / "kept")
+                shutil.copytree(app, home / "Applications" / unrelated)
+                (home / "Applications" / unrelated / "Contents/signer").write_text("OTHERTEAM1")
+                refused = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
+                self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                self.assertEqual([path.name for path in (home / "Applications").iterdir()], [unrelated])
+                self.assertEqual((home / "Applications" / unrelated / "Contents/signer").read_text(), "OTHERTEAM1")
+                shutil.rmtree(home / "Applications")
+                (root / "kept").rename(home / "Applications")
+
     def test_client_only_installs_latch_alone_and_asks_nothing(self):
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
@@ -461,6 +499,7 @@ class BinaryInstall(unittest.TestCase):
                     inner.chmod(0o755)
                     (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
                     (setup / "Plow.app/Contents/MacOS/latch-messages").write_text("reader")
+                    fake_codesign(tools)
                     installed = home / "Applications/Plow.app/Contents/MacOS/latch"
                 else:
                     tool(setup, "latch", latch.removeprefix("#!/bin/sh\n"))
