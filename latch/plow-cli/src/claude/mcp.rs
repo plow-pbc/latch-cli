@@ -343,7 +343,7 @@ impl<S: Source> Server<S> {
             self.plugin.send_replace(Plugin::Outdated(outdated.clone()));
             return Err(outdated);
         }
-        // Before receiving begins, which leaves out what it covers.
+        // Before receiving begins, which keeps its cursor first.
         if let Some(last) = args["last"].as_str() {
             let _ = self.inbox.taken.set(last.to_owned());
         }
@@ -1147,7 +1147,6 @@ mod tests {
 
         let mut next = Session::start(home.path(), chats.path()).await;
         let text = next.take().await.unwrap();
-        println!("{text}");
         let (asked, settled) = (text.find(">are you here?<"), text.find(">never mind<"));
         assert!(asked.is_some() && asked < settled, "{text}");
         let sent = " sent=\"2026-12-07T12:00:00Z\" age=\"";
@@ -1172,15 +1171,18 @@ mod tests {
         say(chats.path(), "c0", "n1", "inbound", "a new chat");
 
         let source = Dir::new(chats.path().to_path_buf());
-        let mut next = Session::bare(home.path(), source, false);
+        let mut second = Session::bare(home.path(), source, false);
         let ask = |last: &Value| json!({"op": "next", "wait": 20, "last": last});
-        let (other, _) = next.plugin(ask(&taken["id"])).await;
+        let (other, _) = second.plugin(ask(&taken["id"])).await;
         let other = &other["turn"]["id"];
         assert_eq!(*other, "c0/n1");
-        // The plugin asks again, naming what it just took, as it acks it.
-        next.plugin(ask(other)).await;
-        next.plugin(json!({"op": "ack", "id": other})).await;
-        let (answer, _) = next.plugin(ask(other)).await;
+        second.plugin(json!({"op": "ack", "id": other})).await;
+        settle().await;
+        // Nor does that server ending too, before this chat's turn is taken.
+        second.end().await;
+        let source = Dir::new(chats.path().to_path_buf());
+        let mut third = Session::bare(home.path(), source, false);
+        let (answer, _) = third.plugin(ask(other)).await;
         let text = answer["turn"]["text"].as_str().unwrap();
         assert!(text.contains(">thanks<"), "{text}");
         assert!(!text.contains(">book it<"), "{text}");

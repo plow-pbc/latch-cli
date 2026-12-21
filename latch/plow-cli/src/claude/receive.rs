@@ -39,6 +39,9 @@ pub async fn run(
     if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
+    if let Some(taken) = inbox.taken.get() {
+        until_ok(|| keep(&*source, &receiving, taken)).await;
+    }
     tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox, made));
 }
 
@@ -66,18 +69,12 @@ async fn deliver(
         };
         for chat in &chats {
             let cursor = cursors.get(&chat.uid).cloned().flatten();
-            let Ok(mut messages) = source.after(&chat.uid, cursor.as_deref()).await else {
+            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
                 continue;
             };
             let Some(last) = messages.last().map(|message| message.uid.clone()) else {
                 continue;
             };
-            // Up to a turn the session took from a server that ended before
-            // keeping the cursor.
-            let taken = inbox.taken.get();
-            if let Some(at) = (messages.iter()).position(|m| Some(&id(m)) == taken) {
-                messages.drain(..=at);
-            }
             let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
@@ -86,7 +83,9 @@ async fn deliver(
                 }
             }
             if let Some((newest, _)) = waiting.last() {
-                let id = id(newest);
+                // The newest message's identity, so the same turn offered
+                // again, by this server or the next, is known as taken.
+                let id = format!("{}/{}", newest.chat_uid, newest.uid);
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
                 inbox.deliver(Turn { id, text }).await;
@@ -109,10 +108,22 @@ async fn deliver(
     }
 }
 
-/// The id of the turn whose newest message is `message`, so it is known as
-/// taken when offered again, by this server or the next.
-fn id(message: &Message) -> String {
-    format!("{}/{}", message.chat_uid, message.uid)
+/// Keeps the cursor of `taken`, a turn the session took from a server that
+/// ended before keeping it: what came since is then a turn without it.
+async fn keep(source: &impl Source, receiving: &Receiving, taken: &str) -> Result<(), Failure> {
+    let chats = source.chats().await?;
+    let Some((chat, uid)) = taken.split_once('/') else {
+        return Ok(());
+    };
+    if !chats.iter().any(|known| known.uid == chat) {
+        return Ok(());
+    }
+    let cursor = receiving.cursors().get(chat).cloned().flatten();
+    let after = source.after(chat, cursor.as_deref()).await?;
+    match after.iter().any(|message| message.uid == uid) {
+        true => receiving.advance(chat, uid),
+        false => Ok(()),
+    }
 }
 
 /// The note that receiving began, if it did since last told: ahead of the
