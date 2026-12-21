@@ -3,6 +3,7 @@
 //! module acknowledges it by id: a module that reloads, or whose ack was
 //! lost, gets the same turn again and knows it by its id.
 
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -15,12 +16,15 @@ pub struct Turn {
 
 pub struct Inbox {
     offer: watch::Sender<Option<Turn>>,
+    /// The last turn the module says it took, whichever server offered it.
+    pub taken: Mutex<Option<String>>,
 }
 
 impl Inbox {
     pub fn new() -> Inbox {
         Inbox {
             offer: watch::channel(None).0,
+            taken: Mutex::default(),
         }
     }
 

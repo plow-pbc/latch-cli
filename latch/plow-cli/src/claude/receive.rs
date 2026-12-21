@@ -66,12 +66,18 @@ async fn deliver(
         };
         for chat in &chats {
             let cursor = cursors.get(&chat.uid).cloned().flatten();
-            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
+            let Ok(mut messages) = source.after(&chat.uid, cursor.as_deref()).await else {
                 continue;
             };
             let Some(last) = messages.last().map(|message| message.uid.clone()) else {
                 continue;
             };
+            // Up to a turn the session took from a server that ended before
+            // keeping the cursor.
+            let taken = inbox.taken.lock().unwrap().clone();
+            if let Some(at) = (messages.iter()).position(|m| Some(id(m)) == taken) {
+                messages.drain(..=at);
+            }
             let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
@@ -80,9 +86,7 @@ async fn deliver(
                 }
             }
             if let Some((newest, _)) = waiting.last() {
-                // The newest message's identity, so the same turn offered
-                // again, by this server or the next, is known as taken.
-                let id = format!("{}/{}", newest.chat_uid, newest.uid);
+                let id = id(newest);
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
                 inbox.deliver(Turn { id, text }).await;
@@ -103,6 +107,12 @@ async fn deliver(
         }
         source.changed().await;
     }
+}
+
+/// The id of the turn whose newest message is `message`, so it is known as
+/// taken when offered again, by this server or the next.
+fn id(message: &Message) -> String {
+    format!("{}/{}", message.chat_uid, message.uid)
 }
 
 /// The note that receiving began, if it did since last told: ahead of the

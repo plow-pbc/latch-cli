@@ -106,7 +106,7 @@ export const register: Register = on => {
     }
 
     const take = async () => {
-      const answer = await call({ op: 'next', wait: ASK })
+      const answer = await call({ op: 'next', wait: ASK, last: await read($, last) })
       answered()
       const turn = answer.turn as Turn | null | undefined
       if (!turn) return

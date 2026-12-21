@@ -318,8 +318,8 @@ impl<S: Source> Server<S> {
         }
     }
 
-    /// The plugin's module: `next`, held open up to `wait` seconds for the
-    /// turn on offer, `ack` of the turn `id` it started, or `idle` once the
+    /// The plugin's module: `next`, with the `last` turn it took, held
+    /// open up to `wait` seconds for the turn on offer, `ack` of the turn `id` it started, or `idle` once the
     /// session's turn ended. A session that doesn't receive is told why.
     async fn inbox(&self, params: &Value) -> Result<Value, Failure> {
         let marker = params["_meta"]["claudecode/toolUseId"]
@@ -342,6 +342,10 @@ impl<S: Source> Server<S> {
                 .detail("protocol", PROTOCOL);
             self.plugin.send_replace(Plugin::Outdated(outdated.clone()));
             return Err(outdated);
+        }
+        // Before receiving begins, which leaves out what it covers.
+        if let Some(last) = args["last"].as_str() {
+            *self.inbox.taken.lock().unwrap() = Some(last.to_owned());
         }
         self.plugin.send_if_modified(|plugin| {
             let unheard = matches!(plugin, Plugin::Unheard);
@@ -1150,6 +1154,28 @@ mod tests {
         assert_eq!(text.matches(sent).count(), 2, "{text}");
         assert_eq!(text.matches("Reply with send_message").count(), 1, "{text}");
         assert_eq!(next.take().await, None);
+    }
+
+    /// The server died before the ack of a turn the session took: what came
+    /// since is a turn without the messages already taken.
+    #[tokio::test(start_paused = true)]
+    async fn a_turn_taken_but_never_acknowledged_is_not_repeated_with_what_came_since() {
+        let (home, chats) = folders();
+        say(chats.path(), "c1", "m1", "inbound", "zero");
+        let mut first = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        say(chats.path(), "c1", "m2", "inbound", "book it");
+        let taken = first.offered().await;
+        first.end().await;
+        say(chats.path(), "c1", "m3", "inbound", "thanks");
+
+        let source = Dir::new(chats.path().to_path_buf());
+        let mut next = Session::bare(home.path(), source, false);
+        let ask = json!({"op": "next", "wait": 20, "last": taken["id"]});
+        let (answer, _) = next.plugin(ask).await;
+        let text = answer["turn"]["text"].as_str().unwrap();
+        assert!(text.contains(">thanks<"), "{text}");
+        assert!(!text.contains(">book it<"), "{text}");
     }
 
     #[tokio::test(start_paused = true)]
