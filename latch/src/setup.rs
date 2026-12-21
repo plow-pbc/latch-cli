@@ -795,7 +795,7 @@ impl Step {
 /// says what to do there.
 #[cfg(target_os = "macos")]
 fn show_grant(error: &Value) {
-    let grant = error["grant"].as_str().unwrap_or("Plow.app");
+    let grant = error["grant"].as_str().unwrap_or(crate::app::APP);
     let settings = error["settings"]
         .as_str()
         .unwrap_or(crate::messages::access::SETTINGS);

@@ -118,8 +118,8 @@ quit_windows() {
 # The bundle id of the app at $1, or nothing if it has none.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
 
-# Whether anything is at $1, a link to nothing included.
-present() { [ -e "$1" ] || [ -L "$1" ]; }
+# Whether anything but latch's app is at $1, a link to nothing included.
+unrelated_at() { { [ -e "$1" ] || [ -L "$1" ]; } && ! ours_at "$1"; }
 
 # Whether the app at $1 is this user's copy of latch's app: a folder this
 # user owns, signed with the bundle id $ours by the team that signed the app
@@ -258,7 +258,7 @@ if [ -n "$app" ]; then
   if [ -e "$shared/$name" ] && [ ! -O "$shared/$name" ]; then
     say "$shared/$name is another user's; installing to $own, for this user only"
     apps=$own
-  elif present "$shared/$name" && ! ours_at "$shared/$name"; then
+  elif unrelated_at "$shared/$name"; then
     say "$shared/$name is a different app; leaving it in place and installing to $own, for this user only"
     apps=$own
   elif [ -d "$shared" ] && [ -w "$shared" ]; then
@@ -267,20 +267,20 @@ if [ -n "$app" ]; then
     apps=$own
   fi
   installed="$apps/$name"
-  if present "$installed" && ! ours_at "$installed"; then
+  if unrelated_at "$installed"; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
   # This user's copy in the other folder, never another user's or another
   # app's (and none when both folders are one, as for a user whose HOME is /
   # or whose ~/Applications is a link to /Applications).
   if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  if [ "$other" = "$installed" ] || [ "$own" -ef "$shared" ] || { present "$other" && ! ours_at "$other"; }; then
+  if [ "$other" = "$installed" ] || [ "$own" -ef "$shared" ] || unrelated_at "$other"; then
     other=""
   fi
   # What a run cut short left beside a copy, which this run restores or
   # removes, must be latch's app too.
   for staged in "$installed.new" "$installed.old" "${other:-$installed}.new" "${other:-$installed}.old"; do
-    if present "$staged" && ! ours_at "$staged"; then
+    if unrelated_at "$staged"; then
       die "$staged is not latch's app, so nothing was installed; move it out of $(dirname "$staged"), then install again"
     fi
   done
@@ -650,7 +650,7 @@ if [ -n "$app" ] && [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] 
   login_item=$("$link" login-item 2>/dev/null) || login_item=""
   unrelated=""
   for copy in "$other" "$other.new" "$other.old"; do
-    if present "$copy" && ! ours_at "$copy"; then unrelated=$copy; fi
+    if unrelated_at "$copy"; then unrelated=$copy; fi
   done
   if [ -n "$left_running" ]; then
     say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
