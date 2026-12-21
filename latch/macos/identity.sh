@@ -3,8 +3,7 @@
 # Access and the Keychain are granted to this bundle id signed by this
 # team, so a change here loses both on every Mac it installs to.
 # The app's name: its file (Plow.app), and what people see in menus, the
-# Dock and the disk image's volume. Releases before it was Plow.app shipped
-# Plow Latch.app, which installs and updates replace (install-binary.sh).
+# Dock and the disk image's volume.
 LATCH_APP_NAME='Plow'
 LATCH_BUNDLE_ID='co.plow.latch.cli'
 LATCH_TEAM_ID='3559PD337Z'

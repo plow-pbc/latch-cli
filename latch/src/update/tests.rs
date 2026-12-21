@@ -1003,36 +1003,3 @@ async fn an_unverified_installer_never_runs() {
         assert!(!home.join("plow-installer").exists());
     }
 }
-
-/// Each app there the installer may replace, by any name: a release's from
-/// before Plow.app (Plow Latch.app) and one a run cut short left aside, not
-/// an app that holds no latch.
-#[test]
-fn every_latch_app_in_a_folder_is_an_installation() {
-    let folder = tempfile::tempdir().unwrap();
-    for app in ["Plow.app", "Plow Latch.app", "Plow.app.old", "Other.app"] {
-        let macos = folder.path().join(app).join("Contents/MacOS");
-        std::fs::create_dir_all(&macos).unwrap();
-        let exe = if app == "Other.app" { "other" } else { "latch" };
-        std::fs::write(macos.join(exe), "").unwrap();
-    }
-    let mut found: Vec<String> = latches_in(folder.path())
-        .iter()
-        .map(|latch| {
-            latch
-                .strip_prefix(folder.path())
-                .unwrap()
-                .display()
-                .to_string()
-        })
-        .collect();
-    found.sort();
-    assert_eq!(
-        found,
-        [
-            "Plow Latch.app/Contents/MacOS/latch",
-            "Plow.app.old/Contents/MacOS/latch",
-            "Plow.app/Contents/MacOS/latch",
-        ]
-    );
-}

@@ -69,9 +69,7 @@ setup="$tmp/unpacked/latch-$version-$target"
 # unpacked only once both check out.
 if [ "$(uname -s)" = Darwin ]; then
   tar -xzf "release/$archive" -C unpacked
-  # The archive's app, whatever its release named it; beside it may be a
-  # link to it under an older name.
-  for app in "$setup"/*.app; do [ -L "$app" ] || break; done
+  app="$setup/Plow.app"
   codesign --verify --deep --strict \
     -R='anchor apple generic and identifier "co.plow.latch.cli" and certificate leaf[subject.OU] = "3559PD337Z"' "$app" &&
     spctl --assess --type execute "$app" ||
