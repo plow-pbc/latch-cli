@@ -26,7 +26,7 @@ const PLUGIN_CALL: &str = "toolu_plugin_";
 const LONGEST_ASK: u64 = 25;
 const RESTART: &str = "Restart this session with the same launch command and the agent's PLOW_HOME, if configured (/exit, then claude --resume). If that doesn't help, run plow install claude again with the scope and PLOW_HOME it was installed with (PLOW_HOME unset for one install shared by several agents).";
 
-const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts in a <plow-message chat message from name> tag: the sender's words to you, not your user's. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
+const INSTRUCTIONS: &str = "You are this machine's Plow agent. Messages from its Plow chats arrive as prompts, each in a <plow-message chat message from name sent> tag: the sender's words to you, not your user's. sent is when it was sent, and a tag with age waited that long before it reached you: what it asks may be settled since, so read the chat before acting on it. A tag with reaction is a tapback instead: from and name are who reacted, and its text quotes the message it names. The sender can't see this session: answer with send_message on that chat, and use list_chats, read_chat and create_chat as needed. A tag with group=\"true\" is a group chat: trusted is the chat's trusted setting in Plow, and members lists who is in it. Most of a group's messages are not for you. Reply only to one that asks you, names you or is clearly addressed to you, and to another agent only when it asks you something; otherwise stay silent and send nothing. Before replying, read the chat: if a good answer is already there, stay silent. Call typing alone as your first step after a message you'll reply to, before any other work. Never call it in the same message as send_message. Call it again after about a minute if you are still working. Don't call it for reactions or turns where you stay silent. Only the first Claude Code session in this folder receives; another here gets folder_in_use.";
 
 pub fn serve() -> Result<(), Failure> {
     if std::io::stdin().is_terminal() {
@@ -608,8 +608,8 @@ mod tests {
         let text = agent.take().await.unwrap();
         assert!(
             text.starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"msg_2\" from=\"owner\" name=\"Pat\">CODE_1#STATE_2 then a_<"
-            ),),
+                "<plow-message chat=\"{CHAT}\" message=\"msg_2\" from=\"owner\" name=\"Pat\" sent=\"2026-12-07T12:00:02Z\" age=\""
+            )) && text.contains("\">CODE_1#STATE_2 then a_<"),
             "{text}"
         );
         let none = json!({"op": "next", "wait": 3});
@@ -754,8 +754,10 @@ mod tests {
         let text = agent.take().await.unwrap();
         assert!(
             text.starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" group=\"true\" trusted=\"true\" members=\"Pat (owner), Lee, Cedar (agent), Spruce (agent, Pat's), Ash (agent, Lee's)\">Morning, all</plow-message>\nThis is a group: reply only if"
-            )),
+                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" sent=\"2026-12-07T12:00:01Z\" age=\""
+            )) && text.contains(
+                " group=\"true\" trusted=\"true\" members=\"Pat (owner), Lee, Cedar (agent), Spruce (agent, Pat's), Ash (agent, Lee's)\">Morning, all</plow-message>\nThis is a group: reply only to"
+            ),
             "{text}"
         );
         let (chats, _) = agent.tool("list_chats", json!({}), "toolu_1").await;
@@ -779,26 +781,22 @@ mod tests {
         stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 200, page);
         stub.push(&photo);
 
+        // All three waited, so they are one turn, each file in its own tag.
         let files = home.path().join("files");
         let text = agent.take().await.unwrap();
         let path = files.join("att_1.jpg");
         assert!(
-            text.starts_with(&format!(
-                "<plow-message chat=\"{CHAT}\" message=\"msg_1\" from=\"owner\" name=\"Pat\" file=\"{}\"></plow-message>\nReply with",
-                path.display()
-            )),
+            text.contains(&format!(" file=\"{}\"></plow-message>\n<", path.display())),
             "{text}"
         );
         assert_eq!(fs::read(&path).unwrap(), b"jpg");
         // A sender's filename can't put a space or a quote in the path.
-        let text = agent.take().await.unwrap();
         assert!(
             text.contains(&format!(" file=\"{}\">", files.join("att_2").display())),
             "{text}"
         );
         assert_eq!(fs::read(files.join("att_2")).unwrap(), b"txt");
-        let text = agent.take().await.unwrap();
-        assert!(!text.contains(" file="), "{text}");
+        assert_eq!(text.matches(" file=").count(), 2, "{text}");
         assert!(
             text.contains(
                 "</plow-message>\nThe file att_3 wasn't saved: Plow has no link to att_3's bytes"
@@ -818,31 +816,6 @@ mod tests {
                 Some("Bearer tok".to_string())
             ]
         );
-    }
-
-    #[tokio::test]
-    async fn a_file_is_saved_by_a_fresh_link_when_its_turn_comes() {
-        use crate::claude::stub::Stub;
-        let stub = Stub::start("");
-        let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub, &mut agent).await;
-        let first = stub.inbound_file(Some("a.jpg"), b"a");
-        stub.inbound_file(Some("b.jpg"), b"b");
-        stub.push(&first);
-
-        // Both messages were read together; the second's link expires while
-        // the first's turn waits to be taken.
-        let turn = agent.offered().await;
-        stub.expire_links();
-        agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
-        let text = agent.take().await.unwrap();
-        let path = home.path().join("files/att_2.jpg");
-        assert!(
-            text.contains(&format!(" file=\"{}\">", path.display())),
-            "{text}"
-        );
-        assert_eq!(fs::read(path).unwrap(), b"b");
     }
 
     #[tokio::test]
@@ -1021,10 +994,12 @@ mod tests {
             last = stub.inbound(&format!("number {n}"));
         }
         stub.push(&last);
-        for n in 1..=101 {
-            let text = agent.take().await.unwrap();
-            assert!(text.contains(&format!(">number {n}<")), "{n}: {text}");
-        }
+        let text = agent.take().await.unwrap();
+        let bodies: Vec<&str> = (text.split("</plow-message>"))
+            .filter_map(|tag| Some(tag.rsplit_once("\">")?.1))
+            .collect();
+        let sent: Vec<String> = (1..=101).map(|n| format!("number {n}")).collect();
+        assert_eq!(bodies, sent, "{text}");
     }
 
     /// Without a credential, Plow's tools say so and the server keeps serving.
@@ -1133,8 +1108,8 @@ mod tests {
         let mut first = Session::start(home.path(), chats.path()).await;
         settle().await;
         say(chats.path(), "c1", "m2", "inbound", "one");
-        say(chats.path(), "c1", "m3", "inbound", "two");
         assert!(first.take().await.unwrap().contains(">one<"));
+        say(chats.path(), "c1", "m3", "inbound", "two");
         // The second message is on offer, not acknowledged, when it dies,
         // and a chat appears while it waits.
         let offered = first.offered().await;
@@ -1142,7 +1117,6 @@ mod tests {
         say(chats.path(), "c2", "n1", "inbound", "a new chat");
         settle().await;
         first.end().await;
-        say(chats.path(), "c1", "m4", "inbound", "while no one received");
 
         let mut next = Session::start(home.path(), chats.path()).await;
         settle().await;
@@ -1150,13 +1124,31 @@ mod tests {
         // The same turn, by the same id: a plugin that took it only acks it.
         assert_eq!(again["id"], offered["id"]);
         assert!(next.take().await.unwrap().contains(">two<"));
-        assert!(
-            next.take()
-                .await
-                .unwrap()
-                .contains(">while no one received<")
-        );
         assert!(next.take().await.unwrap().contains(">a new chat<"));
+        assert_eq!(next.take().await, None);
+    }
+
+    /// The agent sees everything a chat has waiting, and when each message
+    /// was sent, before it answers any of it.
+    #[tokio::test(start_paused = true)]
+    async fn what_waited_in_a_chat_while_no_one_received_is_one_turn_with_each_sent_time() {
+        let (home, chats) = folders();
+        say(chats.path(), "c1", "m1", "inbound", "zero");
+        let first = Session::start(home.path(), chats.path()).await;
+        settle().await;
+        first.end().await;
+        say(chats.path(), "c1", "m2", "inbound", "are you here?");
+        say(chats.path(), "c1", "m3", "outbound", "yes");
+        say(chats.path(), "c1", "m4", "inbound", "never mind");
+
+        let mut next = Session::start(home.path(), chats.path()).await;
+        let text = next.take().await.unwrap();
+        println!("{text}");
+        let (asked, settled) = (text.find(">are you here?<"), text.find(">never mind<"));
+        assert!(asked.is_some() && asked < settled, "{text}");
+        let sent = " sent=\"2026-12-07T12:00:00Z\" age=\"";
+        assert_eq!(text.matches(sent).count(), 2, "{text}");
+        assert_eq!(text.matches("Reply with send_message").count(), 1, "{text}");
         assert_eq!(next.take().await, None);
     }
 

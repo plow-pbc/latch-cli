@@ -5,8 +5,8 @@
 //! session.
 //!
 //! In each folder, the first session's server takes the folder's lock and
-//! receives every chat of the agent (see `receiving`). It offers each
-//! inbound message, one at a time, to the plugin's module
+//! receives every chat of the agent (see `receiving`). It offers a chat's
+//! waiting inbound messages, one turn at a time, to the plugin's module
 //! (`claude/plow/hooks/deliver.ts`), which takes it through the internal
 //! `inbox` tool, submits it as the plugin's prompt and acknowledges it once
 //! the prompt's turn starts. A chat's cursor moves only on that
