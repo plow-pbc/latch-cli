@@ -22,6 +22,7 @@ pub async fn run(
     receiving: Arc<Receiving>,
     inbox: Arc<Inbox>,
     folder: &Path,
+    taken: Option<String>,
 ) {
     let agent = until_ok(|| source.agent()).await;
     let Ok(fresh) = receiving.take(folder, source.base(), &agent.uid) else {
@@ -39,10 +40,12 @@ pub async fn run(
     if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
-    if let Some(taken) = inbox.taken.get() {
-        until_ok(|| keep(&*source, &receiving, taken)).await;
-    }
-    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox, made));
+    tokio::join!(source.watch(), async {
+        if let Some(taken) = &taken {
+            until_ok(|| keep(&*source, &receiving, taken)).await;
+        }
+        deliver(&*source, &receiving, &inbox, made).await
+    });
 }
 
 /// The new messages of every chat, as they come, after a note whenever

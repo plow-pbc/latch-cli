@@ -24,12 +24,12 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('mcp.call', (_, e) => {
     const args = e.args as { op: string; id?: string; protocol: number; last?: unknown }
     expect([e.server, e.tool, args.protocol]).toEqual(['plugin:plow:plow', 'inbox', 2])
+    seen.lasts.push(args.last)
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
       return answer({})
     }
-    seen.lasts.push(args.last)
     return answer({ turn: turns[0] ?? null })
   })
   // The first `drops` submits a prompt hook drops.
@@ -63,8 +63,8 @@ test('a turn handed out again after a reload is acknowledged, not submitted twic
   await clock.advance(1_000)
   expect(seen.submitted).toEqual([])
   expect(seen.acked).toEqual(['t-1'])
-  // Every ask names it, so a new server leaves out what it covers.
-  expect(seen.lasts[0]).toBe('t-1')
+  // Each call names it, the ack too: either may be a new server's first.
+  expect(new Set(seen.lasts)).toEqual(new Set(['t-1']))
 })
 
 test('a note that receiving began, taken between a turn and its offer again, does not make the turn go in twice', async ($, on) => {

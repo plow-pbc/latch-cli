@@ -97,7 +97,9 @@ pub struct Server<S> {
 #[derive(Clone)]
 pub enum Plugin {
     Unheard,
-    Current,
+    /// With the last turn the plugin had taken when it first called: from an
+    /// earlier server, if any.
+    Current(Option<String>),
     /// Called at another protocol: why the session gets no turns or chats.
     Outdated(Failure),
 }
@@ -110,16 +112,17 @@ impl<S: Source> Server<S> {
             return;
         }
         let mut plugin = self.plugin.subscribe();
-        let current = (plugin.wait_for(|p| !matches!(p, Plugin::Unheard)).await)
-            .is_ok_and(|heard| matches!(*heard, Plugin::Current));
-        if !current {
+        let heard =
+            (plugin.wait_for(|p| !matches!(p, Plugin::Unheard)).await).map(|heard| heard.clone());
+        let Ok(Plugin::Current(taken)) = heard else {
             return;
-        }
+        };
         receive::run(
             self.source.clone(),
             self.receiving.clone(),
             self.inbox.clone(),
             &self.folder,
+            taken,
         )
         .await
     }
@@ -310,7 +313,7 @@ impl<S: Source> Server<S> {
                 return Err(Failure::new(NEEDS_SETUP, message.into()).next(RESTART));
             }
             Plugin::Outdated(outdated) => return Err(outdated.clone()),
-            Plugin::Current => {}
+            Plugin::Current(_) => {}
         }
         match self.receiving.refused() {
             Some(refused) => Err(refused),
@@ -318,9 +321,9 @@ impl<S: Source> Server<S> {
         }
     }
 
-    /// The plugin's module: `next`, with the `last` turn it took, held
-    /// open up to `wait` seconds for the turn on offer, `ack` of the turn `id` it started, or `idle` once the
-    /// session's turn ended. A session that doesn't receive is told why.
+    /// The plugin's module: `next`, held open up to `wait` seconds for the
+    /// turn on offer, or `ack` of the turn `id` it started; each with the
+    /// `last` turn it took. A session that doesn't receive is told why.
     async fn inbox(&self, params: &Value) -> Result<Value, Failure> {
         let marker = params["_meta"]["claudecode/toolUseId"]
             .as_str()
@@ -343,14 +346,10 @@ impl<S: Source> Server<S> {
             self.plugin.send_replace(Plugin::Outdated(outdated.clone()));
             return Err(outdated);
         }
-        // Before receiving begins, which keeps its cursor first.
-        if let Some(last) = args["last"].as_str() {
-            let _ = self.inbox.taken.set(last.to_owned());
-        }
         self.plugin.send_if_modified(|plugin| {
             let unheard = matches!(plugin, Plugin::Unheard);
             if unheard {
-                *plugin = Plugin::Current;
+                *plugin = Plugin::Current(args["last"].as_str().map(str::to_owned));
             }
             unheard
         });

@@ -65,7 +65,7 @@ export const register: Register = on => {
     } catch {}
 
     const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-      const result = await $.mcp.call(server, INBOX, { protocol: PROTOCOL, ...args })
+      const result = await $.mcp.call(server, INBOX, { protocol: PROTOCOL, last: await read($, last), ...args })
       const block = result.content[0]
       const text = (block?.type === 'text' ? block.text : undefined) ?? ''
       let answer: Record<string, unknown>
@@ -106,7 +106,7 @@ export const register: Register = on => {
     }
 
     const take = async () => {
-      const answer = await call({ op: 'next', wait: ASK, last: await read($, last) })
+      const answer = await call({ op: 'next', wait: ASK })
       answered()
       const turn = answer.turn as Turn | null | undefined
       if (!turn) return
