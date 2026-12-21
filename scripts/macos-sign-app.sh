@@ -1,5 +1,5 @@
 #!/bin/sh
-# Signs Plow Latch.app from the inside out: the window's library in
+# Signs Plow.app from the inside out: the window's library in
 # Contents/Frameworks first, then the app, whose executable is latch. With no
 # identity, ad hoc (a build that keeps its secrets in files); with the
 # Developer ID identity and its keychain, as a release does: the hardened

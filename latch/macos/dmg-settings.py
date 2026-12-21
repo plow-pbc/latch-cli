@@ -2,7 +2,7 @@
 # /Applications, over an arrow from one to the other, in the 540x420 window
 # with 80-point icons the Electron app's disk image had. dmgbuild runs this
 # with `defines` from its -D options:
-#   dmgbuild -s latch/macos/dmg-settings.py -D app=<Plow Latch.app> \
+#   dmgbuild -s latch/macos/dmg-settings.py -D app=<Plow.app> \
 #     -D background=latch/macos/dmg-background.tiff <volume name> <out.dmg>
 # dmg-background.tiff holds the 540x420 picture and its 1080x840 @2x.
 import os.path

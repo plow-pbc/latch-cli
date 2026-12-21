@@ -144,7 +144,7 @@ tab can be closed in the pane.
 ## Safari (macOS)
 
 `--engine safari` opens a window of its own in the **owner's own Safari**,
-with their signed-in sites. It needs Plow Latch in Accessibility, the
+with their signed-in sites. It needs Plow in Accessibility, the
 owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
 Apple Events, local browsing allowed for it in `host.json` (Safari
 reaches the local network directly): `{"allow_local_browsing": ["safari"]}`

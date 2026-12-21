@@ -1,7 +1,7 @@
 # latch on macOS
 
-On macOS a release's latch is `/Applications/Plow Latch.app`, or
-`~/Applications/Plow Latch.app` for a user who can't write `/Applications`. Its
+On macOS a release's latch is `/Applications/Plow.app`, or
+`~/Applications/Plow.app` for a user who can't write `/Applications`. Its
 executable, `Contents/MacOS/latch`, is the same `latch` binary Linux ships
 bare. The bundle gives that binary a signed identity, so the owner can grant
 it Full Disk Access the supported way and it can keep its secrets in the
@@ -142,18 +142,20 @@ bundle. Then it copies the whole bundle to `/Applications`, for every account
 on the Mac, when this user can write there (an admin can, with no sudo) and
 no other user's copy is there. Otherwise, as for a standard user, it goes to
 `~/Applications`, this user's own. An app there by the same name that isn't
-latch (another bundle id, such as the older Plow Latch app) is never quit,
-moved or removed: latch goes in the other folder, and when the only folder
-it can use holds one, the install stops before changing anything. Two
-"Plow Latch" apps can then show in Spotlight: delete the older one when you
-no longer use it, and the next update moves latch to `/Applications` when
-you can write there. The installer never asks for sudo on macOS. It
+latch (another bundle id) is never quit, moved or removed: latch goes in
+the other folder, and when the only folder it can use holds one, the
+install stops before changing anything. Two "Plow" apps can then show in
+Spotlight: delete the other one when you no longer use it, and the next
+update moves latch to `/Applications` when you can write there. The installer never asks for sudo on macOS. It
 replaces the copy there unless every file is the same (a new window with the
 same latch is a new app), and makes `~/.local/bin/latch` (or `--bin-dir`'s)
-a symlink to `Plow Latch.app/Contents/MacOS/latch` in that folder. Once the
-new copy is in place it removes this user's copy in the other folder, such
-as one an earlier latch put in `~/Applications`, so only one app has latch's
-bundle id; a link to latch that led into it, other than
+a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once the
+new copy is in place it removes this user's other copies of latch's app in
+either folder, by bundle id, whatever their name: one an earlier latch put
+in `~/Applications`, or `Plow Latch.app`, the name releases gave the app
+before it was `Plow.app`. So only one app has latch's bundle id, and an
+update from a `Plow Latch.app` leaves a `Plow.app` with the same identity,
+so the same Full Disk Access and Keychain items; a link to latch that led into it, other than
 the one the installer makes, must be made again. macOS keeps "Start when you
 log in" for the copy it was turned on in, so when it was on there, the new
 copy's latch turns it on again (`latch login-item --again`, internal) once

@@ -5,7 +5,7 @@
 #
 # A first install (no login in the state directory yet) at a terminal ends
 # by running `latch setup` (log in, connect Google, and so on), or, when it
-# installs Plow Latch.app on macOS 26 or later, by opening the app, whose
+# installs Plow.app on macOS 26 or later, by opening the app, whose
 # window does the same; --non-interactive, or no terminal, leaves that for
 # later. An upgrade never runs either: setup could start a host the upgrade
 # did not mean to. On macOS it refuses anything before macOS 13.
@@ -30,20 +30,21 @@
 # protocol) is left for its owner to stop; the install says how, and goes
 # on.
 #
-# On macOS a release's latch is inside Plow Latch.app (the `latch` beside
+# On macOS a release's latch is inside Plow.app (the `latch` beside
 # this script leads into it). Then the whole app goes to /Applications, for
 # every account on the Mac, when this user can write there and no other
 # user's copy is there; otherwise to ~/Applications, this user's own. It
 # replaces an older one at the same path, so it keeps its identity and its
 # Full Disk Access, and ~/.local/bin/latch becomes a link to the latch
-# inside it. Another app by the same name (another bundle id, such as the
-# older Plow Latch app) is never quit, moved or removed: the app goes in the
-# other folder, and with no other folder the install stops before anything
-# changes. This user's copy in the other folder, from an earlier install,
-# is removed once the new one is in place, so only one app has latch's
-# bundle id; "Start when you log in", if it was on for that copy, is turned
-# on again for the new one, and a window open from it is quit first and the
-# new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
+# inside it. Another app by the same name (another bundle id) is never
+# quit, moved or removed: the app goes in the other folder, and with no
+# other folder the install stops before anything changes. This user's other
+# copies of the app in either folder, whatever their name (one from an
+# earlier install in the other folder, or Plow Latch.app, as releases named
+# it before Plow.app), are removed once the new one is in place, so only one
+# app has latch's bundle id; "Start when you log in", if it was on for one,
+# is turned on again for the new one, and a window open from one is quit
+# first and the new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
 # /Applications (tests and dev installs, which never touch the real one).
 #
 # It also installs gog, the Google CLI a host runs for `latch google`: the
@@ -258,27 +259,39 @@ if [ -n "$app" ]; then
   if [ -e "$installed" ] && [ "$(bundle_id "$installed")" != "$ours" ]; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
-  # This user's copy in the other folder, never another user's or another
-  # app's (and none when both folders are one, as for a user whose HOME is /).
-  if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  if [ "$other" = "$installed" ] || { [ -e "$other" ] && { [ ! -O "$other" ] ||
-    [ "$(bundle_id "$other")" != "$ours" ]; }; }; then
-    other=""
-  fi
+  # This user's other copies of latch's app, one a line: in either folder
+  # (one folder when both are one, as for a user whose HOME is /), by any
+  # name, with what a run cut short left beside one (APP.old or APP.new);
+  # never another user's or another app's.
+  others=""
+  for folder in "$shared" "$own"; do
+    if [ "$folder" = "$own" ] && [ "$own" = "$shared" ]; then break; fi
+    for found in "$folder"/*.app "$folder"/*.app.old "$folder"/*.app.new; do
+      case "$found" in "$installed" | "$installed".old | "$installed".new) continue ;; esac
+      if [ -d "$found" ] && [ ! -L "$found" ] && [ -O "$found" ] &&
+        [ "$(bundle_id "$found")" = "$ours" ]; then
+        others="$others$found
+"
+      fi
+    done
+  done
+  # The latch there now: the installed app's, else one of the others'.
   old="$installed/Contents/MacOS/$(basename "$inner")"
-  if [ ! -x "$old" ] && [ -n "$other" ]; then
-    old="$other/Contents/MacOS/$(basename "$inner")"
-  fi
+  while IFS= read -r found; do
+    if [ -n "$found" ] && [ ! -x "$old" ]; then old="$found/Contents/MacOS/$(basename "$inner")"; fi
+  done <<OTHERS
+$others
+OTHERS
 fi
 # Whether the install replaces the latch there. On macOS the whole app
 # counts: a new window with the same latch is a new app. cksum, unlike cmp,
 # is on every system.
 replace=1
-# Whether this user has a copy in the other folder to remove: its host is
-# stopped first, as for a replaced one.
+# Whether this user has other copies to remove: their host is stopped
+# first, as for a replaced one.
 moving=""
 if [ -n "$app" ]; then
-  if [ -n "$other" ] && [ -d "$other" ]; then
+  if [ -n "$others" ]; then
     moving=1
   fi
   if [ -d "$installed" ] && diff -rq "$app" "$installed" >/dev/null 2>&1; then
@@ -399,27 +412,31 @@ if [ -n "$app" ]; then
     mv -f "$dest.tmp" "$dest"
     say "linked $dest to $link"
   fi
-  # The copy in the other folder goes, with what a run cut short left
-  # beside it, unless a host this latch could not stop may run from it.
-  # macOS keeps "Start when you log in" for the copy it was turned on in, so
-  # the new copy turns it on again once that one is gone (step 8). A window
-  # open from that copy runs its latch by path, which would be gone: it is
-  # quit first, and the new copy's window opened in its place (step 9).
-  if [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
+  # The other copies go, unless a host this latch could not stop may run
+  # from one. macOS keeps "Start when you log in" for the copy it was turned
+  # on in, so the new copy turns it on again once that one is gone (step 8).
+  # A window open from one runs its latch by path, which would be gone: it
+  # is quit first, and the new copy's window opened in its place (step 9).
+  if [ -n "$others" ]; then
     login_item=""
     case "$("$link" login-item 2>/dev/null)" in
       *'"login_item":"enabled"'*) login_item=1 ;;
     esac
-    if [ -n "$left_running" ]; then
-      say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
-    elif ! quit_windows "$other"; then
-      say "left $other in place, since Latch's window from it did not quit; quit it, then remove $other"
-    elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
-      say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
-      [ -n "$login_item" ] && login_again=1
-    else
-      say "could not remove $other; remove it, so only one $name is left"
-    fi
+    while IFS= read -r other; do
+      [ -n "$other" ] || continue
+      if [ -n "$left_running" ]; then
+        say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
+      elif ! quit_windows "$other"; then
+        say "left $other in place, since Latch's window from it did not quit; quit it, then remove $other"
+      elif rm -rf "$other" 2>/dev/null; then
+        say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
+        if [ -n "$login_item" ]; then login_again=1; fi
+      else
+        say "could not remove $other; remove it, so only $installed is left"
+      fi
+    done <<OTHERS
+$others
+OTHERS
   fi
 elif [ -z "$replace" ]; then
   say "latch already installed at $dest"
