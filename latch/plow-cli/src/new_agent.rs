@@ -120,6 +120,10 @@ pub fn make(
         ready(&agent, false, input)?;
         return Ok(agent);
     }
+    if env.symlink_metadata().is_ok() {
+        let gone = format!("{}: its agent was removed; delete it", env.display());
+        return Err(fail(gone));
+    }
     loop {
         let saved = pending(&folder);
         let resumed = saved.is_some();
@@ -671,5 +675,12 @@ esac
             fs::read_to_string(&env).unwrap(),
             "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
         );
+
+        // A link to a removed agent's credential is refused before setup is saved.
+        let home = dir.path().join("agents/lee/.plow");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
+        assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
+        assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
     }
 }

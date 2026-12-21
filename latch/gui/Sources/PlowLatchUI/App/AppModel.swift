@@ -1142,9 +1142,9 @@ final class AppModel {
     private func deleteCredential(of uid: String) async {
         guard let store = kitchen?.credentials else { return }
         for kept in (try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [] {
-            let dir = store.appending(path: kept).path
-            guard await Team.agentUID(in: dir, file: "agent.env") == uid else { continue }
-            unlink("\(dir)/agent.env")
+            let dir = store.appending(path: kept).path, file = "\(dir)/agent.env"
+            guard await Team.agentUID(in: file) == uid else { continue }
+            unlink(file)
             rmdir(dir)
         }
         await refreshTeams()
