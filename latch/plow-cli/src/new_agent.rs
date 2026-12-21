@@ -121,7 +121,7 @@ pub fn make(
         return Ok(agent);
     }
     if env.symlink_metadata().is_ok() {
-        let gone = format!("{}: its agent was removed; delete it", env.display());
+        let gone = format!("{}: can't read credential. Check the link.", env.display());
         return Err(fail(gone));
     }
     loop {

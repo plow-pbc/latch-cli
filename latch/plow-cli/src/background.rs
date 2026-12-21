@@ -119,13 +119,12 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
         }}),
         false => {
             let mut sous = cooks.clone();
-            // What the person had for plow, kept in the env the first time,
-            // so gaining an agent puts back only that.
+            // The person's own plow settings, kept once, for an agent to restore.
             let set = &kept["sous"]["claude"]["settings"];
             if set["env"]["PLOW_SETUP_ADDED"].is_null() {
                 let mcp =
                     !matches!(&set["deniedMcpServers"], Value::Array(d) if d.contains(&denial));
-                let added = format!("mcp={mcp} plugin={}", set["enabledPlugins"]["plow@plow"]);
+                let added = json!([mcp, set["enabledPlugins"]["plow@plow"]]).to_string();
                 sous["claude"]["settings"]["env"]["PLOW_SETUP_ADDED"] = json!(added);
             }
             sous
@@ -143,15 +142,16 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
         && let Some(Value::String(added)) = env.remove("PLOW_SETUP_ADDED")
     {
         let set = &mut sous["settings"];
-        let had = added.rsplit('=').next().unwrap_or_default();
+        let (mcp, had) = serde_json::from_str::<(bool, Value)>(&added)
+            .map_err(|e| cant(&folder.join(".kitchen.json"), e))?;
         if let Some(Value::Object(on)) = set.get_mut("enabledPlugins") {
-            match serde_json::from_str(had).unwrap_or_default() {
+            match had {
                 Value::Null => on.remove("plow@plow"),
                 had => on.insert("plow@plow".into(), had),
             };
         }
         if let Some(Value::Array(denied)) = set.get_mut("deniedMcpServers") {
-            denied.retain(|server| !added.contains("mcp=true") || *server != denial);
+            denied.retain(|server| !mcp || *server != denial);
         }
     }
     // A renderer chosen means Claude Code never asks which to try; the

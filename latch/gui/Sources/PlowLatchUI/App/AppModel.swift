@@ -993,7 +993,7 @@ final class AppModel {
               !FileManager.default.fileExists(atPath: kept),
               // unlink(2) removes only the link, never a folder.
               unlink(link) == 0 else {
-            throw LatchError.unreachable("\(link) already holds an agent's credential.")
+            throw LatchError.unreachable("The credential path \(link) is already in use.")
         }
     }
 
