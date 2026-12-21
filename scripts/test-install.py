@@ -368,30 +368,18 @@ class BinaryInstall(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             root = Path(directory)
-            setup = root / "setup"
-            (setup / "src/google").mkdir(parents=True)
-            (setup / "src/browser").mkdir()
-            shutil.copyfile(ROOT / "latch/install-binary.sh", setup / "install-binary.sh")
-            shutil.copyfile(ROOT / "latch/install-packages.sh", setup / "install-packages.sh")
-            shutil.copyfile(ROOT / "latch/browser-engines.sh", setup / "browser-engines.sh")
+            state = root / "state"
+            setup, binary, tools = fixture(root, state, "", system="Darwin", machine="arm64")
+            binary.unlink()
+            # Camoufox already in place, so nothing is downloaded.
+            seed_camoufox(setup, state)
             # A release's layout: the app, and `latch` beside install-binary.sh leading into it.
             app = setup / "Plow.app"
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
             inner = app / "Contents/MacOS/latch"
-            (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
+            binary.symlink_to("Plow.app/Contents/MacOS/latch")
             home = root / "home"
-            state = root / "state"
-            seed_gog(setup, state)
-            # Camoufox already in place, so nothing is downloaded.
-            seed_camoufox(setup, state)
-            tools = root / "tools"
-            tools.mkdir()
-            uname = tools / "uname"
-            uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
-            uname.chmod(0o755)
-            tool(tools, "sw_vers", "echo 26.0\n")
-            fake_codesign(tools)
             env = {**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
             args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
             installed = home / "Applications/Plow.app"
@@ -455,17 +443,26 @@ class BinaryInstall(unittest.TestCase):
             # What isn't latch's app is never restored, replaced or removed:
             # a folder where a run cut short leaves one, or an app claiming
             # latch's id that the release's team did not sign.
+            shutil.rmtree(installed)
             (app / "Contents/signer").write_text("3559PD337Z")
             for unrelated in ["Plow.app.old", "Plow.app.new", "Plow.app"]:
-                (home / "Applications").rename(root / "kept")
-                shutil.copytree(app, home / "Applications" / unrelated)
-                (home / "Applications" / unrelated / "Contents/signer").write_text("OTHERTEAM1")
+                candidate = installed.parent / unrelated
+                shutil.copytree(app, candidate)
+                (candidate / "Contents/signer").write_text("OTHERTEAM1")
                 refused = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
                 self.assertNotEqual(refused.returncode, 0, refused.stdout)
-                self.assertEqual([path.name for path in (home / "Applications").iterdir()], [unrelated])
-                self.assertEqual((home / "Applications" / unrelated / "Contents/signer").read_text(), "OTHERTEAM1")
-                shutil.rmtree(home / "Applications")
-                (root / "kept").rename(home / "Applications")
+                self.assertEqual(list(installed.parent.iterdir()), [candidate])
+                self.assertEqual((candidate / "Contents/signer").read_text(), "OTHERTEAM1")
+                shutil.rmtree(candidate)
+            # Nor a link to an app not there yet: it stays once the shared
+            # folder's app it names is installed.
+            shared = root / "Applications"
+            shared.mkdir()
+            installed.symlink_to(shared / "Plow.app")
+            moved = subprocess.run(args, cwd=root, env={**env, "LATCH_APPLICATIONS": str(shared)},
+                                   capture_output=True, text=True)
+            self.assertEqual(moved.returncode, 0, moved.stderr)
+            self.assertEqual(os.readlink(installed), str(shared / "Plow.app"))
 
     def test_client_only_installs_latch_alone_and_asks_nothing(self):
         parent = ROOT / ".dev/tests"

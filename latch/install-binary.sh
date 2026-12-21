@@ -118,6 +118,9 @@ quit_windows() {
 # The bundle id of the app at $1, or nothing if it has none.
 bundle_id() { plutil -extract CFBundleIdentifier raw -o - "$1/Contents/Info.plist" 2>/dev/null || true; }
 
+# Whether anything is at $1, a link to nothing included.
+present() { [ -e "$1" ] || [ -L "$1" ]; }
+
 # Whether the app at $1 is this user's copy of latch's app: a folder this
 # user owns, signed with the bundle id $ours by the team that signed the app
 # being installed ($team: Plow's, for a release).
@@ -255,7 +258,7 @@ if [ -n "$app" ]; then
   if [ -e "$shared/$name" ] && [ ! -O "$shared/$name" ]; then
     say "$shared/$name is another user's; installing to $own, for this user only"
     apps=$own
-  elif [ -e "$shared/$name" ] && ! ours_at "$shared/$name"; then
+  elif present "$shared/$name" && ! ours_at "$shared/$name"; then
     say "$shared/$name is a different app; leaving it in place and installing to $own, for this user only"
     apps=$own
   elif [ -d "$shared" ] && [ -w "$shared" ]; then
@@ -264,19 +267,19 @@ if [ -n "$app" ]; then
     apps=$own
   fi
   installed="$apps/$name"
-  if [ -e "$installed" ] && ! ours_at "$installed"; then
+  if present "$installed" && ! ours_at "$installed"; then
     die "$installed is a different app, so nothing was installed; move it out of $apps, then install again"
   fi
   # This user's copy in the other folder, never another user's or another
   # app's (and none when both folders are one, as for a user whose HOME is /).
   if [ "$apps" = "$shared" ]; then other="$own/$name"; else other="$shared/$name"; fi
-  if [ "$other" = "$installed" ] || { [ -e "$other" ] && ! ours_at "$other"; }; then
+  if [ "$other" = "$installed" ] || { present "$other" && ! ours_at "$other"; }; then
     other=""
   fi
   # What a run cut short left beside a copy, which this run restores or
   # removes, must be latch's app too.
   for staged in "$installed.new" "$installed.old" "${other:-$installed}.new" "${other:-$installed}.old"; do
-    if { [ -e "$staged" ] || [ -L "$staged" ]; } && ! ours_at "$staged"; then
+    if present "$staged" && ! ours_at "$staged"; then
       die "$staged is not latch's app, so nothing was installed; move it out of $(dirname "$staged"), then install again"
     fi
   done
