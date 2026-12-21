@@ -152,9 +152,14 @@ final class TeamActionsTests {
         sheet.sceneBridgingOptions = []
         let main = NSViewController()
         main.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
-        let window = NSWindow(contentViewController: main)
+        // Off every display, as other tests' windows are: one on a display
+        // would be the window a timed hook waits on.
+        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 800, height: 600), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        window.contentViewController = main
         main.presentAsSheet(sheet)
-        defer { main.dismiss(sheet); _ = window }
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        defer { main.dismiss(sheet); window.orderOut(nil) }
         for lines in [nil, latch.lines] {
             flow.lines = lines
             RunLoop.main.run(until: Date().addingTimeInterval(0.5))
