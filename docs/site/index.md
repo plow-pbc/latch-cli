@@ -11,7 +11,9 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 On a Mac, [download Plow](https://releases.plow.co/latch-cli/Plow.dmg),
 open it and drag Plow to Applications. It needs macOS 26 or later: on an
-older Mac, it shows you how to install in Terminal.
+older Mac, it shows you how to install in Terminal. If Finder asks to replace
+a Plow app you didn't get from Plow, choose Stop or Cancel, and move that app
+out of Applications first.
 
 On Linux, or in Terminal on a Mac:
 

@@ -119,7 +119,9 @@ class ReleaseInstall(unittest.TestCase):
                     relative_bin=False, release="v0.1.0", client_only=False, sums_key=RELEASE,
                     latest_key=RELEASE, sums_signed=True, app_signed=True, smuggled=None,
                     sums_comment="latch v0.1.0", latest_comment="latch v0.1.0"):
-        with tempfile.TemporaryDirectory() as directory:
+        tests = ROOT / ".dev/tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=tests) as directory:
             root = Path(directory)
             caller = root / "caller"
             caller.mkdir()
@@ -167,6 +169,8 @@ fi
             latest = b'{"tag":"v0.1.0","build":1}\n'
             (root / "latest.json").write_bytes(latest)
             (root / "latest.json.minisig").write_text(latest_key.sign(latest, latest_comment))
+            # A Mac's own `mktemp -d` ignores TMPDIR.
+            (tools / "mktemp").write_text('#!/bin/sh\nexec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXX"\n')
             fake_tools(tools, ["latch-cli/latest.json", "latch-cli/releases/v0.1.0/"], machine, app_signed)
             result_file = root / "result"
             options = ["--state-dir", state_arg]
@@ -178,7 +182,7 @@ fi
                 ["sh", str(installer), *([release] if release else []), *options],
                 cwd=caller,
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
-                     "FIXTURE": str(root), "RESULT": str(result_file)},
+                     "FIXTURE": str(root), "RESULT": str(result_file), "TMPDIR": str(root)},
                 capture_output=True, text=True,
             )
             if result.returncode == 0:
