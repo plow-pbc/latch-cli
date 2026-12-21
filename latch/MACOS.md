@@ -1,7 +1,7 @@
 # latch on macOS
 
-On macOS a release's latch is `/Applications/Plow Latch.app`, or
-`~/Applications/Plow Latch.app` for a user who can't write `/Applications`. Its
+On macOS a release's latch is `/Applications/Plow.app`, or
+`~/Applications/Plow.app` for a user who can't write `/Applications`. Its
 executable, `Contents/MacOS/latch`, is the same `latch` binary Linux ships
 bare. The bundle gives that binary a signed identity, so the owner can grant
 it Full Disk Access the supported way and it can keep its secrets in the
@@ -142,16 +142,15 @@ bundle. Then it copies the whole bundle to `/Applications`, for every account
 on the Mac, when this user can write there (an admin can, with no sudo) and
 no other user's copy is there. Otherwise, as for a standard user, it goes to
 `~/Applications`, this user's own. An app there by the same name that isn't
-latch (another bundle id, such as the older Plow Latch app) is never quit,
-moved or removed: latch goes in the other folder, and when the only folder
-it can use holds one, the install stops before changing anything. Two
-"Plow Latch" apps can then show in Spotlight: delete the older one when you
-no longer use it, and the next update moves latch to `/Applications` when
-you can write there. The installer never asks for sudo on macOS. It
+latch (another bundle id) is never quit, moved or removed: latch goes in
+the other folder, and when the only folder it can use holds one, the
+install stops before changing anything. Two "Plow" apps can then show in
+Spotlight: delete the other one when you no longer use it, and the next
+update moves latch to `/Applications` when you can write there. The installer never asks for sudo on macOS. It
 replaces the copy there unless every file is the same (a new window with the
 same latch is a new app), and makes `~/.local/bin/latch` (or `--bin-dir`'s)
-a symlink to `Plow Latch.app/Contents/MacOS/latch` in that folder. Once the
-new copy is in place it removes this user's copy in the other folder, such
+a symlink to `Plow.app/Contents/MacOS/latch` in that folder. Once
+the rest of the install is done it removes this user's copy in the other folder, such
 as one an earlier latch put in `~/Applications`, so only one app has latch's
 bundle id; a link to latch that led into it, other than
 the one the installer makes, must be made again. macOS keeps "Start when you
@@ -162,7 +161,8 @@ from that copy runs that copy's latch by path, so the installer quits it
 (SIGTERM to the pid `lsappinfo` gives for it) before removing the copy, and
 opens the new copy once the install is done. It keeps that copy only while
 a host from another latch version, which it could not stop, may run from it,
-or a window from it has not quit 10 seconds on. `$LATCH_APPLICATIONS` names a folder to use in place of
+or a window from it has not quit 10 seconds on, or while something that isn't
+latch's app is at its path or beside it (`Plow.app.new`, `Plow.app.old`). `$LATCH_APPLICATIONS` names a folder to use in place of
 `/Applications`: the installer tests and dev installs use one, so they never
 touch the real one.
 
@@ -185,20 +185,20 @@ the link the installer checks is `~/.local/bin/latch`. The installer:
    the copy in the other folder), with the new latch;
 2. quits a window open from the app being replaced, which would otherwise
    keep running the old app until opened again (if it has not quit 10
-   seconds on, the update goes on and says to quit and open Latch again);
+   seconds on, the update goes on and says to quit and open Plow again);
    then copies the new app beside the old one, moves the old one aside,
    moves the new one into its place, then removes the old one. If a move
    fails the old app goes back, still working;
-3. links `~/.local/bin/latch` into it, if the link is not there already,
-   and removes this user's copy in the other folder, quitting a window
-   open from it first;
+3. links `~/.local/bin/latch` into it, if the link is not there already;
 4. installs what lives outside the bundle (below);
 5. starts a host that `serve -d` had started again, with what it was
    given. A host that ran in a terminal stays stopped, and the update says
    to run `latch serve` there again;
-6. turns "Start when you log in" on again for the new copy if it was on
-   for the one removed in step 3, and opens the new app if a window was
-   quit in step 2 or 3.
+6. removes this user's copy in the other folder, quitting a window open
+   from it first, and turns "Start when you log in" on again for the new
+   copy if it was on for that one: a run that fails before this leaves that
+   copy, so the next one still does both;
+7. opens the new app if a window was quit in step 2 or 6.
 
 So on macOS the app is replaced as a unit and the binary is never copied
 anywhere else. Every install and update also writes these outside the

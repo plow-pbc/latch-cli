@@ -1,6 +1,6 @@
-//! `latch app`: opens Plow Latch.app, the Mac app this latch belongs to.
+//! `latch app`: opens Plow.app, the Mac app this latch belongs to.
 //! On macOS a release's latch is the app's own executable
-//! (`Plow Latch.app/Contents/MacOS/latch`), wherever the app is, and
+//! (`Plow.app/Contents/MacOS/latch`), wherever the app is, and
 //! `~/.local/bin/latch` links to it: the bundle is found from that, never
 //! from a fixed folder. The app picks its state folder itself, so `latch
 //! app` hands it none and refuses one it is given.
@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::failure::{Failure, code};
+
+/// A release's Mac app, as the installer names it.
+pub const APP: &str = "Plow.app";
 
 /// What `latch app` prints: the app it opened.
 #[derive(Serialize, Debug, PartialEq)]
@@ -39,19 +42,19 @@ fn app_of(os: &str, exe: &Path, state_dir: Option<&Path>) -> Result<PathBuf, Fai
     if os != "macos" {
         let mut failure = Failure::new(
             code::unsupported_platform,
-            format!("Plow Latch.app is a Mac app; on {os}, latch runs from the terminal"),
+            format!("{APP} is a Mac app; on {os}, latch runs from the terminal"),
         );
         failure.next = Some("latch setup".into());
         return Err(failure);
     }
     let Some(app) = bundle_of(exe) else {
         let message = format!(
-            "this latch ({}) is not inside Plow Latch.app, so it has no app to open; \
+            "this latch ({}) is not inside {APP}, so it has no app to open; \
              install a release with install.sh, or run the latch inside the app",
             exe.display()
         );
         let mut failure = Failure::new(code::local_build, message);
-        failure.next = Some("Plow Latch.app/Contents/MacOS/latch app".into());
+        failure.next = Some(format!("{APP}/Contents/MacOS/latch app").into());
         return Err(failure);
     };
     if let Some(dir) = state_dir {
@@ -92,9 +95,16 @@ fn could_not_open(app: &Path, why: &str) -> Failure {
 mod tests {
     use super::*;
 
+    /// A temporary folder in .dev/tests.
+    fn scratch() -> tempfile::TempDir {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        tempfile::tempdir_in(parent).unwrap()
+    }
+
     /// A bundle laid out as a release's, in a temporary folder.
     fn bundle(root: &Path) -> PathBuf {
-        let macos = root.join("Apps/Plow Latch.app/Contents/MacOS");
+        let macos = root.join("Apps/Plow.app/Contents/MacOS");
         std::fs::create_dir_all(&macos).unwrap();
         let exe = macos.join("latch");
         std::fs::write(&exe, b"").unwrap();
@@ -105,11 +115,11 @@ mod tests {
     /// `~/.local/bin/latch` is.
     #[test]
     fn the_app_is_the_bundle_around_this_latch() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         let exe = bundle(dir.path());
         let link = dir.path().join("latch");
         std::os::unix::fs::symlink(&exe, &link).unwrap();
-        let app = std::fs::canonicalize(dir.path().join("Apps/Plow Latch.app")).unwrap();
+        let app = std::fs::canonicalize(dir.path().join("Apps/Plow.app")).unwrap();
         for path in [&exe, &link] {
             assert_eq!(bundle_of(path).as_ref(), Some(&app), "{}", path.display());
             assert_eq!(app_of("macos", path, None).unwrap(), app);
@@ -118,7 +128,7 @@ mod tests {
 
     #[test]
     fn a_latch_outside_an_app_has_none() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         for path in [
             "target/debug/latch",
             "Contents/MacOS/latch",
@@ -135,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_state_folder_is_refused_not_passed_on() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = scratch();
         let exe = bundle(dir.path());
         let failure = app_of("macos", &exe, Some(Path::new("/Users/me/dev"))).unwrap_err();
         assert_eq!(failure.code, "bad_arguments");

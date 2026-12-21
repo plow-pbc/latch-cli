@@ -11,7 +11,9 @@ You need macOS 13 or later, or 64-bit Linux, and a Plow account.
 
 On a Mac, [download Plow](https://releases.plow.co/latch-cli/Plow.dmg), open it
 and drag Plow to your Applications folder. It needs macOS 26 or later: on an
-older Mac, it shows you how to install in Terminal.
+older Mac, it shows you how to install in Terminal. If Finder asks to replace
+an existing Plow, choose Stop, move the old one out of Applications, then drag
+Plow in again.
 
 On Linux, or in Terminal on a Mac:
 
@@ -19,7 +21,7 @@ On Linux, or in Terminal on a Mac:
 curl -fsSLO https://releases.plow.co/latch-cli/install.sh && sh install.sh
 ```
 
-On a Mac, the desktop app installs as `Plow Latch.app` in `/Applications` (`~/Applications` if you can't write there) and links `latch` to it
+On a Mac, the desktop app installs as `Plow.app` in `/Applications` (`~/Applications` if you can't write there) and links `latch` to it
 at `~/.local/bin/latch`; on Linux, `latch` goes in `~/.local/bin`.
 The installer adds `~/.local/bin` to your `PATH`: open a new terminal to pick it up.
 

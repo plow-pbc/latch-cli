@@ -93,7 +93,7 @@ struct UpdateTests {
         await app.installUpdate()
         #expect(app.installUpdateError == nil)
         // Installed, with this window not quit for it: no longer offered,
-        // and it says to open Latch again.
+        // and it says to open Plow again.
         #expect(app.updateInstalled && !app.updateAvailable)
         #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
     }
@@ -139,16 +139,16 @@ nonisolated struct InstallPlaceTests {
     /// An app on a disk image, mounted read-only as Finder mounts one, is
     /// asked to move; the same app in a writable folder isn't.
     @Test func onlyAnAppOnAReadOnlyVolumeIsAskedToMove() throws {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "move-\(UUID().uuidString)")
-        let app = folder.appending(path: "image/Plow Latch.app/Contents")
+        let folder = ContractTests.latchDir.appending(path: "../.dev/tests/move-\(UUID().uuidString.prefix(8))").standardized
+        let app = folder.appending(path: "image/Plow.app/Contents")
         try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let image = folder.appending(path: "image.dmg").path, mounted = folder.appending(path: "mounted")
         try hdiutil(["create", "-quiet", "-fs", "HFS+", "-srcfolder", folder.appending(path: "image").path, "-format", "UDZO", image])
         try hdiutil(["attach", "-quiet", "-readonly", "-nobrowse", "-mountpoint", mounted.path, image])
         defer { try? hdiutil(["detach", "-quiet", mounted.path]) }
-        #expect(InstallPlace.mustMove(mounted.appending(path: "Plow Latch.app")))
-        #expect(!InstallPlace.mustMove(folder.appending(path: "image/Plow Latch.app")))
+        #expect(InstallPlace.mustMove(mounted.appending(path: "Plow.app")))
+        #expect(!InstallPlace.mustMove(folder.appending(path: "image/Plow.app")))
     }
 
     private func hdiutil(_ arguments: [String]) throws {

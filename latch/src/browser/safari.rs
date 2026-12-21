@@ -109,7 +109,7 @@ impl Safari {
     pub fn launch() -> Result<Self, Failure> {
         if !trusted() {
             return Err(needs_setup(
-                "Plow Latch needs Accessibility to type and click in Safari: the host's owner \
+                "Plow needs Accessibility to type and click in Safari: the host's owner \
                  switches it on in System Settings > Privacy & Security > Accessibility",
             ));
         }

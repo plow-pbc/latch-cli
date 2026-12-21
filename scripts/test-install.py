@@ -77,7 +77,28 @@ def fixture(root, state, binary_script, system="FixtureOS", machine="x86_64", ma
     sw_vers = tools / "sw_vers"
     sw_vers.write_text(f'#!/bin/sh\necho {macos}\n')
     sw_vers.chmod(0o755)
+    fake_codesign(tools)
     return setup, binary, tools
+
+
+def fake_codesign(tools):
+    """codesign as the installer asks it: an app's team is the one its
+    Contents/signer names (none: not set), and a requirement holds for an
+    app whose Info.plist has its identifier (if it names one: no bundle id
+    is read without plutil) and whose team is any it names."""
+    (tools / "codesign").write_text(f"#!{sys.executable}\n" + r'''import pathlib, re, sys
+app = pathlib.Path(sys.argv[-1])
+signer = app / "Contents/signer"
+team = signer.read_text() if signer.is_file() else "not set"
+if sys.argv[1] == "-dv":
+    sys.exit(print(f"TeamIdentifier={team}", file=sys.stderr))
+plist = app / "Contents/Info.plist"
+ident = re.search(r'identifier "([^"]*)"', sys.argv[2]).group(1)
+teams = re.findall(r'subject\.OU\] = "([^"]*)"', sys.argv[2])
+named = not ident or plist.is_file() and f">{ident}<" in plist.read_text()
+sys.exit(0 if named and team in (teams or [team]) else 1)
+''')
+    (tools / "codesign").chmod(0o755)
 
 
 def drain(terminal):
@@ -230,12 +251,12 @@ class BinaryInstall(unittest.TestCase):
                 setup, _, tools = fixture(root, state, "", system="Darwin", machine="arm64",
                                           macos=macos)
                 (setup / "latch").unlink()
-                inner = setup / "Plow Latch.app/Contents/MacOS/latch"
+                inner = setup / "Plow.app/Contents/MacOS/latch"
                 inner.parent.mkdir(parents=True)
                 inner.write_text(f'#!/bin/sh\n[ "$1" = state-dir ] && echo "{state}" && exit\n'
                                  f'echo "$@" >> "{called}"\n')
                 inner.chmod(0o755)
-                (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
+                (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
                 tool(tools, "open", f'echo "$@" >> "{opened}"\n')
                 if upgrade:
                     (state / "config.json").write_text("{}")
@@ -246,7 +267,7 @@ class BinaryInstall(unittest.TestCase):
                 result = at_terminal(["sh", str(setup / "install-binary.sh"), *options,
                                       "--no-browser", *extra, str(setup / "latch")], root, env)
                 self.assertEqual(result.returncode, 0, case)
-                app = home / "Applications/Plow Latch.app"
+                app = home / "Applications/Plow.app"
                 expected = None if opens is None else f"{app} {opens.format(state=state)}".strip() + "\n"
                 self.assertEqual(opened.read_text() if opened.exists() else None, expected, case)
                 pruned = f"--state-dir {'state' if given else state} prune-helpers\n"
@@ -273,7 +294,7 @@ class BinaryInstall(unittest.TestCase):
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
         gog = "macOS {}: Google accounts (gog) need macOS 15 or later and won't work on this Mac"
-        window = "macOS {}: Latch's window needs macOS 26 or later; set up in Terminal with `latch setup`"
+        window = "macOS {}: the app's window needs macOS 26 or later; set up in Terminal with `latch setup`"
         for macos, said in [("14.6", [gog, window]), ("15.7.1", [window]), ("26.0", [])]:
             with tempfile.TemporaryDirectory(dir=parent) as directory:
                 root = Path(directory)
@@ -352,32 +373,22 @@ class BinaryInstall(unittest.TestCase):
         parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=parent) as directory:
             root = Path(directory)
-            setup = root / "setup"
-            (setup / "src/google").mkdir(parents=True)
-            (setup / "src/browser").mkdir()
-            shutil.copyfile(ROOT / "latch/install-binary.sh", setup / "install-binary.sh")
-            shutil.copyfile(ROOT / "latch/install-packages.sh", setup / "install-packages.sh")
-            shutil.copyfile(ROOT / "latch/browser-engines.sh", setup / "browser-engines.sh")
-            # A release's layout: the app, and `latch` beside install-binary.sh leading into it.
-            app = setup / "Plow Latch.app"
-            (app / "Contents/MacOS").mkdir(parents=True)
-            (app / "Contents/Info.plist").write_text("<plist>co.plow.latch.cli</plist>\n")
-            inner = app / "Contents/MacOS/latch"
-            (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
-            home = root / "home"
             state = root / "state"
-            seed_gog(setup, state)
+            setup, binary, tools = fixture(root, state, "", system="Darwin", machine="arm64")
+            binary.unlink()
             # Camoufox already in place, so nothing is downloaded.
             seed_camoufox(setup, state)
-            tools = root / "tools"
-            tools.mkdir()
-            uname = tools / "uname"
-            uname.write_text('#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n')
-            uname.chmod(0o755)
-            tool(tools, "sw_vers", "echo 26.0\n")
+            # A release's layout: the app, and `latch` beside install-binary.sh leading into it.
+            app = setup / "Plow.app"
+            (app / "Contents/MacOS").mkdir(parents=True)
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
+            (app / "Contents/signer").write_text("3559PD337Z")
+            inner = app / "Contents/MacOS/latch"
+            binary.symlink_to("Plow.app/Contents/MacOS/latch")
+            home = root / "home"
             env = {**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
             args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
-            installed = home / "Applications/Plow Latch.app"
+            installed = home / "Applications/Plow.app"
             link = home / ".local/bin/latch"
 
             for build in ["one", "two"]:
@@ -385,13 +396,13 @@ class BinaryInstall(unittest.TestCase):
                 inner.chmod(0o755)
                 result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("installed Plow Latch.app", result.stdout)
+                self.assertIn("installed Plow.app", result.stdout)
                 self.assertTrue(link.is_symlink())
                 self.assertEqual(os.readlink(link), str(installed / "Contents/MacOS/latch"))
                 self.assertEqual(subprocess.check_output([str(link)], text=True), f"app-{build}\n")
-                self.assertEqual((installed / "Contents/Info.plist").read_text(),
-                                 "<plist>co.plow.latch.cli</plist>\n")
-            self.assertFalse((home / "Applications/Plow Latch.app.new").exists())
+                self.assertEqual((installed / "Contents/Info.plist").read_bytes(),
+                                 (app / "Contents/Info.plist").read_bytes())
+            self.assertFalse((home / "Applications/Plow.app.new").exists())
             # The same build again, as the app's own `latch update TAG`
             # installs it to finish an install dragged from the disk image:
             # its window, which asked for it, is never quit.
@@ -399,7 +410,7 @@ class BinaryInstall(unittest.TestCase):
             tool(tools, "lsappinfo", f'echo "$*" >> "{asked}"\n')
             again = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(again.returncode, 0, again.stderr)
-            self.assertIn("Plow Latch.app already installed", again.stdout)
+            self.assertIn("Plow.app already installed", again.stdout)
             self.assertIn("latch already linked", again.stdout)
             self.assertFalse(asked.exists())
             (tools / "lsappinfo").unlink()
@@ -409,7 +420,7 @@ class BinaryInstall(unittest.TestCase):
             (app / "Contents/Frameworks/libPlowLatchUI.dylib").write_text("window-two\n")
             window = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(window.returncode, 0, window.stderr)
-            self.assertIn("installed Plow Latch.app", window.stdout)
+            self.assertIn("installed Plow.app", window.stdout)
             self.assertEqual((installed / "Contents/Frameworks/libPlowLatchUI.dylib").read_text(),
                              "window-two\n")
 
@@ -423,17 +434,40 @@ class BinaryInstall(unittest.TestCase):
             self.assertIn("still at", failed.stderr)
             self.assertEqual(subprocess.check_output([str(link)], text=True), "app-two\n")
             leftovers = sorted(path.name for path in (home / "Applications").iterdir())
-            self.assertEqual(leftovers, ["Plow Latch.app"])
+            self.assertEqual(leftovers, ["Plow.app"])
 
             # A run cut short with the old app moved aside: the next run puts
             # the new one in place and leaves nothing behind.
             failing_mv.unlink()
-            installed.rename(home / "Applications/Plow Latch.app.old")
+            installed.rename(home / "Applications/Plow.app.old")
             resumed = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
             self.assertEqual(resumed.returncode, 0, resumed.stderr)
             self.assertEqual(subprocess.check_output([str(link)], text=True), "app-three\n")
             leftovers = sorted(path.name for path in (home / "Applications").iterdir())
-            self.assertEqual(leftovers, ["Plow Latch.app"])
+            self.assertEqual(leftovers, ["Plow.app"])
+
+            # What isn't latch's app is never restored, replaced or removed:
+            # a folder where a run cut short leaves one, or an app claiming
+            # latch's id that the release's team did not sign.
+            shutil.rmtree(installed)
+            for unrelated in ["Plow.app.old", "Plow.app.new", "Plow.app"]:
+                candidate = installed.parent / unrelated
+                shutil.copytree(app, candidate)
+                (candidate / "Contents/signer").write_text("OTHERTEAM1")
+                refused = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
+                self.assertNotEqual(refused.returncode, 0, refused.stdout)
+                self.assertEqual(list(installed.parent.iterdir()), [candidate])
+                self.assertEqual((candidate / "Contents/signer").read_text(), "OTHERTEAM1")
+                shutil.rmtree(candidate)
+            # Nor a link to an app not there yet: it stays once the shared
+            # folder's app it names is installed.
+            shared = root / "Applications"
+            shared.mkdir()
+            installed.symlink_to(shared / "Plow.app")
+            moved = subprocess.run(args, cwd=root, env={**env, "LATCH_APPLICATIONS": str(shared)},
+                                   capture_output=True, text=True)
+            self.assertEqual(moved.returncode, 0, moved.stderr)
+            self.assertEqual(os.readlink(installed), str(shared / "Plow.app"))
 
     def test_client_only_installs_latch_alone_and_asks_nothing(self):
         parent = ROOT / ".dev/tests"
@@ -461,13 +495,14 @@ class BinaryInstall(unittest.TestCase):
                     tool(tools, name, f'echo "{name} $*" >> "{asked}"\n')
                 latch = f'#!/bin/sh\necho "$@" >> "{called}"\n'
                 if system == "Darwin":
-                    inner = setup / "Plow Latch.app/Contents/MacOS/latch"
+                    inner = setup / "Plow.app/Contents/MacOS/latch"
                     inner.parent.mkdir(parents=True)
                     inner.write_text(latch)
                     inner.chmod(0o755)
-                    (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
-                    (setup / "Plow Latch.app/Contents/MacOS/latch-messages").write_text("reader")
-                    installed = home / "Applications/Plow Latch.app/Contents/MacOS/latch"
+                    (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
+                    (setup / "Plow.app/Contents/MacOS/latch-messages").write_text("reader")
+                    fake_codesign(tools)
+                    installed = home / "Applications/Plow.app/Contents/MacOS/latch"
                 else:
                     tool(setup, "latch", latch.removeprefix("#!/bin/sh\n"))
                     installed = home / ".local/bin/latch"
@@ -735,19 +770,19 @@ class HostUpgrade(unittest.TestCase):
         (setup / "latch").unlink()
         # Camoufox already in place, so nothing is downloaded.
         seed_camoufox(setup, state)
-        for app, version, window in [(setup / "Plow Latch.app", new_version, new_window),
-                                     (home / "Applications/Plow Latch.app", old_version, old_window)]:
+        for app, version, window in [(setup / "Plow.app", new_version, new_window),
+                                     (home / "Applications/Plow.app", old_version, old_window)]:
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/MacOS/latch").write_text(fake_latch(version, log))
             (app / "Contents/MacOS/latch").chmod(0o755)
             (app / "Contents/Frameworks").mkdir()
             (app / "Contents/Frameworks/libPlowLatchUI.dylib").write_text(window)
-        (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
+        (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         env = {**os.environ, "HOME": str(home), "PATH": f"{tools}:{os.environ['PATH']}"}
         result = subprocess.run(["sh", str(setup / "install-binary.sh"), "--state-dir", str(state),
                                  str(setup / "latch")], cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
-        return result, calls, home / "Applications/Plow Latch.app"
+        return result, calls, home / "Applications/Plow.app"
 
     def test_a_replaced_mac_app_restarts_its_host_found_through_the_app(self):
         """On macOS the app is what gets replaced, a new latch or only a new
@@ -835,7 +870,8 @@ class MacAppFolder(unittest.TestCase):
     ~/Applications; and this user's copy in the other folder goes."""
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
-                login_item="not_registered", window=None, another_app=None):
+                login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
+                arrives=None):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -843,9 +879,12 @@ class MacAppFolder(unittest.TestCase):
         latch reports it. `window`, if given, is the pid macOS gives for a
         window open from the ~/Applications copy, or from `another_app`'s.
         `another_app`, if given, is the folder ("shared" or "own") holding
-        another app named Plow Latch.app, with a bundle id that isn't
-        latch's. Returns the result, the stops, starts and opens, HOME and
-        the stand-in /Applications."""
+        another app named Plow.app, with a bundle id that isn't
+        latch's. `engines_fail_first` runs the install once before, stopped
+        by its browser engines. `arrives`, if given, is the name of an
+        unrelated folder that gets to ~/Applications while they install.
+        Returns the result, the stops, starts and opens, HOME and the
+        stand-in /Applications."""
         parent = ROOT / ".dev/tests"
         parent.mkdir(parents=True, exist_ok=True)
         directory = tempfile.TemporaryDirectory(dir=parent)
@@ -858,9 +897,9 @@ class MacAppFolder(unittest.TestCase):
         seed_camoufox(setup, state)
         new = fake_latch("0.1.0 (2)", log, running=host != "none", managed=host == "managed",
                          other_version=host == "other_version", login_item=login_item)
-        apps = [(setup / "Plow Latch.app", new)]
+        apps = [(setup / "Plow.app", new)]
         if own:
-            apps.append((home / "Applications/Plow Latch.app",
+            apps.append((home / "Applications/Plow.app",
                          new if own == "0.1.0 (2)" else fake_latch(own, log)))
         for app, latch in apps:
             (app / "Contents/MacOS").mkdir(parents=True)
@@ -868,23 +907,27 @@ class MacAppFolder(unittest.TestCase):
             (app / "Contents/MacOS/latch").chmod(0o755)
             (app / "Contents/Info.plist").write_bytes(
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
-        (setup / "latch").symlink_to("Plow Latch.app/Contents/MacOS/latch")
+        (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         if cut_short:
-            (home / "Applications/Plow Latch.app").rename(home / "Applications/Plow Latch.app.old")
+            (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
         if shared == "writable":
             applications.mkdir()
+        elif shared == "linked":
+            applications.mkdir()
+            home.mkdir()
+            (home / "Applications").symlink_to(applications)
         elif shared == "read-only":
             applications.mkdir(mode=0o555)
             self.addCleanup(applications.chmod, 0o755)
         elif shared == "another user's":
             # A copy this user doesn't own: the root folder stands in for it.
             applications.mkdir()
-            (applications / "Plow Latch.app").symlink_to("/")
-        window_app = home / "Applications/Plow Latch.app"
+            (applications / "Plow.app").symlink_to("/")
+        window_app = home / "Applications/Plow.app"
         if another_app:
-            window_app = applications / "Plow Latch.app" if another_app == "shared" else window_app
+            window_app = applications / "Plow.app" if another_app == "shared" else window_app
             (window_app / "Contents/MacOS").mkdir(parents=True)
-            (window_app / "Contents/MacOS/Plow Latch").write_text("#!/bin/sh\n")
+            (window_app / "Contents/MacOS/Plow").write_text("#!/bin/sh\n")
             (window_app / "Contents/Info.plist").write_bytes(
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.domo-desktop"}))
         # What macOS says is open from an app folder, and opening one; and
@@ -908,24 +951,36 @@ class MacAppFolder(unittest.TestCase):
             (tools / tool).chmod(0o755)
         env = {**os.environ, "HOME": str(home), "LATCH_APPLICATIONS": str(applications),
                "PATH": f"{tools}:{os.environ['PATH']}"}
-        result = subprocess.run(["sh", str(setup / "install-binary.sh"), "--state-dir", str(state),
-                                 str(setup / "latch")], cwd=root, env=env, capture_output=True, text=True)
+        args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
+        if engines_fail_first:
+            engines = setup / "browser-engines.sh"
+            engines.rename(setup / "engines")
+            engines.write_text("exit 42\n")
+            self.assertEqual(subprocess.run(args, cwd=root, env=env, capture_output=True).returncode, 42)
+            (setup / "engines").rename(engines)
+        if arrives:
+            (setup / "browser-engines.sh").write_text(f'mkdir -p "$HOME/Applications/{arrives}/theirs"\n')
+        result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
 
     def assert_installed_in(self, folder, home, result):
         self.assertEqual(result.returncode, 0, result.stderr)
-        app = folder / "Plow Latch.app"
+        app = folder / "Plow.app"
         link = home / ".local/bin/latch"
         self.assertEqual(os.readlink(link), str(app / "Contents/MacOS/latch"))
         self.assertIn('"0.1.0 (2)"', subprocess.check_output([str(link), "--version"], text=True))
-        self.assertIn(f"installed Plow Latch.app to {app}", result.stdout)
+        self.assertIn(f"installed Plow.app to {app}", result.stdout)
 
     def test_a_first_install_goes_to_applications_when_this_user_can_write_there(self):
         result, calls, home, applications = self.install()
         self.assert_installed_in(applications, home, result)
         self.assertFalse((home / "Applications").exists())
         self.assertEqual(calls, [])
+
+    def test_an_install_stays_when_the_users_folder_is_a_link_to_applications(self):
+        result, _, home, applications = self.install(shared="linked")
+        self.assert_installed_in(applications, home, result)
 
     def test_a_first_install_goes_to_the_users_own_folder_otherwise(self):
         if os.geteuid() == 0:
@@ -935,11 +990,11 @@ class MacAppFolder(unittest.TestCase):
                 result, _, home, applications = self.install(shared=shared)
                 self.assert_installed_in(home / "Applications", home, result)
                 if shared == "another user's":
-                    self.assertIn(f"{applications}/Plow Latch.app is another user's; installing to "
+                    self.assertIn(f"{applications}/Plow.app is another user's; installing to "
                                   f"{home}/Applications, for this user only", result.stdout)
-                    self.assertTrue((applications / "Plow Latch.app").is_symlink())
+                    self.assertTrue((applications / "Plow.app").is_symlink())
                 else:
-                    self.assertFalse((applications / "Plow Latch.app").exists())
+                    self.assertFalse((applications / "Plow.app").exists())
 
     def test_an_install_moves_the_users_copy_and_its_host_to_applications(self):
         # A new latch, or the same one installed again: either way the host
@@ -952,11 +1007,11 @@ class MacAppFolder(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 link = home / ".local/bin/latch"
                 self.assertEqual(os.readlink(link),
-                                 str(applications / "Plow Latch.app/Contents/MacOS/latch"))
+                                 str(applications / "Plow.app/Contents/MacOS/latch"))
                 self.assertEqual(calls, ["0.1.0 (2) stop", "0.1.0 (2) serve -d --again"])
                 self.assertEqual(list((home / "Applications").iterdir()), [])
-                self.assertIn(f"removed {home}/Applications/Plow Latch.app", result.stdout)
-                self.assertEqual([path.name for path in applications.iterdir()], ["Plow Latch.app"])
+                self.assertIn(f"removed {home}/Applications/Plow.app", result.stdout)
+                self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
 
     def test_a_login_item_on_for_the_copy_that_goes_is_turned_on_again_for_the_new_one(self):
         # macOS keeps it for the copy it was turned on in. Turning it on runs
@@ -969,8 +1024,15 @@ class MacAppFolder(unittest.TestCase):
                 self.assert_installed_in(applications, home, result)
                 self.assertEqual(calls, ["0.1.0 (2) stop", "0.1.0 (2) serve -d --again"]
                                  + (["0.1.0 (2) login-item --again"] if again else []))
-                said = f"Start when you log in now starts latch from {applications}/Plow Latch.app"
+                said = f"Start when you log in now starts latch from {applications}/Plow.app"
                 self.assertEqual(said in result.stdout, again, result.stdout)
+
+    def test_a_login_item_is_turned_on_again_by_the_rerun_of_an_install_that_failed(self):
+        result, calls, home, _ = self.install(own="0.1.0 (1)", login_item="enabled",
+                                              engines_fail_first=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls, ["0.1.0 (2) login-item --again"])
+        self.assertFalse((home / "Applications/Plow.app").exists())
 
     def window(self, command):
         """The pid of `command` run as an app is: not this test's child, so
@@ -997,16 +1059,16 @@ class MacAppFolder(unittest.TestCase):
         self.assert_installed_in(applications, home, result)
         self.assertFalse(self.is_running(window))
         self.assertEqual(calls, ["0.1.0 (2) stop", "0.1.0 (2) serve -d --again",
-                                 f"open {applications}/Plow Latch.app"])
-        self.assertFalse((home / "Applications/Plow Latch.app").exists())
+                                 f"open {applications}/Plow.app"])
+        self.assertFalse((home / "Applications/Plow.app").exists())
 
     def test_a_window_that_does_not_quit_keeps_the_copy_it_runs_from(self):
         window = self.window("trap '' TERM; sleep 60")
         result, calls, home, applications = self.install(own="0.1.0 (1)", window=window)
         self.assert_installed_in(applications, home, result)
         self.assertTrue(self.is_running(window))
-        self.assertTrue((home / "Applications/Plow Latch.app/Contents/MacOS/latch").exists())
-        self.assertIn("since Latch's window from it did not quit", result.stdout)
+        self.assertTrue((home / "Applications/Plow.app/Contents/MacOS/latch").exists())
+        self.assertIn("since Plow's window from it did not quit", result.stdout)
         self.assertFalse(any(call.startswith("open") for call in calls), calls)
 
     def test_a_window_open_from_the_app_replaced_in_place_is_quit_and_opened_again(self):
@@ -1020,11 +1082,11 @@ class MacAppFolder(unittest.TestCase):
                 result, calls, home, _ = self.install(shared="absent", own=own, host="managed",
                                                       window=window)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                installed = home / "Applications/Plow Latch.app"
+                installed = home / "Applications/Plow.app"
                 self.assertEqual(self.is_running(window), not replaced)
                 opened = f"open {installed}"
                 self.assertEqual(opened in calls, replaced, calls)
-                self.assertEqual(f"opened Latch's window again from {installed}" in result.stdout,
+                self.assertEqual(f"opened Plow's window again from {installed}" in result.stdout,
                                  replaced, result.stdout)
 
     def test_a_window_that_does_not_quit_for_an_in_place_update_is_left_to_the_user(self):
@@ -1032,7 +1094,7 @@ class MacAppFolder(unittest.TestCase):
         result, calls, home, _ = self.install(shared="absent", own="0.1.0 (1)", window=window)
         self.assert_installed_in(home / "Applications", home, result)
         self.assertTrue(self.is_running(window))
-        self.assertIn("Latch's window did not quit; quit it and open Latch again to see the new version",
+        self.assertIn("Plow's window did not quit; quit it and open Plow again to see the new version",
                       result.stdout)
         self.assertFalse(any(call.startswith("open") for call in calls), calls)
 
@@ -1041,21 +1103,20 @@ class MacAppFolder(unittest.TestCase):
         self.assert_installed_in(applications, home, result)
         self.assertEqual(list((home / "Applications").iterdir()), [])
 
-    def test_another_app_named_plow_latch_is_left_running_and_in_place(self):
-        # Such as the older Plow Latch app, which latch replaces but which
-        # isn't latch: latch goes in the other folder and never quits, moves
+    def test_another_app_named_plow_is_left_running_and_in_place(self):
+        # An app by latch's name that isn't latch: latch goes in the other folder and never quits, moves
         # or removes it.
         for another_app in ["shared", "own"]:
             with self.subTest(another_app=another_app):
                 window = self.window("sleep 60")
                 result, calls, home, applications = self.install(another_app=another_app,
                                                                  window=window)
-                shared_app = applications / "Plow Latch.app"
-                own_app = home / "Applications/Plow Latch.app"
+                shared_app = applications / "Plow.app"
+                own_app = home / "Applications/Plow.app"
                 theirs, ours = (shared_app, own_app) if another_app == "shared" else (own_app, shared_app)
                 self.assert_installed_in(ours.parent, home, result)
                 self.assertTrue(self.is_running(window))
-                self.assertTrue((theirs / "Contents/MacOS/Plow Latch").exists())
+                self.assertTrue((theirs / "Contents/MacOS/Plow").exists())
                 self.assertEqual(plistlib.loads((theirs / "Contents/Info.plist").read_bytes()),
                                  {"CFBundleIdentifier": "co.plow.domo-desktop"})
                 self.assertEqual(calls, [])
@@ -1064,15 +1125,26 @@ class MacAppFolder(unittest.TestCase):
                                   f"installing to {home}/Applications, for this user only",
                                   result.stdout)
 
+    def test_what_gets_to_the_users_folder_during_an_install_is_left_there(self):
+        for own, arrives in [(None, "Plow.app"), (None, "Plow.app.old"), ("0.1.0 (1)", "Plow.app.new")]:
+            with self.subTest(own=own, arrives=arrives):
+                window = self.window("sleep 60")
+                result, _, home, applications = self.install(own=own, arrives=arrives, window=window)
+                self.assert_installed_in(applications, home, result)
+                self.assertTrue((home / "Applications" / arrives / "theirs").exists())
+                self.assertEqual((home / "Applications/Plow.app").exists(), arrives == "Plow.app" or own is not None)
+                self.assertTrue(self.is_running(window))
+                self.assertIn(f"{home}/Applications/{arrives} is not latch's app", result.stdout)
+
     def test_another_app_in_the_only_folder_latch_can_use_stops_the_install(self):
         window = self.window("sleep 60")
         result, calls, home, _ = self.install(shared="absent", another_app="own", window=window)
-        theirs = home / "Applications/Plow Latch.app"
+        theirs = home / "Applications/Plow.app"
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertIn(f"install-binary.sh: {theirs} is a different app, so nothing was installed; "
                       f"move it out of {home}/Applications, then install again\n", result.stderr)
         self.assertTrue(self.is_running(window))
-        self.assertTrue((theirs / "Contents/MacOS/Plow Latch").exists())
+        self.assertTrue((theirs / "Contents/MacOS/Plow").exists())
         self.assertFalse((home / ".local/bin/latch").exists())
         self.assertEqual(calls, [])
 
@@ -1080,8 +1152,8 @@ class MacAppFolder(unittest.TestCase):
         result, calls, home, applications = self.install(own="0.1.0 (1)", host="other_version")
         self.assert_installed_in(applications, home, result)
         self.assertEqual(calls, [])
-        self.assertTrue((home / "Applications/Plow Latch.app/Contents/MacOS/latch").exists())
-        self.assertIn(f"left {home}/Applications/Plow Latch.app in place", result.stdout)
+        self.assertTrue((home / "Applications/Plow.app/Contents/MacOS/latch").exists())
+        self.assertIn(f"left {home}/Applications/Plow.app in place", result.stdout)
 
 
 class MessagesReaderInstall(unittest.TestCase):

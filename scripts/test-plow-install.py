@@ -48,7 +48,9 @@ class PlowInstall(unittest.TestCase):
         the home after it. With TYPED, the run has a terminal, where TYPED
         is typed; without, none. ENV is added to its environment, which
         has no CI unless ENV names one."""
-        with tempfile.TemporaryDirectory() as directory:
+        tests = ROOT / ".dev/tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=tests) as directory:
             root = Path(directory)
             served = root / "served"
             served.mkdir()
@@ -105,7 +107,8 @@ class PlowInstall(unittest.TestCase):
                     env={**{k: v for k, v in os.environ.items() if k not in ("ZDOTDIR", "CI")},
                          "SHELL": shell,
                          "PATH": ":".join([str(fakes), *[str(install_dir)] * on_path, os.environ["PATH"]]),
-                         "HOME": str(root.resolve()), "FIXTURE": str(served), **(env or {})},
+                         "HOME": str(root.resolve()), "FIXTURE": str(served), "TMPDIR": str(root),
+                         **(env or {})},
                 )
             finally:
                 for fd in terminal or ():

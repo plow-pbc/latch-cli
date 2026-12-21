@@ -60,7 +60,8 @@ def number(data):
 def fake_tools(tools, served, machine, signed):
     """Writes into TOOLS a curl that serves FIXTURE's files for the
     releases.plow.co paths that start with one of SERVED, a uname for
-    SYSTEM on MACHINE, and the codesign and Gatekeeper that judge the
+    SYSTEM on MACHINE, a mktemp whose bare -d makes its folder in TMPDIR (a
+    Mac's own ignores it), and the codesign and Gatekeeper that judge the
     release's program SIGNED or not."""
     urls = "\n".join(f'  https://releases.plow.co/{path}*) cp "$FIXTURE/${{url##*/}}" "$out" ;;'
                      for path in served)
@@ -80,6 +81,10 @@ case "$url" in
 esac
 ''')
     (tools / "uname").write_text(f'#!/bin/sh\ncase "$1" in -s) echo {SYSTEM};; -m) echo {machine};; esac\n')
+    (tools / "mktemp").write_text('''#!/bin/sh
+[ "$*" != -d ] || set -- -d "$TMPDIR/tmp.XXXXXX"
+exec /usr/bin/mktemp "$@"
+''')
     for tool in ["codesign", "spctl"]:
         (tools / tool).write_text(f"#!/bin/sh\nexit {0 if signed else 1}\n")
     for tool in tools.iterdir():
@@ -119,7 +124,9 @@ class ReleaseInstall(unittest.TestCase):
                     relative_bin=False, release="v0.1.0", client_only=False, sums_key=RELEASE,
                     latest_key=RELEASE, sums_signed=True, app_signed=True, smuggled=None,
                     sums_comment="latch v0.1.0", latest_comment="latch v0.1.0"):
-        with tempfile.TemporaryDirectory() as directory:
+        tests = ROOT / ".dev/tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=tests) as directory:
             root = Path(directory)
             caller = root / "caller"
             caller.mkdir()
@@ -156,7 +163,7 @@ fi
                     info.size = len(data)
                     tar.addfile(info, io.BytesIO(data))
                 if SYSTEM == "Darwin":
-                    app = tarfile.TarInfo(f"{folder}/Plow Latch.app/Contents/MacOS/latch")
+                    app = tarfile.TarInfo(f"{folder}/Plow.app/Contents/MacOS/latch")
                     app.type, app.linkname = tarfile.SYMTYPE, os.environ["LATCH_RELEASE_LATCH"]
                     tar.addfile(app)
             digest = "0" * 64 if corrupt else hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -178,7 +185,7 @@ fi
                 ["sh", str(installer), *([release] if release else []), *options],
                 cwd=caller,
                 env={**os.environ, "PATH": f"{tools}:{os.environ['PATH']}",
-                     "FIXTURE": str(root), "RESULT": str(result_file)},
+                     "FIXTURE": str(root), "RESULT": str(result_file), "TMPDIR": str(root)},
                 capture_output=True, text=True,
             )
             if result.returncode == 0:

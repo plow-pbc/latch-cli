@@ -606,10 +606,8 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
 fn an_app_copied_into_place_says_what_its_install_lacks() {
     let world = World::new();
     let state = &world.state.path;
-    let home = tempfile::tempdir().unwrap();
-    let app = home
-        .path()
-        .join("Applications/Plow Latch.app/Contents/MacOS");
+    let home = tempfile::tempdir_in(world.dir.path()).unwrap();
+    let app = home.path().join("Applications/Plow.app/Contents/MacOS");
     std::fs::create_dir_all(&app).unwrap();
     let exe = app.join("latch");
     std::fs::write(&exe, "").unwrap();
@@ -832,7 +830,7 @@ fn a_terminal_hears_of_a_newer_build_once_a_day() {
 #[tokio::test]
 async fn an_app_not_signed_by_plow_is_refused() {
     let world = World::new();
-    let app = world.dir.path().join("Plow Latch.app");
+    let app = world.dir.path().join("Plow.app");
     let macos = app.join("Contents/MacOS");
     std::fs::create_dir_all(&macos).unwrap();
     std::fs::copy("/usr/bin/true", macos.join("latch")).unwrap();

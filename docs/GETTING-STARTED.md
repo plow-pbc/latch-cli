@@ -38,7 +38,7 @@ SHA-256 tool, which most systems have, and on Linux OpenSSL 3.
 | What | Where |
 |---|---|
 | The `latch` command | `~/.local/bin/latch` |
-| The Plow Latch app (Mac only) | `/Applications/Plow Latch.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
+| The Plow app (Mac only) | `/Applications/Plow.app`, or `~/Applications` if you can't write to `/Applications`. On a Mac, `~/.local/bin/latch` is a link into the app. |
 | Latch's state folder: its key, Plow login, settings, vault and audit log | `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host` |
 | Camoufox, the browser a host drives for agents (about 1 GB on a Mac, 1.5 GB on Linux) | `plugins/camoufox/` in the state folder |
 | The tool a host runs for Gmail and Calendar | `plugins/gog/` in the state folder |
@@ -59,7 +59,7 @@ For any other shell, it prints the line to add yourself.
 
 | macOS | What happens |
 |---|---|
-| 26 or later | The installer opens the Plow Latch app, which takes you through setup. |
+| 26 or later | The installer opens the Plow app, which takes you through setup. |
 | 15 to 25 | Setup runs in the terminal. The app's window needs macOS 26. |
 | 13 or 14 | Setup runs in the terminal. Google doesn't work: it needs macOS 15. |
 | 12 or earlier | Not supported. The installer stops and installs nothing. |

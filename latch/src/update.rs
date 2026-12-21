@@ -401,7 +401,7 @@ fn installations() -> Vec<PathBuf> {
             folders
                 .into_iter()
                 .flatten()
-                .map(|folder| folder.join("Plow Latch.app/Contents/MacOS/latch")),
+                .map(|folder| folder.join(crate::app::APP).join("Contents/MacOS/latch")),
         );
     }
     found
@@ -550,7 +550,7 @@ async fn install(
     }
     let setup = unpacked.path().join(&name);
     if let Some(signer) = source.signer {
-        signer.check(&setup.join("Plow Latch.app")).await?;
+        signer.check(&setup.join(crate::app::APP)).await?;
     }
     let dir = state.path.canonicalize().unwrap_or(state.path.clone());
     let mut installer = tokio::process::Command::new("sh");

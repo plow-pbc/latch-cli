@@ -244,7 +244,7 @@ jobs:
           dmg="dist/latch-$VERSION-universal-apple-darwin.dmg"
           "$RUNNER_TEMP/dmgbuild/bin/dmgbuild" -s latch/macos/dmg-settings.py \
             -D app="dist/$NAME/$LATCH_APP_NAME.app" -D background=latch/macos/dmg-background.tiff \
-            "$LATCH_DISPLAY_NAME" "$dmg"
+            "$LATCH_APP_NAME" "$dmg"
           codesign --force --timestamp --keychain "$KEYCHAIN_PATH" --sign "$LATCH_SIGNING_IDENTITY" "$dmg"
           sh scripts/macos-notarize.sh "$dmg" "$KEYCHAIN_PATH"
           xcrun stapler staple "$dmg"
