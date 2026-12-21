@@ -335,6 +335,8 @@ fixes it.
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
   with the cookies and sign-ins your earlier sessions left. If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
+  The profile is yours alone: signing in there signs in no other agent, so
+  the agent that will use a site must sign in itself.
 - `open` uses the host's default engine, usually Camoufox, then Chrome if
   Camoufox is unavailable. The answer's `engine` says which ran, and
   `--engine` chooses one explicitly.
