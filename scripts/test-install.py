@@ -10,6 +10,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import tarfile
 import termios
@@ -1562,6 +1563,23 @@ esac; done
         self.assertEqual(again.returncode, 0, again.stderr)
         installs = [line for line in log.read_text().splitlines() if line.startswith("apt-get install")]
         self.assertEqual(len(installs), 1, "installed once")
+
+
+class CallingSession(unittest.TestCase):
+    def test_the_calling_sessions_latch_and_plow_settings_reach_no_install(self):
+        """Run from an agent's session, with its latch state folder, plow home
+        and credential set, an install still goes only where its test says."""
+        parent = ROOT / ".dev/tests"
+        parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=parent) as directory:
+            real = Path(directory) / "real"
+            env = {**os.environ, "LATCH_STATE_DIR": str(real / "latch"), "PLOW_HOME": str(real / "plow"),
+                   "PLOW_AGENT_TOKEN": "session-credential"}
+            run = subprocess.run([sys.executable, __file__,
+                                  "BinaryInstall.test_no_arguments_installs_the_adjacent_binary"],
+                                 env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertFalse(real.exists())
 
 
 if __name__ == "__main__":
