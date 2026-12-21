@@ -74,8 +74,8 @@ async fn deliver(
             };
             // Up to a turn the session took from a server that ended before
             // keeping the cursor.
-            let taken = inbox.taken.lock().unwrap().clone();
-            if let Some(at) = (messages.iter()).position(|m| Some(id(m)) == taken) {
+            let taken = inbox.taken.get();
+            if let Some(at) = (messages.iter()).position(|m| Some(&id(m)) == taken) {
                 messages.drain(..=at);
             }
             let mut waiting = Vec::new();

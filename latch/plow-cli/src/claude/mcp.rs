@@ -345,7 +345,7 @@ impl<S: Source> Server<S> {
         }
         // Before receiving begins, which leaves out what it covers.
         if let Some(last) = args["last"].as_str() {
-            *self.inbox.taken.lock().unwrap() = Some(last.to_owned());
+            let _ = self.inbox.taken.set(last.to_owned());
         }
         self.plugin.send_if_modified(|plugin| {
             let unheard = matches!(plugin, Plugin::Unheard);
@@ -1168,11 +1168,19 @@ mod tests {
         let taken = first.offered().await;
         first.end().await;
         say(chats.path(), "c1", "m3", "inbound", "thanks");
+        // Another chat's turn, taken first, doesn't hide the one before.
+        say(chats.path(), "c0", "n1", "inbound", "a new chat");
 
         let source = Dir::new(chats.path().to_path_buf());
         let mut next = Session::bare(home.path(), source, false);
-        let ask = json!({"op": "next", "wait": 20, "last": taken["id"]});
-        let (answer, _) = next.plugin(ask).await;
+        let ask = |last: &Value| json!({"op": "next", "wait": 20, "last": last});
+        let (other, _) = next.plugin(ask(&taken["id"])).await;
+        let other = &other["turn"]["id"];
+        assert_eq!(*other, "c0/n1");
+        // The plugin asks again, naming what it just took, as it acks it.
+        next.plugin(ask(other)).await;
+        next.plugin(json!({"op": "ack", "id": other})).await;
+        let (answer, _) = next.plugin(ask(other)).await;
         let text = answer["turn"]["text"].as_str().unwrap();
         assert!(text.contains(">thanks<"), "{text}");
         assert!(!text.contains(">book it<"), "{text}");
