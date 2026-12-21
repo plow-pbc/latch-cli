@@ -877,15 +877,15 @@ async fn a_check_that_never_answers_times_out() {
 }
 
 /// `cli`, released from this world's server: release 15 at its own paths,
-/// signed with this world's key. Its install.sh writes down its arguments
-/// and puts build 15 in ~/.local/bin.
+/// signed with this world's key. Its install.sh writes down its arguments,
+/// shell and own path, and puts build 15 in ~/.local/bin.
 fn cli(world: &World, mut cli: clis::Cli) -> clis::Cli {
     cli.source.url = world.server.url.clone();
     cli.source.key = world.key.public();
     let name = cli.source.program;
     let tag = format!("{}v0.1.0-15", if name == "plow" { "plow-" } else { "" });
     let script = format!(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" > \"$HOME/{name}-installer\"\n\
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" \"$SHELL\" \"$0\" > \"$HOME/{name}-installer\"\n\
          mkdir -p \"$HOME/.local/bin\"\n\
          printf '#!/bin/sh\\necho \"{name} 0.1.0 (15)\"\\n' > \"$HOME/.local/bin/{name}\"\n\
          chmod 755 \"$HOME/.local/bin/{name}\"\n"
@@ -917,19 +917,17 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
     let answer = plow.ensure(&world.state, &home).await.unwrap();
     assert_eq!(answer, json!({"name": "plow", "build": 15}));
     let arguments = std::fs::read_to_string(home.join("plow-installer")).unwrap();
-    // No setup, and no shell whose profile plow's installer would edit.
-    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh\n");
+    // No setup, and no shell whose profile plow's installer would edit;
+    // the script itself is staged in the given home, not the system's temp.
+    let (arguments, script) = arguments.trim_end().rsplit_once('\n').unwrap();
+    assert_eq!(arguments, "plow-v0.1.0-15\n--no-setup\n/bin/sh");
+    assert!(Path::new(script).starts_with(&home), "{script}");
 
     // kitchen 14, whose `update` takes it to 15.
     let kitchen = cli(&world, clis::Cli::kitchen());
     let script = "#!/bin/sh\ncase \"$1\" in --version) echo \"kitchen 0.1.0 ($(cat \"$0.build\"))\" ;; update) echo 15 > \"$0.build\" ;; esac\n";
-    std::fs::write(bin.join("kitchen"), script).unwrap();
+    write_executable(&bin.join("kitchen"), script);
     std::fs::write(bin.join("kitchen.build"), "14").unwrap();
-    let mut permissions = std::fs::metadata(bin.join("kitchen"))
-        .unwrap()
-        .permissions();
-    std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
-    std::fs::set_permissions(bin.join("kitchen"), permissions).unwrap();
     let answer = kitchen.ensure(&world.state, &home).await.unwrap();
     assert_eq!(answer["build"], 15);
     assert!(!home.join("kitchen-installer").exists());
@@ -953,6 +951,41 @@ async fn the_clis_are_installed_and_updated_from_their_signed_releases() {
             std::fs::remove_file(&marker).unwrap();
         }
     }
+}
+
+fn write_executable(path: &Path, script: &str) {
+    std::fs::write(path, script).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(path, mode).unwrap();
+}
+
+/// The retired Python kitchen, a link into its `claude-kitchen` uv tool,
+/// which says no build: Kitchen's installer takes its place, and the tool
+/// is left as it was.
+#[tokio::test]
+async fn the_retired_python_kitchen_is_replaced_by_kitchen() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    let tool = home.join(".local/share/uv/tools/claude-kitchen/bin");
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&tool).unwrap();
+    std::fs::create_dir_all(&bin).unwrap();
+    let python = "#!/bin/sh\necho 'kitchen: error: invalid choice' >&2; exit 2\n";
+    write_executable(&tool.join("kitchen"), python);
+    std::os::unix::fs::symlink(tool.join("kitchen"), bin.join("kitchen")).unwrap();
+
+    let kitchen = cli(&world, clis::Cli::kitchen());
+    let answer = kitchen.ensure(&world.state, &home).await.unwrap();
+    assert_eq!(answer, json!({"name": "kitchen", "build": 15}));
+    assert!(
+        !std::fs::symlink_metadata(bin.join("kitchen"))
+            .unwrap()
+            .is_symlink()
+    );
+    assert_eq!(
+        std::fs::read_to_string(tool.join("kitchen")).unwrap(),
+        python
+    );
 }
 
 /// An install.sh its release's signed SHA256SUMS lists with another digest,

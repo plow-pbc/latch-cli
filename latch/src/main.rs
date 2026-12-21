@@ -70,6 +70,7 @@ mod worker;
 
 use crate::failure::code;
 use std::io::Write;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -254,6 +255,14 @@ async fn run(
     pretty: bool,
 ) -> Result<Printed, Failure> {
     let state = StateDir::new(state_dir)?;
+    // install-binary.sh reads the path as it is: not JSON, nor always UTF-8.
+    if matches!(command, Command::StateDir) {
+        let line = [state.path.as_os_str().as_bytes(), b"\n"].concat();
+        std::io::stdout()
+            .write_all(&line)
+            .expect("the path was printed");
+        return Ok(Printed(String::new()));
+    }
     state.check_format()?;
     let foreground = matches!(&command, Command::Serve(args) if args.foreground);
     trace::init(&state, foreground)?;
@@ -471,9 +480,11 @@ async fn run(
                 }
                 _ => None,
             };
+            let (host, shared) = command.host();
             let answer = call_host(
                 &state,
-                command.host(),
+                host,
+                shared,
                 "messages",
                 request,
                 dial::ANSWER_WITHIN,
@@ -486,11 +497,13 @@ async fn run(
         }
         Command::Contacts(command) => {
             let request = messages::contacts_request(&command);
+            let (host, shared) = command.host();
             json(
                 pretty,
                 call_host(
                     &state,
-                    command.host(),
+                    host,
+                    shared,
                     "contacts",
                     request,
                     dial::ANSWER_WITHIN,
@@ -502,7 +515,8 @@ async fn run(
             let request = exec::request(&args)?;
             // The host may let the program run for its whole timeout.
             let answer_within = Duration::from_secs(args.timeout) + dial::ANSWER_MARGIN;
-            let result = call_host(&state, args.host, "exec", request, answer_within).await?;
+            let result =
+                call_host(&state, args.host, false, "exec", request, answer_within).await?;
             if result["timed_out"] == true {
                 return Err(exec::timed_out(args.timeout, result));
             }
@@ -563,21 +577,29 @@ async fn run(
         | Command::Help(_)
         | Command::Skill
         | Command::App
+        | Command::StateDir
         | Command::VerifySignature { .. } => {
-            unreachable!("handled in main")
+            unreachable!("handled before this")
         }
     }
 }
 
 /// Picks the host, sends it one operation and returns what it answers.
+/// A `shared` call reads accounts every host on `$LATCH_HOSTS` serves alike,
+/// so it may go to another of them (`hosts::resolve_shared`).
 async fn call_host(
     state: &StateDir,
     host: HostArg,
+    shared: bool,
     op: &str,
     args: Value,
     answer_within: Duration,
 ) -> Result<Value, Failure> {
-    let peer = hosts::resolve(state, host.host).await?;
+    let peer = if shared {
+        hosts::resolve_shared(state, host.host).await?
+    } else {
+        hosts::resolve(state, host.host).await?
+    };
     let request = Request {
         op: op.to_string(),
         args,

@@ -29,6 +29,7 @@
 //! - `terminal_browser.rs`: the owner's terminal-browser, an optional
 //!   engine latch attaches to, through `cdp_bridge.rs`.
 //! - `camoufox.rs`: the Camoufox driver, through the helper in `camoufox/`.
+//! - `safari.rs`: the Safari driver, on the owner's own Safari.
 //! - `tags.rs`: workaround tags for the audit of an agent's `eval`.
 
 pub mod camoufox;
@@ -51,6 +52,8 @@ mod opened;
 pub mod plan;
 pub mod profile;
 pub mod runtime;
+#[cfg(target_os = "macos")]
+pub mod safari;
 pub mod session;
 mod setup;
 mod shown;

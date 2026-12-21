@@ -301,6 +301,10 @@ pub enum Command {
     /// unless a host runs on the state folder; the installer runs it
     #[command(hide = true)]
     PruneHelpers,
+    /// Internal: prints the state folder's path alone, reading and making
+    /// nothing in it; the installer asks it where to install
+    #[command(hide = true)]
+    StateDir,
     /// Internal: the app's check that kitchen and plow are installed and
     /// current, each from its own signed releases
     #[command(hide = true)]
@@ -402,9 +406,11 @@ pub enum BrowserCommand {
     /// The answer lists the elements on screen and gives the session ID for
     /// later calls.
     Open {
-        /// The browser engine the session runs on: chrome, camoufox, or
+        /// The browser engine the session runs on: chrome, camoufox,
         /// terminal-browser (the owner's own browser and logins, if the host
-        /// has it running) [default: the host's `browser_engine` in host.json,
+        /// has it running), or safari (the owner's own Safari on a Mac host,
+        /// paced like a person; no screenshots, uploads, downloads or vault
+        /// fill) [default: the host's `browser_engine` in host.json,
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
@@ -502,8 +508,8 @@ pub enum BrowserCommand {
         action: Option<HandoffAction>,
         /// With `done`: the session's hash, when several are pending
         hash: Option<String>,
-        #[arg(long)]
-        reason: Option<HandoffReason>,
+        #[arg(long, value_parser = crate::browser::handoff::REASONS)]
+        reason: Option<String>,
         /// Seconds to wait for the owner (default 600)
         #[arg(long, value_name = "S")]
         within: Option<u64>,
@@ -648,6 +654,8 @@ pub enum EngineArg {
     /// their own profile; optional, from https://terminal-browser.sh
     #[value(name = "terminal-browser")]
     TerminalBrowser,
+    /// Safari, the owner's own on a Mac host
+    Safari,
 }
 
 impl EngineArg {
@@ -656,6 +664,7 @@ impl EngineArg {
             Self::Cft => "chrome",
             Self::Camoufox => "camoufox",
             Self::TerminalBrowser => crate::browser::terminal_browser::ENGINE,
+            Self::Safari => "safari",
         }
     }
 }
@@ -673,26 +682,6 @@ pub enum ActAction {
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
 pub enum HandoffAction {
     Done,
-}
-
-#[derive(clap::ValueEnum, Clone, Copy, Debug)]
-pub enum HandoffReason {
-    Captcha,
-    #[value(name = "2fa")]
-    TwoFactor,
-    Passkey,
-    Signin,
-}
-
-impl HandoffReason {
-    pub fn name(self) -> &'static str {
-        match self {
-            HandoffReason::Captcha => "captcha",
-            HandoffReason::TwoFactor => "2fa",
-            HandoffReason::Passkey => "passkey",
-            HandoffReason::Signin => "signin",
-        }
-    }
 }
 
 #[derive(Subcommand, Debug)]
@@ -1091,7 +1080,8 @@ pub enum RulesCommand {
 #[derive(Args, Debug)]
 pub struct BrowserWorkerArgs {
     /// The engine to launch: cft or camoufox; or terminal-browser, which
-    /// is not launched but attached to (`--cdp-port`, `--target`)
+    /// is not launched but attached to (`--cdp-port`, `--target`); or
+    /// safari, the owner's own, in a window of the session's
     #[arg(long)]
     pub engine: String,
     /// terminal-browser: the browser's DevTools port on 127.0.0.1
@@ -1817,13 +1807,25 @@ pub enum MessagesCommand {
 }
 
 impl MessagesCommand {
-    pub fn host(self) -> HostArg {
+    /// Its host, and whether another host on `$LATCH_HOSTS` may answer it:
+    /// not when it names a chat, message or page by one host's own ids.
+    pub fn host(self) -> (HostArg, bool) {
         match self {
-            MessagesCommand::Search { host, .. }
-            | MessagesCommand::Thread { host, .. }
-            | MessagesCommand::Chats { host, .. }
-            | MessagesCommand::Attachment { host, .. }
-            | MessagesCommand::Unreplied { host, .. } => host,
+            MessagesCommand::Search {
+                host,
+                chat_id,
+                cursor,
+                ..
+            }
+            | MessagesCommand::Thread {
+                host,
+                chat_id,
+                cursor,
+                ..
+            } => (host, chat_id.is_none() && cursor.is_none()),
+            MessagesCommand::Chats { host, cursor, .. }
+            | MessagesCommand::Unreplied { host, cursor, .. } => (host, cursor.is_none()),
+            MessagesCommand::Attachment { host, .. } => (host, false),
         }
     }
 }
@@ -1859,9 +1861,12 @@ pub enum ContactsCommand {
 }
 
 impl ContactsCommand {
-    pub fn host(self) -> HostArg {
+    /// Its host, and whether another host on `$LATCH_HOSTS` may answer it:
+    /// not a next page, whose cursor counts in one host's address book.
+    pub fn host(self) -> (HostArg, bool) {
         match self {
-            ContactsCommand::Search { host, .. } | ContactsCommand::Lookup { host, .. } => host,
+            ContactsCommand::Search { host, cursor, .. } => (host, cursor.is_none()),
+            ContactsCommand::Lookup { host, .. } => (host, true),
         }
     }
 }

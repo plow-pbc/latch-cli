@@ -913,14 +913,20 @@ final class AppModel {
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
     /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given; then Terminal shows the lead, for whatever Claude asks.
+    /// is given, else prepared to act as no one; then Terminal shows the
+    /// lead, for whatever Claude asks.
     func newTeam(in folder: String, line: AgentLine?) async throws {
         guard let kitchen else { return }
         if teams?.contains(where: { $0.cwd == folder }) == true {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line { try await giveAgent(on: line, in: folder, using: kitchen) }
+        if let line {
+            try await giveAgent(on: line, in: folder, using: kitchen)
+        } else {
+            try clearCredential(in: folder, store: kitchen.credentials)
+            try await kitchen.prepare(folder)
+        }
         try await kitchen.open(folder)
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
@@ -950,9 +956,7 @@ final class AppModel {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
-        if (try? FileManager.default.attributesOfItem(atPath: "\(home)/agent.env")) != nil {
-            throw LatchError.unreachable("\(home)/agent.env already holds an agent's credential. No agent was created.")
-        }
+        try clearCredential(in: folder, store: kitchen.credentials)
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -975,6 +979,21 @@ final class AppModel {
         } catch {
             let cause = LatchError.from(error)
             throw LatchError.unreachable("The new agent has the line, but team setup failed.", detail: cause.details ?? cause.message)
+        }
+    }
+
+    /// Refuses `folder` if its `.plow/agent.env` holds a credential, unless
+    /// it's the app's own link to one deleted when its agent was removed,
+    /// which goes; one that can't be removed refuses it too.
+    private func clearCredential(in folder: String, store: URL) throws {
+        let link = "\(folder)/.plow/agent.env"
+        guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
+        guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
+              URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/"),
+              !FileManager.default.fileExists(atPath: kept),
+              // unlink(2) removes only the link, never a folder.
+              unlink(link) == 0 else {
+            throw LatchError.unreachable("The credential path \(link) is already in use.")
         }
     }
 
@@ -1005,8 +1024,6 @@ final class AppModel {
         guard case let .success(catalog)? = await Self.result({ try await self.client.agentCatalog() }) else { return }
         agentKinds = Dictionary(catalog.kinds.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     }
-
-    func agentStartByText() async throws -> AgentStartByText { try await client.agentStartByText() }
 
     /// Each persona's photo, by its card's URL: read once a session, when an
     /// agent with that card is first shown. One that couldn't be read isn't
@@ -1109,9 +1126,26 @@ final class AppModel {
     func removeAgent(_ agent: AgentsList.Agent) async {
         guard let removed = await Self.result({ try await self.client.removeAgent(agent.uid) }) else { return }
         // Gone even if the list can't be read again just now.
-        if case .success = removed { agents?.removeAll { $0.uid == agent.uid } }
+        if case .success = removed {
+            agents?.removeAll { $0.uid == agent.uid }
+            await deleteCredential(of: agent.uid)
+        }
         await refreshAgentList()
         if case let .failure(error) = removed { agentRemoveError = error } else { agentRemoveError = nil }
+    }
+
+    /// Deletes a removed agent's credential from the app's own store, so
+    /// each team folder that links to it can be given a line again; a
+    /// credential file elsewhere stays.
+    private func deleteCredential(of uid: String) async {
+        guard let store = kitchen?.credentials else { return }
+        for kept in (try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [] {
+            let dir = store.appending(path: kept).path, file = "\(dir)/agent.env"
+            guard await Team.agentUID(in: file) == uid else { continue }
+            unlink(file)
+            rmdir(dir)
+        }
+        await refreshTeams()
     }
 
     /// Reads a host's device rule again (Activity, after a save).

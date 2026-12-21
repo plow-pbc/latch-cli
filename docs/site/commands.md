@@ -19,7 +19,12 @@ connection between the two computers. Without it, the command goes to the
 host `LATCH_HOST` names; else to this computer, if it hosts; else to your only
 host. With several hosts and none named, it stops with `host_required`.
 `--host default` is the host `latch hosts default NAME` saved on this
-computer, or for this agent.
+computer, or for this agent. One exception: when `LATCH_HOSTS` lists
+computers that serve the same accounts (`LATCH_HOSTS='mba mbp'`), a read
+(`latch google` reads, `messages` and `contacts`, except by a host's own
+`--chat-id`, `--message-id` or `--cursor`) sent to one of them goes to that host if it is online,
+else to the next online one in `LATCH_HOSTS` order, and its answer names the
+host that served it.
 
 `rules`, `vault` and `audit` work on this computer's own host, or on another
 of your hosts with `--host NAME`. Bare `latch status` reports this computer

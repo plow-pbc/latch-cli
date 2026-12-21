@@ -432,6 +432,7 @@ codes! {
     sandbox_denied: Denied,
     sandbox_failed: Failed,
     sandbox_unavailable: Failed,
+    screen_locked: Failed,
     secret_field: Denied,
     secret_in_argv: Usage,
     secret_on_page: Denied,

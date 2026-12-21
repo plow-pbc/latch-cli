@@ -1,8 +1,8 @@
-//! Once this server holds its folder's lock, hands the session each new
-//! inbound message of every chat, in order, one at a time, moving the chat's
-//! cursor once the plugin acknowledged it. Outbound messages move the
-//! cursor without a turn. A reaction someone adds is a turn too, past
-//! the cursor.
+//! Once this server holds its folder's lock, hands the session every chat's
+//! new inbound messages, those waiting in a chat as one turn, in order,
+//! moving the chat's cursor once the plugin acknowledged it. Outbound
+//! messages move the cursor without a turn. A reaction someone adds is a
+//! turn too, past the cursor.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -22,6 +22,7 @@ pub async fn run(
     receiving: Arc<Receiving>,
     inbox: Arc<Inbox>,
     folder: &Path,
+    taken: Option<String>,
 ) {
     let agent = until_ok(|| source.agent()).await;
     let Ok(fresh) = receiving.take(folder, source.base(), &agent.uid) else {
@@ -39,10 +40,15 @@ pub async fn run(
     if fresh {
         until_ok(|| start_cursors(&*source, &receiving)).await;
     }
-    tokio::join!(source.watch(), deliver(&*source, &receiving, &inbox, made));
+    tokio::join!(source.watch(), async {
+        if let Some(taken) = &taken {
+            until_ok(|| keep(&*source, &receiving, taken)).await;
+        }
+        deliver(&*source, &receiving, &inbox, made).await
+    });
 }
 
-/// Each new message of every chat, as it comes, after a note whenever
+/// The new messages of every chat, as they come, after a note whenever
 /// receiving begins. `made`: when the agent, new here, was made.
 async fn deliver(
     source: &impl Source,
@@ -69,22 +75,27 @@ async fn deliver(
             let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
                 continue;
             };
+            let Some(last) = messages.last().map(|message| message.uid.clone()) else {
+                continue;
+            };
+            let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
                     let files = save(source, &message, &receiving.files).await;
-                    // The message's own identity, so a turn offered again,
-                    // by this server or the next, is known as taken.
-                    let turn = Turn {
-                        id: format!("{}/{}", message.chat_uid, message.uid),
-                        text: render::prompt(&message, chat, &files),
-                    };
-                    tell(source, inbox, made).await;
-                    inbox.deliver(turn).await;
+                    waiting.push((message, files));
                 }
-                // Nothing later is offered until the cursor is kept: the
-                // plugin knows only the last turn it took.
-                until_ok(|| std::future::ready(receiving.advance(&chat.uid, &message.uid))).await;
             }
+            if let Some((newest, _)) = waiting.last() {
+                // The newest message's identity, so the same turn offered
+                // again, by this server or the next, is known as taken.
+                let id = format!("{}/{}", newest.chat_uid, newest.uid);
+                tell(source, inbox, made).await;
+                let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
+                inbox.deliver(Turn { id, text }).await;
+            }
+            // Nothing later is offered until the cursor is kept: the
+            // plugin knows only the last turn it took.
+            until_ok(|| std::future::ready(receiving.advance(&chat.uid, &last))).await;
         }
         // After the messages, so a reaction comes after the one it is on.
         for (event, message) in reactions.drain(..) {
@@ -92,11 +103,29 @@ async fn deliver(
                 continue;
             };
             let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
-            let text = render::prompt(&message, chat, &[]);
+            let text = render::prompt(&[(message, Vec::new())], chat, jiff::Timestamp::now());
             tell(source, inbox, made).await;
             inbox.deliver(Turn { id, text }).await;
         }
         source.changed().await;
+    }
+}
+
+/// Keeps the cursor of `taken`, a turn the session took from a server that
+/// ended before keeping it: what came since is then a turn without it.
+async fn keep(source: &impl Source, receiving: &Receiving, taken: &str) -> Result<(), Failure> {
+    let chats = source.chats().await?;
+    let Some((chat, uid)) = taken.split_once('/') else {
+        return Ok(());
+    };
+    if !chats.iter().any(|known| known.uid == chat) {
+        return Ok(());
+    }
+    let cursor = receiving.cursors().get(chat).cloned().flatten();
+    let after = source.after(chat, cursor.as_deref()).await?;
+    match after.iter().any(|message| message.uid == uid) {
+        true => receiving.advance(chat, uid),
+        false => Ok(()),
     }
 }
 
@@ -114,9 +143,7 @@ async fn tell(source: &impl Source, inbox: &Inbox, made: Option<jiff::Timestamp>
 }
 
 /// Each file on `message`, saved in `folder`, or why it couldn't be: the
-/// turn is handed over either way. Each is downloaded by a link read now:
-/// Plow's links last five minutes, and the message may have waited longer
-/// for its turn.
+/// turn is handed over either way.
 async fn save(source: &impl Source, message: &Message, folder: &Path) -> Vec<File> {
     let mut files = Vec::new();
     for attachment in &message.attachments {

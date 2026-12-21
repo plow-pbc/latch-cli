@@ -25,6 +25,10 @@ pub struct Message {
     pub direction: String,
     pub body: String,
     pub sender: Sender,
+    /// When it was sent, unless Plow's time can't be read. None on a
+    /// reaction's turn: the time Plow gives is its message's.
+    #[serde(default, rename = "created_at")]
+    pub sent: Option<jiff::Timestamp>,
     /// Plow's record of each file on the message.
     #[serde(default)]
     pub attachments: Vec<serde_json::Value>,

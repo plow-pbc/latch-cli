@@ -18,12 +18,13 @@ const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JS
 // on every ask until it is acknowledged; what was submitted and acknowledged.
 const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   connected(on)
-  const seen = { submitted: [] as string[], acked: [] as string[], order: [] as string[] }
+  const seen = { submitted: [] as string[], acked: [] as string[], order: [] as string[], lasts: [] as unknown[] }
   on('ui.status', () => ({ value: undefined }))
   on('state.set', (_, e, next) => (seen.order.push('record'), next(e)))
   on('mcp.call', (_, e) => {
-    const args = e.args as { op: string; id?: string; protocol: number }
+    const args = e.args as { op: string; id?: string; protocol: number; last?: unknown }
     expect([e.server, e.tool, args.protocol]).toEqual(['plugin:plow:plow', 'inbox', 2])
+    seen.lasts.push(args.last)
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
       if (turns[0]?.id === args.id) turns.shift()
@@ -62,6 +63,8 @@ test('a turn handed out again after a reload is acknowledged, not submitted twic
   await clock.advance(1_000)
   expect(seen.submitted).toEqual([])
   expect(seen.acked).toEqual(['t-1'])
+  // Each call names it, the ack too: either may be a new server's first.
+  expect(new Set(seen.lasts)).toEqual(new Set(['t-1']))
 })
 
 test('a note that receiving began, taken between a turn and its offer again, does not make the turn go in twice', async ($, on) => {

@@ -94,7 +94,6 @@ nonisolated struct FakeLatchClient: LatchClient {
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("a still") }
-    func agentStartByText() async throws -> AgentStartByText { try Fixtures.decode(Fixtures.startByText) }
     func removeAgent(_ uid: String) async throws {}
     func agentLines() async throws -> [AgentLine] { [] }
     func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
@@ -249,10 +248,6 @@ nonisolated enum Fixtures {
     /// A released build with a newer one published.
     static let updateAvailable = #"{"available":true,"current":150,"latest":{"build":155,"tag":"v0.1.0-155"}}"#
     static let catalog = #"{"kinds":[{"id":"exe:checkpoint","name":"Checkpoint"},{"id":"exe:clip-warden","name":"Clip Warden"},{"id":"exe:dailies","name":"Video Cuts"},{"id":"exe:danedelattre-x-manager","name":"X Manager"},{"id":"exe:fandom","name":"Fandom"},{"id":"exe:fipe","name":"Fipe"},{"id":"exe:founder-agent","name":"Founder Agent"},{"id":"exe:galahad-hackathon","name":"Joust"},{"id":"exe:hermes","name":"Hermes"},{"id":"exe:hermes-cat-paw","name":"Hermes Cat Paw"},{"id":"exe:instagram-social-selling","name":"Instagram Social Selling"},{"id":"exe:life","name":"Life Assistant"},{"id":"exe:mako","name":"Mako"},{"id":"exe:meals-planner","name":"Meals Planner"},{"id":"exe:memory-vault","name":"Memory Vault"},{"id":"exe:metabolix","name":"Metabolix"},{"id":"exe:nutrilatch","name":"NutriLatch"},{"id":"exe:parley","name":"Parley"},{"id":"exe:phoneflow-agent","name":"PhoneFlow"},{"id":"exe:pm-second-brain","name":"PM Agent"},{"id":"exe:pruce","name":"Prucê"},{"id":"exe:radar","name":"RadaR"},{"id":"exe:receiptsnap","name":"ReceiptSnap"},{"id":"exe:repro-relay","name":"Repro Relay"},{"id":"exe:saved","name":"Saved"},{"id":"exe:text-me","name":"text-me"},{"id":"exe:the-commish","name":"The Commish"},{"id":"exe:theplowtimes","name":"The Plow Times"},{"id":"exe:vela","name":"Vela"},{"id":"exe:vigia","name":"Vigia"},{"id":"exe:your-mother","name":"Your Mother"},{"id":"exe:zoen","name":"Zoen"}]}"#
-    // `agents start-by-text`, as latch builds it from Plow's /v1/signup:
-    // the public number and phrases plow.co and Plow's catalog give (the
-    // stock agent's id stands in for whichever kind holds the default).
-    static let startByText = #"{"default":"exe:openclaw","kinds":[{"id":"exe:openclaw","name":"OpenClaw","phrase":"Create an agent for me","sms_link":"sms:+16504359440?&body=Create%20an%20agent%20for%20me","smsto":"SMSTO:+16504359440:Create an agent for me"},{"id":"exe:hermes","name":"Hermes","phrase":"Set this up for me: Hermes","sms_link":"sms:+16504359440?&body=Set%20this%20up%20for%20me%3A%20Hermes","smsto":"SMSTO:+16504359440:Set this up for me: Hermes"},{"id":"exe:life","name":"Life Assistant","phrase":"Set this up for me: aiworthusing.com/agent-index/life","sms_link":"sms:+16504359440?&body=Set%20this%20up%20for%20me%3A%20aiworthusing.com%2Fagent-index%2Flife","smsto":"SMSTO:+16504359440:Set this up for me: aiworthusing.com/agent-index/life"}],"number":"+16504359440"}"#
     // An import's preview of a Chrome export (one row updating a password)
     // and that import, at the preview's `expect`: real runs.
     static let importPreview = #"{"preview":{"expect":"20b372fbab51d631bac7849e16bd8e97fa8545e1df8a297e3f458f995437038a","items":[{"changed":["password"],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":1,"title":"shop.example","url":"https://shop.example/login","username":"ada","warnings":[]},{"changed":[],"duplicate":false,"has_password":true,"has_totp":false,"kind":"login","pick":2,"title":"grocer.example","url":"https://grocer.example","username":"ada@example.com","warnings":[]}],"skipped":[{"reason":"has no website address; add it by hand as a new item if you still use it","title":"nosite"}],"source":"Chrome","vaults":[]}}"#
@@ -975,7 +970,7 @@ package enum SnapshotRunner {
         }
         // Host Settings at the default and narrowest sizes: this Mac
         // serving, stopped with an update, blocked by another latch, another
-        // host online and offline, viewer-only; and the New Agent sheet.
+        // host online and offline, viewer-only.
         let sizes = [("default", CGSize(width: 1120, height: 640)), ("narrow", narrowSize)]
         for dark in [false, true] {
             let piOffline = Fixtures.studioHosts.replacingOccurrences(
@@ -1110,21 +1105,6 @@ package enum SnapshotRunner {
                 if let error { app.stage(account: try Fixtures.decode(Fixtures.studioHosts), error: error) }
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: error == nil ? 640 : 720), dark: dark,
                                        file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
-            }
-            let app = AppModel(client: FakeLatchClient(), still: true)
-            app.stage(status: try Fixtures.decode(Fixtures.serving))
-            app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
-            let start: AgentStartByText = try Fixtures.decode(Fixtures.startByText)
-            let stock = NewAgent()
-            stock.stage(start)
-            let life = NewAgent()
-            life.stage(start)
-            life.kind = "exe:life"
-            let failed = NewAgent()
-            failed.fail(.failed(LatchFailure(code: "plow_unreachable", message: "could not reach Plow")))
-            for (name, flow) in [("20-new-agent-text", stock), ("20-new-agent-text-community", life), ("20-new-agent-text-failed", failed)] {
-                try await render(NewAgentSheet(flow: flow).environment(app), size: CGSize(width: 560, height: 460), dark: dark,
-                                 file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
         }
         // The welcome entrance, mid-way.

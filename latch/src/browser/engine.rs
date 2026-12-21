@@ -306,7 +306,8 @@ fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
         .ok_or_else(|| {
             Failure::new(
                 code::bad_host_settings,
-                "host.json: browser_engine must be chrome, camoufox or terminal-browser".into(),
+                "host.json: browser_engine must be chrome, camoufox, terminal-browser or safari"
+                    .into(),
             )
         })
 }
@@ -352,6 +353,7 @@ pub fn unnamed(name: &str) -> Option<&'static str> {
         "chrome" => Some("cft"),
         "camoufox" => Some("camoufox"),
         terminal_browser::ENGINE => Some(terminal_browser::ENGINE),
+        "safari" => Some("safari"),
         _ => None,
     }
 }

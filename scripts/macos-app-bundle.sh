@@ -72,6 +72,8 @@ cat > "$bundle/Contents/Info.plist" <<PLIST
 	<string>13.0</string>
 	<key>NSFileProviderDomainUsageDescription</key>
 	<string>Plow reads and writes files in your cloud folders, such as Dropbox, Google Drive and iCloud Drive, when your agents ask and your rules allow it. Reading a file that is only in the cloud downloads it to this Mac. Changes Plow makes may sync to your other devices and to anyone the folder is shared with.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Plow opens and reads pages in a Safari window of its own when an agent's session uses your Safari.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Plow uses your local network so your agents can connect to this Mac directly and, when your rules let them, reach devices on your network. The connection between your agents and this Mac is encrypted end to end.</string>
 </dict>

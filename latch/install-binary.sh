@@ -137,7 +137,7 @@ while [ $# -gt 0 ]; do
       printf '%s\n' "$usage" '' \
         'Without a binary path, installs the latch next to this script.' \
         'Options may appear before or after the binary path.' \
-        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch with --client-only or if it exists (even empty) unless all it holds is agents/, else ~/.plow/host.' \
+        'Binary directory defaults to ~/.local/bin; state and plugins default to $LATCH_STATE_DIR, else ~/.latch with --client-only, else the default of the latch being installed.' \
         'The browser engine defaults to Camoufox; --browser chrome|camoufox' \
         'names the engines instead (repeat it for both), --no-browser installs none.' \
         '--client-only installs latch alone, for a machine that only asks hosts;' \
@@ -191,15 +191,6 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-# As latch picks it: an existing ~/.latch (even empty) unless it holds only agents/, else
-# ~/.plow/host for a host. A client-only install keeps ~/.latch, where Plow's
-# plugin looks for its mark.
-state_given=${state_dir:+1}
-if [ -z "$state_given" ]; then
-  state_dir="${HOME%/}/.latch"
-  { [ -e "$state_dir" ] && [ "$(ls -A "$state_dir" 2>/dev/null)" != agents ]; } \
-    || [ -n "$client_only" ] || state_dir="${HOME%/}/.plow/host"
-fi
 if [ -n "$client_only" ]; then
   [ -z "$browsers" ] || die "--client-only installs no browser, so --browser can't be given"
 elif [ -n "$no_browser" ]; then
@@ -208,6 +199,8 @@ elif [ -z "$browsers" ]; then
   browsers=camoufox
 fi
 [ -f "$src" ] && [ -x "$src" ] || die "$src is not an executable file"
+# Run as the file it is, never looked up on PATH.
+case "$src" in */*) ;; *) src=./$src ;; esac
 
 dest="$bin_dir/latch"
 # On macOS, the app bundle the binary (or the link to it) sits in, if any.
@@ -226,6 +219,13 @@ if [ "$(uname -s)" = Darwin ]; then
   case "$inner" in
     *.app/Contents/MacOS/*) app=${inner%/Contents/MacOS/*} ;;
   esac
+fi
+# latch picks the state folder, once macOS is known to run it. A client-only
+# install keeps ~/.latch, where Plow's plugin looks for its mark.
+state_given=${state_dir:+1}
+if [ -z "$state_given" ]; then
+  state_dir="${HOME%/}/.latch"
+  [ -n "$client_only" ] || state_dir=$(unset LATCH_STATE_DIR; "$src" state-dir) || die "$src could not name its state folder; nothing was installed"
 fi
 # A folder this user can't write, such as /.local/bin for a user whose HOME
 # is /, is refused before anything changes.

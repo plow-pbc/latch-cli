@@ -412,28 +412,34 @@ impl Browsers {
     ) -> Result<(String, Arc<Entry>), Failure> {
         // A session that idled out leaves its profile now, not at the sweep.
         self.sweep().await;
-        let in_use = if engine == terminal_browser::ENGINE {
-            None
-        } else {
-            // Made only once the engine checks out (`start`).
-            let profile = super::profile::of(&self.state_dir, principal, engine)?;
-            if !self
-                .in_use
-                .lock()
-                .expect("in use lock")
-                .insert(profile.clone())
+        let (profile, lease) = match engine {
+            // One app, the owner's: one session on it per host, so no two
+            // sessions can take the same new window.
+            "safari" => (None, Some(PathBuf::from(engine))),
+            terminal_browser::ENGINE => (None, None),
+            _ => {
+                // Made only once the engine checks out (`start`).
+                let profile = super::profile::of(&self.state_dir, principal, engine)?;
+                (Some(profile.clone()), Some(profile))
+            }
+        };
+        let in_use = match lease {
+            Some(profile)
+                if !self
+                    .in_use
+                    .lock()
+                    .expect("in use lock")
+                    .insert(profile.clone()) =>
             {
                 return Err(profile_in_use(engine));
             }
-            Some(InUse {
+            lease => lease.map(|profile| InUse {
                 set: self.in_use.clone(),
                 profile,
-            })
+            }),
         };
         let launching = Instant::now();
-        let started = self
-            .start(engine, in_use.as_ref().map(|lease| lease.profile.as_path()))
-            .await;
+        let started = self.start(engine, profile.as_deref()).await;
         add_time(|phases| &mut phases.launch_ms, launching.elapsed());
         let runtime = Arc::new(started?);
         let session = Session::new(runtime.clone());
@@ -852,7 +858,7 @@ async fn answer(
     if matches!(command, "goto" | "tab")
         && let Some(url) = args["url"].as_str()
     {
-        off_web(browsers, url).await?;
+        off_web(browsers, url, entry.runtime.ready["engine"].as_str()).await?;
     }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
@@ -975,10 +981,11 @@ async fn judged_action(
 }
 
 /// Refuses an address the host's browser does not go to (another scheme,
-/// or a local address the owner has not allowed) before a session, an
-/// engine or the gatekeeper is involved. The worker checks it again.
-async fn off_web(browsers: &Browsers, url: &str) -> Result<(), Failure> {
-    let local = super::egress::local_allowed(&browsers.state_dir)?;
+/// or a local address the owner has not allowed `engine`, or any engine
+/// when it is not known yet) before a session, an engine or the
+/// gatekeeper is involved. The worker checks it again, for its own engine.
+async fn off_web(browsers: &Browsers, url: &str, engine: Option<&str>) -> Result<(), Failure> {
+    let local = super::egress::local_allowed(&browsers.state_dir, engine)?;
     let url = url.to_string();
     tokio::task::spawn_blocking(move || super::egress::requested(&url, local))
         .await
@@ -1008,7 +1015,7 @@ async fn open(
     };
     let url = args["url"].as_str();
     if let Some(url) = url {
-        off_web(browsers, url).await?;
+        off_web(browsers, url, named).await?;
     }
     if let Some(url) = url {
         let action = judged::open_site(browsers, url);
@@ -1262,6 +1269,14 @@ fn not_owner() -> Failure {
 }
 
 fn profile_in_use(engine: &str) -> Failure {
+    if engine == "safari" {
+        return Failure::new(
+            code::profile_in_use,
+            "a Safari session is already open on this host, which runs one at a time: wait for \
+             it to close"
+                .into(),
+        );
+    }
     let mut failure = Failure::new(
         code::profile_in_use,
         format!(

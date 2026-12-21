@@ -77,9 +77,14 @@ impl Cli {
         let name = self.source.program;
         let path = home.join(".local/bin").join(name);
         let tag = self.latest().await?;
+        // The retired Python kitchen's link into its `claude-kitchen` uv
+        // tool says no build, and Kitchen's installer won't replace it.
+        let retired = std::fs::read_link(&path)
+            .is_ok_and(|target| target.ends_with("claude-kitchen/bin/kitchen"));
         let newest = build_in(&tag);
-        if !path.is_file() {
-            self.install(state, home, &tag).await?;
+        if retired || !path.is_file() {
+            self.install(state, home, &tag, retired.then_some(&path))
+                .await?;
         } else if super::newer(newest, build(&path).await?) {
             match self.updates_itself {
                 true => {
@@ -90,7 +95,7 @@ impl Cli {
                     )
                     .await?
                 }
-                false => self.install(state, home, &tag).await?,
+                false => self.install(state, home, &tag, None).await?,
             }
         }
         let build = build(&path).await?;
@@ -117,11 +122,18 @@ impl Cli {
         Ok(tag)
     }
 
-    /// Runs release `tag`'s install.sh, once its signed `SHA256SUMS` lists it.
-    async fn install(&self, state: &StateDir, home: &Path, tag: &str) -> Result<(), Failure> {
+    /// Runs release `tag`'s install.sh, once its signed `SHA256SUMS` lists
+    /// it, removing the link `replacing` just before (its target stays).
+    async fn install(
+        &self,
+        state: &StateDir,
+        home: &Path,
+        tag: &str,
+        replacing: Option<&Path>,
+    ) -> Result<(), Failure> {
         let folder = format!("{}/{tag}", self.folder);
         let script = self.source.download(&folder, tag, "install.sh").await?;
-        let dir = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
+        let dir = tempfile::tempdir_in(home).map_err(|err| io_failure("a download folder", err))?;
         let path = dir.path().join("install.sh");
         std::fs::write(&path, &script).map_err(|err| io_failure("install.sh", err))?;
         let mut command = tokio::process::Command::new("sh");
@@ -132,6 +144,10 @@ impl Cli {
             // A shell whose profiles plow's installer doesn't know: PATH in
             // them is the choice of the owner's own install, not the app's.
             .env("SHELL", "/bin/sh");
+        if let Some(link) = replacing {
+            std::fs::remove_file(link)
+                .map_err(|err| io_failure(&link.display().to_string(), err))?;
+        }
         run_installer(state, &mut command, &format!("{tag}'s install.sh")).await
     }
 }

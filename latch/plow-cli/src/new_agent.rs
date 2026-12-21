@@ -111,7 +111,7 @@ pub fn make(
         );
         return Err(fail(message));
     }
-    if env.exists() {
+    if credential(&env)? {
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
             finish_create(&folder)?;
@@ -276,14 +276,19 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 
 /// For an agent just made in `folder` other than by setup, its credential
 /// in the folder's `.plow`: the folder's `.kitchen.json` and plow's plugin,
-/// as setup writes them, and its first session there delivers (`seed`).
+/// as setup writes them, and its first session there delivers (`seed`);
+/// for a folder with no credential, the `.kitchen.json` alone.
 /// With `check`, before the agent is made, it writes nothing, and fails
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
     if !check {
-        seed(folder)?;
-        crate::background::write_kitchen_json(folder)?;
+        // A team without a line has no credential, and nothing to receive.
+        let agent = credential(&folder.join(".plow/agent.env"))?;
+        if agent {
+            seed(folder)?;
+        }
+        crate::background::write_kitchen_json(folder, agent)?;
     } else if folder.join(".plow").join("setup.json").exists() {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",
@@ -291,6 +296,15 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
         )));
     }
     Ok(serde_json::json!({"target": "claude", "folder": folder}))
+}
+
+/// Whether `env` is a credential; a link to one that's gone is refused.
+fn credential(env: &Path) -> Result<bool, Failure> {
+    if env.symlink_metadata().is_ok() && !env.exists() {
+        let gone = format!("{}: can't read credential. Check the link.", env.display());
+        return Err(fail(gone));
+    }
+    Ok(env.exists())
 }
 
 /// For the agent whose credential is in `folder`'s `.plow`, just made:
@@ -666,5 +680,12 @@ esac
             fs::read_to_string(&env).unwrap(),
             "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
         );
+
+        // A link to a removed agent's credential is refused before setup is saved.
+        let home = dir.path().join("agents/lee/.plow");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
+        assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
+        assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
     }
 }

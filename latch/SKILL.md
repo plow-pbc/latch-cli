@@ -15,6 +15,15 @@ as `latch status` lists it. Branch on
 `audit` and `status --local --follow` print JSON lines instead, the first
 `hello`; `help` and `skill` print text.
 
+**Check for an error before you read a result.** A filter such as
+`2>&1 | jq '[.items[]?]'` or `2>/dev/null` turns any failure, an
+offline host's `host_offline` included, into an empty list, and the pipe
+hides latch's exit code. An empty result means nothing was found only
+when latch exited 0. When you pipe latch into a filter, test for the
+error and keep the exit code:
+`set -o pipefail; latch ... 2>&1 | jq 'if .error then .error else {host, accounts, items} end'`,
+then read each account's `status` too.
+
 ## Start
 
 - **On the host itself** (this machine runs `latch serve`), in your
@@ -44,6 +53,14 @@ as `latch status` lists it. Branch on
   every command that should go there: a command without `--host` still
   goes where it always did (`latch hosts default` says which it is). It is your own choice, kept
   in your state folder, and still say which host each answer came from.
+- **Hosts that serve the same accounts.** When `$LATCH_HOSTS` lists them
+  (say `LATCH_HOSTS='mba mbp'`), a read sent to one (`latch google` reads,
+  `messages`, `contacts`) goes to that host if it is up, else to the next
+  one up in the list's order; read `host` in the answer for the one that
+  served it, and exit 3 `host_offline` means none is up. A Google change,
+  a read by `--chat-id`, `--cursor` or `--message-id`, and every other
+  command go only to the host named: each Mac numbers messages and chats
+  its own way. Keep a message's or chat's `guid` to know it on any Mac.
 - Your login lives in a state folder: `--state-dir DIR`, else
   `$LATCH_STATE_DIR`, else `~/.latch` if it exists, unless all it holds is `agents/`, else `~/.plow/host`. Where `HOME` is not your home,
   set `LATCH_STATE_DIR` once rather than passing `--state-dir` each time.
@@ -86,7 +103,9 @@ as `latch status` lists it. Branch on
   (`latch google --help` lists them).
 - `latch browser …` drives a real browser on the host: `open` a session,
   then name its id on every later call (`latch browser --host H --session
-  ID observe`) and act on the refs it returns.
+  ID observe`) and act on the refs it returns. `--engine safari` uses the
+  owner's own Safari; opening a session on a locked Mac is
+  `screen_locked`.
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
   `--from` takes a handle, never a name: `latch contacts search --host M
@@ -116,7 +135,9 @@ one, narrow the list rather than reading all of it: `latch vault list
 --site shop.example` (the items saved for that site), `--kind card`, or
 `--search WORD` (in titles and sites, not usernames). It shows each
 item's id, kind, title, sites and a login's username, never a secret
-value, at most 50 at a time; `more` says when some are left out.
+value, at most 50 at a time, searches included; `more` says when some are
+left out. While it does, don't say an item is missing: narrow further, or
+list with `--all`.
 
 When no login is saved for the site, ask the owner for one with a phone
 link; never ask for a password in chat:
@@ -314,6 +335,8 @@ fixes it.
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
   with the cookies and sign-ins your earlier sessions left. If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
+  The profile is yours alone: signing in there signs in no other agent, so
+  the agent that will use a site must sign in itself.
 - `open` uses the host's default engine, usually Camoufox, then Chrome if
   Camoufox is unavailable. The answer's `engine` says which ran, and
   `--engine` chooses one explicitly.

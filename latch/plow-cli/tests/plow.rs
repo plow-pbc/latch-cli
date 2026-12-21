@@ -3,7 +3,7 @@
 
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 fn plow(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_plow"))
@@ -185,7 +185,9 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
 // its first session there starts from a kept record, so what was said to
 // it before is delivered. Asked first with --check, it writes nothing, and
 // refuses a setup unfinished there, which is setup's to finish.
-// Settings that aren't a JSON object are refused, never replaced.
+// Settings that aren't a JSON object are refused, never replaced. A folder
+// with no credential, a team without a line, is set up as cooks are: no
+// plow, and a latch of its own with no login.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
@@ -224,4 +226,54 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     std::fs::write(&settings, "[1]").unwrap();
     assert!(!install(&[]).status.success());
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[1]");
+
+    // A folder switched between no line and an agent keeps none of the other
+    // mode's entries, pins latch to each one's state, and keeps the person's.
+    let plugin = json!(home.join("claude/plugin/plow"));
+    let denial = json!([{"serverName": "plow"}]);
+    let mine = json!({"enabledPlugins": {"plow@plow": false}, "deniedMcpServers": denial});
+    let on = json!({"enabledPlugins": {"plow@plow": true}});
+    for mut set in [json!({}), mine, on] {
+        let owned = set.clone();
+        set["env"] = json!({"KEEP": "1"});
+        let kept = json!({"sous": {"claude": {"settings": set}}});
+        std::fs::write(&settings, kept.to_string()).unwrap();
+        for agent in [true, false, true, false] {
+            match agent {
+                true => std::fs::write(home.join("agent.env"), env).unwrap(),
+                false => std::fs::remove_file(home.join("agent.env")).unwrap(),
+            }
+            let out = install(&[]);
+            assert!(out.status.success(), "{out:?}");
+            let installed: Value =
+                serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+            let set = &installed["sous"]["claude"]["settings"];
+            let got = [
+                json!(
+                    installed["sous"]["claude"]["pluginDirs"]
+                        .as_array()
+                        .is_some_and(|d| d.contains(&plugin))
+                ),
+                set["env"]["LATCH_STATE_DIR"].clone(),
+                set["enabledPlugins"]["plow@plow"].clone(),
+                json!(set["deniedMcpServers"] == denial),
+                set["env"]["KEEP"].clone(),
+            ];
+            let want = [
+                json!(agent),
+                json!(home.join(if agent { "latch" } else { "cooks/latch" })),
+                agent
+                    .then(|| owned["enabledPlugins"]["plow@plow"].clone())
+                    .unwrap_or(json!(false)),
+                json!(!agent || owned["deniedMcpServers"] == denial),
+                json!("1"),
+            ];
+            assert_eq!(got, want, "{installed}");
+        }
+    }
+    // A link to a credential that's gone is refused, never taken for no line.
+    std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
+    let out = install(&[]);
+    let said = String::from_utf8_lossy(&out.stderr).contains("can't read credential");
+    assert!(!out.status.success() && said, "{out:?}");
 }

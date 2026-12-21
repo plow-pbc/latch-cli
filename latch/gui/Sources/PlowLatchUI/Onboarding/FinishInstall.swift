@@ -9,7 +9,7 @@ struct FinishInstallSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             if case let .failed(error)? = app.finishInstall {
-                Text("Plow Couldn't Finish Installing").font(.headline)
+                Text("Plow Couldn't Finish Setup").font(.headline)
                 ErrorText(error: error, titled: true)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack {
@@ -19,10 +19,10 @@ struct FinishInstallSheet: View {
                     .keyboardShortcut(.defaultAction)
                 }
             } else {
-                Text("Finishing Plow's Install").font(.headline)
+                Text("Finishing Setup").font(.headline)
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Plow is adding its command, Google's tools and the Messages reader to this Mac. This can take a few minutes. First-time setup can include a browser download of about 400 MB.")
+                    Text("Downloading what Plow needs.\nThis takes a few minutes the first time.")
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -45,7 +45,7 @@ enum InstallPlace {
     static func moveAlert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Move Plow to Applications"
-        alert.informativeText = "Plow can't run from the disk image or from Downloads. Drag Plow Latch to your Applications folder, then open it from there."
+        alert.informativeText = "Plow can't run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
         alert.addButton(withTitle: "Quit")
         return alert
     }

@@ -38,6 +38,7 @@ conformance!(
     a_fill_that_cannot_finish_shows_no_value_and_keeps_the_agent_out,
     observe_lists_items_by_the_frames_that_hold_fields,
     a_login_goes_on_to_its_password_stage_in_one_pause,
+    a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits,
     observe_suggests_from_hints_and_the_checks_refuse_contradictions,
     a_fill_pauses_its_own_session_and_no_other,
     a_login_after_an_edit_fills_the_new_password,
@@ -534,6 +535,16 @@ impl Harness {
     }
 }
 
+/// The test site's login: a username and a password for shop.example.
+fn shop_login() -> Item {
+    item(
+        LOGIN,
+        "Shop",
+        &["shop.example"],
+        &[("username", "ada@shop.example"), ("password", PASSWORD)],
+    )
+}
+
 fn find(result: &Value, role: &str, name: &str) -> String {
     super::find(result, role, name)
 }
@@ -914,16 +925,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
 async fn a_fill_that_cannot_finish_shows_no_value_and_keeps_the_agent_out(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -1047,16 +1049,7 @@ async fn a_fill_that_cannot_finish_shows_no_value_and_keeps_the_agent_out(engine
 async fn a_fill_pauses_its_own_session_and_no_other(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -1290,19 +1283,50 @@ async fn observe_lists_items_by_the_frames_that_hold_fields(engine: &str) {
     h.call("close", json!({})).await.ok();
 }
 
+async fn a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits(engine: &str) {
+    let (_dir, state, _area) = test_state_alone(engine);
+    let vault = Vault::new(state.clone());
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
+    let local = format!("http://127.0.0.1:{}", site());
+    let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
+    browsers.test = Some((
+        latch(),
+        vec![(local.clone(), "https://login.shop.example".into())],
+    ));
+    let mut h = Harness::start(browsers, engine).await;
+    let page = h
+        .call(
+            "open",
+            json!({"url": format!("{local}/button-while-typed.html")}),
+        )
+        .await
+        .unwrap();
+    // The agent types a character for the page to show its button.
+    let mut typed = super::act(&format!(
+        "type {} \"x\"",
+        find(&page, "textbox", "Password")
+    ));
+    typed["plan"]["steps"][0]["literal"]["snapshot"] = page["snapshot"].clone();
+    h.call("do", typed).await.unwrap();
+    let observed = h.call("observe", json!({})).await.unwrap();
+    let (signed_in, audit) = h
+        .fill(json!({
+            "item": login.item,
+            "fields": [["password", [find(&observed, "textbox", "Password")]]],
+            "press": find(&observed, "button", "Log in"),
+            "snapshot": observed["snapshot"],
+        }))
+        .await;
+    println!("fill: {signed_in:?}; audit {}", Value::Object(audit));
+    assert_eq!(signed_in.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("password accepted"));
+    h.call("close", json!({})).await.ok();
+}
+
 async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     let (_dir, state, _area) = test_state_alone(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let (pages, provider, lookalike) = (site(), site(), site());
     let local = format!("http://127.0.0.1:{pages}");
     let provider_origin = format!("http://localhost:{provider}");
@@ -2544,16 +2568,7 @@ mod mac {
 async fn only_a_layer_of_its_own_covers_a_field_and_the_refusal_names_it(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let (pages, prompt) = (site(), site());
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -2725,16 +2740,7 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
 async fn a_login_is_typed_with_the_engines_own_keys(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -2826,16 +2832,7 @@ async fn a_login_is_typed_with_the_engines_own_keys(engine: &str) {
 async fn no_long_part_of_a_typed_secret_goes_into_an_address(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -2870,16 +2867,7 @@ async fn no_long_part_of_a_typed_secret_goes_into_an_address(engine: &str) {
 async fn a_login_whose_page_replaces_its_email_field_still_fills_whole(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -2923,16 +2911,7 @@ async fn a_login_whose_page_replaces_its_email_field_still_fills_whole(engine: &
 async fn a_sign_in_that_bounces_says_what_the_page_shows(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
@@ -2980,16 +2959,7 @@ async fn a_sign_in_that_bounces_says_what_the_page_shows(engine: &str) {
 async fn a_sign_in_the_site_refuses_says_so(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
-    let login = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Shop",
-                &["shop.example"],
-                &[("username", "ada@shop.example"), ("password", PASSWORD)],
-            ))
-        })
-        .unwrap();
+    let login = vault.with(|s| s.add(shop_login())).unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);

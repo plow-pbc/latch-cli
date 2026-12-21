@@ -97,10 +97,8 @@ pub fn local_target(state: &StateDir, asked: Option<&str>) -> Result<bool, Failu
     })
 }
 
-/// Resolves a saved local host without Plow or any secret; otherwise looks
-/// up the account's hosts. If Plow no longer
-/// lists this machine (an agent whose credential was rotated, say), it
-/// registers again first: a host refuses a caller Plow does not know.
+/// Resolves a saved local host without Plow or any secret; otherwise picks
+/// from the account's hosts (`directory`).
 pub async fn resolve(state: &StateDir, asked: Option<String>) -> Result<Peer, Failure> {
     let config = state.require_config()?;
     let named = named(state, asked.as_deref())?;
@@ -111,12 +109,7 @@ pub async fn resolve(state: &StateDir, asked: Option<String>) -> Result<Peer, Fa
             ..config.peer
         });
     }
-    let peers = Plow::from_state(state)?.list_peers().await?;
-    let own_key = state.public_key()?.to_string();
-    if !peers.iter().any(|peer| peer.key == own_key) {
-        login::register_again(state).await?;
-    }
-    let hosts = only_hosts(peers, &own_key);
+    let hosts = directory(state).await?;
     if let Named::NoDefault = named {
         return Err(no_default(&hosts));
     }
@@ -132,6 +125,70 @@ pub async fn resolve(state: &StateDir, asked: Option<String>) -> Result<Peer, Fa
         }
         failure
     })
+}
+
+/// The account's hosts as Plow lists them, this machine marked. If Plow
+/// no longer lists this machine (an agent whose credential was rotated,
+/// say), it registers again first: a host refuses a caller Plow does not know.
+async fn directory(state: &StateDir) -> Result<Vec<Peer>, Failure> {
+    let peers = Plow::from_state(state)?.list_peers().await?;
+    let own_key = state.public_key()?.to_string();
+    if !peers.iter().any(|peer| peer.key == own_key) {
+        login::register_again(state).await?;
+    }
+    Ok(only_hosts(peers, &own_key))
+}
+
+/// Like `resolve`, for a read of accounts several hosts serve alike (a
+/// Google account): a host on `$LATCH_HOSTS` stands in for the others
+/// there. `asked` is tried first, then the rest of the list in its order,
+/// and the first one up is chosen: this machine while its host answers on
+/// its socket, another while Plow doesn't list it offline. With all of them
+/// down, nothing is dialed.
+pub async fn resolve_shared(state: &StateDir, asked: Option<String>) -> Result<Peer, Failure> {
+    let asked = pinned(state, asked)?;
+    let list = std::env::var("LATCH_HOSTS").unwrap_or_default();
+    let names = stand_ins(asked.as_deref(), &list);
+    if names.len() < 2 {
+        return resolve(state, asked).await;
+    }
+    let config = state.require_config()?;
+    let hosts = directory(state).await?;
+    for name in &names {
+        if *name == config.peer.name {
+            if crate::lifecycle::listening(&crate::transport::local_socket_path(&state.path)) {
+                return Ok(Peer {
+                    this_machine: true,
+                    ..config.peer
+                });
+            }
+        } else if let Some(host) = hosts
+            .iter()
+            .find(|host| host.name == *name && host.online != Some(false))
+        {
+            return Ok(host.clone());
+        }
+    }
+    let message = format!(
+        "no available host among {}; nothing was sent. Start `latch serve` on one of them",
+        names.join(", ")
+    );
+    Err(Failure::new(code::host_offline, message))
+}
+
+/// The hosts to try for `asked`: it alone, unless `list` (names split on
+/// spaces or commas) holds it; then it first and the rest of `list` after.
+fn stand_ins<'a>(asked: Option<&'a str>, list: &'a str) -> Vec<&'a str> {
+    let list: Vec<&str> = list
+        .split([' ', ','])
+        .filter(|name| !name.is_empty())
+        .collect();
+    match asked {
+        Some(asked) if list.contains(&asked) => std::iter::once(asked)
+            .chain(list.into_iter().filter(|name| *name != asked))
+            .collect(),
+        _ => asked.into_iter().collect(),
+    }
 }
 
 /// What a saved default host does, said with it.
@@ -295,5 +352,19 @@ mod tests {
             "unknown_host"
         );
         assert_eq!(pick(None, &[]).unwrap_err().code, "no_host");
+    }
+
+    #[test]
+    fn a_host_on_latch_hosts_is_tried_first_then_the_rest_of_the_list() {
+        for (asked, list, expected) in [
+            (None, "mba mbp", &[][..]),
+            (Some("mba"), "", &["mba"][..]),
+            (Some("Ada's Mac"), "mba mbp", &["Ada's Mac"][..]),
+            (Some("mba"), "mba mbp", &["mba", "mbp"][..]),
+            (Some("mbp"), "mba,mbp", &["mbp", "mba"][..]),
+            (Some("pi"), "mba mbp", &["pi"][..]),
+        ] {
+            assert_eq!(stand_ins(asked, list), expected, "{asked:?} {list:?}");
+        }
     }
 }

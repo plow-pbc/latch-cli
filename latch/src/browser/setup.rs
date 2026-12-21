@@ -59,6 +59,10 @@ pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
                 .to_string(),
         ));
     }
+    if matches!(engine, EngineArg::Safari) {
+        let setup = "Safari: Develop > Allow JavaScript from Apple Events; macOS asks for the rest";
+        return Ok(json!({"engine": "safari", "setup": setup}));
+    }
     if matches!(engine, EngineArg::TerminalBrowser) {
         return Ok(json!({
             "engine": terminal_browser::ENGINE,
@@ -79,7 +83,7 @@ pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
             CAMOUFOX.verified(&state.path)?;
             (&CAMOUFOX.version, CAMOUFOX.folder(&state.path))
         }
-        EngineArg::TerminalBrowser => unreachable!("external engine"),
+        EngineArg::TerminalBrowser | EngineArg::Safari => unreachable!("external engine"),
     };
     Ok(json!({"engine": name, "version": version, "folder": folder}))
 }

@@ -4,6 +4,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::thread;
@@ -146,6 +147,7 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
+        .env_remove("LATCH_HOSTS")
         .env_remove("LATCH_TRACE")
         .env_remove("LATCH_STATE_DIR")
         .arg("--state-dir")
@@ -319,6 +321,18 @@ fn me(name: &str) -> (u16, Value) {
 
 fn body(request: &str) -> Value {
     serde_json::from_str(request.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+}
+
+/// A device host, `name`, that Plow lists offline, as `peers` holds it.
+fn offline_peer(name: &str, key: char, relay: &str) -> (Value, String) {
+    let mut asleep = peer(
+        json!(key.to_string().repeat(64)),
+        name,
+        "device",
+        json!(relay),
+    );
+    asleep["online"] = json!(false);
+    (asleep, "owner-login".to_string())
 }
 
 fn peer(key: Value, name: &str, kind: &str, relay_url: Value) -> Value {
@@ -516,6 +530,42 @@ fn latch_state_dir_names_the_state_folder_a_home_does_not() {
         status(&empty, None, None)["state_dir"],
         json!(empty.join(".latch"))
     );
+}
+
+/// The installer's query prints the default folder's path alone, even one
+/// whose format every other command refuses, and makes nothing.
+#[test]
+fn state_dir_prints_the_state_folder_without_reading_or_making_it() {
+    let dir = test_dir();
+    let home = dir.path().canonicalize().unwrap();
+    let asked = || {
+        let output = latch_process()
+            .env("HOME", &home)
+            .env_remove("LATCH_STATE_DIR")
+            .arg("state-dir")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let host = format!("{}\n", home.join(".plow/host").display());
+    assert_eq!(asked(), host);
+    assert!(!home.join(".plow").exists());
+    let earlier = home.join(".latch");
+    fs::create_dir_all(earlier.join("agents")).unwrap();
+    assert_eq!(asked(), host);
+    fs::write(earlier.join("latch.json"), r#"{"format": 999}"#).unwrap();
+    assert_eq!(asked(), format!("{}\n", earlier.display()));
+    assert_eq!(fs::read_dir(&earlier).unwrap().count(), 2);
+
+    // A home that is not UTF-8 comes back byte for byte.
+    let output = latch_process()
+        .env("HOME", std::ffi::OsStr::from_bytes(b"/nonexistent/\xff"))
+        .env_remove("LATCH_STATE_DIR")
+        .arg("state-dir")
+        .output()
+        .unwrap();
+    assert_eq!(output.stdout, b"/nonexistent/\xff/.plow/host\n");
 }
 
 #[test]
@@ -3507,9 +3557,9 @@ fn status_asks_every_host_for_its_plugins_at_once_and_in_time() {
             let listed = peer(key, name, "device", json!(relay));
             state.peers.push((listed, "owner-login".to_string()));
         }
-        let mut asleep = peer(json!("d".repeat(64)), "asleep", "device", json!(relay));
-        asleep["online"] = json!(false);
-        state.peers.push((asleep, "owner-login".to_string()));
+        state
+            .peers
+            .push(offline_peer("asleep", 'd', relay.as_str()));
     }
     let rows = |status: &Value| -> Vec<(String, Value, Value)> {
         status["hosts"]
@@ -13160,4 +13210,97 @@ fn big_1pux(path: &Path) {
         }
     }
     zip.finish().unwrap();
+}
+
+/// Every command aimed at a host Plow lists offline fails at once with
+/// exit 3 `host_offline` on stderr and nothing on stdout, so no reader can
+/// take an empty answer for one that was checked.
+#[test]
+fn every_command_on_an_offline_host_fails_with_host_offline() {
+    let plow = LivePlow::start();
+    let dir = test_dir();
+    let state = owner_host_on(&plow, dir.path());
+    let nowhere = "http://127.0.0.1:9/";
+    {
+        let peers = &mut plow.state.lock().unwrap().peers;
+        peers.push(offline_peer("asleep", 'd', nowhere));
+        peers.push(offline_peer("dozing", 'e', nowhere));
+        // Online, with a key no endpoint can have: dialing it fails at once.
+        let awake = peer(json!("f"), "awake", "device", json!(nowhere));
+        peers.push((awake, "owner-login".to_string()));
+    }
+    let local = dir.path().join("got");
+    let local = local.to_str().unwrap();
+    let commands: &[&[&str]] = &[
+        &[
+            "google", "--host", "asleep", "--", "gmail", "search", "anything",
+        ],
+        &[
+            "google", "--host", "asleep", "--", "gmail", "thread", "get", "t1",
+        ],
+        &["google", "--host", "asleep", "--", "calendar", "events"],
+        &["messages", "search", "--host", "asleep", "anything"],
+        &["messages", "chats", "--host", "asleep"],
+        &["contacts", "search", "--host", "asleep", "Ada"],
+        &["file", "get", "--host", "asleep", "/tmp/x", local],
+        &["exec", "--host", "asleep", "--", "true"],
+        &["browser", "sessions", "--host", "asleep"],
+        &["browser", "open", "--host", "asleep", "https://example.com"],
+        &["audit", "--host", "asleep"],
+        &["vault", "list", "--host", "asleep"],
+        &["status", "--host", "asleep"],
+    ];
+    for args in commands {
+        let output = latch(&state, args, &[]);
+        assert_eq!(output.status.code(), Some(3), "{args:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+        let error = one_error_line(&String::from_utf8_lossy(&output.stderr), Some(3));
+        assert_eq!(error["error"]["code"], "host_offline", "{args:?}: {error}");
+    }
+
+    // A read on a host `$LATCH_HOSTS` lists goes to the first of the list
+    // that is up: not this machine, whose host isn't running, but `awake`.
+    // A change, a read by one host's own ids, and every other command go
+    // only where they're sent.
+    let host_error = |args: &[&str], list: &str| {
+        let output = latch(&state, args, &[("LATCH_HOSTS", Path::new(list))]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        one_error_line(&stderr, output.status.code())["error"].take()
+    };
+    let google = |host: &str, verb: &[&str], list: &str| {
+        host_error(
+            &[&["google", "--host", host, "--"][..], verb].concat(),
+            list,
+        )
+    };
+    let (search, send) = (["gmail", "search", "x"], ["gmail", "send", "--to", "a@b.c"]);
+    // A socket left by a crashed host, which nothing answers on.
+    drop(std::os::unix::net::UnixListener::bind(state.join("serve-v4.sock")).unwrap());
+    let error = google("asleep", &search, "asleep host gone awake");
+    assert_eq!(error["host"], "awake", "{error}");
+    assert_ne!(error["code"], "host_offline", "{error}");
+    let error = google("asleep", &search, "asleep dozing");
+    assert_eq!(error["code"], "host_offline", "{error}");
+    assert!(error.to_string().contains("asleep, dozing"), "{error}");
+    fs::write(state.join("default-host"), "asleep").unwrap();
+    let error = google("default", &search, "asleep awake");
+    assert_eq!(error["host"], "awake", "{error}");
+    let error = google("asleep", &send, "asleep awake");
+    assert_eq!(error["host"], "asleep", "{error}");
+    for (words, served) in [
+        ("messages search -- --cursor", "awake"),
+        ("messages unreplied", "awake"),
+        ("contacts search Ada", "awake"),
+        ("contacts lookup +15550000001", "awake"),
+        ("messages thread --chat-id 5", "asleep"),
+        ("messages chats --cursor c", "asleep"),
+        ("messages attachment --message-id 7", "asleep"),
+        ("contacts search --cursor c", "asleep"),
+        ("vault list", "asleep"),
+    ] {
+        let mut args: Vec<&str> = words.split_whitespace().collect();
+        args.splice(2..2, ["--host", "asleep"]);
+        let error = host_error(&args, "asleep awake");
+        assert_eq!(error["host"], served, "{words}: {error}");
+    }
 }
