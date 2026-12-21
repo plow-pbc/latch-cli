@@ -107,6 +107,9 @@ struct TeamSheetView: View {
                 }
             }
             .formStyle(.grouped)
+            // A grouped form scrolls, so the sheet, opened at its least
+            // height, would show none of it.
+            .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button("Cancel") { app.close(.team(flow)) }

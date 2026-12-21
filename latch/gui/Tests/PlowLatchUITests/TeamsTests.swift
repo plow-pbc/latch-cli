@@ -148,9 +148,4 @@ struct TeamsTests {
         #expect(Set(given.keys) == ["HOME", "PATH"])
         #expect(given["PATH"]?.hasSuffix(":/bin") == true)
     }
-
-    // New Agent's wait names the page the agent shows up on.
-    @Test func newAgentSaysWhereTheAgentShowsUp() {
-        #expect(NewAgent.waiting.contains(AccountPage.agents.title))
-    }
 }

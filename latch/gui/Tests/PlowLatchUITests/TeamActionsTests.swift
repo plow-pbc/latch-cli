@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import PlowLatchUI
@@ -71,14 +73,17 @@ final class TeamActionsTests {
     let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams-\(UUID().uuidString.prefix(8))").standardized.path
     let latch = Latch(), runner = Runner()
     var opened: [URL] = []
-    lazy var app: AppModel = {
+    lazy var app = makeApp()
+
+    /// The app as launched, a new one each time.
+    func makeApp() -> AppModel {
         var kitchen = runner.kitchen
         kitchen.scripts = URL(filePath: folder)
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
         let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.open = { [unowned self] in opened.append($0) }
         return app
-    }()
+    }
 
     deinit { try? FileManager.default.removeItem(atPath: folder) }
 
@@ -142,8 +147,32 @@ final class TeamActionsTests {
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["ls"])] && opened.isEmpty)
     }
 
+    // New Team and Give It a Line open tall enough to show their form,
+    // not at the least height a scrolling form allows, and grow with it.
+    @Test(arguments: [false, true]) func theSheetOpensShowingItsForm(forTeam: Bool) {
+        let flow = TeamSheet(team: forTeam ? Team(id: "t1", name: "research", cwd: folder, running: false) : nil, home: folder)
+        let sheet = NSHostingController(rootView: TeamSheetView(flow: flow).environment(app))
+        sheet.sceneBridgingOptions = []
+        let main = NSViewController()
+        main.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        // Off every display, as other tests' windows are: one on a display
+        // would be the window a timed hook waits on.
+        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 800, height: 600), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        window.contentViewController = main
+        main.presentAsSheet(sheet)
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        defer { main.dismiss(sheet); window.orderOut(nil) }
+        for lines in [nil, latch.lines] {
+            flow.lines = lines
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            #expect(abs(sheet.view.frame.height - sheet.view.fittingSize.height) < 8)
+        }
+    }
+
     // No free line: the sheet says so and can't give one, and a new team
-    // is made without one, opened in its folder, then shown in Terminal.
+    // is made without one, its folder prepared by plow (its lead with no
+    // login of anyone's), opened, then shown in Terminal.
     @Test func noFreeLineIsSaidAndTheTeamIsMadeWithoutOne() async throws {
         latch.lines.removeAll()
         let sheet = TeamSheet(home: folder)
@@ -162,7 +191,9 @@ final class TeamActionsTests {
         await sheet.submit(app: app)
         #expect(sheet.error == nil)
         #expect(latch.said.isEmpty)
-        #expect(runner.runs == [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: "\(folder)/Plow/agents/research"), ToolRun(arguments: ["ls"])])
+        let team = "\(folder)/Plow/agents/research"
+        #expect(runner.runs == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
+                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
@@ -186,7 +217,9 @@ final class TeamActionsTests {
     }
 
     // plow failing once the line is taken: said so, plow's words kept, the
-    // agent listed for removal, and no Terminal.
+    // agent listed for removal, and no Terminal. Once it's removed, though
+    // Kitchen never listed the folder and the app was opened again since,
+    // the folder can take a line again.
     @Test func setupFailingAfterTheLineIsTakenSaysSo() async throws {
         runner.failing = "\(folder)/research"
         let error = await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
@@ -195,6 +228,36 @@ final class TeamActionsTests {
         // Nor is a second line taken there: the folder holds a credential.
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
         #expect(latch.said.count == 1)
+        let agent = try #require(app.agents?.first)
+        app = makeApp()
+        await app.removeAgent(agent)
+        runner.failing = nil
+        try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
+        #expect(latch.said.count == 3 && app.teams?.first?.agentUID == "a9")
+    }
+
+    // A team without a line never takes up a credential already in its
+    // folder: New Team says so, and nothing runs.
+    @Test func noLineInAFolderHoldingACredentialIsRefused() async throws {
+        try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
+        try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.isEmpty)
+    }
+
+    // A link into the app's store goes only once its credential is gone:
+    // one another login's agent still holds, unlisted here, stays; and a
+    // link that can't be removed stops the line before it's claimed.
+    @Test(arguments: [false, true]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool) async throws {
+        let plow = "\(folder)/research/.plow", kept = "\(folder)/credentials/b7/agent.env"
+        for dir in [plow, "\(folder)/credentials/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+        if !stuck { try Data("# plow-agent-uid: b7\n".utf8).write(to: URL(filePath: kept)) }
+        try FileManager.default.createSymbolicLink(atPath: "\(plow)/agent.env", withDestinationPath: kept)
+        try Data("*\n".utf8).write(to: URL(filePath: "\(plow)/.gitignore"))
+        chmod(plow, stuck ? 0o500 : 0o700)
+        defer { chmod(plow, 0o700) }
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
+        #expect(latch.said.isEmpty && (try? FileManager.default.destinationOfSymbolicLink(atPath: "\(plow)/agent.env")) == kept)
     }
 
     // Close names the agent its team's folder names, read again if the
@@ -224,35 +287,35 @@ final class TeamActionsTests {
         #expect(FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env") == refused)
     }
 
-    // Removing an agent unlinks its credential from its team's folder, so
-    // Give It a Line shows again there; a credential file the owner put in
-    // another folder, though it names the same agent, stays.
-    @Test func removingAnAgentUnlinksItsCredentialFromItsTeam() async throws {
+    // Removing an agent deletes its credential, which its team's folder
+    // linked to, so Give It a Line shows again there; a credential file
+    // the owner put in another folder, though it names the same agent, stays.
+    @Test func removingAnAgentDeletesItsCredential() async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
         let own = "\(folder)/own/.plow/agent.env"
         try FileManager.default.createDirectory(atPath: "\(folder)/own/.plow", withIntermediateDirectories: true)
         try Data("# plow-agent-uid: a9\n".utf8).write(to: URL(filePath: own))
         runner.add(#"{"attach_command":null,"cwd":"\#(folder)/own","id":"t2","name":"own","running":false}"#)
         await app.refreshTeams()
+        let kept = try kept("\(folder)/research")
         await app.removeAgent(try #require(app.agents?.first))
-        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: "\(folder)/research/.plow/agent.env")) == nil)
-        #expect(FileManager.default.fileExists(atPath: own))
+        #expect(!FileManager.default.fileExists(atPath: kept) && FileManager.default.fileExists(atPath: own))
         #expect(app.teams?.map(\.agentUID) == [nil, "a9"])
     }
 
     // A line whose team setup failed once its credential was linked, so
     // the team was never read again with it: removing the agent still
-    // unlinks it there.
-    @Test func removingAnAgentWhoseSetupFailedUnlinksItsCredential() async throws {
+    // deletes it.
+    @Test func removingAnAgentWhoseSetupFailedDeletesItsCredential() async throws {
         let team = "\(folder)/research"
         try FileManager.default.createDirectory(atPath: team, withIntermediateDirectories: true)
         runner.add(#"{"attach_command":null,"cwd":"\#(team)","id":"t1","name":"research","running":false}"#)
         await app.refreshTeams()
         runner.failing = team
         _ = try? await app.giveLine(latch.lines[0], to: try #require(app.teams?.first))
-        _ = try kept(team)
+        let kept = try kept(team)
         await app.removeAgent(try #require(app.agents?.first))
-        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: "\(team)/.plow/agent.env")) == nil)
+        #expect(!FileManager.default.fileExists(atPath: kept))
         #expect(app.teams?.map(\.agentUID) == [nil])
     }
 }

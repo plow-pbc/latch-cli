@@ -103,8 +103,6 @@ nonisolated protocol LatchClient: Sendable {
     func logout() async throws -> LogoutResult
     /// `latch agents catalog`.
     func agentCatalog() async throws -> AgentCatalog
-    /// `latch agents start-by-text`: what to text Plow to start an agent.
-    func agentStartByText() async throws -> AgentStartByText
     /// `latch agents card UID --output FILE`: its line's contact card, a vCard.
     func agentCard(_ uid: String) async throws -> Data
     /// `latch agents remove UID --yes`: its credential stops working and
@@ -352,10 +350,6 @@ nonisolated struct LiveLatchClient: LatchClient {
         let file = folder.appending(path: "card.vcf")
         _ = try await run(["agents", "card", uid, "--output", file.path])
         return try Data(contentsOf: file)
-    }
-
-    func agentStartByText() async throws -> AgentStartByText {
-        try decode(AgentStartByText.self, try await run(["agents", "start-by-text"]))
     }
 
     func removeAgent(_ uid: String) async throws {

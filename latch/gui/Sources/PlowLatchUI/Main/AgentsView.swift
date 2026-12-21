@@ -36,7 +36,7 @@ struct TeamFailure: Equatable {
 /// team whose lead is an agent as one row, and the one picked in full:
 /// an agent with Message, a row for each host that opens its requests
 /// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop and
-/// Open in Terminal. New Agent is here too.
+/// Open in Terminal. New Team is here too.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
 
@@ -48,8 +48,6 @@ struct AgentsView: View {
                 Spacer()
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
                     .help("Start a team on this Mac")
-                Button("New Agent", systemImage: "plus") { app.sheet = .newAgent(NewAgent()) }
-                    .help("Start a cloud agent by text")
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 10)

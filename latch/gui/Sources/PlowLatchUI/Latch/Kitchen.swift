@@ -14,13 +14,12 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
 
-    /// The uid on the `# plow-agent-uid:` line of the folder's
-    /// `.plow/agent.env`, which latch writes with the credential; no other
-    /// line of it (its token) is kept.
-    static func agentUID(in folder: String) async -> String? {
+    /// The uid on the `# plow-agent-uid:` line of credential `file` (a
+    /// folder's `.plow/agent.env`), which latch writes with the credential;
+    /// no other line of it (its token) is kept.
+    static func agentUID(in file: String) async -> String? {
         let mark = "# plow-agent-uid: "
-        let lines = URL(filePath: folder).appending(path: ".plow/agent.env").lines
-        let line = try? await lines.first { $0.hasPrefix(mark) }
+        let line = try? await URL(filePath: file).lines.first { $0.hasPrefix(mark) }
         return line.map { String($0.dropFirst(mark.count)) }
     }
 }
@@ -51,7 +50,7 @@ nonisolated struct Kitchen: Sendable {
     /// the agent its lead speaks as.
     func teams() async throws -> [Team] {
         var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
-        for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: teams[i].cwd) }
+        for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: "\(teams[i].cwd)/.plow/agent.env") }
         return teams
     }
 
