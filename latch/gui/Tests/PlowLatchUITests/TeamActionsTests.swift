@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import PlowLatchUI
@@ -140,6 +142,24 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         try await app.giveLine(latch.lines[0], to: team)
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["ls"])] && opened.isEmpty)
+    }
+
+    // New Team and Give It a Line open tall enough to show their form,
+    // not at the least height a scrolling form allows, and grow with it.
+    @Test(arguments: [false, true]) func theSheetOpensShowingItsForm(forTeam: Bool) {
+        let flow = TeamSheet(team: forTeam ? Team(id: "t1", name: "research", cwd: folder, running: false) : nil, home: folder)
+        let sheet = NSHostingController(rootView: TeamSheetView(flow: flow).environment(app))
+        sheet.sceneBridgingOptions = []
+        let main = NSViewController()
+        main.view = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let window = NSWindow(contentViewController: main)
+        main.presentAsSheet(sheet)
+        defer { main.dismiss(sheet); _ = window }
+        for lines in [nil, latch.lines] {
+            flow.lines = lines
+            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            #expect(abs(sheet.view.frame.height - sheet.view.fittingSize.height) < 8)
+        }
     }
 
     // No free line: the sheet says so and can't give one, and a new team
