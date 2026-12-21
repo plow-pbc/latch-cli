@@ -122,9 +122,33 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
     let mut kept = kept_settings(folder)?;
-    let plugin = json!(home.join("claude/plugin/plow"));
-    drop_other_mode(&mut kept, agent, &plugin, &state);
     merge(&mut kept, file);
+    // Setup's own entries for the sous's other mode go: the agent's plugin
+    // without one; with one, the cooks' plow denial, only where the cooks'
+    // latch state marks a folder set up without an agent before.
+    let sous = &mut kept["sous"]["claude"];
+    if !agent {
+        let plugin = json!(home.join("claude/plugin/plow"));
+        if let Some(dirs) = sous.get_mut("pluginDirs").and_then(Value::as_array_mut) {
+            dirs.retain(|dir| *dir != plugin);
+        }
+    } else if sous["settings"]["env"]["LATCH_STATE_DIR"] == state {
+        let settings = &mut sous["settings"];
+        settings["env"]
+            .as_object_mut()
+            .map(|env| env.remove("LATCH_STATE_DIR"));
+        if settings["enabledPlugins"]["plow@plow"] == false {
+            settings["enabledPlugins"]
+                .as_object_mut()
+                .map(|on| on.remove("plow@plow"));
+        }
+        if let Some(denied) = settings
+            .get_mut("deniedMcpServers")
+            .and_then(Value::as_array_mut)
+        {
+            denied.retain(|server| *server != json!({"serverName": "plow"}));
+        }
+    }
     // A renderer chosen means Claude Code never asks which to try; the
     // person's choice, if the file has one, stands.
     let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
@@ -134,45 +158,6 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     let path = folder.join(".kitchen.json");
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
     crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
-}
-
-/// Setup's own entries for the sous's other mode, gone from the saved
-/// settings, so a folder that gains or loses its agent keeps none: with an
-/// agent, the cooks' plow denial and latch state; without, the agent's
-/// plugin. The person's own entries stay.
-fn drop_other_mode(kept: &mut Value, agent: bool, plugin: &Value, state: &Value) {
-    let Some(sous) = kept
-        .pointer_mut("/sous/claude")
-        .and_then(Value::as_object_mut)
-    else {
-        return;
-    };
-    if !agent {
-        if let Some(dirs) = sous.get_mut("pluginDirs").and_then(Value::as_array_mut) {
-            dirs.retain(|dir| dir != plugin);
-        }
-        return;
-    }
-    let Some(settings) = sous.get_mut("settings").and_then(Value::as_object_mut) else {
-        return;
-    };
-    if let Some(plugins) = settings
-        .get_mut("enabledPlugins")
-        .and_then(Value::as_object_mut)
-    {
-        plugins.remove("plow@plow");
-    }
-    if let Some(denied) = settings
-        .get_mut("deniedMcpServers")
-        .and_then(Value::as_array_mut)
-    {
-        denied.retain(|server| *server != json!({"serverName": "plow"}));
-    }
-    if let Some(env) = settings.get_mut("env").and_then(Value::as_object_mut)
-        && env.get("LATCH_STATE_DIR") == Some(state)
-    {
-        env.remove("LATCH_STATE_DIR");
-    }
 }
 
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's

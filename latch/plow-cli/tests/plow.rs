@@ -229,9 +229,18 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
 
     // A folder switched between a team without a line and one with an
     // agent, on the same file: each leaves none of the other's entries, and
-    // the person's own stay.
-    let kept = r#"{"sous":{"claude":{"settings":{"env":{"KEEP":"1"}}}}}"#;
+    // the person's own stay. Restrictions on plow the person put in a
+    // folder that never was without an agent stay too.
+    let kept = r#"{"sous":{"claude":{"settings":{"enabledPlugins":{"plow@plow":false},"deniedMcpServers":[{"serverName":"plow"}],"env":{"KEEP":"1"}}}}}"#;
     std::fs::write(&settings, kept).unwrap();
+    assert!(install(&[]).status.success());
+    let installed: Value = serde_json::from_slice(&std::fs::read(&settings).unwrap()).unwrap();
+    let set = &installed["sous"]["claude"]["settings"];
+    assert!(
+        set["enabledPlugins"]["plow@plow"] == false
+            && set["deniedMcpServers"][0]["serverName"] == "plow",
+        "{installed}"
+    );
     let plugin = serde_json::json!(home.join("claude/plugin/plow"));
     let state = serde_json::json!(home.join("cooks/latch"));
     for agent in [false, true, false] {

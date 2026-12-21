@@ -924,7 +924,7 @@ final class AppModel {
         if let line {
             try await giveAgent(on: line, in: folder, using: kitchen)
         } else {
-            try await clearCredential(in: folder, store: kitchen.credentials)
+            try clearCredential(in: folder, store: kitchen.credentials)
             try await kitchen.prepare(folder)
         }
         try await kitchen.open(folder)
@@ -956,7 +956,7 @@ final class AppModel {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
-        try await clearCredential(in: folder, store: kitchen.credentials)
+        try clearCredential(in: folder, store: kitchen.credentials)
         _ = try kitchen.program()
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -983,23 +983,18 @@ final class AppModel {
     }
 
     /// Refuses `folder` if its `.plow/agent.env` holds a credential, unless
-    /// it's the app's own link to one whose agent the account no longer has
-    /// (removed while Kitchen didn't list the folder, or the app was
-    /// closed), which goes.
-    private func clearCredential(in folder: String, store: URL) async throws {
+    /// it's the app's own link to one deleted when its agent was removed,
+    /// which goes; one that can't be removed refuses it too.
+    private func clearCredential(in folder: String, store: URL) throws {
         let link = "\(folder)/.plow/agent.env"
         guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
-        if let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
-           URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/") {
-            let uid = await Team.agentUID(in: folder)
-            if uid != nil { await refreshAgentList() }
-            if uid == nil || (agentsError == nil && agents?.contains { $0.uid == uid } == false),
-               (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == kept {
-                unlink(link)
-                return
-            }
+        guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
+              URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/"),
+              !FileManager.default.fileExists(atPath: kept),
+              // unlink(2) removes only the link, never a folder.
+              unlink(link) == 0 else {
+            throw LatchError.unreachable("\(link) already holds an agent's credential.")
         }
-        throw LatchError.unreachable("\(link) already holds an agent's credential. No agent was created.")
     }
 
     /// Asks to close `team`, naming the agent its row shows, to be removed
@@ -1135,27 +1130,22 @@ final class AppModel {
         // Gone even if the list can't be read again just now.
         if case .success = removed {
             agents?.removeAll { $0.uid == agent.uid }
-            await unlinkCredential(of: agent.uid)
+            await deleteCredential(of: agent.uid)
         }
         await refreshAgentList()
         if case let .failure(error) = removed { agentRemoveError = error } else { agentRemoveError = nil }
     }
 
-    /// Unlinks a removed agent's credential from each team folder that
-    /// links to it in the app's own store, so the folder can be given a
-    /// line again; a credential file there, or a link elsewhere, stays.
-    private func unlinkCredential(of uid: String) async {
-        guard let kitchen else { return }
-        let store = kitchen.credentials.standardizedFileURL.path + "/"
-        for team in teams ?? [] {
-            let link = "\(team.cwd)/.plow/agent.env"
-            guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
-                  URL(filePath: kept).standardizedFileURL.path.hasPrefix(store),
-                  await Team.agentUID(in: team.cwd) == uid,
-                  // Still that link after the read: not a file or folder put in its place.
-                  (try? FileManager.default.destinationOfSymbolicLink(atPath: link)) == kept else { continue }
-            // unlink(2) removes only the link, never a folder.
-            unlink(link)
+    /// Deletes a removed agent's credential from the app's own store, so
+    /// each team folder that links to it can be given a line again; a
+    /// credential file elsewhere stays.
+    private func deleteCredential(of uid: String) async {
+        guard let store = kitchen?.credentials else { return }
+        for kept in (try? FileManager.default.contentsOfDirectory(atPath: store.path)) ?? [] {
+            let dir = store.appending(path: kept).path
+            guard await Team.agentUID(in: dir, file: "agent.env") == uid else { continue }
+            unlink("\(dir)/agent.env")
+            rmdir(dir)
         }
         await refreshTeams()
     }

@@ -220,6 +220,21 @@ final class TeamActionsTests {
         #expect(runner.runs.isEmpty)
     }
 
+    // A link into the app's store goes only once its credential is gone:
+    // one another login's agent still holds, unlisted here, stays; and a
+    // link that can't be removed stops the line before it's claimed.
+    @Test(arguments: [false, true]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool) async throws {
+        let plow = "\(folder)/research/.plow", kept = "\(folder)/credentials/b7/agent.env"
+        for dir in [plow, "\(folder)/credentials/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+        if !stuck { try Data("# plow-agent-uid: b7\n".utf8).write(to: URL(filePath: kept)) }
+        try FileManager.default.createSymbolicLink(atPath: "\(plow)/agent.env", withDestinationPath: kept)
+        try Data("*\n".utf8).write(to: URL(filePath: "\(plow)/.gitignore"))
+        chmod(plow, stuck ? 0o500 : 0o700)
+        defer { chmod(plow, 0o700) }
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
+        #expect(latch.said.isEmpty && (try? FileManager.default.destinationOfSymbolicLink(atPath: "\(plow)/agent.env")) == kept)
+    }
+
     // Close names the agent its team's folder names, read again if the
     // account's list lacks it.
     @Test func closeAsksAboutTheAgentItWouldRemove() async throws {
@@ -247,35 +262,35 @@ final class TeamActionsTests {
         #expect(FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env") == refused)
     }
 
-    // Removing an agent unlinks its credential from its team's folder, so
-    // Give It a Line shows again there; a credential file the owner put in
-    // another folder, though it names the same agent, stays.
-    @Test func removingAnAgentUnlinksItsCredentialFromItsTeam() async throws {
+    // Removing an agent deletes its credential, which its team's folder
+    // linked to, so Give It a Line shows again there; a credential file
+    // the owner put in another folder, though it names the same agent, stays.
+    @Test func removingAnAgentDeletesItsCredential() async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
         let own = "\(folder)/own/.plow/agent.env"
         try FileManager.default.createDirectory(atPath: "\(folder)/own/.plow", withIntermediateDirectories: true)
         try Data("# plow-agent-uid: a9\n".utf8).write(to: URL(filePath: own))
         runner.add(#"{"attach_command":null,"cwd":"\#(folder)/own","id":"t2","name":"own","running":false}"#)
         await app.refreshTeams()
+        let kept = try kept("\(folder)/research")
         await app.removeAgent(try #require(app.agents?.first))
-        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: "\(folder)/research/.plow/agent.env")) == nil)
-        #expect(FileManager.default.fileExists(atPath: own))
+        #expect(!FileManager.default.fileExists(atPath: kept) && FileManager.default.fileExists(atPath: own))
         #expect(app.teams?.map(\.agentUID) == [nil, "a9"])
     }
 
     // A line whose team setup failed once its credential was linked, so
     // the team was never read again with it: removing the agent still
-    // unlinks it there.
-    @Test func removingAnAgentWhoseSetupFailedUnlinksItsCredential() async throws {
+    // deletes it.
+    @Test func removingAnAgentWhoseSetupFailedDeletesItsCredential() async throws {
         let team = "\(folder)/research"
         try FileManager.default.createDirectory(atPath: team, withIntermediateDirectories: true)
         runner.add(#"{"attach_command":null,"cwd":"\#(team)","id":"t1","name":"research","running":false}"#)
         await app.refreshTeams()
         runner.failing = team
         _ = try? await app.giveLine(latch.lines[0], to: try #require(app.teams?.first))
-        _ = try kept(team)
+        let kept = try kept(team)
         await app.removeAgent(try #require(app.agents?.first))
-        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: "\(team)/.plow/agent.env")) == nil)
+        #expect(!FileManager.default.fileExists(atPath: kept))
         #expect(app.teams?.map(\.agentUID) == [nil])
     }
 }

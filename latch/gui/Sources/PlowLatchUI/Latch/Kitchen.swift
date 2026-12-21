@@ -16,10 +16,10 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
 
     /// The uid on the `# plow-agent-uid:` line of the folder's
     /// `.plow/agent.env`, which latch writes with the credential; no other
-    /// line of it (its token) is kept.
-    static func agentUID(in folder: String) async -> String? {
+    /// line of it (its token) is kept. Or of `file` in `folder`.
+    static func agentUID(in folder: String, file: String = ".plow/agent.env") async -> String? {
         let mark = "# plow-agent-uid: "
-        let lines = URL(filePath: folder).appending(path: ".plow/agent.env").lines
+        let lines = URL(filePath: folder).appending(path: file).lines
         let line = try? await lines.first { $0.hasPrefix(mark) }
         return line.map { String($0.dropFirst(mark.count)) }
     }
