@@ -284,7 +284,14 @@ fn http() -> Result<reqwest::Client, Failure> {
     crate::plow::http(
         reqwest::Client::builder()
             .timeout(Duration::from_secs(300))
-            .retry(reqwest::retry::never()),
+            .retry(reqwest::retry::never())
+            // A download may move, but only to another HTTPS address.
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                match attempt.url().scheme() == "https" && attempt.previous().len() < 10 {
+                    true => attempt.follow(),
+                    false => attempt.error("a redirect that isn't HTTPS, or one too many"),
+                }
+            })),
     )
 }
 

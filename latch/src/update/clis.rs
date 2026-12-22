@@ -39,7 +39,12 @@ const TMUX: (&str, &str) = if cfg!(target_arch = "aarch64") {
     )
 };
 
-const CLAUDE_INSTALLER: &str = "https://claude.ai/install.sh";
+/// Claude Code's installer, and the sha256 of the one reviewed here, which
+/// checks what it downloads against its release's manifest.
+const CLAUDE_INSTALLER: (&str, &str) = (
+    "https://claude.ai/install.sh",
+    "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
+);
 
 /// The oldest Claude Code that kitchen can hand tickets to.
 const CLAUDE_OLDEST: [u64; 3] = [2, 1, 287];
@@ -106,11 +111,7 @@ pub(super) async fn tmux(
     path: &OsStr,
 ) -> Result<Value, Failure> {
     if find("tmux", home, path).is_none() {
-        let archive = fetch(url).await?;
-        if to_hex(&Sha256::digest(&archive)) != sha256 {
-            let message = format!("{url} is not the tmux this latch was built to install");
-            return Err(Failure::new(code::bad_download, message));
-        }
+        let archive = pinned(url, sha256, "tmux").await?;
         let dir = tempfile::tempdir_in(home).map_err(|err| io_failure("a download folder", err))?;
         let file = dir.path().join("tmux.tar.gz");
         std::fs::write(&file, &archive).map_err(|err| io_failure("tmux.tar.gz", err))?;
@@ -125,16 +126,27 @@ pub(super) async fn tmux(
     Ok(json!({"name": "tmux"}))
 }
 
+/// The file at `url`, refused unless its sha256 is `sha256`.
+async fn pinned(url: &str, sha256: &str, what: &str) -> Result<Vec<u8>, Failure> {
+    let bytes = fetch(url).await?;
+    if to_hex(&Sha256::digest(&bytes)) != sha256 {
+        let message = format!("{url} is not the {what} this latch was built to install");
+        return Err(Failure::new(code::bad_download, message));
+    }
+    Ok(bytes)
+}
+
 /// Claude Code, from its installer at `url` if there is none, or only one
-/// older than `CLAUDE_OLDEST`.
+/// older than `CLAUDE_OLDEST`; the installer runs only if its sha256 is `sha256`.
 pub(super) async fn claude(
     state: &StateDir,
-    url: &str,
+    (url, sha256): (&str, &str),
     home: &Path,
     path: &OsStr,
 ) -> Result<Value, Failure> {
     if !claude_is_current(home, path).await {
-        let (_dir, mut command) = script("bash", &fetch(url).await?, home)?;
+        let installer = pinned(url, sha256, "Claude Code installer").await?;
+        let (_dir, mut command) = script("bash", &installer, home)?;
         run_installer(state, &mut command, "Claude Code's install.sh").await?;
         if !claude_is_current(home, path).await {
             let [major, minor, patch] = CLAUDE_OLDEST;

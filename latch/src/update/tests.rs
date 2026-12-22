@@ -1038,7 +1038,9 @@ async fn claude_code_is_installed_when_missing_or_too_old() {
             "[[ -n $BASH_VERSION ]] && mkdir -p ~/.local/bin && echo \"{}\" > ~/.local/bin/claude && chmod 755 ~/.local/bin/claude\n",
             claude(version)
         );
+        let sha256 = to_hex(&Sha256::digest(script.as_bytes()));
         world.put("claude.sh", script.into_bytes());
+        sha256
     };
     let url = format!("{}/claude.sh", world.server.url);
     let installed = home.join(".local/bin/claude");
@@ -1055,14 +1057,20 @@ async fn claude_code_is_installed_when_missing_or_too_old() {
         if let Some(version) = found {
             write_executable(&owners.join("claude"), &claude(version));
         }
-        installs(leaves);
-        let answer = clis::claude(&world.state, &url, &home, owners.as_os_str()).await;
+        let sha256 = installs(leaves);
+        let answer = clis::claude(&world.state, (&url, &sha256), &home, owners.as_os_str()).await;
         assert_eq!(installed.exists(), runs, "{found:?}");
         match works {
             true => assert_eq!(answer.unwrap(), json!({"name": "claude"})),
             false => assert_eq!(answer.unwrap_err().code, "install_failed"),
         }
     }
+    // An installer that isn't the one reviewed never runs.
+    let _ = std::fs::remove_file(&installed);
+    installs("2.1.355");
+    let answer = clis::claude(&world.state, (&url, "another"), &home, "".as_ref()).await;
+    assert_eq!(answer.unwrap_err().code, "bad_download");
+    assert!(!installed.exists());
 }
 
 /// An install.sh its release's signed SHA256SUMS lists with another digest,
