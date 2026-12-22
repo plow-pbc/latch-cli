@@ -668,10 +668,9 @@ fn change_claude_config(
         Failure::new(FAILED, message)
     };
     let read = std::fs::read(config);
-    let text = read.as_ref().ok().cloned();
-    let mut settings = match read {
+    let mut settings = match &read {
         Ok(text) => {
-            serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
+            serde_json::from_slice(text).map_err(|e| not_json().detail("cause", e.to_string()))?
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !linked => serde_json::json!({}),
         Err(e) => {
@@ -691,13 +690,23 @@ fn change_claude_config(
     if settings == before {
         return Ok(());
     }
-    if std::fs::read(config).ok() != text {
+    let cant_write = |e: std::io::Error| {
+        let failure = Failure::new(FAILED, format!("Can't write {}.", config.display()));
+        failure.detail("cause", e.to_string())
+    };
+    let text = serde_json::to_string_pretty(&settings).expect("JSON") + "\n";
+    let staged = std::fs::create_dir_all(config.parent().expect("a file in a folder"))
+        .and_then(|()| crate::stage(config, text.as_bytes()))
+        .map_err(cant_write)?;
+    // Claude Code documents no lock for this file, so what it saves between
+    // this read and the rename right after is still lost.
+    if std::fs::read(config).ok() != read.ok() {
         return change_claude_config(config, folder, more);
     }
-    crate::write_file(
-        config,
-        &(serde_json::to_string_pretty(&settings).expect("JSON") + "\n"),
-    )
+    staged
+        .persist(config)
+        .map(drop)
+        .map_err(|e| cant_write(e.error))
 }
 
 /// `path` as one POSIX shell word.
