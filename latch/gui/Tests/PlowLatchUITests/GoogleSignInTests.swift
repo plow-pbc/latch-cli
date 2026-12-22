@@ -158,10 +158,10 @@ struct GoogleSignInTests {
         #expect(client.signIns == [false, false])
     }
 
-    /// Back, Skip for now, or the window closing stop latch's wait; a late
+    /// Continue, Back, or the window closing stop latch's wait; a late
     /// answer changes nothing.
     @Test func leavingGoogleStopsTheWait() async {
-        for leave in [{ (flow: Onboarding) in flow.skip() }, { $0.back() }, { $0.stopWork() }] {
+        for leave in [{ (flow: Onboarding) in flow.primary() }, { $0.back() }, { $0.stopWork() }] {
             let client = SignInClient()
             let (app, _, _) = app(client)
             let flow = app.stage(.access)
@@ -202,7 +202,7 @@ struct GoogleSignInTests {
         for shown in [Onboarding.couldNotCheck, flow.primaryTitle] + flow.googleAccounts.accounts {
             #expect(!shown.contains(canaryCode))
         }
-        flow.skip()
+        flow.primary()
         let saved = String(decoding: try PropertyListSerialization.data(fromPropertyList: memory.all, format: .xml, options: 0), as: UTF8.self)
         #expect(saved.contains("skipped"))
         #expect(!saved.contains(canaryCode))

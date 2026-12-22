@@ -76,6 +76,10 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     struct UnfinishedInstall: Decodable, Equatable {
         /// This build's own release tag.
         var tag: String
+        /// What it lacks: `latch` (the terminal command), `gog` (Google's
+        /// tools) and `messages` (the Messages reader); nil from a latch
+        /// older than the field.
+        var missing: [String]?
     }
 
     /// nil before login: logged in is this, never whether a name is known.
@@ -226,6 +230,9 @@ nonisolated struct AgentsList: Decodable, Equatable {
     struct Agent: Decodable, Equatable, Identifiable {
         struct Line: Decodable, Equatable {
             var number: String?
+            /// The name its texts arrive under, as its contact card says;
+            /// nil for an unnamed line.
+            var name: String?
             /// Its persona's contact card (a vCard, photo included); nil
             /// for an unnamed line.
             var cardUrl: String?

@@ -2,15 +2,13 @@ import Foundation
 
 /// The onboarding screens, in order.
 enum Step: String, CaseIterable, Codable {
-    /// `access` is Grant access: Contacts & Messages and Google.
+    /// `access` is Connect your apps and accounts: Google, and Messages &
+    /// contacts. `start`, Keep Plow ready, is the last: it finishes.
     case welcome, login, privacy
     /// Saved as "rules", its name when it asked for the device rule, so
     /// progress saved then still counts it passed.
     case gatekeeper = "rules"
-    case access, start, done
-
-    /// The screens a person may skip.
-    var skippable: Bool { self == .access }
+    case access, start
 }
 
 /// How a person left a screen.
@@ -37,14 +35,14 @@ struct Progress: Equatable {
     /// Where a launch lands: not logged in → Welcome until it was passed,
     /// then Log in, finished or not (a logout means setting up again);
     /// logged in and finished → the main window; logged in → the first
-    /// screen not passed yet (Done once all are).
+    /// screen not passed yet (Keep Plow ready once all are).
     func destination(loggedIn: Bool) -> Destination {
         if !loggedIn { return .onboarding(passed[.welcome] == nil ? .welcome : .login) }
         if finished { return .main }
         // Set up again walks Welcome and Log in too; a first run that is
         // logged in already is past them.
         let steps: [Step] = rerun ? [.welcome, .login, .privacy, .gatekeeper, .access, .start] : [.privacy, .gatekeeper, .access, .start]
-        return .onboarding(steps.first { passed[$0] == nil } ?? .done)
+        return .onboarding(steps.first { passed[$0] == nil } ?? .start)
     }
 
     /// "Set up again…": every screen is walked again, from Welcome, each

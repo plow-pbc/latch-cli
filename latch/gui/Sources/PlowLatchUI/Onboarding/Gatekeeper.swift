@@ -6,26 +6,23 @@ struct GatekeeperView: View {
     @Bindable var flow: Onboarding
 
     var body: some View {
-        VStack(spacing: 10) {
-            Text("Meet the Plow Gatekeeper")
-                .font(.system(size: 30, weight: .semibold))
-            Text("Your agents act unless they’d leak your data or stray from what you’ve said.")
-                .foregroundStyle(Brand.muted)
-            messageField.padding(.top, 4)
-            Text("The gatekeeper checks these examples against your message.").font(.caption).foregroundStyle(Brand.muted)
-            SampleRows(verdicts: flow.verdicts)
-            if flow.signedIn == false {
-                HStack(spacing: 10) {
-                    Text("Sign in to Plow to see the gatekeeper judge these.").foregroundStyle(Brand.muted)
-                    Button("Sign In") { flow.show(.login) }
+        StepPage(title: "Your request sets the boundaries",
+                 lead: "Plow checks agent actions against your intent and blocks steps that go beyond it.",
+                 leadFitsHeadline: true, inset: 32) {
+            VStack(spacing: 10) {
+                messageField
+                Text("The gatekeeper checks these examples against your message.").font(.caption).foregroundStyle(Brand.muted)
+                SampleRows(verdicts: flow.verdicts)
+                if flow.signedIn == false {
+                    HStack(spacing: 10) {
+                        Text("Sign in to Plow to see the gatekeeper judge these.").foregroundStyle(Brand.muted)
+                        Button("Sign In") { flow.show(.login) }
+                    }
+                    .font(.callout)
                 }
-                .font(.callout)
             }
-            Spacer(minLength: 0)
+            .multilineTextAlignment(.center)
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 32)
-        .padding(.top, 28)
         .task { if !flow.app.still { await flow.loadGatekeeper() } }
         .onChange(of: flow.sampleMessage) { flow.messageChanged() }
     }
