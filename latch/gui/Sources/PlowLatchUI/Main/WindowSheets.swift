@@ -122,7 +122,7 @@ struct AppKitSheets: SheetPresenting {
 
     /// Over `controller`'s window, what the model asks for now.
     func update(over controller: NSViewController) {
-        let wanted: Shown? = app.finishInstall != nil ? .finishInstall
+        let wanted: Shown? = app.finishing != nil ? .finishInstall
             : app.googleSignIn != nil ? .googleSignIn : app.sheet.map(Shown.sheet)
         guard wanted != shown?.what, let window = controller.view.window else { return }
         end(over: window)

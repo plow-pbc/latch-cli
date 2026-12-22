@@ -18,12 +18,15 @@ struct MainWindowTests {
         nonisolated func auditFollow(host: String?, after: String?, last: Int?) -> AsyncThrowingStream<AuditLine, Error> {
             host == nil ? lines.stream : AsyncThrowingStream { _ in }
         }
+        /// Holds setup at its first tool.
+        let installing = Gate()
+        func cli(_ name: String) async throws { await installing.wait() }
     }
 
-    private func app(_ client: some LatchClient, progress: PlowLatchUI.Progress = PlowLatchUI.Progress(passed: [.welcome: .continued], finished: true)) throws -> AppModel {
+    private func app(_ client: some LatchClient, kitchen: Kitchen? = nil, progress: PlowLatchUI.Progress = PlowLatchUI.Progress(passed: [.welcome: .continued], finished: true)) throws -> AppModel {
         let store = ProgressStore(memory: .init(), stateDir: "/s")
         store.save(progress)
-        let app = AppModel(client: client, store: store)
+        let app = AppModel(client: client, kitchen: kitchen, store: store)
         app.stage(status: try Fixtures.decode(Fixtures.serving))
         app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
         return app
@@ -53,6 +56,28 @@ struct MainWindowTests {
             try await Task.sleep(for: .milliseconds(20))
             #expect(controller.window?.toolbar?.items.map(\.itemIdentifier) == fixed, "\(place)")
         }
+    }
+
+    // Setup ending while Agent Teams shows lists this Mac's teams again, not
+    // only what they lack: kitchen may just have been installed.
+    @Test func setupEndingReadsTheTeamsAgain() async throws {
+        let state = Mutex((installed: false, lists: 0))
+        let kitchen = Kitchen(run: { _ in
+            guard state.withLock({ $0.lists += 1; return $0.installed }) else { throw LatchError.unreachable("No kitchen.") }
+            return Data(#"{"kitchens":[]}"#.utf8)
+        }, program: { URL(filePath: "/") }, missing: { state.withLock { $0.installed } ? nil : .tools })
+        let client = LiveClient(), app = try app(client, kitchen: kitchen)
+        app.place = .account(.agents)
+        let controller = open(app)
+        defer { controller.close() }
+        await waitUntil { app.teamsError != nil && app.teamsMissing == .tools }
+        let before = state.withLock { $0.lists }
+        let setup = Task { await app.setUp() }
+        await waitUntil { state.withLock { $0.lists > before } }
+        state.withLock { $0.installed = true }
+        client.installing.open()
+        await setup.value
+        await waitUntil(within: .seconds(10)) { app.teamsError == nil && app.teams == [] && app.teamsMissing == nil }
     }
 
     // The update pill shows on every place while a newer build waits, and

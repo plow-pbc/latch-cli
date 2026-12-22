@@ -26,7 +26,9 @@ final class TeamActionsTests {
             let uids = (made ? ["a9"] : []) + [other].compactMap { $0 }
             return try Fixtures.decode(#"{"agents":[\#(uids.map { #"{"kind":"own","name":"\#($0)","uid":"\#($0)"}"# }.joined(separator: ","))]}"#)
         }
-        func agentLines() async throws -> [AgentLine] { lines }
+        /// Run as the lines are read.
+        var reading: (@Sendable () async -> Void)?
+        func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
         /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
@@ -81,11 +83,11 @@ final class TeamActionsTests {
     lazy var app = makeApp()
 
     /// The app as launched, a new one each time.
-    func makeApp() -> AppModel {
+    func makeApp(still: Bool = true) -> AppModel {
         var kitchen = runner.kitchen
         kitchen.scripts = URL(filePath: folder)
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
-        let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: still)
         app.open = { [unowned self] in opened.append($0) }
         return app
     }
@@ -123,6 +125,8 @@ final class TeamActionsTests {
         // checkout.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
+        // Terminal's own PATH may lack the folder setup puts tmux in.
+        #expect(try terminal().contains("export PATH='\(NSHomeDirectory())/.local/bin:"))
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
@@ -214,44 +218,46 @@ final class TeamActionsTests {
     }
 
     // A Mac a team can't start on, as kitchen would find it, claims no
-    // line and makes nothing: the sheet says what's missing and opens
-    // Terminal on its fix, then, checked again, makes the team.
-    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tmux]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
+    // line and makes nothing: the sheet says what's missing, then,
+    // checked again once it's fixed, makes the team.
+    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tools]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
         runner.missing = missing
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
         sheet.wantsLine = true
         await sheet.load(app: app)
         await sheet.submit(app: app)
-        #expect(sheet.missing == missing && !sheet.ready && sheet.error == nil)
+        // Said where Agent Teams says it, from the same check.
+        #expect(app.teamsMissing == missing && sheet.error == nil)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
-        // Where Terminal's scripts go, as the temporary folder is.
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        app.openTeamSetup()
-        // Only what's missing, never plow's setup, which goes on to make an
-        // agent.
-        let script = try terminal()
-        for step in ["brew install tmux", "https://brew.sh", "claude auth login", "Switch back to Plow"] {
-            #expect(script.contains(step))
-        }
-        // Claude's installer runs only once downloaded whole, from where it
-        // was saved.
-        let lines = script.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        let download = try #require(lines.firstIndex { $0.contains("https://claude.ai/install.sh") })
-        #expect(lines[download].hasSuffix(#"-o "$dir/install.sh" || exit"#) && lines[download + 1] == #"bash "$dir/install.sh" || exit"#)
-        #expect(!script.contains("plow setup") && !script.contains("| bash"))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
         latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
-        await sheet.recheck(app: app)
-        #expect(sheet.missing == missing && sheet.line == nil)
+        await sheet.load(app: app, again: true)
+        #expect(sheet.line == nil)
         runner.missing = nil
-        await sheet.recheck(app: app)
-        #expect(sheet.missing == nil && sheet.line == nil && !sheet.ready)
+        await sheet.load(app: app, again: true)
+        #expect(await app.teamNeeds() == nil && sheet.line == nil && !sheet.ready)
         sheet.line = "ln_3"
         await sheet.submit(app: app)
         #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
+    }
+
+    // Start asks the same first: with something missing kitchen isn't told
+    // to start, and the page says what's missing, not that Start failed.
+    @Test func aTeamThatCantStartHereIsNotStarted() async {
+        let team = Team(id: "t1", name: "samson", cwd: "\(folder)/samson", running: false)
+        runner.missing = .claude
+        await app.setRunning(team, true)
+        #expect(app.teamsMissing == .claude && app.teamFailure == nil && app.teamsBusy.isEmpty)
+        #expect(runner.runs == [ToolRun(arguments: ["ls"])])
+        // Stop needs none of it.
+        await app.setRunning(team, false)
+        #expect(runner.runs.contains(ToolRun(arguments: ["suspend", "--kitchen-id", "t1"])))
+        runner.missing = nil
+        await app.setRunning(team, true)
+        #expect(app.teamsMissing == nil && runner.runs.contains { $0.arguments.first == "open" })
     }
 
     // A line taken while the sheet checks, as a second return from
@@ -264,22 +270,108 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
-    // The checks are kitchen's: tmux and claude on its PATH, and Claude
-    // Code saying it's signed in.
-    @Test func whatATeamNeedsIsFoundAsKitchenFindsIt() async throws {
+    // Lines read again, as each return to Plow does, hide the picker until
+    // they're in; a read that ends late, the sheet's first or another, as
+    // the sheet checks, never swaps the line picked since for another.
+    @Test(arguments: [false, true]) func aLateReadNeverSwapsTheLinePicked(again: Bool) async throws {
+        latch.lines[1] = AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true)
+        let sheet = TeamSheet(team: Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), home: folder)
+        if again {
+            await sheet.load(app: app)
+            #expect(sheet.line == "ln_1")
+        }
+        let begun = Gate(), release = Gate()
+        latch.reading = { await begun.open(); await release.wait() }
+        let late = Task { await sheet.load(app: app, again: again) }
+        await begun.wait()
+        #expect(sheet.lines == nil && !sheet.ready)
+        latch.reading = nil
+        await sheet.load(app: app, again: true)
+        sheet.line = "ln_3"
+        runner.checking = { await release.open(); await late.value }
+        await sheet.submit(app: app)
+        #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
+    }
+
+    // The sheet's first read, ending while the lines are read again, keeps
+    // the line picked between them.
+    @Test func aLateFirstReadKeepsTheLinePickedAsAnotherRuns() async {
+        latch.lines[1] = AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true)
+        let sheet = TeamSheet(home: folder)
+        let begun = [Gate(), Gate()], release = [Gate(), Gate()]
+        latch.reading = { await begun[0].open(); await release[0].wait() }
+        let first = Task { await sheet.load(app: app) }
+        await begun[0].wait()
+        latch.reading = nil
+        await sheet.load(app: app, again: true)
+        sheet.line = "ln_3"
+        latch.reading = { await begun[1].open(); await release[1].wait() }
+        let another = Task { await sheet.load(app: app, again: true) }
+        await begun[1].wait()
+        release[0].open()
+        await first.value
+        #expect(sheet.line == "ln_3")
+        release[1].open()
+        await another.value
+        #expect(sheet.line == "ln_3")
+    }
+
+    // Agent Teams, under the sheet, does the checking as it opens: what it
+    // found still shows once the sheet has come and gone.
+    @Test func theSheetLeavesWhatsMissingAsAgentTeamsFoundIt() async {
+        let app = makeApp(still: false)
+        app.stage(teams: [], missing: .claudeSignIn)
+        runner.missing = .claude
+        let flow = TeamSheet(home: folder)
+        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(app))
+        // Its content put in, off every display again.
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        window.orderFrontRegardless()
+        #expect(window.screen == nil)
+        await waitUntil { flow.lines != nil }
+        window.close()
+        #expect(app.teamsMissing == .claudeSignIn)
+    }
+
+    // A check that's stopped, as a page left stops it, leaves what the last
+    // one found.
+    @Test func aStoppedCheckLeavesWhatWasFound() async {
+        runner.missing = .claudeSignIn
+        #expect(await app.teamNeeds() == .claudeSignIn)
+        runner.missing = nil
+        let stopped = Task { withUnsafeCurrentTask { $0?.cancel() }; return await app.teamNeeds() }
+        #expect(await stopped.value == .claudeSignIn && app.teamsMissing == .claudeSignIn)
+    }
+
+    @Test func claudesSignInRunsUntilItsDoneOrCancelled() async throws {
         let bin = "\(folder)/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-        func tool(_ name: String, _ body: String) throws {
-            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(filePath: "\(bin)/\(name)"))
-            chmod("\(bin)/\(name)", 0o755)
-        }
-        #expect(await Kitchen.missing(path: bin) == .tmux)
-        try tool("tmux", "exit 0")
-        #expect(await Kitchen.missing(path: bin) == .claude)
-        try tool("claude", #"echo '{"loggedIn":false}'; exit 1"#)
-        #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
-        try tool("claude", #"echo '{"loggedIn":true}'"#)
-        #expect(await Kitchen.missing(path: bin) == nil)
+        let claude = URL(filePath: "\(bin)/claude")
+        // Its sign-in is Claude's own, which fails as it does, and Cancel
+        // stops it.
+        try writeTool(claude, #"[ "$*" = "auth login" ] || exit 1"#)
+        try await Kitchen.signIn(path: bin)
+        try writeTool(claude, "exit 1")
+        await #expect(throws: LatchError.self) { try await Kitchen.signIn(path: bin) }
+        // A sign-in that fails is said until it's tried again.
+        let failing = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
+        failing.signInToClaude()
+        await waitUntil { failing.claudeSignIn == nil }
+        #expect(failing.claudeSignInFailed)
+        failing.signInToClaude()
+        #expect(!failing.claudeSignInFailed)
+        await waitUntil { failing.claudeSignIn == nil }
+        try writeTool(claude, "touch '\(bin)/waiting'; exec sleep 30")
+        let started = ContinuousClock.now
+        let app = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
+        app.signInToClaude()
+        await waitUntil { FileManager.default.fileExists(atPath: "\(bin)/waiting") }
+        app.claudeSignIn?.cancel()
+        await waitUntil { app.claudeSignIn == nil }
+        #expect(ContinuousClock.now - started < .seconds(20) && !app.claudeSignInFailed)
     }
 
     // kitchen failing to start a team once it's made says the team is
@@ -292,6 +384,15 @@ final class TeamActionsTests {
         }
         let said = withLine ? "research has its line, but couldn't start." : "research couldn't start. Its folder is ready."
         #expect(error == .unreachable(said, detail: "No open."))
+    }
+
+    // Kitchen opened the team but can't list it: it may be running, so it
+    // isn't called failed, nor is it to be made again unlooked for.
+    @Test func aTeamOpenedButNotListedIsNotSaidToHaveFailed() async throws {
+        runner.failing = "ls"
+        let error = await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.contains { $0.arguments.first == "open" })
+        #expect(error == .unreachable("Plow couldn't find research in the team list. Check Agent Teams before trying again."))
     }
 
     // A folder that already has a team is given a line on its page, which

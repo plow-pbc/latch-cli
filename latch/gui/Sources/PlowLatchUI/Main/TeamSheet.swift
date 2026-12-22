@@ -15,8 +15,6 @@ final class TeamSheet {
     var lines: [AgentLine]?
     var line: AgentLine.ID?
     var error: LatchError?
-    /// What this Mac lacks for the team to start, as last checked.
-    var missing: Kitchen.Missing?
     var working = false
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
@@ -33,32 +31,22 @@ final class TeamSheet {
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
         return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
-            && missing == nil
     }
 
-    /// The free lines, the first picked; read again, the one picked before
+    /// The free lines, the first picked; read again, the one already picked
     /// while it's still free, else none. None when they can't be read.
     func load(app: AppModel, again: Bool = false) async {
+        // Nothing to pick or give while they're read again.
+        lines = nil
         do {
             let free = try await app.freeLines()
-            line = again ? free.first { $0.uid == line }?.uid : free.first?.uid
+            // As picked now: another read may have shown the picker meanwhile.
+            line = again || line != nil || lines != nil ? free.first { $0.uid == line }?.uid : free.first?.uid
             lines = free
         } catch {
             (lines, line) = (nil, nil)
             self.error = .from(error)
         }
-    }
-
-    /// Back from Terminal: the free lines read again, as what ran there may
-    /// have taken the one picked, then the team's needs checked again.
-    func recheck(app: AppModel) async {
-        await load(app: app, again: true)
-        await check(app: app)
-    }
-
-    /// Whether the team could start here, checked again.
-    func check(app: AppModel) async {
-        missing = await app.teamNeeds()
     }
 
     /// The new team, or the line for the team, once this Mac has what the
@@ -68,9 +56,10 @@ final class TeamSheet {
         guard ready else { return }
         working = true
         defer { working = false }
-        await check(app: app)
-        // The line picked may have gone while the check ran.
-        guard ready else { return }
+        // Only the line picked as it was asked for, which may have gone
+        // while the check ran.
+        let asked = picked?.uid
+        guard await app.teamNeeds() == nil, picked?.uid == asked else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
@@ -86,16 +75,29 @@ final class TeamSheet {
     }
 }
 
-/// What a team lacks here, and the button that opens Terminal to fix it.
-private struct MissingNotice: View {
+/// What teams lack here, and the button that fixes it: setup, as at launch,
+/// or Claude's own sign-in in the browser.
+struct MissingNotice: View {
     let missing: Kitchen.Missing
+    /// Who can start once signed in.
+    var teams = "your teams"
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let signIn = missing == .claudeSignIn
-        VStack(alignment: .leading, spacing: 6) {
-            Text(signIn ? "Sign in to Claude so this team can start." : "Teams aren't set up on this Mac.")
-            Button(signIn ? "Sign In" : "Set Up") { app.openTeamSetup() }
+        if missing == .claudeSignIn, let signIn = app.claudeSignIn {
+            Text("Finish signing in to Claude in your browser.")
+            Button("Cancel Sign-In") { signIn.cancel() }
+        } else if missing == .claudeSignIn, app.claudeSignInFailed {
+            Text("Couldn't sign in to Claude.")
+            Button("Try Again") { app.signInToClaude() }
+        } else if missing == .claudeSignIn {
+            Text("Sign in to Claude so \(teams) can start.")
+            Button("Sign In") { app.signInToClaude() }
+        } else if let setup = app.setup, setup.error == nil {
+            Text(setup.step.line)
+        } else {
+            Text("Teams aren't set up on this Mac.")
+            Button("Set Up") { Task { await app.setUp() } }
         }
     }
 }
@@ -142,8 +144,8 @@ struct TeamSheetView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                if let missing = flow.missing {
-                    MissingNotice(missing: missing)
+                if let missing = app.teamsMissing {
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice(missing: missing, teams: "this team") }
                 }
                 if let error = flow.error {
                     ErrorText(error: error)
@@ -161,7 +163,7 @@ struct TeamSheetView: View {
                     Task { await flow.submit(app: app) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!flow.ready)
+                .disabled(!flow.ready || app.teamsMissing != nil)
             }
         }
         // Nothing, Cancel and Escape included, while a line or team is made.
@@ -172,10 +174,9 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        .task { if !app.still { await flow.check(app: app) } }
-        // Back from Terminal, or from anywhere: check again.
+        // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if flow.missing != nil, !flow.working { Task { await flow.recheck(app: app) } }
+            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
         }
     }
 }

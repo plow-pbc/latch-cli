@@ -1,13 +1,16 @@
 import SwiftUI
 
-/// Welcome: the Plow mark's entrance, the tagline and Get started.
+/// Welcome: the Plow mark's entrance, the tagline and Get started, which
+/// takes the place of setup's progress once that is done.
 struct WelcomeView: View {
     var flow: Onboarding
     /// A fixed moment of the entrance, for snapshots; nil plays it.
     var time: Double?
+    @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date.now
     @State private var settled = false
+    private static let title = Font.system(.largeTitle, weight: .semibold)
 
     var body: some View {
         Group {
@@ -35,23 +38,42 @@ struct WelcomeView: View {
             EntranceMark(frame: frame, breathing: breathing)
                 .padding(.top, 70)
             Spacer(minLength: 0)
-            VStack(spacing: 2) {
-                Text("Keep your passwords.")
-                Text("Lose the busywork.").foregroundStyle(Brand.volt)
+            Group {
+                if let setup = app.loading {
+                    SetupProgress(setup: setup, font: Self.title).padding(.horizontal, 56)
+                } else {
+                    VStack(spacing: 2) {
+                        Text("Keep your passwords.")
+                        Text("Lose the busywork.").foregroundStyle(Brand.volt)
+                    }
+                    .font(Self.title)
+                    .multilineTextAlignment(.center)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
             }
-            .font(.system(.largeTitle, weight: .semibold))
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             .opacity(frame.tagline)
             .offset(y: frame.taglineOffset)
             Spacer(minLength: 0)
             HStack {
+                if let setup = app.loading, setup.error != nil {
+                    Button(setup.step == .app ? "Quit" : "Continue") {
+                        if setup.step == .app { NSApp.terminate(nil) } else { app.continueWithoutTeams() }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Brand.muted)
+                }
                 Spacer()
-                OnboardingPrimaryButton(flow: flow)
-                    .opacity(frame.button)
-                    .offset(y: frame.buttonOffset)
+                if app.loading == nil {
+                    OnboardingPrimaryButton(flow: flow)
+                } else if app.loading?.error != nil {
+                    Button("Try Again") { Task { await app.setUp() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
+                }
             }
+            .opacity(frame.button)
+            .offset(y: frame.buttonOffset)
             .padding(.horizontal, 28)
             .frame(height: OnboardingFooter.height)
         }

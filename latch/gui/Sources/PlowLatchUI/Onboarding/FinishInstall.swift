@@ -1,29 +1,64 @@
 import AppKit
 import SwiftUI
 
-/// Over either window while the app finishes its own install: what it's
-/// doing, or why it couldn't and Try Again.
+extension AppModel.SetupStep {
+    /// What setup says it's doing: a line a phase, naming no internal tool.
+    var line: String {
+        switch self {
+        // Mostly the browser engine's download.
+        case .app: "Installing the agent browser…"
+        case .kitchen, .plow, .tmux, .claude: "Setting up teams…"
+        }
+    }
+
+    var failure: String {
+        switch self {
+        case .app: "Couldn't finish installing Plow."
+        case .kitchen, .plow, .tmux, .claude: "Couldn't set up teams."
+        }
+    }
+}
+
+/// Setup's phase, or what it couldn't do and why under Details: in the
+/// tagline's place on Welcome, and over the main window (`FinishInstallSheet`).
+struct SetupProgress: View {
+    var setup: AppModel.Setup
+    var font: Font
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text(setup.error == nil ? "Getting Plow ready…" : setup.step.failure)
+                .font(font)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            if let error = setup.error {
+                // One with nothing to put under Details says its sentence.
+                if error.details == nil { ErrorText(error: error) } else { ErrorDetails(error: error) }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(setup.step.line)
+                }
+            }
+        }
+    }
+}
+
+/// Over the main window while the app finishes its own install.
 struct FinishInstallSheet: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if case let .failed(error)? = app.finishInstall {
-                Text("Plow Couldn't Finish Setup").font(.headline)
-                ErrorText(error: error, titled: true)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer()
-                    Button("Quit Plow") { NSApp.terminate(nil) }
-                    Button("Try Again") { Task { await app.finishInstallingAgain() } }
-                    .keyboardShortcut(.defaultAction)
-                }
-            } else {
-                Text("Finishing Setup").font(.headline)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Downloading what Plow needs.\nThis takes a few minutes the first time.")
-                        .fixedSize(horizontal: false, vertical: true)
+        VStack(spacing: 16) {
+            if let setup = app.finishing {
+                SetupProgress(setup: setup, font: .headline)
+                if setup.error != nil {
+                    HStack {
+                        Spacer()
+                        Button("Quit") { NSApp.terminate(nil) }
+                        Button("Try Again") { Task { await app.setUp() } }
+                            .keyboardShortcut(.defaultAction)
+                    }
                 }
             }
         }

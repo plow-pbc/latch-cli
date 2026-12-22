@@ -986,6 +986,140 @@ async fn the_retired_python_kitchen_is_replaced_by_kitchen() {
     );
 }
 
+/// A missing tmux is the pinned archive's, and only that archive's; one on
+/// PATH stays the owner's.
+#[tokio::test]
+async fn a_missing_tmux_is_the_pinned_build() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    write_executable(&world.dir.path().join("tmux"), "#!/bin/sh\necho pinned\n");
+    let archive = world.dir.path().join("tmux.tar.gz");
+    let tar = std::process::Command::new("tar")
+        .arg("-czf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(world.dir.path())
+        .arg("tmux")
+        .status();
+    assert!(tar.unwrap().success());
+    let bytes = std::fs::read(&archive).unwrap();
+    let sha256 = to_hex(&Sha256::digest(&bytes));
+    world.put("tmux.tar.gz", bytes);
+    let url = format!("{}/tmux.tar.gz", world.server.url);
+    let installed = home.join(".local/bin/tmux");
+
+    let owners = world.dir.path().as_os_str();
+    clis::tmux((&url, &sha256), &home, owners).await.unwrap();
+    assert!(!installed.exists());
+
+    let failure = clis::tmux((&url, "another"), &home, "".as_ref()).await;
+    assert_eq!(failure.unwrap_err().code, "bad_download");
+    assert!(!installed.exists());
+
+    // The owner's file there, though it can't run, is never replaced.
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    std::fs::write(&installed, "the owner's").unwrap();
+    let failure = clis::tmux((&url, &sha256), &home, "".as_ref()).await;
+    assert_eq!(failure.unwrap_err().code, "update_io");
+    assert_eq!(std::fs::read(&installed).unwrap(), b"the owner's");
+    std::fs::remove_file(&installed).unwrap();
+
+    let answer = clis::tmux((&url, &sha256), &home, "".as_ref()).await;
+    assert_eq!(answer.unwrap(), json!({"name": "tmux"}));
+    let ran = std::process::Command::new(&installed).output().unwrap();
+    assert_eq!(ran.stdout, b"pinned\n");
+}
+
+/// Claude Code's own installer runs when there is none or only one too old
+/// for kitchen; one that leaves it so is a failure.
+#[tokio::test]
+async fn claude_code_is_installed_when_missing_or_too_old() {
+    let world = World::new();
+    let home = world.dir.path().join("home");
+    let owners = world.dir.path().join("owners");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&owners).unwrap();
+    let claude = |version: &str| format!("#!/bin/sh\necho '{version} (Claude Code)'\n");
+    let installs = |version: &str| {
+        let script = format!(
+            "[[ -n $BASH_VERSION ]] && mkdir -p ~/.local/bin && echo \"{}\" > ~/.local/bin/claude && chmod 755 ~/.local/bin/claude\n",
+            claude(version)
+        );
+        let sha256 = to_hex(&Sha256::digest(script.as_bytes()));
+        world.put("claude.sh", script.into_bytes());
+        sha256
+    };
+    let url = format!("{}/claude.sh", world.server.url);
+    let installed = home.join(".local/bin/claude");
+    // The owner's, on PATH; what the installer leaves; whether it runs, and works.
+    for (found, leaves, runs, works) in [
+        (Some("2.1.337"), "2.1.355", false, true),
+        (Some("2.2.0"), "2.1.355", false, true),
+        (Some("2.1.99"), "2.1.355", true, true),
+        (None, "2.1.355", true, true),
+        (None, "2.1.336", true, false),
+    ] {
+        let _ = std::fs::remove_file(&installed);
+        let _ = std::fs::remove_file(owners.join("claude"));
+        if let Some(version) = found {
+            write_executable(&owners.join("claude"), &claude(version));
+        }
+        let sha256 = installs(leaves);
+        let answer = clis::claude(&world.state, (&url, &sha256), &home, owners.as_os_str()).await;
+        assert_eq!(installed.exists(), runs, "{found:?}");
+        match works {
+            true => assert_eq!(answer.unwrap(), json!({"name": "claude"})),
+            false => assert_eq!(answer.unwrap_err().code, "install_failed"),
+        }
+    }
+    // An installer that isn't the one reviewed never runs.
+    let _ = std::fs::remove_file(&installed);
+    installs("2.1.355");
+    let answer = clis::claude(&world.state, (&url, "another"), &home, "".as_ref()).await;
+    assert_eq!(answer.unwrap_err().code, "bad_download");
+    assert!(!installed.exists());
+}
+
+/// What a team lacks is said in the order it's fixed: the tools, a Claude
+/// Code that is new enough and runs, then its sign-in.
+#[tokio::test]
+async fn what_a_team_lacks_is_said_in_order() {
+    let world = World::new();
+    let bin = world.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let missing = || clis::missing(world.dir.path(), bin.as_os_str());
+    for tool in ["kitchen", "plow", "tmux"] {
+        assert_eq!(missing().await, Some("tools"));
+        write_executable(&bin.join(tool), "#!/bin/sh\n");
+    }
+    assert_eq!(missing().await, Some("claude"));
+    for (version, status, lacks) in [
+        (
+            "echo 2.1.336; exit 0",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 1",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 0",
+            r#"echo '{"loggedIn":false}'; exit 1"#,
+            Some("claude_sign_in"),
+        ),
+        ("echo 2.1.337; exit 0", r#"echo '{"loggedIn":true}'"#, None),
+    ] {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then {version}; fi\n[ \"$*\" = 'auth status' ] || exit 2\n{status}\n"
+        );
+        write_executable(&bin.join("claude"), &script);
+        assert_eq!(missing().await, lacks, "{script}");
+    }
+}
+
 /// An install.sh its release's signed SHA256SUMS lists with another digest,
 /// or leaves out, never runs.
 #[tokio::test]

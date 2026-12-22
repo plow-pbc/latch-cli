@@ -15,10 +15,6 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
-            if let unfinished = status?.unfinishedInstall, !finishTried, !still {
-                finishTried = true
-                Task { await finishInstalling(unfinished.tag) }
-            }
         }
     }
     private(set) var statusError: LatchError?
@@ -183,16 +179,21 @@ final class AppModel {
 
     /// What a screen's reads depend on, which the window keys them by: a
     /// host's screen, its host and whether Plow counts it online; Agents,
-    /// every host it can ask; Connections, no host.
+    /// every host it can ask, and whether setup or Claude's sign-in runs, as
+    /// either ending changes what teams lack; Connections, no host.
     struct Entry: Hashable {
         var place: Place
         var hosts: [String] = []
         var online: Bool?
+        var settingUp = false
+        var signingIn = false
     }
 
     var entry: Entry {
         switch route {
-        case .account(.agents), .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
+        case .account(.agents):
+            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil, signingIn: claudeSignIn != nil)
+        case .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
         case .account: Entry(place: place)
         case let .host(_, host): Entry(place: place, hosts: host.map { [$0.name] } ?? [], online: host?.online)
         }
@@ -276,13 +277,14 @@ final class AppModel {
             async let kinds: Void = readKinds ? refreshAgentKinds() : ()
             // A team can stop or start outside the app, as in Terminal.
             async let teams: Void = refreshTeams()
+            async let needs = teamNeeds()
             if refresh { await refreshAgents() } else {
                 if agents == nil, await !refreshAgentList() { return }
                 // Each host's standing it doesn't have yet, as when a visit
                 // was left before reading them all.
                 await readStandings(missing: true)
             }
-            _ = await (kinds, teams)
+            _ = await (kinds, teams, needs)
         case .account(.connections):
             if refresh || connections == nil { await refreshConnections() }
             if refresh || !Self.held(devices) { await refreshDevices() }
@@ -673,57 +675,66 @@ final class AppModel {
         await refreshStatus()
     }
 
-    /// kitchen and plow, which the app keeps installed and current beside
-    /// latch: while latch sees to them, what they are, or why it couldn't.
-    enum ClisState: Equatable {
-        case running
-        case done(Clis)
-        case failed(LatchError)
+    /// What each launch sees to, in order: this app's own install, then what
+    /// teams run on, by the names `latch clis` takes.
+    enum SetupStep: String, CaseIterable {
+        case app, kitchen, plow, tmux, claude
     }
 
-    private(set) var clis: ClisState?
+    /// The step setup is on, or stopped at with `error`.
+    struct Setup: Equatable {
+        var step: SetupStep
+        var error: LatchError?
+    }
 
-    /// `latch clis`, at launch and again on Retry; nothing else waits on it.
-    func ensureClis() async {
-        guard clis != .running else { return }
-        clis = .running
-        switch await Self.result({ try await self.client.clis() }) {
-        case let .success(found)?: clis = .done(found)
-        case let .failure(error)?: clis = .failed(error)
-        case nil: clis = nil
+    /// nil before it starts and once every step is done.
+    private(set) var setup: Setup?
+    /// It has seen to everything teams run on.
+    private(set) var teamsSetUp = false
+    /// Continue, after a tool failed: Plow works without teams.
+    private var continued = false
+    /// What holds onboarding on its loading screen.
+    var loading: Setup? { continued ? nil : setup }
+    /// What the main window says of setup: only its own install, which an app
+    /// copied over an installed one can lack something of.
+    var finishing: Setup? {
+        setup?.step == .app && status?.unfinishedInstall != nil ? setup : nil
+    }
+
+    /// Runs setup, or picks it up at the step that failed.
+    func setUp() async {
+        guard setup == nil || setup?.error != nil else { return }
+        let first = setup?.step ?? .app
+        for step in SetupStep.allCases.drop(while: { $0 != first }) {
+            setup = Setup(step: step)
+            let result = await Self.result {
+                if step == .app { try await self.finishInstalling() } else { try await self.client.cli(step.rawValue) }
+            }
+            if case let .failure(error)? = result {
+                // A latch built from a checkout installs nothing.
+                setup = error.code == "local_build" ? nil : Setup(step: step, error: error)
+                return
+            }
         }
+        setup = nil
+        teamsSetUp = true
     }
 
-    /// Finishing an install `status --local` says is unfinished, as an
-    /// app dragged from the disk image's is: while it runs, or how it failed.
-    enum FinishInstall: Equatable {
-        case running
-        case failed(LatchError)
-    }
+    func continueWithoutTeams() { continued = true }
 
-    private(set) var finishInstall: FinishInstall?
-    /// Finished once each launch on its own; again only on Try Again.
-    private var finishTried = false
-    /// The tag it installs, which Try Again installs again.
-    private var finishTag: String?
-
-    /// `latch update TAG` with this build's own tag: its installer puts in
-    /// what is missing and keeps this app, the same build, and its window.
-    /// One update at a time: it and Install Update share one runner.
-    func finishInstalling(_ tag: String) async {
-        guard !installingUpdate else { return }
+    /// If `status --local` says this app's install is unfinished, as one
+    /// dragged from the disk image is: `latch update TAG` with its own tag,
+    /// whose installer puts in what is missing and keeps this app, the same
+    /// build, and its window. One update at a time, with Install Update.
+    private func finishInstalling() async throws {
+        // Unread, it isn't known to be finished.
+        (status, statusError) = (try await client.localStatus(), nil)
+        guard let tag = status?.unfinishedInstall?.tag, !installingUpdate else { return }
         installingUpdate = true
         defer { installingUpdate = false }
-        finishTag = tag
-        finishInstall = .running
-        let result = await Self.result({ try await self.client.update(tag: tag) })
+        let result = await Self.result { try await self.client.update(tag: tag) }
         await refreshStatus()
-        // Said once the guard is about to let Try Again through.
-        if case let .failure(error)? = result { finishInstall = .failed(error) } else { finishInstall = nil }
-    }
-
-    func finishInstallingAgain() async {
-        if let finishTag { await finishInstalling(finishTag) }
+        _ = try result?.get()
     }
 
     /// How an update this app started and didn't see end failed, offered
@@ -891,6 +902,8 @@ final class AppModel {
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
+            // What's missing shows in the page's bar instead.
+            if running, await self.teamNeeds() != nil { return }
             running ? try await kitchen.start(team) : try await kitchen.stop(team)
         }
     }
@@ -917,7 +930,11 @@ final class AppModel {
     }
 
     /// For snapshots: as `kitchen ls` said.
-    func stage(teams: [Team]) { self.teams = teams }
+    func stage(teams: [Team], missing: Kitchen.Missing? = nil, signingIn: Bool = false) {
+        self.teams = teams
+        claudeSignIn = signingIn ? Task {} : nil
+        teamsMissing = missing
+    }
 
     /// The lines a new agent of yours can take.
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
@@ -948,7 +965,7 @@ final class AppModel {
         }
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
-            throw LatchError.unreachable("Kitchen didn't list the new team.")
+            throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
         }
         openInTerminal(team)
     }
@@ -972,20 +989,42 @@ final class AppModel {
     /// Where New Team and Give It a Line say what went wrong, for Console.
     static let teamsLog = Logger(subsystem: "co.plow.latch", category: "teams")
 
-    /// What this Mac lacks for kitchen to start a team, if anything.
+    /// What this Mac lacks for a team to start, as last checked: Agent Teams
+    /// says so and dims Start.
+    private(set) var teamsMissing: Kitchen.Missing?
+
+    /// What this Mac lacks for kitchen to start a team, if anything, checked
+    /// again. A check that fails counts as not set up; one that's cancelled
+    /// changes nothing.
     func teamNeeds() async -> Kitchen.Missing? {
-        guard let missing = await kitchen?.missing() else { return nil }
-        Self.teamsLog.notice("A team can't start here: \(missing.rawValue, privacy: .public) is missing")
-        return missing
+        guard let kitchen, let found = await Self.result({ try await kitchen.missing() }) else { return teamsMissing }
+        switch found {
+        case let .success(missing): teamsMissing = missing
+        case .failure: teamsMissing = .tools
+        }
+        if teamsMissing != .claudeSignIn { claudeSignInFailed = false }
+        if let teamsMissing {
+            Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
+        }
+        return teamsMissing
     }
 
-    /// Terminal, running what gives this Mac what a team lacks.
-    func openTeamSetup() {
-        guard let kitchen else { return }
-        do {
-            open(try kitchen.setupScript())
-        } catch {
-            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .private)")
+    /// Claude's own sign-in, while it waits on the person's browser.
+    private(set) var claudeSignIn: Task<Void, Never>?
+    /// Claude's last sign-in failed (not cancelled), until it's tried again.
+    private(set) var claudeSignInFailed = false
+
+    /// However it ends, what shows is whether Claude is signed in: checked
+    /// again by Agent Teams as it does.
+    func signInToClaude() {
+        guard let kitchen, claudeSignIn == nil else { return }
+        claudeSignInFailed = false
+        claudeSignIn = Task {
+            if case let .failure(error)? = await Self.result({ try await kitchen.signIn() }) {
+                Self.teamsLog.error("Claude's sign-in failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
+                claudeSignInFailed = true
+            }
+            claudeSignIn = nil
         }
     }
 
@@ -1098,14 +1137,10 @@ final class AppModel {
         updateInstalled = installed
     }
 
-    /// For snapshots: kitchen and plow as latch last saw to them.
-    func stage(clis: ClisState) {
-        self.clis = clis
-    }
-
-    /// For snapshots: the app finishing its install, or how that failed.
-    func stage(finishInstall: FinishInstall) {
-        self.finishInstall = finishInstall
+    /// For snapshots: setup at a step, or how that failed; nil once done.
+    func stage(setup: Setup?) {
+        self.setup = setup
+        teamsSetUp = setup == nil
     }
 
     /// The account's agents (`latch agents`), and each one's standing on

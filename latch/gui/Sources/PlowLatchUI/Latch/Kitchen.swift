@@ -64,13 +64,17 @@ nonisolated struct Kitchen: Sendable {
     /// Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
-    var missing: @Sendable () async -> Missing? = { nil }
+    var missing: @Sendable () async throws -> Missing? = { nil }
+    /// Claude's own sign-in, in the browser, until it's done.
+    var signIn: @Sendable () async throws -> Void = {}
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
-    enum Missing: String, Sendable {
-        case tmux, claude
+    enum Missing: String, Decodable {
+        /// kitchen, plow or tmux.
+        case tools
+        case claude
         /// Claude Code is there, but not signed in.
-        case claudeSignIn
+        case claudeSignIn = "claude_sign_in"
     }
 
     private struct Listed: Decodable { var kitchens: [Team] }
@@ -140,19 +144,21 @@ nonisolated struct Kitchen: Sendable {
                                     + (check ? ["--check"] : [])))
     }
 
-    /// Where installers put programs, then `environment`'s PATH (a
-    /// LaunchServices launch has a minimal one).
+    /// Where installers put programs, as a PATH.
+    private static let installed = ["\(NSHomeDirectory())/.local/bin", "\(NSHomeDirectory())/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        .joined(separator: ":")
+
+    /// `installed`, then `environment`'s PATH (a LaunchServices launch has a
+    /// minimal one).
     private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        let home = NSHomeDirectory()
-        return ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                environment["PATH"] ?? ""].joined(separator: ":")
+        "\(installed):\(environment["PATH"] ?? "")"
     }
 
     /// The program (kitchen, plow, tmux, claude) found first on `path`.
     private static func locate(_ program: String, path: String = path()) throws -> URL {
         guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("Plow couldn't find \(program == "kitchen" ? "Kitchen" : "the \(program) command") on this Mac.")
+            throw LatchError.unreachable("Teams aren't set up on this Mac.")
         }
         return found
     }
@@ -179,64 +185,33 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, missing: { await missing(path: path()) })
+    }, program: { try locate("kitchen") }, signIn: { try await signIn(path: path()) })
 
-    /// As kitchen checks before it starts a lead: tmux and claude on `path`,
-    /// and `claude auth status` saying it's signed in, within 30 seconds.
-    static func missing(path: String) async -> Missing? {
-        guard (try? locate("tmux", path: path)) != nil else { return .tmux }
-        guard let claude = try? locate("claude", path: path) else { return .claude }
-        struct Status: Decodable { var loggedIn: Bool }
-        let said = try? await withThrowingTaskGroup(of: Data?.self) { group in
-            group.addTask {
-                try await LatchProcess(executable: claude, arguments: ["auth", "status"],
-                                       environment: environment(ProcessInfo.processInfo.environment)).output()
-            }
-            group.addTask { try await Task.sleep(for: .seconds(30)); return nil }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
+    /// `claude auth login`, which opens the browser. Its stdin, where a code
+    /// could be pasted, stays open; a cancelled caller stops it.
+    static func signIn(path: String) async throws {
+        let process = LatchProcess(executable: try locate("claude", path: path), arguments: ["auth", "login"],
+                                   environment: environment(ProcessInfo.processInfo.environment))
+        try await withTaskCancellationHandler {
+            for await _ in try process.lines() {}
+            if let error = await process.failure() { throw error }
+        } onCancel: {
+            process.terminate()
         }
-        return said.flatMap { try? JSONDecoder().decode(Status.self, from: $0) }?.loggedIn == true ? nil : .claudeSignIn
     }
 
     /// A script Terminal runs on opening it: `kitchen attach` for the team,
-    /// by the kitchen `program` finds, since Terminal's PATH may not have it.
-    /// It removes itself once started.
+    /// by the kitchen `program` finds with the app's folders first on PATH,
+    /// since Terminal's may have neither it nor tmux. It removes itself once started.
     func terminalScript(team: String) throws -> URL {
         try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
-    }
-
-    /// A script Terminal runs to give this Mac only what a team lacks, on
-    /// the PATH kitchen is given: tmux from Homebrew (or where to get
-    /// Homebrew), Claude Code from its installer, downloaded whole before
-    /// it runs, then its sign-in.
-    func setupScript() throws -> URL {
-        try script(named: "plow-team-setup", """
-            export PATH=\(Self.quote(Self.path()))
-            if ! command -v tmux >/dev/null; then
-              if ! command -v brew >/dev/null; then
-                echo "Teams need tmux, which Homebrew installs. Install Homebrew from https://brew.sh, then press Set Up in Plow again."
-                exit 1
-              fi
-              brew install tmux || exit
-            fi
-            if ! command -v claude >/dev/null; then
-              # Run only once all of it has arrived.
-              dir=$(mktemp -d) || exit
-              trap 'rm -rf "$dir"' EXIT
-              curl -fsSL --proto '=https' --proto-redir '=https' https://claude.ai/install.sh -o "$dir/install.sh" || exit
-              bash "$dir/install.sh" || exit
-            fi
-            claude auth status >/dev/null 2>&1 || claude auth login || exit
-            echo "Done. Switch back to Plow."
-            """)
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
 
     private func script(named name: String, _ body: String) throws -> URL {
         let file = scripts.appending(path: "\(name).command")
-        try Data("#!/bin/sh\nrm -f \"$0\"\n\(body)\n".utf8).write(to: file, options: .atomic)
+        try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }
