@@ -211,11 +211,18 @@ final class Onboarding {
             let agent = textAgent
             if let read = connectionsRead {
                 pressTask = Task {
-                    // A few seconds at most: a status read that hangs goes
-                    // on with what the cards show.
+                    // `startWait` at most: a status read that hangs is
+                    // cancelled (stopping latch), and Start goes on with
+                    // what the cards show. A group waits for every child,
+                    // so the timer cancels the read itself; not when the
+                    // press itself was dropped.
+                    let wait = startWait
                     await withTaskGroup(of: Void.self) { group in
                         group.addTask { await read.value }
-                        group.addTask { try? await Task.sleep(for: .seconds(3)) }
+                        group.addTask {
+                            try? await Task.sleep(for: wait)
+                            if !Task.isCancelled { read.cancel() }
+                        }
                         await group.next()
                         group.cancelAll()
                     }
@@ -730,6 +737,8 @@ final class Onboarding {
     private(set) var connectionsRead: Task<Void, Never>?
     /// A press waiting on that read.
     private var pressTask: Task<Void, Never>?
+    /// The longest a press waits on that read.
+    var startWait: Duration = .seconds(3)
 
     func readConnections() {
         guard connectionsRead == nil else { return }

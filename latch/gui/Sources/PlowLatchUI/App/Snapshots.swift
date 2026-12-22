@@ -23,7 +23,12 @@ nonisolated struct FakeLatchClient: LatchClient {
     var shotsKept = true
     /// Google's step in `setup --status`, when not the default.
     var google: String?
-    func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google)) }
+    /// The status read never answers until it's cancelled.
+    var setupHangs = false
+    func setupStatus() async throws -> SetupStatus {
+        if setupHangs { try await Task.sleep(for: .seconds(3600)) }
+        return try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google))
+    }
     func vaultList(host: String?) async throws -> VaultList { try Fixtures.decode(#"{"items":[]}"#) }
     func setupStatusCheckingAccess() async throws -> SetupStatus { try await setupStatus() }
     func enable(_ plugin: String) async throws -> GoogleEnabled? { nil }
@@ -356,6 +361,8 @@ nonisolated enum Fixtures {
         message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
     /// A reason with no words of latch's own, so no Details.
     static let setupNoNetwork = LatchError.failed(LatchFailure(code: "plow_unreachable", message: ""))
+    /// A sentence too long for the bar's line, with nothing more from latch.
+    static let setupLong = LatchError.failed(LatchFailure(code: "messages_not_installed", message: ""))
     /// Neither a reason nor Details.
     static let setupBare = LatchError.failed(LatchFailure(code: "unknown_code", message: ""))
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
@@ -396,6 +403,7 @@ package enum SnapshotRunner {
             ("01-welcome-setup-teams-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupOffline)) }),
             ("01-welcome-setup-app-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupNoNetwork)) }),
             ("01-welcome-setup-teams-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupNoNetwork)) }),
+            ("01-welcome-setup-app-failed-cut", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupLong)) }),
             ("01-welcome-setup-app-failed-bare", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupBare)) }),
             ("01-welcome-setup-done", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: nil) }),
             ("02-login-starting", .login, Fixtures.loggedOut, Progress(), { $0.login = .starting }),

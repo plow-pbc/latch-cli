@@ -122,6 +122,22 @@ struct TextAgentTests {
             "body=Help me get organized for tomorrow. What’s coming up, and what do I need to follow up on?") == true)
     }
 
+    /// A status read that hangs (here, an hour) holds Start only up to
+    /// the cap: the read is cancelled and Start goes on with what the
+    /// cards show. Without the cancel this waits out the hour.
+    @Test func aHungReadHoldsStartOnlyUpToTheCap() async throws {
+        var client = FakeLatchClient()
+        client.setupHangs = true
+        let (flow, opened, _) = try started([Self.scout], client: client)
+        flow.startWait = .milliseconds(200)
+        flow.readConnections()
+        flow.primary()
+        #expect(flow.starting)
+        await waitUntil { flow.progress.finished }
+        #expect(opened().count == 1)
+        #expect(flow.connectionsRead == nil)
+    }
+
     /// Closing the window while a press waits on that read drops it.
     @Test func closingDuringTheReadDropsThePress() async throws {
         let (flow, opened, _) = try started([Self.scout])

@@ -13,8 +13,8 @@ extension AppModel.SetupStep {
 
     var failure: String {
         switch self {
-        case .app: "Couldn't finish installing Plow."
-        case .kitchen, .plow, .tmux, .claude: "Couldn't set up teams."
+        case .app: "Couldn’t finish installing Plow."
+        case .kitchen, .plow, .tmux, .claude: "Couldn’t set up teams."
         }
     }
 }

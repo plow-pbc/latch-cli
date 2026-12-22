@@ -28,15 +28,14 @@ struct SetupBar: View {
                         Text(setup.step.failure)
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Brand.clay)
-                        if reason.said != nil || reason.details != nil {
-                            HStack(spacing: 6) {
-                                if let said = reason.said {
-                                    Text(said).lineLimit(1).truncationMode(.tail)
-                                }
-                                if let details = reason.details { SetupDetails(details: details) }
-                            }
-                            .font(.system(size: 12))
-                            .foregroundStyle(Brand.muted)
+                        if let line = reason.line {
+                            SetupReasonLine(reason: reason, line: line)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Brand.muted)
+                        } else if let more = reason.more {
+                            SetupDetails(details: more)
+                                .font(.system(size: 12))
+                                .foregroundStyle(Brand.muted)
                         }
                     }
                     .multilineTextAlignment(.center)
@@ -90,12 +89,58 @@ extension AppModel.SetupStep {
     }
 }
 
+/// A failed step's reason, for the bar: a short line that leads with what
+/// to do, and the rest (the app's full sentence, latch's own words) for
+/// Details.
+nonisolated struct SetupReason: Equatable {
+    /// The bar's one line; nil when the app has nothing to say.
+    var line: String?
+    /// What Details opens; nil when the line already says it all.
+    var more: String?
+}
+
 extension SetupBar {
+    /// The bar's short lines, by latch's error code. Others show the app's
+    /// sentence, cut to one line.
+    nonisolated static let shortLines = [
+        "releases_unreachable": "Check your internet connection and try again.",
+        "plow_unreachable": "Plow can’t be reached. Check your connection.",
+    ]
+
     /// A failure's reason as `ErrorText` says it under a title that
-    /// already says what failed: the app's sentence, if it has one, and
-    /// latch's own words for Details, if it said any.
-    nonisolated static func reason(_ error: LatchError) -> (said: String?, details: String?) {
-        (ErrorCopy.sentence(error), error.details.flatMap { $0.isEmpty ? nil : $0 })
+    /// already says what failed, with curly apostrophes: the short line,
+    /// and Details whenever the line isn't the whole of it.
+    nonisolated static func reason(_ error: LatchError) -> SetupReason {
+        let sentence = ErrorCopy.sentence(error)?.replacingOccurrences(of: "'", with: "’")
+        let words = error.details.flatMap { $0.isEmpty ? nil : $0 }
+        let line = error.code.flatMap { shortLines[$0] } ?? sentence
+        let rest = [line == sentence ? nil : sentence, words].compactMap { $0 }
+        return SetupReason(line: line, more: rest.isEmpty ? nil : rest.joined(separator: "\n\n"))
+    }
+}
+
+/// The reason's line, then Details when there is more, or when the line
+/// is cut to fit, so the rest is never out of reach.
+struct SetupReasonLine: View {
+    var reason: SetupReason
+    var line: String
+
+    var body: some View {
+        if let more = reason.more {
+            cut(more)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                Text(line).fixedSize()
+                cut(line)
+            }
+        }
+    }
+
+    private func cut(_ more: String) -> some View {
+        HStack(spacing: 6) {
+            Text(line).lineLimit(1).truncationMode(.tail)
+            SetupDetails(details: more)
+        }
     }
 }
 
