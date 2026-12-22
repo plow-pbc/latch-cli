@@ -930,7 +930,15 @@ final class AppModel {
             try clearCredential(in: folder, store: kitchen.credentials)
             try await kitchen.prepare(folder)
         }
-        try await kitchen.open(folder)
+        do {
+            try await kitchen.open(folder)
+        } catch {
+            let cause = LatchError.from(error)
+            let name = URL(filePath: folder).lastPathComponent
+            await refreshTeams()
+            throw LatchError.unreachable(line == nil ? "\(name)'s folder is ready, but couldn't start." : "\(name) has its line, but couldn't start.",
+                                         detail: cause.details ?? cause.message)
+        }
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
             throw LatchError.unreachable("Kitchen didn't list the new team.")
@@ -948,8 +956,30 @@ final class AppModel {
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
-        if case let .failure(error)? = restarted { throw error }
+        if case let .failure(error)? = restarted {
+            throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
+        }
         openInTerminal(team)
+    }
+
+    /// Where New Team and Give It a Line say what went wrong, for Console.
+    static let teamsLog = Logger(subsystem: "co.plow.latch", category: "teams")
+
+    /// What this Mac lacks for kitchen to start a team, if anything.
+    func teamNeeds() async -> Kitchen.Missing? {
+        guard let missing = await kitchen?.missing() else { return nil }
+        Self.teamsLog.notice("A team can't start here: \(missing.rawValue, privacy: .public) is missing")
+        return missing
+    }
+
+    /// Terminal, running what gives this Mac what a team lacks.
+    func openTeamSetup() {
+        guard let kitchen else { return }
+        do {
+            open(try kitchen.setupScript())
+        } catch {
+            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .private)")
+        }
     }
 
     /// A new agent of yours on `line`, named after the folder, with its

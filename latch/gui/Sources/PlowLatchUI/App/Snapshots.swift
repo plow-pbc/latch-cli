@@ -794,13 +794,14 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, with no line free, and a line
-            // for a running team.
+            // New Team with a line picked, with no line free, and with
+            // Claude Code signed out; and a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
             let sheets: [(String, TeamSheet, [AgentLine])] = [
                 ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
                 ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-new-claude-signed-out", { let sheet = TeamSheet(home: "/Users/morgan"); sheet.missing = .claudeSignIn; return sheet }(), [maple, cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
             for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
