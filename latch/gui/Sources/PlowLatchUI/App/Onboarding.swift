@@ -211,7 +211,14 @@ final class Onboarding {
             let agent = textAgent
             if let read = connectionsRead {
                 pressTask = Task {
-                    await read.value
+                    // A few seconds at most: a status read that hangs goes
+                    // on with what the cards show.
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { await read.value }
+                        group.addTask { try? await Task.sleep(for: .seconds(3)) }
+                        await group.next()
+                        group.cancelAll()
+                    }
                     guard !Task.isCancelled else { return }
                     pressTask = nil
                     go(texting: agent)

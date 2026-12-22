@@ -354,6 +354,10 @@ nonisolated enum Fixtures {
     /// Setup couldn't download what it installs.
     static let setupOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
         message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
+    /// A reason with no words of latch's own, so no Details.
+    static let setupNoNetwork = LatchError.failed(LatchFailure(code: "plow_unreachable", message: ""))
+    /// Neither a reason nor Details.
+    static let setupBare = LatchError.failed(LatchFailure(code: "unknown_code", message: ""))
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
     static func decode<T: Decodable>(_ json: String) throws -> T {
@@ -390,6 +394,9 @@ package enum SnapshotRunner {
             ("01-welcome-setup-teams", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude)) }),
             ("01-welcome-setup-app-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupOffline)) }),
             ("01-welcome-setup-teams-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupOffline)) }),
+            ("01-welcome-setup-app-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupNoNetwork)) }),
+            ("01-welcome-setup-teams-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupNoNetwork)) }),
+            ("01-welcome-setup-app-failed-bare", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupBare)) }),
             ("01-welcome-setup-done", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: nil) }),
             ("02-login-starting", .login, Fixtures.loggedOut, Progress(), { $0.login = .starting }),
             ("02-login-waiting", .login, Fixtures.loggedOut, Progress(), { $0.login = .waiting(code) }),

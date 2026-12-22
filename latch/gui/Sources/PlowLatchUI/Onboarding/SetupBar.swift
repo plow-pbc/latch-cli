@@ -7,9 +7,10 @@ import SwiftUI
 ///
 /// - Running: `SetupFooterText`; the footer's divider, the window's
 ///   full width, is the progress line.
-/// - Failed: the step's failure in the middle, Quit (the app's own install)
-///   or Continue (teams) in Back's place, and Try Again in the primary's.
-///   latch's reason is the message's help.
+/// - Failed: the step's failure in the middle, over its reason as
+///   `ErrorText` says it (one line, with Details for latch's own words);
+///   Quit (the app's own install) or Continue (teams) in Back's place, and
+///   Try Again in the primary's.
 struct SetupBar: View {
     var setup: AppModel.Setup
     var quit: () -> Void
@@ -21,13 +22,25 @@ struct SetupBar: View {
     var body: some View {
         Group {
             if let error = setup.error {
+                let reason = Self.reason(error)
                 ZStack {
-                    Text(setup.step.failure)
-                        .font(Brand.font(13))
-                        .foregroundStyle(Brand.clay)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 272)
-                        .help(ErrorCopy.sentence(error, host: nil, place: .anywhere) ?? error.details ?? "")
+                    VStack(spacing: 3) {
+                        Text(setup.step.failure)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Brand.clay)
+                        if reason.said != nil || reason.details != nil {
+                            HStack(spacing: 6) {
+                                if let said = reason.said {
+                                    Text(said).lineLimit(1).truncationMode(.tail)
+                                }
+                                if let details = reason.details { SetupDetails(details: details) }
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(Brand.muted)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 312)
                     HStack {
                         Group {
                             if setup.step == .app {
@@ -52,6 +65,9 @@ struct SetupBar: View {
         .frame(maxWidth: .infinity)
         .frame(height: OnboardingFooter.height)
         .background(Brand.bar)
+        .onChange(of: setup.error != nil) { _, failed in
+            if failed { AccessibilityNotification.Announcement(setup.step.failure).post() }
+        }
         .overlay(alignment: .top) {
             // The divider; while setup runs, its progress line.
             if setup.error == nil {
@@ -71,6 +87,38 @@ extension AppModel.SetupStep {
         case .app: "Installing the agent browser"
         case .kitchen, .plow, .tmux, .claude: "Setting up teams"
         }
+    }
+}
+
+extension SetupBar {
+    /// A failure's reason as `ErrorText` says it under a title that
+    /// already says what failed: the app's sentence, if it has one, and
+    /// latch's own words for Details, if it said any.
+    nonisolated static func reason(_ error: LatchError) -> (said: String?, details: String?) {
+        (ErrorCopy.sentence(error), error.details.flatMap { $0.isEmpty ? nil : $0 })
+    }
+}
+
+/// "Details" as a text button, opening latch's own words as `ErrorDetails`
+/// shows them; the 72-point bar has no room to expand in place.
+struct SetupDetails: View {
+    var details: String
+    @State private var open = false
+    @State private var hovering = false
+
+    var body: some View {
+        Button("Details") { open.toggle() }
+            .buttonStyle(.plain)
+            .underline(hovering)
+            .onHover { hovering = $0 }
+            .popover(isPresented: $open, arrowEdge: .top) {
+                Text(details)
+                    .font(.caption)
+                    .textSelection(.enabled)
+                    .frame(width: 360, alignment: .leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(12)
+            }
     }
 }
 
@@ -126,6 +174,8 @@ struct IndeterminateLine: View {
             }
         }
         .frame(height: height)
+        .accessibilityElement()
         .accessibilityLabel("Setup progress")
+        .accessibilityValue("In progress")
     }
 }
