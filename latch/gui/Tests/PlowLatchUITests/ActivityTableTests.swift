@@ -182,6 +182,23 @@ struct ActivityTableTests {
         }
     }
 
+    /// Rows already drawn say their day anew when it can have changed: at
+    /// midnight, and when the Mac's time zone changes.
+    @Test(arguments: [Notification.Name.NSCalendarDayChanged, .NSSystemTimeZoneDidChange])
+    func theTimesDrawnFollowTheViewersDay(_ change: Notification.Name) async throws {
+        let client = HostLog(records: 20)
+        let app = try app(client)
+        let (controller, window, feed) = open(app)
+        defer { close(window, feed) }
+        await waitUntil { feed.caughtUp && controller.table.numberOfRows > 0 }
+        let time = controller.table.column(withIdentifier: .init("time"))
+        func drawn() -> NSTextField? { (controller.table.view(atColumn: time, row: 0, makeIfNecessary: true) as? NSTableCellView)?.textField }
+        // No turn given up from here: another test's post would redraw it too.
+        try #require(drawn()).stringValue = "stale"
+        NotificationCenter.default.post(name: change, object: nil)
+        #expect(drawn()?.stringValue == ActivityController.when(controller.rows[0].record.time))
+    }
+
     @Test func outcomeAgentAndSearchFilterTheRows() async throws {
         let client = HostLog(records: 600)
         let app = try app(client)
