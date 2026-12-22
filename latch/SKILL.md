@@ -103,10 +103,7 @@ then read each account's `status` too.
   (`latch google --help` lists them).
 - `latch browser …` drives a real browser on the host: `open` a session,
   then name its id on every later call (`latch browser --host H --session
-  ID observe`) and act on the refs it returns. If a site shows a bot or
-  block page in Camoufox or Chrome, retry the page once on the same Mac
-  with `open --engine safari`. Stop if blocked again. Do not bypass a
-  CAPTCHA or retry a rejected sign-in. Safari uses the owner's signed-in
+  ID observe`) and act on the refs it returns. Safari uses the owner's signed-in
   browser and refuses vault fills. It keeps the display awake during the
   session but cannot unlock the Mac (`screen_locked`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
@@ -351,15 +348,18 @@ fixes it.
   `details.installed` lists an engine that fits the task, you can open on it.
 - `session_ended`: the host restarted, and the session went with it. Never
   retry it: `open` a new session and carry on from the first page you need.
-- A site that blocks you outright ("Access denied", nothing to click or
-  type) will not let a retry or a wait through: stop and tell the owner.
+- If Camoufox or Chrome shows a bot or block page ("Access denied") and
+  the owner authorized their signed-in Safari for this task, close the
+  session and retry the page once on the same Mac with `open --engine safari`.
+  Otherwise, or if still blocked, stop and tell the owner. Do not bypass
+  a CAPTCHA or repeat a submitted action.
   A challenge you can't do yourself is `handoff`'s; on a host with no
   screen (`no_screen`), stop and tell the owner what the page needs.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
   empty, with no error, and its `next` says when the page kept its
-  fields), or an obvious bot check:
+  fields):
   `close` the session and retry it once on the other engine, then tell the
   owner which engine worked. If that fails too, stop and tell the owner.
   More attempts can get the account rate-limited or locked.

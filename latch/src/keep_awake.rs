@@ -109,13 +109,6 @@ mod keeper {
         Unknown,
     }
 
-    /// The OS's hold on sleep.
-    pub trait Assertion {
-        /// Takes it; false if the OS refused.
-        fn take(&mut self) -> bool;
-        fn release(&mut self);
-    }
-
     /// What one look decided.
     #[derive(PartialEq, Debug)]
     pub struct Look {
@@ -126,17 +119,17 @@ mod keeper {
     }
 
     /// Holds `A` while the setting is on and the power is AC.
-    pub struct Keeper<A> {
-        pub assertion: A,
-        held: bool,
+    pub struct Keeper<A, F> {
+        acquire: F,
+        assertion: Option<A>,
         release_at: Option<Instant>,
     }
 
-    impl<A: Assertion> Keeper<A> {
-        pub fn new(assertion: A) -> Keeper<A> {
+    impl<A, F: FnMut() -> Option<A>> Keeper<A, F> {
+        pub fn new(acquire: F) -> Self {
             Keeper {
-                assertion,
-                held: false,
+                acquire,
+                assertion: None,
                 release_at: None,
             }
         }
@@ -147,31 +140,30 @@ mod keeper {
             let mut refused = false;
             if enabled && power == Power::Ac {
                 self.release_at = None;
-                if !self.held {
-                    self.held = self.assertion.take();
-                    refused = !self.held;
+                if self.assertion.is_none() {
+                    self.assertion = (self.acquire)();
+                    refused = self.assertion.is_none();
                 }
-            } else if self.held {
+            } else if self.assertion.is_some() {
                 let at = if enabled {
                     *self.release_at.get_or_insert(now + RELEASE_AFTER)
                 } else {
                     now
                 };
                 if now >= at {
-                    self.assertion.release();
-                    self.held = false;
+                    self.assertion = None;
                     self.release_at = None;
                 }
             }
             let reason = match () {
-                _ if self.held => None,
+                _ if self.assertion.is_some() => None,
                 _ if !enabled => Some(Reason::Disabled),
                 _ if refused => Some(Reason::Refused),
                 _ if power == Power::Unknown => Some(Reason::Unknown),
                 _ => Some(Reason::OnBattery),
             };
             Look {
-                held: self.held,
+                held: self.assertion.is_some(),
                 reason,
                 again: self.release_at,
             }
@@ -207,7 +199,7 @@ mod macos {
     use core_foundation::base::{CFRelease, CFTypeRef, TCFType};
     use core_foundation::string::{CFString, CFStringRef};
 
-    use super::keeper::{Assertion, Keeper, Look, Power};
+    use super::keeper::{Keeper, Look, Power};
     use super::{FILE, Observed, Reason};
     use crate::log::log;
     use crate::watch::Watch;
@@ -304,17 +296,6 @@ mod macos {
         }
     }
 
-    impl Assertion for Option<Idle> {
-        fn take(&mut self) -> bool {
-            *self = Idle::hold("PreventUserIdleSystemSleep", NAME);
-            self.is_some()
-        }
-
-        fn release(&mut self) {
-            *self = None;
-        }
-    }
-
     #[test]
     fn display_hold_ends_with_its_owner() {
         let held = || {
@@ -363,7 +344,7 @@ mod macos {
         on_folder_change(&dir, events.clone());
         let run = crate::lifecycle::this_run().expect("a serving host has recorded its run");
         let thread = std::thread::spawn(move || {
-            let mut keeper = Keeper::new(None::<Idle>);
+            let mut keeper = Keeper::new(|| Idle::hold("PreventUserIdleSystemSleep", NAME));
             loop {
                 let enabled = match crate::settings::load(&dir) {
                     Ok(settings) => settings.keep_awake,
@@ -383,7 +364,7 @@ mod macos {
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            keeper.assertion.release();
+            drop(keeper);
             let stopped = Look {
                 held: false,
                 reason: Some(Reason::NotServing),
@@ -471,25 +452,7 @@ mod tests {
     use super::keeper::*;
     use super::*;
 
-    /// Grants or refuses as told, and counts what it holds.
-    #[derive(Default)]
-    struct Fake {
-        refuse: bool,
-        holding: u32,
-    }
-
-    impl Assertion for Fake {
-        fn take(&mut self) -> bool {
-            if self.refuse {
-                return false;
-            }
-            self.holding += 1;
-            true
-        }
-        fn release(&mut self) {
-            self.holding -= 1;
-        }
-    }
+    use std::rc::Rc;
 
     fn look(held: bool, reason: Option<Reason>, again: Option<Instant>) -> Look {
         Look {
@@ -501,10 +464,11 @@ mod tests {
 
     #[test]
     fn it_holds_on_ac_lets_go_on_battery_after_the_debounce_and_holds_again_when_plugged_in() {
-        let mut keeper = Keeper::new(Fake::default());
+        let hold = Rc::new(());
+        let mut keeper = Keeper::new(|| Some(hold.clone()));
         let start = Instant::now();
         assert_eq!(keeper.look(true, Power::Ac, start), look(true, None, None));
-        assert_eq!(keeper.assertion.holding, 1);
+        assert_eq!(Rc::strong_count(&hold), 2);
 
         // Unplugged: still held until the debounce runs out.
         let due = start + RELEASE_AFTER;
@@ -517,21 +481,22 @@ mod tests {
             keeper.look(true, Power::Battery, before),
             look(true, None, Some(due))
         );
-        assert_eq!(keeper.assertion.holding, 1);
+        assert_eq!(Rc::strong_count(&hold), 2);
         assert_eq!(
             keeper.look(true, Power::Battery, due),
             look(false, Some(Reason::OnBattery), None)
         );
-        assert_eq!(keeper.assertion.holding, 0);
+        assert_eq!(Rc::strong_count(&hold), 1);
 
         // Plugged back in: held at once.
         assert_eq!(keeper.look(true, Power::Ac, due), look(true, None, None));
-        assert_eq!(keeper.assertion.holding, 1);
+        assert_eq!(Rc::strong_count(&hold), 2);
     }
 
     #[test]
     fn a_flicker_within_the_debounce_keeps_the_one_hold() {
-        let mut keeper = Keeper::new(Fake::default());
+        let hold = Rc::new(());
+        let mut keeper = Keeper::new(|| Some(hold.clone()));
         let start = Instant::now();
         keeper.look(true, Power::Ac, start);
         keeper.look(true, Power::Battery, start);
@@ -540,38 +505,36 @@ mod tests {
         // The old deadline does not let go later.
         let later = start + RELEASE_AFTER;
         assert_eq!(keeper.look(true, Power::Ac, later), look(true, None, None));
-        assert_eq!(keeper.assertion.holding, 1);
+        assert_eq!(Rc::strong_count(&hold), 2);
     }
 
     #[test]
     fn turning_it_off_lets_go_at_once_and_unknown_power_never_holds() {
-        let mut keeper = Keeper::new(Fake::default());
+        let hold = Rc::new(());
+        let mut keeper = Keeper::new(|| Some(hold.clone()));
         let start = Instant::now();
         keeper.look(true, Power::Ac, start);
         assert_eq!(
             keeper.look(false, Power::Ac, start),
             look(false, Some(Reason::Disabled), None)
         );
-        assert_eq!(keeper.assertion.holding, 0);
+        assert_eq!(Rc::strong_count(&hold), 1);
         assert_eq!(
             keeper.look(true, Power::Unknown, start),
             look(false, Some(Reason::Unknown), None)
         );
-        assert_eq!(keeper.assertion.holding, 0);
+        assert_eq!(Rc::strong_count(&hold), 1);
     }
 
     #[test]
     fn a_refusal_is_reported_and_asked_again() {
-        let mut keeper = Keeper::new(Fake {
-            refuse: true,
-            ..Fake::default()
-        });
+        let mut attempts = [None, Some(())].into_iter();
+        let mut keeper = Keeper::new(|| attempts.next().unwrap());
         let start = Instant::now();
         assert_eq!(
             keeper.look(true, Power::Ac, start),
             look(false, Some(Reason::Refused), None)
         );
-        keeper.assertion.refuse = false;
         assert_eq!(keeper.look(true, Power::Ac, start), look(true, None, None));
     }
 

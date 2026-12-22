@@ -132,8 +132,8 @@ asks through Plow, on the host's own Plow login.
 
 | Call | Class |
 |---|---|
-| `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site or downloading a file | **Free:** runs unjudged. |
-| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
+| `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site (except when starting Safari) or downloading a file | **Free:** runs unjudged. |
+| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, starting Safari (even blank), a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
 | `vault`, `rules`, `agents`, `plugins` (yours) | Never judged. |
 
 Reading a page, screenshots and a plan that only scrolls or goes back

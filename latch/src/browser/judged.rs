@@ -1,5 +1,5 @@
 //! What the gatekeeper judges of a caller's browser use, and how each is
-//! put to the judge: opening a site the session has not been judged for,
+//! put to the judge: starting Safari with its display hold,
 //! each plan, each vault fill, every `eval`, upload and download, and an
 //! agent's confirmation of a click or Enter the risk decision paused. Other
 //! clicks, typing, page reads and screenshots are not judged, nor is `act`'s
@@ -33,6 +33,11 @@ use crate::vault::{classify, sites};
 pub(super) enum Action {
     /// A site this browser session goes to for the first time.
     OpenSite { url: String },
+    OpenSafari {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
+        keeps_display_awake_even_on_battery: bool,
+    },
     /// A browser plan, as the agent wrote it.
     BrowserPlan {
         page: Page,
@@ -180,7 +185,7 @@ pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
 }
 
 /// A URL as the site rules read it: outside tests, itself.
-fn url_as(browsers: &Browsers, url: &str) -> String {
+pub(super) fn url_as(browsers: &Browsers, url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return url.to_string();
     };
