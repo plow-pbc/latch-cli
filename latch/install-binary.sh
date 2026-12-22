@@ -669,8 +669,11 @@ if [ -n "$other$legacy_shared$legacy_own" ]; then
   removed=""
   for copy in "$other" "$legacy_shared" "$legacy_own"; do
     [ -n "$copy" ] || continue
+    # What a run cut short left beside it goes only for the copy named Plow.app.
+    set -- "$copy"
+    [ "$copy" != "$other" ] || set -- "$copy" "$copy.new" "$copy.old"
     unrelated=""
-    for entry in "$copy" "$copy.new" "$copy.old"; do
+    for entry in "$@"; do
       if unrelated_at "$entry"; then unrelated=$entry; fi
     done
     if [ -n "$left_running" ]; then
@@ -679,7 +682,7 @@ if [ -n "$other$legacy_shared$legacy_own" ]; then
       say "$unrelated is not latch's app, so nothing in $(dirname "$copy") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
     elif ! quit_windows "$copy"; then
       say "left $copy in place, since ${name%.app}'s window from it did not quit; quit it, then remove $copy"
-    elif rm -rf "$copy" "$copy.new" "$copy.old" 2>/dev/null; then
+    elif rm -rf "$@" 2>/dev/null; then
       say "removed $copy; $installed replaces it (relink any link to latch other than $dest)"
       removed=1
     else

@@ -2303,11 +2303,20 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     }
     assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
 
-    // A host on another state folder, from the same latch.
+    // A host on another state folder, from the same latch: on a Mac, from
+    // Plow Latch.app, which this updater knows only by its name.
+    let served = match cfg!(target_os = "macos") {
+        true => dir
+            .path()
+            .join("Applications/Plow Latch.app/Contents/MacOS/latch"),
+        false => installed.clone(),
+    };
+    fs::create_dir_all(served.parent().unwrap()).unwrap();
+    fs::copy(latch_bin(), &served).unwrap();
     let plow = LivePlow::start();
     let host = owner_host_on(&plow, dir.path());
     let (_relay, relay) = local_relay();
-    let mut command = Command::new(&installed);
+    let mut command = Command::new(&served);
     command.env("LATCH_TEST_LOOPBACK", "1");
     let (serving, log, _) = serving_with(configure_serve_command(command, &host, &relay));
     thread::spawn(move || log.lines().for_each(drop));
