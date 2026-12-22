@@ -95,7 +95,7 @@ struct MissingNotice: View {
 
     var body: some View {
         if missing == .claudeSignIn, let signIn = app.claudeSignIn {
-            Text("Finish signing in in your browser.")
+            Text("Finish signing in to Claude in your browser.")
             Button("Cancel") { signIn.cancel() }
         } else if missing == .claudeSignIn {
             Text("Sign in to Claude so \(teams) can start.")

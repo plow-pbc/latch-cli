@@ -333,13 +333,6 @@ nonisolated struct UpdateCheck: Decodable, Equatable {
     var latest: Release?
 }
 
-/// `latch clis NAME`: a program teams run on, installed and current; for
-/// kitchen and plow the build it runs, nil for a local build.
-nonisolated struct Cli: Decodable, Equatable {
-    var name: String
-    var build: Int?
-}
-
 /// `latch update`: whether it installed a build; false when this one was
 /// already the newest.
 nonisolated struct UpdateResult: Decodable, Equatable {

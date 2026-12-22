@@ -39,10 +39,9 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
         return result
     }
     var failing: (tool: String, error: LatchError)?
-    func cli(_ name: String) async throws -> Cli {
+    func cli(_ name: String) async throws {
         counted.withLock { $0.append(name) }
         if let failing, failing.tool == name { throw failing.error }
-        return Cli(name: name)
     }
 }
 
@@ -124,14 +123,14 @@ struct UpdateTests {
         #expect(app.loading == nil && app.setup?.error == refused)
         client.failing = nil
         await app.setUp()
-        #expect(app.setup == nil && app.tools.map(\.name) == ["kitchen", "plow", "tmux", "claude"])
+        #expect(app.setup == nil && app.teamsSetUp)
         #expect(client.calls.suffix(2) == ["claude", "claude"])
     }
 
     /// The line changes with each phase and names no internal tool.
     @Test func setupSaysOneLineForEachPhase() {
         let teams = "Setting up teams…"
-        #expect(AppModel.SetupStep.allCases.map(\.line) == ["Installing the browser…", teams, teams, teams, teams])
+        #expect(AppModel.SetupStep.allCases.map(\.line) == ["Installing the agent browser…", teams, teams, teams, teams])
     }
 
     /// A latch built from a checkout installs no tools: setup is over, with
@@ -141,7 +140,7 @@ struct UpdateTests {
         client.failing = ("kitchen", .failed(LatchFailure(code: "local_build", message: "built from a checkout")))
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
         await app.setUp()
-        #expect(app.setup == nil && client.calls.last == "kitchen")
+        #expect(app.setup == nil && !app.teamsSetUp && client.calls.last == "kitchen")
     }
 }
 

@@ -6,7 +6,7 @@ extension AppModel.SetupStep {
     var line: String {
         switch self {
         // Mostly the browser engine's download.
-        case .app: "Installing the browser…"
+        case .app: "Installing the agent browser…"
         case .kitchen, .plow, .tmux, .claude: "Setting up teams…"
         }
     }
@@ -23,12 +23,11 @@ extension AppModel.SetupStep {
 /// tagline's place on Welcome, and over the main window (`FinishInstallSheet`).
 struct SetupProgress: View {
     var setup: AppModel.Setup
-    var title = "Getting Plow ready…"
     var font: Font
 
     var body: some View {
         VStack(spacing: 12) {
-            Text(setup.error == nil ? title : setup.step.failure)
+            Text(setup.error == nil ? "Getting Plow ready…" : setup.step.failure)
                 .font(font)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
@@ -52,7 +51,7 @@ struct FinishInstallSheet: View {
     var body: some View {
         VStack(spacing: 16) {
             if let setup = app.finishing {
-                SetupProgress(setup: setup, title: "Finishing Plow…", font: .headline)
+                SetupProgress(setup: setup, font: .headline)
                 if setup.error != nil {
                     HStack {
                         Spacer()

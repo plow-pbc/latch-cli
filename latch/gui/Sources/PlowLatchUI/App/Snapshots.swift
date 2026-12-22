@@ -89,7 +89,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try Fixtures.decode(Fixtures.updateCheck) }
     func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
-    func cli(_ name: String) async throws -> Cli { Cli(name: name) }
+    func cli(_ name: String) async throws {}
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
@@ -1072,14 +1072,14 @@ package enum SnapshotRunner {
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 300), dark: dark,
                                        file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
-            // kitchen and plow in Settings: installed, and a failed download.
+            // Teams in Settings: set up, and a failed download.
             let clisOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json: error sending request"))
             for (name, setup) in [("done", nil), ("failed", AppModel.Setup(step: .plow, error: clisOffline))] {
                 let app = try settingsApp(status: Fixtures.serving, account: Fixtures.studioHosts, chosen: nil, checked: true)
-                app.stage(setup: setup, tools: [Cli(name: "kitchen", build: 37), Cli(name: "plow", build: 15), Cli(name: "tmux"), Cli(name: "claude")])
+                app.stage(setup: setup)
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 400), dark: dark,
-                                       file: output.appending(path: "29-clis-\(name)-settings-\(dark ? "dark" : "light").png"))
+                                       file: output.appending(path: "29-teams-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
             // A newer build found: the toolbar's pill, the sidebar's card,
             // Home and Settings; then installing it, and the install failing.

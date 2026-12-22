@@ -683,8 +683,8 @@ final class AppModel {
 
     /// nil before it starts and once every step is done.
     private(set) var setup: Setup?
-    /// The tools it has seen to.
-    private(set) var tools: [Cli] = []
+    /// It has seen to everything teams run on.
+    private(set) var teamsSetUp = false
     /// Continue, after a tool failed: Plow works without teams.
     private var continued = false
     /// What holds onboarding on its loading screen.
@@ -702,7 +702,7 @@ final class AppModel {
         for step in SetupStep.allCases.drop(while: { $0 != first }) {
             setup = Setup(step: step)
             let result = await Self.result {
-                if step == .app { try await self.finishInstalling() } else { self.tools.append(try await self.client.cli(step.rawValue)) }
+                if step == .app { try await self.finishInstalling() } else { try await self.client.cli(step.rawValue) }
             }
             if case let .failure(error)? = result {
                 // A latch built from a checkout installs nothing.
@@ -711,6 +711,7 @@ final class AppModel {
             }
         }
         setup = nil
+        teamsSetUp = true
     }
 
     func continueWithoutTeams() { continued = true }
@@ -1113,11 +1114,10 @@ final class AppModel {
         updateInstalled = installed
     }
 
-    /// For snapshots: setup at a step, or how that failed, and the tools
-    /// already seen to.
-    func stage(setup: Setup?, tools: [Cli] = []) {
+    /// For snapshots: setup at a step, or how that failed; nil once done.
+    func stage(setup: Setup?) {
         self.setup = setup
-        self.tools = tools
+        teamsSetUp = setup == nil
     }
 
     /// The account's agents (`latch agents`), and each one's standing on
