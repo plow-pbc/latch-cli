@@ -78,17 +78,6 @@ struct SetupBar: View {
     }
 }
 
-extension AppModel.SetupStep {
-    /// The footer's detail for the step: `line`'s words, without its
-    /// ellipsis, as the footer's design has them.
-    var detail: String {
-        switch self {
-        case .app: "Installing the agent browser"
-        case .kitchen, .plow, .tmux, .claude: "Setting up teams"
-        }
-    }
-}
-
 /// A failed step's reason, for the bar: a short line that leads with what
 /// to do, and the rest (the app's full sentence, latch's own words) for
 /// Details.

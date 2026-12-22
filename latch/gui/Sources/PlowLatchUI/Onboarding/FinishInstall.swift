@@ -2,14 +2,16 @@ import AppKit
 import SwiftUI
 
 extension AppModel.SetupStep {
-    /// What setup says it's doing: a line a phase, naming no internal tool.
-    var line: String {
+    /// What setup says it's doing: a phase, naming no internal tool.
+    var detail: String {
         switch self {
         // Mostly the browser engine's download.
-        case .app: "Installing the agent browser…"
-        case .kitchen, .plow, .tmux, .claude: "Setting up teams…"
+        case .app: "Installing the agent browser"
+        case .kitchen, .plow, .tmux, .claude: "Setting up teams"
         }
     }
+
+    var line: String { detail + "…" }
 
     var failure: String {
         switch self {

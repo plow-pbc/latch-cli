@@ -76,10 +76,6 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     struct UnfinishedInstall: Decodable, Equatable {
         /// This build's own release tag.
         var tag: String
-        /// What it lacks: `latch` (the terminal command), `gog` (Google's
-        /// tools) and `messages` (the Messages reader); nil from a latch
-        /// older than the field.
-        var missing: [String]?
     }
 
     /// nil before login: logged in is this, never whether a name is known.
