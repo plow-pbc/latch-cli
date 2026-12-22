@@ -148,6 +148,7 @@
   // Hidden from the page's readers: `aria-hidden` or inert, itself or by an
   // ancestor (checkouts carry such copies of their fields).
   const unread = (el) => !!el.closest('[aria-hidden="true"], [inert]');
+  const visible = (el) => rendered(el) && !unread(el);
 
   // Whether `box` draws a ::before or ::after out of its flow, which can
   // lie over what it holds and take the clicks meant for it (one that
@@ -342,11 +343,28 @@
   };
   const covered = (el) => cover(el) !== null;
 
+  const inputType = (el) => el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+
+  // For a named, masked code, report the preceding number and up to
+  // two expiry controls. The host interprets their hints, never values.
+  const beforeCode = (el) => {
+    if (el.type !== 'password' || !el.form) return;
+    const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
+    if (!code.test(el.name) && !code.test(name(el))) return;
+    const fields = owned(el.form);
+    return fields.slice(0, fields.indexOf(el)).filter((f) => f.localName !== 'button' && visible(f))
+      .slice(-3).reverse().map((f) => ({
+        autocomplete: f.getAttribute('autocomplete') || '',
+        named: f.name.startsWith('cc-') ? f.name : '',
+        type: inputType(f),
+      }));
+  };
+
   // What a fill needs to know of one element, from the page's own markup:
   // its tag and input type, its `autocomplete` attribute, its form (an
   // index into the document's forms), whether it is a submit button or a
   // button or link at all, its role and name, and whether a value could go
-  // into it now. Never its value, and never a guess from its words.
+  // into it now. Never its value.
   const controlOf = (el) => {
     const form = el.form || el.closest('form');
     const r = role(el);
@@ -355,15 +373,16 @@
       // Editable first: a textarea made contenteditable takes its value as
       // text too, which its name and the page's text show.
       tag: el.isContentEditable ? 'editable' : el.localName,
-      type: el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '',
+      type: inputType(el),
       autocomplete: el.getAttribute('autocomplete') || '',
+      before_code: beforeCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
       submit: !!form && isSubmit(el),
       clickable: r === 'button' || r === 'link',
       role: r,
       name: name(el),
       max_length: el.maxLength > 0 ? el.maxLength : null,
-      hidden: !rendered(el) || unread(el),
+      hidden: !visible(el),
       disabled: isDisabled(el),
       readonly: !!el.readOnly,
       covered: over !== null,
@@ -372,17 +391,25 @@
   };
 
   // Every element of snapshot `snap`, as a fill sees it.
-  const controls = (snap) => ({
-    origin: self.origin === 'null' ? 'opaque' : self.origin,
-    controls: (snaps.get(snap) || []).map((el) => (el.isConnected ? controlOf(el) : { gone: true })),
-  });
+  const controls = (snap) => {
+    const elements = snaps.get(snap) || [];
+    // A scope or element limit can leave a checkout's password input
+    // outside the snapshot while keeping its username and submit button.
+    const missing = new Set([...document.querySelectorAll('input[type=password]')]
+      .filter((el) => el.form && visible(el) && !elements.includes(el)).map((el) => el.form));
+    return {
+      origin: self.origin === 'null' ? 'opaque' : self.origin,
+      controls: elements.map((el) => el.isConnected
+        ? { ...controlOf(el), missing_password: missing.has(el.form) } : { gone: true }),
+    };
+  };
 
   // The page's rendered fields as one mark, which changes when the page
   // moves to another stage of a sign-in, and whether one asks for a
   // password or a code.
   const stageMark = () => {
     const shown = [...document.querySelectorAll('input:not([type=hidden]), textarea, select')]
-      .filter((el) => rendered(el) && !unread(el));
+      .filter(visible);
     const tokens = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
     return {
       mark: shown.map((el) => [el.localName, (el.getAttribute('type') || '').toLowerCase(),
@@ -399,7 +426,7 @@
   const shownErrors = () => {
     const errors = [];
     const add = (el) => {
-      const text = el && rendered(el) && !unread(el) ? clean(el.innerText, 160) : '';
+      const text = el && visible(el) ? clean(el.innerText, 160) : '';
       if (text && !errors.includes(text)) errors.push(text);
     };
     document.querySelectorAll('[role=alert], [aria-live=assertive]').forEach(add);
@@ -411,7 +438,7 @@
   };
   const signInShown = () => {
     const shownField = (selector) => [...document.querySelectorAll(selector)]
-      .find((el) => rendered(el) && !unread(el));
+      .find(visible);
     const state = (el) => (el ? (el.value ? 'filled' : 'empty') : null);
     return {
       password: state(shownField('input[type=password]')),
@@ -425,7 +452,7 @@
   // text. A page that marks nothing says nothing about its form.
   const marks = () => {
     const fields = [...document.querySelectorAll('input, select, textarea, [role=textbox], [role=combobox], [role=searchbox]')]
-      .filter((el) => el.type !== 'hidden' && !isDisabled(el) && rendered(el) && !unread(el));
+      .filter((el) => el.type !== 'hidden' && !isDisabled(el) && visible(el));
     // A native required field is missing what the browser says it is (a
     // radio group with one checked is not); one required only for its
     // readers, when it is empty.
