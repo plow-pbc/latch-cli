@@ -839,6 +839,10 @@ final class AppModel {
             leaveMainIfLoggedOut()
         }
         let result = try await client.logout()
+        // The next account's agents aren't this one's.
+        agents = nil
+        agentsReadAt = nil
+        standings = [:]
         if let device = result.device, !device.removed {
             logOutWarning = "This Mac is logged out, but Plow couldn't take \(device.name ?? "it") out of your account. "
                 + "It may still be listed until Plow can be reached."

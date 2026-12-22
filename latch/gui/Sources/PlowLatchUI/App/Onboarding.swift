@@ -52,6 +52,9 @@ final class Onboarding {
     var login: Login = .starting
     /// A sign-in that just happened moves on to Privacy by itself.
     private(set) var advancing = false
+    /// Verified, reading the status: Continue waits, so moving on can't
+    /// cut the read short.
+    private(set) var readingStatus = false
     private var advanceTask: Task<Void, Never>?
     /// "Use another name": what the person typed.
     var loginName = ""
@@ -194,7 +197,7 @@ final class Onboarding {
 
     var primaryEnabled: Bool {
         switch step {
-        case .login: verified
+        case .login: verified && !readingStatus
         case .start: !starting
         default: true
         }
@@ -343,7 +346,9 @@ final class Onboarding {
                         // Read before moving on: moving on ends this task,
                         // which would cut the read short and leave the
                         // status logged out.
+                        readingStatus = true
                         await app.refreshStatus()
+                        readingStatus = false
                         if fresh && !Task.isCancelled { advanceAfterSignIn() }
                     case .expired:
                         if case let .waiting(code) = login { login = .expired(code) } else { login = .failed(.unreachable("This code expired.")) }

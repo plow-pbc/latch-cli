@@ -806,8 +806,12 @@ struct ClosingTests {
         flow.startLogin()
         await waitUntil { flow.login == .verified(name: "studio") }
         try await Task.sleep(for: .milliseconds(50))
-        // Still reading: nothing has moved on to cut the read short.
+        // Still reading: nothing has moved on to cut the read short, and
+        // Continue waits.
         #expect(!flow.advancing && flow.step == .login)
+        #expect(!flow.primaryEnabled)
+        flow.primary()
+        #expect(flow.step == .login)
         read.open()
         await waitUntil { flow.step == .privacy }
         #expect(app.status?.login != nil)

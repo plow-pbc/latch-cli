@@ -130,8 +130,9 @@ struct LoginView: View {
                 caption
             }
         }
-        // Back from Privacy finds it signed in, and stays.
-        .task { if !flow.app.still, !flow.verified { flow.startLogin() } }
+        // Back from Privacy finds it signed in, and stays; signed out since
+        // (the status says no login), it signs in again.
+        .task { if !flow.app.still, !flow.verified || flow.app.status.map({ $0.login == nil }) == true { flow.startLogin() } }
     }
 
     private var code: LoginCode? {
