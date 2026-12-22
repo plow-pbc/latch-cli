@@ -751,6 +751,8 @@ final class AppModel {
     }
     private(set) var savingSleep: SleepSetting?
     private(set) var keepAwakeError: LatchError?
+    /// For snapshots: a keep-awake save that failed.
+    func stage(keepAwakeError: LatchError) { self.keepAwakeError = keepAwakeError }
 
     func setSleepSetting(_ option: SleepSetting, _ on: Bool) async {
         // One save at a time; a click meanwhile is dropped.
@@ -839,6 +841,10 @@ final class AppModel {
             leaveMainIfLoggedOut()
         }
         let result = try await client.logout()
+        // The next account's agents aren't this one's.
+        agents = nil
+        agentsReadAt = nil
+        standings = [:]
         if let device = result.device, !device.removed {
             logOutWarning = "This Mac is logged out, but Plow couldn't take \(device.name ?? "it") out of your account. "
                 + "It may still be listed until Plow can be reached."

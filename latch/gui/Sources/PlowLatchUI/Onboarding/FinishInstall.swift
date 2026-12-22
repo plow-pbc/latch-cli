@@ -2,19 +2,21 @@ import AppKit
 import SwiftUI
 
 extension AppModel.SetupStep {
-    /// What setup says it's doing: a line a phase, naming no internal tool.
-    var line: String {
+    /// What setup says it's doing: a phase, naming no internal tool.
+    var detail: String {
         switch self {
         // Mostly the browser engine's download.
-        case .app: "Installing the agent browser…"
-        case .kitchen, .plow, .tmux, .claude: "Setting up teams…"
+        case .app: "Installing the agent browser"
+        case .kitchen, .plow, .tmux, .claude: "Setting up teams"
         }
     }
 
+    var line: String { detail + "…" }
+
     var failure: String {
         switch self {
-        case .app: "Couldn't finish installing Plow."
-        case .kitchen, .plow, .tmux, .claude: "Couldn't set up teams."
+        case .app: "Couldn’t finish installing Plow."
+        case .kitchen, .plow, .tmux, .claude: "Couldn’t set up teams."
         }
     }
 }
@@ -80,7 +82,7 @@ enum InstallPlace {
     static func moveAlert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Move Plow to Applications"
-        alert.informativeText = "Plow can't run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
+        alert.informativeText = "Plow can’t run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
         alert.addButton(withTitle: "Quit")
         return alert
     }

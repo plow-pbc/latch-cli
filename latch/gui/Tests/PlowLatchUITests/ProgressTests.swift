@@ -19,15 +19,15 @@ struct ResumeTests {
 
     @Test func loggedInResumesAtTheFirstScreenNotPassed() {
         #expect(Progress().destination(loggedIn: true) == .onboarding(.privacy))
-        // Saved when the gatekeeper screen asked for a rule: still passed,
-        // so a Mac that quit at Done resumes there, not at Start again.
+        // Saved when the gatekeeper screen asked for a rule: still passed.
+        // Every screen passed but not finished resumes at the last one.
         let memory = ProgressStore.Memory()
         let store = ProgressStore(memory: memory, stateDir: "/Users/me/.latch")
         memory.all[store.stateDir] = ["passed": ["welcome": "continued", "login": "continued", "privacy": "continued",
                                                  "rules": "continued", "access": "skipped", "start": "continued"]]
-        #expect(store.load().destination(loggedIn: true) == .onboarding(.done))
+        #expect(store.load().destination(loggedIn: true) == .onboarding(.start))
         let allPassed = Progress(passed: [.privacy: .continued, .gatekeeper: .continued, .access: .skipped, .start: .continued])
-        #expect(allPassed.destination(loggedIn: true) == .onboarding(.done))
+        #expect(allPassed.destination(loggedIn: true) == .onboarding(.start))
     }
 
     @Test func finishedOpensTheMainWindow() {
@@ -57,7 +57,7 @@ struct ResumeTests {
 
     @Test func setUpAgainWalksEveryScreen() {
         let all = Progress(passed: [.welcome: .continued, .login: .continued, .privacy: .continued, .gatekeeper: .continued, .access: .skipped,
-                                    .start: .continued, .done: .continued], finished: true)
+                                    .start: .continued], finished: true)
         let again = all.settingUpAgain()
         #expect(again.destination(loggedIn: true) == .onboarding(.welcome))
         #expect(again.passed.isEmpty)
@@ -171,18 +171,20 @@ struct OnboardingFlowTests {
         #expect(client.triedCount == 10)
     }
 
-    @Test func startAtLoginOnlyWithRunInTheBackground() async {
+    /// Start Plow starts the host, sets the login item as its switch
+    /// says, and finishes onboarding.
+    @Test func startPlowSetsTheLoginItemAsItsSwitchSays() async {
         let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         var loginItem: [Bool] = []
         app.setLoginItem = { loginItem.append($0) }
         let flow = app.stage(.start)
-        flow.runInBackground = false
-        #expect(!flow.startAtLogin)
-        flow.startAtLogin = true
-        await flow.startLatch()
+        #expect(flow.primaryTitle == "Start Plow")
+        flow.startAtLogin = false
+        await flow.startLatch(texting: nil)
         #expect(loginItem == [false])
+        #expect(flow.progress.finished)
         let again = app.stage(.start)
-        await again.startLatch()
+        await again.startLatch(texting: nil)
         #expect(loginItem == [false, true])
     }
 
@@ -202,7 +204,7 @@ struct OnboardingFlowTests {
         app.openLoginItems = { settingsOpened += 1 }
         let flow = app.stage(.start)
         flow.startAtLogin = true
-        await flow.startLatch()
+        await flow.startLatch(texting: nil)
         #expect(flow.step == .start)
         #expect(flow.startError == LoginItem.needsApproval && flow.loginItemNeedsApproval)
         // Left registered: Login Items lists it only while it is.
@@ -212,12 +214,12 @@ struct OnboardingFlowTests {
         flow.openLoginItemsSettings()
         #expect(settingsOpened == 1)
         // Asked again before it's allowed: still waiting, nothing re-registered.
-        await flow.startLatch()
+        await flow.startLatch(texting: nil)
         #expect(flow.step == .start && calls == ["register"])
         // Allowed in Login Items.
         status = .enabled
-        await flow.startLatch()
-        #expect(flow.step == .done)
+        await flow.startLatch(texting: nil)
+        #expect(flow.progress.finished)
         #expect(flow.startError == nil && !flow.loginItemNeedsApproval)
         #expect(settingsOpened == 1)
     }
@@ -286,7 +288,18 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
         await holds[call]?.wait()
     }
 
-    func localStatus() async throws -> LocalStatus { try Fixtures.decode(status) }
+    /// The number of `status --local` reads.
+    private(set) var statusReads = 0
+    /// `status --local`, held while the test holds `status`, or
+    /// `status <n>` for the nth read alone.
+    func localStatus() async throws -> LocalStatus {
+        statusReads += 1
+        let read = statusReads
+        await held("status")
+        await held("status \(read)")
+        try Task.checkCancellation()
+        return try Fixtures.decode(status)
+    }
     func accountStatus() async throws -> AccountStatus { try Fixtures.decode(Fixtures.studioHosts) }
     func vaultList(host: String?) async throws -> VaultList { try Fixtures.decode(#"{"items":[]}"#) }
     /// What `status --local --follow` sends, then it stays open; nil ends it at once.
@@ -389,7 +402,7 @@ struct ClosingTests {
         flow.requestAccess()
         await waitUntil { client.enabled == ["messages"] }
         let checks = flow.accessTask
-        flow.skip()
+        flow.primary()
         // Messages' refusal arrives after the screen went.
         reply.open()
         await checks?.value
@@ -468,7 +481,7 @@ struct ClosingTests {
         app.loginItemIsOn = { true }
         let flow = app.stage(.start, progress: Progress(rerun: true))
         #expect(!flow.startAtLogin)
-        await flow.startLatch()
+        await flow.startLatch(texting: nil)
         #expect(set.isEmpty)
     }
 
@@ -530,30 +543,20 @@ struct ClosingTests {
         #expect(client.stopped == 0)
     }
 
-    /// Grant access: while Contacts & Messages aren't on, the main button
-    /// works on them; once they are, it is Continue, which never skips
-    /// Google: until Google is on too, Skip for now does that.
-    @Test func continueNeverSkipsGoogleSilently() async {
+    /// Connect: both connections are optional, so Continue always moves
+    /// on; with both on it continues, otherwise it is recorded as skipped.
+    @Test func continueMovesOnWithOrWithoutConnections() async {
         let client = ScriptedClient { _ in nil }
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        let flow = app.stage(.access)
-        #expect(flow.primaryTitle == "Open System Settings")
-        flow.messages = .done
-        flow.contacts = .done
         for state: Onboarding.Google in [.checking, .notConnected, .waiting, .unreachable, .failed(Onboarding.couldNotCheck)] {
+            let flow = app.stage(.access)
             flow.google = state
             #expect(flow.primaryTitle == "Continue")
-            #expect(!flow.primaryEnabled)
-            #expect(!flow.stepDone)
+            #expect(flow.primaryEnabled)
             flow.primary()
-            #expect(flow.step == .access)
-            #expect(flow.progress.passed[.access] == nil)
+            #expect(flow.step == .start)
+            #expect(flow.progress.passed[.access] == .skipped)
         }
-        // Skipping is its own, visible choice.
-        flow.skip()
-        #expect(flow.step == .start)
-        #expect(flow.progress.passed[.access] == .skipped)
-
         let connected = app.stage(.access)
         connected.messages = .done
         connected.contacts = .done
@@ -562,44 +565,17 @@ struct ClosingTests {
         connected.primary()
         #expect(connected.step == .start)
         #expect(connected.progress.passed[.access] == .continued)
-
-        // Contacts & Messages couldn't turn on: Continue still waits for
-        // Google, and Skip for now stays; with Google on, Continue moves on
-        // as a skip, since access isn't set up.
-        let failed = app.stage(.access)
-        failed.messages = .failed(LatchError.failed(LatchFailure(code: "messages_not_installed", message: "")))
-        failed.contacts = .done
-        for state: Onboarding.Google in [.notConnected, .waiting] {
-            failed.google = state
-            #expect(failed.primaryTitle == "Continue")
-            #expect(!failed.primaryEnabled)
-            #expect(!failed.primarySkips)
-            failed.primary()
-            #expect(failed.step == .access)
-            #expect(failed.progress.passed[.access] == nil)
-        }
-        failed.google = .connected
-        #expect(failed.primaryEnabled && failed.primarySkips)
-        failed.primary()
-        #expect(failed.step == .start)
-        #expect(failed.progress.passed[.access] == .skipped)
     }
 
-    /// Every screen's Back and Skip for now: Back goes to the screen
-    /// before, from Log in on; Skip for now is on Grant access only, and
-    /// goes to the screen after.
-    @Test func backAndSkipOnEveryScreen() {
-        let order: [Step] = [.welcome, .login, .privacy, .gatekeeper, .access, .start, .done]
+    /// Back goes to the screen before, from Sign in on.
+    @Test func backOnEveryScreen() {
+        let order: [Step] = [.welcome, .login, .privacy, .gatekeeper, .access, .start]
         #expect(Step.allCases == order)
-        #expect(order.filter(\.skippable) == [.access])
         let app = AppModel(client: ScriptedClient { _ in nil }, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         for (index, step) in order.enumerated() {
             let back = app.stage(step)
             back.back()
             #expect(back.step == (index > 0 ? order[index - 1] : step), "Back from \(step)")
-            let skip = app.stage(step)
-            skip.skip()
-            #expect(skip.step == (step.skippable ? order[index + 1] : step), "Skip from \(step)")
         }
     }
 
@@ -619,12 +595,17 @@ struct ClosingTests {
         #expect(unreachable.google == .unreachable)
         #expect(client.enabled.isEmpty)
 
-        // Connected in Plow, off here: on with no press.
+        // Connected in Plow, off here: looking leaves it off; Turn on,
+        // the owner's click, turns it on.
         client.google = Fixtures.googleConnectedOff
         let off = app.stage(.access)
         await off.checkGoogle()
-        #expect(off.google == .connected)
+        #expect(off.google == .off)
         #expect(off.googleAccounts.accounts == ["testuser@plow.test"])
+        #expect(client.enabled.isEmpty)
+        off.turnOnGoogle()
+        await off.googleTask?.value
+        #expect(off.google == .connected)
         #expect(client.enabled == ["google"])
 
         // Already on: nothing to run.
@@ -649,10 +630,10 @@ struct ClosingTests {
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         let flow = app.stage(.access)
         flow.google = .unreachable
-        // Try again, then Skip for now before latch answers.
+        // Try again, then Continue before latch answers.
         let check = Task { await flow.checkGoogle() }
         await waitUntil { client.looked == 1 }
-        flow.skip()
+        flow.primary()
         look.open()
         await check.value
         #expect(flow.step == .start)
@@ -679,6 +660,39 @@ struct ClosingTests {
         // Elsewhere, a return to the app checks nothing.
         flow.recheckGoogle()
         #expect(client.looked == 1)
+    }
+
+    /// A check that overlaps Turn on is older news than its answer: one
+    /// still answering when Turn on finishes is dropped, and none starts
+    /// while Turn on runs.
+    @Test func aCheckOverlappingTurnOnLeavesItsAnswer() async {
+        let client = ScriptedClient { _ in GoogleEnabled(accounts: ["testuser@plow.test"]) }
+        client.google = Fixtures.googleConnectedOff
+        let look = Gate()
+        client.holds["look 1"] = look
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.access)
+        flow.google = .off
+        flow.recheckGoogle()
+        await waitUntil { client.looked == 1 }
+        flow.turnOnGoogle()
+        await flow.googleTask?.value
+        #expect(flow.google == .connected)
+        // latch's look, begun before Turn on, answers "off" late.
+        look.open()
+        await flow.googleCheck?.value
+        #expect(flow.google == .connected)
+
+        let enable = Gate()
+        client.holds["enable 2"] = enable
+        flow.google = .off
+        flow.turnOnGoogle()
+        await waitUntil { client.enabled.count == 2 }
+        await flow.checkGoogle()
+        #expect(client.looked == 1)
+        enable.open()
+        await flow.googleTask?.value
+        #expect(flow.google == .connected)
     }
 
     @Test func comingBackChecksAGoogleAlreadyOn() async {
@@ -710,6 +724,9 @@ struct ClosingTests {
             let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
             let flow = app.stage(.access)
             await flow.checkGoogle()
+            #expect(flow.google == .off)
+            flow.turnOnGoogle()
+            await flow.googleTask?.value
             #expect(flow.google == shown)
             if case let .failed(why) = flow.google {
                 #expect(!why.contains("latch ") && !why.contains("http") && !why.contains("`"))
@@ -717,6 +734,8 @@ struct ClosingTests {
         }
     }
 
+    /// Full Disk Access already granted: Grant access turns Messages and
+    /// Contacts on with no trip to System Settings.
     @Test func accessAlreadyGrantedTurnsOnWithoutSystemSettings() async {
         let client = ScriptedClient { _ in nil }
         client.access = "granted"
@@ -724,17 +743,10 @@ struct ClosingTests {
         app.open = { Issue.record("opened \($0)") }
         let flow = app.stage(.access)
         await flow.accessAppeared()
-        #expect(flow.primaryTitle == "Turn on")
         #expect(client.enabled.isEmpty)
-        flow.primary()
+        flow.requestAccess()
         await waitUntil { flow.accessDone }
         #expect(client.enabled == ["messages", "contacts"])
-        #expect(flow.primaryTitle == "Continue")
-
-        client.access = "not_granted"
-        let notYet = app.stage(.access)
-        await notYet.accessAppeared()
-        #expect(notYet.primaryTitle == "Open System Settings")
     }
 
     @Test func arrivingAtAccessOnlyReadsWhatsOn() async throws {
@@ -758,7 +770,7 @@ struct ClosingTests {
         var loginItem: [Bool] = []
         app.setLoginItem = { loginItem.append($0) }
         let flow = app.stage(.start)
-        await flow.startLatch()
+        await flow.startLatch(texting: nil)
         #expect(flow.step == .start)
         #expect(loginItem.isEmpty)
         #expect(client.performed.isEmpty)
@@ -791,6 +803,85 @@ struct ClosingTests {
         await waitUntil { flow.login == .verified(name: "studio") }
         #expect(client.loginNames.last == "studio")
         #expect(client.replaced == [false, false, false, true])
+    }
+
+    /// A sign-in made here moves on to Privacy by itself, with nothing to
+    /// press meanwhile; Back from Privacy finds it signed in and stays, and
+    /// a Mac signed in already stays too.
+    @Test func aFreshSignInMovesOnByItself() async throws {
+        let code: LoginCode = try Fixtures.decode(Fixtures.code)
+        let client = ScriptedClient { _ in nil }
+        client.loginEvents = [.code(code), .verified(name: "studio")]
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.login)
+        flow.startLogin()
+        await waitUntil { flow.login == .verified(name: "studio") }
+        // Once the status is read, the check holds, then Privacy.
+        await waitUntil { flow.advancing || flow.step == .privacy }
+        await waitUntil { flow.step == .privacy }
+        #expect(!flow.advancing)
+        flow.back()
+        #expect(flow.step == .login && flow.login == .verified(name: "studio") && !flow.advancing)
+        #expect(flow.primaryEnabled)
+
+        client.loginEvents = [.verified(name: "studio")]
+        let already = app.stage(.login)
+        already.startLogin()
+        await waitUntil { already.login == .verified(name: "studio") }
+        #expect(!already.advancing && already.step == .login)
+    }
+
+    /// A slow status read after signing in finishes before the flow moves
+    /// on: moving on can't cut it short and leave the status logged out.
+    @Test func aSlowStatusReadFinishesBeforeMovingOn() async throws {
+        let code: LoginCode = try Fixtures.decode(Fixtures.code)
+        let client = ScriptedClient { _ in nil }
+        client.status = Fixtures.serving
+        client.loginEvents = [.code(code), .verified(name: "studio")]
+        let read = Gate()
+        client.holds["status"] = read
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.login)
+        flow.startLogin()
+        await waitUntil { flow.login == .verified(name: "studio") }
+        try await Task.sleep(for: .milliseconds(50))
+        // Still reading: nothing has moved on to cut the read short, and
+        // Continue waits.
+        #expect(!flow.advancing && flow.step == .login)
+        #expect(!flow.primaryEnabled)
+        flow.primary()
+        #expect(flow.step == .login)
+        read.open()
+        await waitUntil { flow.step == .privacy }
+        #expect(app.status?.login != nil)
+        #expect(app.statusError == nil)
+    }
+
+    /// Back during that read, then signing in again: the first read
+    /// finishing late doesn't let Continue past the second.
+    @Test func anEarlierSignInsLateReadDoesntEndANewOnesWait() async throws {
+        let code: LoginCode = try Fixtures.decode(Fixtures.code)
+        let client = ScriptedClient { _ in nil }
+        client.status = Fixtures.serving
+        client.loginEvents = [.code(code), .verified(name: "studio")]
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.login)
+        let first = Gate(), second = Gate()
+        let before = client.statusReads
+        client.holds["status \(before + 1)"] = first
+        client.holds["status \(before + 2)"] = second
+        flow.startLogin()
+        await waitUntil { client.statusReads == before + 1 }
+        flow.back()
+        flow.show(.login)
+        flow.startLogin()
+        await waitUntil { client.statusReads == before + 2 }
+        first.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(flow.readingStatus)
+        #expect(!flow.primaryEnabled)
+        second.open()
+        await waitUntil { flow.step == .privacy }
     }
 
     @Test func aRelaunchWithNoArgumentsKeepsTheStateFolder() throws {

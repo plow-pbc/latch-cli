@@ -81,10 +81,9 @@ struct GoogleSignInTests {
     /// Connect opens latch's first link and waits; a renewed link replaces
     /// it for "open again" without opening a second page; latch's result
     /// is Google on, with no enable of the app's own.
-    /// Every connected account needs signing in again: the enable is
-    /// refused with google_needs_sign_in, and the screen offers Sign In
-    /// Again…, whose sign-in latch runs, never a Try again that repeats the
-    /// refused enable.
+    /// Every connected account needs signing in again: looking runs no
+    /// enable, and the screen offers Sign In Again…, whose sign-in latch
+    /// runs.
     @Test func signingInAgainOffersSignInAgain() async {
         let client = SignInClient()
         client.google = #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test: `latch plugins enable google` signs you in.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
@@ -92,7 +91,7 @@ struct GoogleSignInTests {
         let (app, _, _) = app(client)
         let flow = app.stage(.access)
         await flow.checkGoogle()
-        #expect(client.enabled == ["google"])
+        #expect(client.enabled.isEmpty)
         #expect(flow.google == .notConnected)
         #expect(flow.googleAccounts.signsInAgain("testuser@plow.test"))
         flow.connectGoogle()
@@ -102,7 +101,7 @@ struct GoogleSignInTests {
         client.events?.yield(.enabled(GoogleEnabled(accounts: ["testuser@plow.test"])))
         client.events?.finish()
         await waitUntil { flow.google == .connected }
-        #expect(client.enabled == ["google"])
+        #expect(client.enabled.isEmpty)
     }
 
     @Test func connectOpensLatchsLinkAndLatchTurnsGoogleOn() async {
@@ -158,10 +157,10 @@ struct GoogleSignInTests {
         #expect(client.signIns == [false, false])
     }
 
-    /// Back, Skip for now, or the window closing stop latch's wait; a late
+    /// Continue, Back, or the window closing stop latch's wait; a late
     /// answer changes nothing.
     @Test func leavingGoogleStopsTheWait() async {
-        for leave in [{ (flow: Onboarding) in flow.skip() }, { $0.back() }, { $0.stopWork() }] {
+        for leave in [{ (flow: Onboarding) in flow.primary() }, { $0.back() }, { $0.stopWork() }] {
             let client = SignInClient()
             let (app, _, _) = app(client)
             let flow = app.stage(.access)
@@ -202,7 +201,7 @@ struct GoogleSignInTests {
         for shown in [Onboarding.couldNotCheck, flow.primaryTitle] + flow.googleAccounts.accounts {
             #expect(!shown.contains(canaryCode))
         }
-        flow.skip()
+        flow.primary()
         let saved = String(decoding: try PropertyListSerialization.data(fromPropertyList: memory.all, format: .xml, options: 0), as: UTF8.self)
         #expect(saved.contains("skipped"))
         #expect(!saved.contains(canaryCode))

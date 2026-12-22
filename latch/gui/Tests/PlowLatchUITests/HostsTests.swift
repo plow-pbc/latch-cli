@@ -282,8 +282,11 @@ struct AccountTests {
         client.plowRemoves = true
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.stage(status: try Fixtures.decode(Fixtures.serving))
+        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
         try await app.logOut()
         #expect(app.logOutWarning == nil)
         #expect(app.onboarding != nil)
+        // The account's agents went with it.
+        #expect(app.agents == nil)
     }
 }

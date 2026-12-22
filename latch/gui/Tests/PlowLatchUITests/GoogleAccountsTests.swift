@@ -58,7 +58,7 @@ struct GoogleAccountsTests {
     /// leaving Google on with the accounts it had.
     @Test func addingPassesAddAccountAndATimeoutSaysItIsntAddedAgain() async {
         let client = SignInClient()
-        client.google = Fixtures.googleConnected(three)
+        client.google = Fixtures.googleConnected(three, on: true)
         let flow = app(client).stage(.access)
         await flow.checkGoogle()
         #expect(flow.google == .connected)
@@ -97,7 +97,8 @@ struct GoogleAccountsTests {
         #expect(flow.googleWaitEnded == GoogleSignIn.problem(timeout, adding: adding))
         await flow.checkGoogle()
         #expect(flow.googleWaitEnded == GoogleSignIn.problem(timeout, adding: adding))
-        client.google = Fixtures.googleConnected(after)
+        // latch's sign-in turns Google on.
+        client.google = Fixtures.googleConnected(after, on: true)
         client.enableRefusal = nil
         await flow.checkGoogle()
         #expect(flow.google == .connected)
