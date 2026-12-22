@@ -164,7 +164,8 @@ nonisolated struct Kitchen: Sendable {
 
     /// A script Terminal runs to give this Mac only what a team lacks, on
     /// the PATH kitchen is given: tmux from Homebrew (or where to get
-    /// Homebrew), Claude Code from its installer, then its sign-in.
+    /// Homebrew), Claude Code from its installer, downloaded whole before
+    /// it runs, then its sign-in.
     func setupScript() throws -> URL {
         try script(named: "plow-team-setup", """
             export PATH=\(Self.quote(Self.path()))
@@ -175,9 +176,15 @@ nonisolated struct Kitchen: Sendable {
               fi
               brew install tmux || exit
             fi
-            command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash || exit
+            if ! command -v claude >/dev/null; then
+              # Run only once all of it has arrived.
+              dir=$(mktemp -d) || exit
+              trap 'rm -rf "$dir"' EXIT
+              curl -fsSL --proto '=https' --proto-redir '=https' https://claude.ai/install.sh -o "$dir/install.sh" || exit
+              bash "$dir/install.sh" || exit
+            fi
             claude auth status >/dev/null 2>&1 || claude auth login || exit
-            echo "Done. Switch back to Plow to make the team."
+            echo "Done. Switch back to Plow."
             """)
     }
 

@@ -227,14 +227,16 @@ final class TeamActionsTests {
         // Only what's missing, never plow's setup, which goes on to make an
         // agent.
         let script = try terminal()
-        for step in ["brew install tmux", "https://brew.sh", "curl -fsSL https://claude.ai/install.sh | bash", "claude auth login", "Switch back to Plow"] {
+        for step in ["brew install tmux", "https://brew.sh", "https://claude.ai/install.sh -o \"$dir/install.sh\" || exit\n  bash \"$dir/install.sh\"", "claude auth login", "Switch back to Plow"] {
             #expect(script.contains(step))
         }
-        #expect(!script.contains("plow setup"))
-        // Meanwhile the line picked was taken: back in Plow, another free
-        // line isn't picked in its place.
+        #expect(!script.contains("plow setup") && !script.contains("| bash"))
+        // Meanwhile the line picked was taken: back in Plow, before and
+        // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
         latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
+        await sheet.recheck(app: app)
+        #expect(sheet.missing == missing && sheet.line == nil)
         runner.missing = nil
         await sheet.recheck(app: app)
         #expect(sheet.missing == nil && sheet.line == nil && !sheet.ready)

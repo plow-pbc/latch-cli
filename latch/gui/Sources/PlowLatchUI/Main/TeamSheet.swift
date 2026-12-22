@@ -36,12 +36,12 @@ final class TeamSheet {
             && missing == nil
     }
 
-    /// The free lines, the first picked, or the one picked before while
-    /// it's still free; none when they can't be read.
-    func load(app: AppModel) async {
+    /// The free lines, the first picked; read again, the one picked before
+    /// while it's still free, else none. None when they can't be read.
+    func load(app: AppModel, again: Bool = false) async {
         do {
             let free = try await app.freeLines()
-            line = line == nil ? free.first?.uid : free.first { $0.uid == line }?.uid
+            line = again ? free.first { $0.uid == line }?.uid : free.first?.uid
             lines = free
         } catch {
             (lines, line) = (nil, nil)
@@ -52,7 +52,7 @@ final class TeamSheet {
     /// Back from Terminal: the free lines read again, as what ran there may
     /// have taken the one picked, then the team's needs checked again.
     func recheck(app: AppModel) async {
-        await load(app: app)
+        await load(app: app, again: true)
         await check(app: app)
     }
 
