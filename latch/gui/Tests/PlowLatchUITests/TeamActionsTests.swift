@@ -131,8 +131,9 @@ final class TeamActionsTests {
         let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: wasRunning)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         runner.add(#"{"attach_command":null,"cwd":"\#(team.cwd)","id":"t1","name":"research","running":true}"#)
-        let gave: Void? = try? await app.giveLine(latch.lines[0], to: team)
-        #expect((gave == nil) == fails)
+        var said: LatchError?
+        do { try await app.giveLine(latch.lines[0], to: team) } catch { said = error as? LatchError }
+        #expect(said == (fails ? .unreachable("research has its line, but couldn't restart to use it.", detail: "No open.") : nil))
         #expect(latch.said == ["new research ln_1 \(try kept(team.cwd))"])
         let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
         let ls = ToolRun(arguments: ["ls"])
@@ -271,7 +272,7 @@ final class TeamActionsTests {
         let error = await #expect(throws: LatchError.self) {
             try await self.app.newTeam(in: "\(self.folder)/research", line: withLine ? self.latch.lines[0] : nil)
         }
-        let said = withLine ? "research has its line, but couldn't start." : "research's folder is ready, but its team couldn't start."
+        let said = withLine ? "research has its line, but couldn't start." : "research's folder is ready, but couldn't start."
         #expect(error == .unreachable(said, detail: "No open."))
     }
 

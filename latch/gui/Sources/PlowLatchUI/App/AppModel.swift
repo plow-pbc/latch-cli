@@ -933,7 +933,7 @@ final class AppModel {
             let cause = LatchError.from(error)
             let name = URL(filePath: folder).lastPathComponent
             await refreshTeams()
-            throw LatchError.unreachable(line == nil ? "\(name)'s folder is ready, but its team couldn't start." : "\(name) has its line, but couldn't start.",
+            throw LatchError.unreachable(line == nil ? "\(name)'s folder is ready, but couldn't start." : "\(name) has its line, but couldn't start.",
                                          detail: cause.details ?? cause.message)
         }
         await refreshTeams()
@@ -954,7 +954,7 @@ final class AppModel {
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
         if case let .failure(error)? = restarted {
-            throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to take it up.", detail: error.details ?? error.message)
+            throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
         }
         openInTerminal(team)
     }
