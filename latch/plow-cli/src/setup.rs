@@ -161,11 +161,7 @@ fn run() -> Result<(), Failure> {
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
-    let real = agent.folder.canonicalize().map_err(|e| {
-        Failure::new(FAILED, format!("Can't find {}.", agent.folder.display()))
-            .detail("cause", e.to_string())
-    })?;
-    claude_first_run_done(&claude_config(&home), &real)?;
+    claude_first_run_done(&agent.folder)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
     })?;
@@ -618,28 +614,22 @@ fn claude_config(home: &Path) -> PathBuf {
     dir.map_or(home.into(), PathBuf::from).join(".claude.json")
 }
 
-/// For a team `folder` in ~/Plow/agents, that parent trusted in Claude Code,
-/// whose trust covers the plain folders in it; its other questions are left
-/// to the person. Elsewhere, nothing.
-pub(crate) fn trust_agents_folder(folder: &Path) -> Result<(), Failure> {
+/// Claude Code's first-run questions, answered ahead for an agent's or
+/// team's session in `folder`: onboarding is done, and the text style is
+/// Claude Code's default where none was chosen. For a folder in
+/// ~/Plow/agents, that parent is trusted, whose trust covers the plain
+/// folders in it; any other question is left to the person.
+pub(crate) fn claude_first_run_done(folder: &Path) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
-    match (
-        folder.canonicalize(),
-        home.join("Plow/agents").canonicalize(),
-    ) {
-        (Ok(folder), Ok(agents)) if folder.parent() == Some(&agents) => {
-            change_claude_config(&claude_config(&home), &agents, |_| {})
-        }
-        _ => Ok(()),
-    }
+    let folder = folder.canonicalize().ok();
+    let agents = home.join("Plow/agents").canonicalize().ok();
+    let trusted = agents.filter(|agents| folder.is_some_and(|f| f.parent() == Some(agents)));
+    answer_first_run(&claude_config(&home), trusted.as_deref())
 }
 
-/// Claude Code's first-run questions, answered ahead for the agent's
-/// session in `folder`: in `config`, its `.claude.json`, onboarding is done,
-/// the text style is Claude Code's default where none was chosen, and the
-/// folder (its real path) is trusted.
-fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
-    change_claude_config(config, folder, |settings| {
+/// `claude_first_run_done` in `config`, trusting `trusted`, if any.
+fn answer_first_run(config: &Path, trusted: Option<&Path>) -> Result<(), Failure> {
+    change_claude_config(config, trusted, |settings| {
         settings["hasCompletedOnboarding"] = true.into();
         if settings["theme"].is_null() {
             settings["theme"] = "dark".into();
@@ -647,13 +637,13 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
     })
 }
 
-/// Trusts `folder` (its real path) in `config`, Claude Code's `.claude.json`,
-/// with `more` changed too. Every other key is kept, with what Claude Code
+/// Changes `config`, Claude Code's `.claude.json`, by `more`, and trusts
+/// `folder` (its real path) in it, if given. Every other key is kept, with what Claude Code
 /// saves meanwhile, and the file is replaced whole, only when something
 /// changes, private to this user: it can hold credentials.
 fn change_claude_config(
     config: &Path,
-    folder: &Path,
+    folder: Option<&Path>,
     more: impl Fn(&mut Value),
 ) -> Result<(), Failure> {
     // A linked config is changed where it is, not replaced by a copy; one
@@ -678,15 +668,18 @@ fn change_claude_config(
             return Err(failure.detail("cause", e.to_string()));
         }
     };
-    let key = folder.to_string_lossy();
+    let key = folder.map(Path::to_string_lossy);
     let object_or_none = |value: &Value| value.is_null() || value.is_object();
-    let (projects, project) = (&settings["projects"], &settings["projects"][key.as_ref()]);
+    let projects = &settings["projects"];
+    let project = key.as_deref().map_or(&Value::Null, |key| &projects[key]);
     if !settings.is_object() || !object_or_none(projects) || !object_or_none(project) {
         return Err(not_json());
     }
     let before = settings.clone();
     more(&mut settings);
-    settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
+    if let Some(key) = key.as_deref() {
+        settings["projects"][key]["hasTrustDialogAccepted"] = true.into();
+    }
     if settings == before {
         return Ok(());
     }
@@ -742,11 +735,11 @@ mod tests {
             "projects": {"/a": {"hasTrustDialogAccepted": false, "allowedTools": ["x"]}},
         });
         std::fs::write(&config, before.to_string()).unwrap();
-        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        answer_first_run(&config, Some(Path::new("/a"))).unwrap();
         // A linked config stays linked; what it leads to changes.
         let link = dir.path().join("link.json");
         std::os::unix::fs::symlink(&config, &link).unwrap();
-        claude_first_run_done(&link, Path::new("/b c")).unwrap();
+        answer_first_run(&link, Some(Path::new("/b c"))).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
         let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
         assert_eq!(
@@ -766,7 +759,7 @@ mod tests {
 
         // With no config yet, and no text style chosen, Claude Code's default.
         let config = dir.path().join("new/.claude.json");
-        claude_first_run_done(&config, Path::new("/a")).unwrap();
+        answer_first_run(&config, Some(Path::new("/a"))).unwrap();
         let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
         assert_eq!(after["theme"], "dark");
     }
@@ -776,7 +769,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join(".claude.json");
         std::fs::write(&config, "{}").unwrap();
-        change_claude_config(&config, Path::new("/a"), |_| {
+        change_claude_config(&config, Some(Path::new("/a")), |_| {
             std::fs::write(&config, r#"{"theme": "light"}"#).unwrap();
         })
         .unwrap();
@@ -796,7 +789,7 @@ mod tests {
             r#"{"projects": {"/a": []}}"#,
         ] {
             std::fs::write(&config, text).unwrap();
-            let failed = claude_first_run_done(&config, Path::new("/a")).unwrap_err();
+            let failed = answer_first_run(&config, Some(Path::new("/a"))).unwrap_err();
             assert!(
                 failed.message.contains("fix or move it"),
                 "{}",
@@ -807,7 +800,7 @@ mod tests {
         // Nor is a link to nothing replaced.
         let link = dir.path().join("link.json");
         std::os::unix::fs::symlink(dir.path().join("gone.json"), &link).unwrap();
-        assert!(claude_first_run_done(&link, Path::new("/a")).is_err());
+        assert!(answer_first_run(&link, Some(Path::new("/a"))).is_err());
         assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 }
