@@ -69,7 +69,8 @@ final class TeamSheet {
         working = true
         defer { working = false }
         await check(app: app)
-        guard missing == nil else { return }
+        // The line picked may have gone while the check ran.
+        guard ready else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
@@ -126,6 +127,7 @@ struct TeamSheetView: View {
                                 .foregroundStyle(.secondary)
                         } else {
                             Picker("Line", selection: $flow.line) {
+                                Text("Choose a line…").tag(nil as AgentLine.ID?)
                                 ForEach(lines) { line in
                                     Text([line.name, PhoneNumber(line.number)?.formatted() ?? line.number].compactMap { $0 }.joined(separator: " · "))
                                         .tag(Optional(line.uid))

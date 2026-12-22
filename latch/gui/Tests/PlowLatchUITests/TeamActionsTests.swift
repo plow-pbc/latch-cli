@@ -50,6 +50,8 @@ final class TeamActionsTests {
         var failing: String?
         /// What this Mac lacks for a team to start.
         var missing: Kitchen.Missing?
+        /// Run as the check runs.
+        var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
 
         func add(_ team: String) { state.withLock { $0.teams.append(team) } }
@@ -68,7 +70,7 @@ final class TeamActionsTests {
             }, program: {
                 if self.failing == "kitchen" { throw LatchError.unreachable("No kitchen.") }
                 return URL(filePath: "/opt/kitchen")
-            }, missing: { self.missing })
+            }, missing: { await self.checking?(); return self.missing })
         }
     }
 
@@ -228,9 +230,14 @@ final class TeamActionsTests {
         // Only what's missing, never plow's setup, which goes on to make an
         // agent.
         let script = try terminal()
-        for step in ["brew install tmux", "https://brew.sh", "https://claude.ai/install.sh -o \"$dir/install.sh\" || exit\n  bash \"$dir/install.sh\"", "claude auth login", "Switch back to Plow"] {
+        for step in ["brew install tmux", "https://brew.sh", "claude auth login", "Switch back to Plow"] {
             #expect(script.contains(step))
         }
+        // Claude's installer runs only once downloaded whole, from where it
+        // was saved.
+        let lines = script.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+        let download = try #require(lines.firstIndex { $0.contains("https://claude.ai/install.sh") })
+        #expect(lines[download].hasSuffix(#"-o "$dir/install.sh" || exit"#) && lines[download + 1] == #"bash "$dir/install.sh" || exit"#)
         #expect(!script.contains("plow setup") && !script.contains("| bash"))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
@@ -244,6 +251,16 @@ final class TeamActionsTests {
         sheet.line = "ln_3"
         await sheet.submit(app: app)
         #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
+    }
+
+    // A line taken while the sheet checks, as a second return from
+    // Terminal can find it, stops Give It a Line; it never makes a new team.
+    @Test func aLineGoneDuringTheCheckStopsGiveLine() async throws {
+        let sheet = TeamSheet(team: Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), home: folder)
+        await sheet.load(app: app)
+        runner.checking = { await MainActor.run { sheet.line = nil } }
+        await sheet.submit(app: app)
+        #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
     // The checks are kitchen's: tmux and claude on its PATH, and Claude
