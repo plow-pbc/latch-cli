@@ -33,7 +33,7 @@ struct SetupProgress: View {
                 .accessibilityAddTraits(.isHeader)
             if let error = setup.error {
                 // One with nothing to put under Details says its sentence.
-                if error.details == nil { ErrorText(error: error) } else { ErrorDetails(error: error) }
+                if error.details == nil { ErrorText(error: error) } else { ErrorDetails(error: error).fixedSize(horizontal: true, vertical: false) }
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)

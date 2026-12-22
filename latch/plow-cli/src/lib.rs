@@ -103,10 +103,16 @@ fn usage_error(err: clap::Error) -> ExitCode {
 /// Replaces `path` with `bytes` whole: a reader finds the old file or the
 /// new one, never part of either.
 fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let staged = stage(path, bytes)?;
+    staged.persist(path).map(drop).map_err(|e| e.error)
+}
+
+/// `bytes` in a new file beside `path`, ready to replace it.
+fn stage(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<tempfile::NamedTempFile> {
     use std::io::Write;
     let mut staged = tempfile::NamedTempFile::new_in(path.parent().expect("a file in a folder"))?;
     staged.write_all(bytes)?;
-    staged.persist(path).map(drop).map_err(|e| e.error)
+    Ok(staged)
 }
 
 /// `text` as the whole of `path`, in a folder made if missing, as
@@ -114,10 +120,12 @@ fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 fn write_file(path: &std::path::Path, text: &str) -> Result<(), Failure> {
     let written = std::fs::create_dir_all(path.parent().expect("each file is in a folder"))
         .and_then(|()| replace_file(path, text.as_bytes()));
-    written.map_err(|e| {
-        Failure::new(failure::FAILED, format!("Can't write {}.", path.display()))
-            .detail("cause", e.to_string())
-    })
+    written.map_err(|e| cant_write(path, e))
+}
+
+fn cant_write(path: &std::path::Path, e: impl ToString) -> Failure {
+    Failure::new(failure::FAILED, format!("Can't write {}.", path.display()))
+        .detail("cause", e.to_string())
 }
 
 /// Syncs `dir` and every folder above it, so the entries made in them

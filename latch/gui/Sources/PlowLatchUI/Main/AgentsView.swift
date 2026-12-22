@@ -93,6 +93,7 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .task(id: app.teamsStarting) { if !app.still { await app.watchStarts() } }
     }
 }
 
@@ -213,11 +214,12 @@ private struct TeamSection: View {
                 TeamActions(team: team)
             } label: {
                 TeamState(team: team)
-                switch team.problem {
-                case nil: EmptyView()
-                case .neverStarted?: Text("Its lead never started.")
-                case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
+                switch team.lead {
+                case .ready, .starting: EmptyView()
+                case .waiting: Text("It may have a question in Terminal.")
+                case .neverStarted: Text("Its lead never started.")
+                case .exited: Text("Its lead exited.")
+                case let .unchecked(error): ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
                 }
             }
             HStack {
@@ -264,9 +266,14 @@ private struct TeamState: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(team.leadLive ? Color.green : team.problem == nil ? Color.secondary : Color.orange).frame(width: 7, height: 7)
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(team.state).foregroundStyle(.secondary)
         }
+    }
+
+    private var color: Color {
+        guard team.running, team.lead != .starting else { return .secondary }
+        return team.lead == .ready ? .green : .orange
     }
 }
 

@@ -898,6 +898,17 @@ final class AppModel {
         }
     }
 
+    var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
+
+    /// Reads the teams again until none is starting or waiting, as Agent
+    /// Teams does while it shows.
+    func watchStarts(every wait: Duration = .seconds(5)) async {
+        while teamsStarting {
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            await refreshTeams()
+        }
+    }
+
     /// Starts a stopped team, or stops a running one; then the teams are
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
@@ -940,10 +951,10 @@ final class AppModel {
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
     /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given, else prepared to act as no one; then Terminal shows the
-    /// lead, for whatever Claude asks.
-    func newTeam(in folder: String, line: AgentLine?) async throws {
-        guard let kitchen else { return }
+    /// is given, else prepared to act as no one; picked in Agent Teams.
+    @discardableResult
+    func newTeam(in folder: String, line: AgentLine?) async throws -> Team? {
+        guard let kitchen else { return nil }
         if teams?.contains(where: { $0.cwd == folder }) == true {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
@@ -967,7 +978,8 @@ final class AppModel {
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
             throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
         }
-        openInTerminal(team)
+        selectedRow = team.id
+        return team
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as

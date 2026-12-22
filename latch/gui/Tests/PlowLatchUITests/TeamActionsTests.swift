@@ -52,6 +52,8 @@ final class TeamActionsTests {
         var failing: String?
         /// What this Mac lacks for a team to start.
         var missing: Kitchen.Missing?
+        /// What `status` says of each lead.
+        var lead = "idle"
         /// Run as the check runs.
         var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
@@ -61,7 +63,7 @@ final class TeamActionsTests {
         var kitchen: Kitchen {
             Kitchen(run: { run in
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
-                if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"idle"}]}"#.utf8) }
+                if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(self.lead)"}]}"#.utf8) }
                 return self.state.withLock { state in
                     state.runs.append(run)
                     if run.arguments == ["open", "--detach", "--no-wait"], let folder = run.folder {
@@ -125,6 +127,8 @@ final class TeamActionsTests {
         // checkout.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
+        #expect(opened.isEmpty && app.selectedRow == "t9")
+        app.openInTerminal(try #require(app.teams?.first))
         // Terminal's own PATH may lack the folder setup puts tmux in.
         #expect(try terminal().contains("export PATH='\(NSHomeDirectory())/.local/bin:"))
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
@@ -147,6 +151,24 @@ final class TeamActionsTests {
         #expect(runner.runs == plowInstall + [ls] + restart.dropLast(fails ? 1 : 0) + [ls])
         #expect(opened.isEmpty == fails)
         if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
+    }
+
+    // A new team whose lead stops while the sheet says what's next closes
+    // it, or its Open Terminal does, on Agent Teams' Start; no Terminal opens.
+    @Test(arguments: [false, true]) func aNewTeamThatStopsIsLeftToStart(clicked: Bool) async throws {
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        app.sheet = .team(sheet)
+        await sheet.submit(app: app)
+        let host = NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app))
+        host.layoutSubtreeIfNeeded()
+        #expect(app.sheet == .team(sheet))
+        runner.lead = "exited"
+        if clicked { await sheet.openMade(app: app) } else {
+            await app.refreshTeams()
+            await waitUntil { host.layoutSubtreeIfNeeded(); return self.app.sheet == nil }
+        }
+        #expect(app.sheet == nil && opened.isEmpty && app.shownRow?.team?.state == "Not running")
     }
 
     // A team kitchen doesn't list now isn't restarted, as the sheet saw it.
@@ -182,7 +204,8 @@ final class TeamActionsTests {
 
     // No free line: the sheet says so and can't give one, and a new team
     // is made without one, its folder prepared by plow (its lead with no
-    // login of anyone's), opened, then shown in Terminal.
+    // login of anyone's) and opened. The sheet stays to say what's next;
+    // its Open Terminal closes it and shows the team there.
     @Test func noFreeLineIsSaidAndTheTeamIsMadeWithoutOne() async throws {
         latch.lines.removeAll()
         let sheet = TeamSheet(home: folder)
@@ -198,12 +221,16 @@ final class TeamActionsTests {
             #expect(!sheet.ready && runner.runs.isEmpty)
         }
         sheet.name = "research"
+        app.sheet = .team(sheet)
         await sheet.submit(app: app)
         #expect(sheet.error == nil)
+        #expect(sheet.made?.id == "t9" && app.sheet == .team(sheet) && opened.isEmpty)
+        await sheet.openMade(app: app)
+        #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
-        #expect(runner.runs == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
-                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
+        #expect(runner.runs.filter { $0.arguments != ["ls"] } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
+                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team)])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 

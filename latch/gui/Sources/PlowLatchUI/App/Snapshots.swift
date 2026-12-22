@@ -349,7 +349,13 @@ nonisolated enum Fixtures {
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
     /// As a New Team leaves it when Claude Code or tmux is missing.
-    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, problem: .neverStarted)
+    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
+    /// The same team with a lead that isn't ready yet.
+    static func starting(_ lead: Team.Lead) -> Team {
+        var team = leadless
+        (team.lead, team.attachCommand) = (lead, "kitchen attach --kitchen-id='\(team.id)'")
+        return team
+    }
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
@@ -800,11 +806,18 @@ package enum SnapshotRunner {
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
+                // A new team's first seconds, then past them.
+                ("15-teams-starting", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.starting)]); app.selectedRow = Fixtures.leadless.id
+                }),
+                ("15-teams-waiting-for-you", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.waiting)]); app.selectedRow = Fixtures.leadless.id
+                }),
                 // grok-bot's team is on another Mac; kitchen can't say whether
                 // the picked team's lead is live.
                 ("15-teams-by-place", Fixtures.trio, { app in
                     var unchecked = Fixtures.leadless
-                    unchecked.problem = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                    unchecked.lead = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
                     app.stage(teams: Fixtures.teams.prefix(2) + [unchecked]); app.selectedRow = unchecked.id
                 }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
@@ -835,6 +848,14 @@ package enum SnapshotRunner {
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
+                                 file: output.appending(path: "\(name)-\(mode).png"))
+            }
+            // New Team once Create is clicked, and once the team is made.
+            for (name, made) in [("15-teams-new-setting-up", false), ("15-teams-new-almost-set", true)]
+            where wanted(output.appending(path: "\(name)-\(mode).png")) {
+                let sheet = TeamSheet(home: NSHomeDirectory())
+                (sheet.name, sheet.working, sheet.made) = ("samson", !made, made ? Fixtures.starting(.starting) : nil)
+                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 260), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
