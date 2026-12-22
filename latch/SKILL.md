@@ -359,10 +359,10 @@ fixes it.
   browser for this task. Do not bypass a CAPTCHA or repeat a submitted action.
   A challenge you can't do yourself is `handoff`'s; on a host with no
   screen (`no_screen`), stop and tell the owner what the page needs.
-- Never drive a tab, window or page the owner may be using. If you ask
-  them to sign in, enter a code or take another step, leave that page
-  alone until they tell you they're done. Do your own work in a separate tab
-  or session. During `handoff`, only use another available session.
+- Never drive a tab, window or page the owner may be using. When the owner
+  is working on a site or you ask them to take a step there, pause all
+  activity on that site across every tab and browser until they say they're
+  done. Tabs can share a session, so restarting a flow can disrupt theirs.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
