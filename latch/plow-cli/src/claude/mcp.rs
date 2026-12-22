@@ -410,7 +410,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. On `unseen_messages`, nothing was sent. Read the returned messages and reconsider before replying. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. On `unseen_messages`, Plow did not deliver the reply to the chat. Attached files may already have been uploaded. Read the returned messages and reconsider before replying. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "text": {"type": "string", "description": "Required unless `files` is given."},
@@ -1084,10 +1084,30 @@ mod tests {
         stub.push(&asked);
         assert!(agent.take().await.unwrap().contains(">May it"));
 
-        stub.push(&stub.inbound_late("Yes it can."));
+        let (_, failed) = agent
+            .tool("read_chat", json!({"chat":CHAT}), "toolu_read")
+            .await;
+        assert!(!failed);
+        let late = stub.inbound_late("Yes it can.");
+        stub.push(&late);
         let text = agent.take().await.expect("the late message is a turn");
         assert!(text.contains(">Yes it can.<"), "{text}");
         assert!(!text.contains(">May it"), "{text}");
+        // The send API orders arrivals, even when history puts this one earlier.
+        agent
+            .tool(
+                "send_message",
+                json!({"chat":CHAT,"text":"Thanks"}),
+                "toolu_2",
+            )
+            .await;
+        let posted = stub
+            .requests()
+            .into_iter()
+            .rev()
+            .find(|r| r.method == "POST" && r.path.ends_with("/messages"))
+            .unwrap();
+        assert_eq!(posted.body["last_read_message_uid"], late["uid"]);
         let none = json!({"op": "next", "wait": 3});
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
         // Nor does the next server in the folder hand any of them over again.

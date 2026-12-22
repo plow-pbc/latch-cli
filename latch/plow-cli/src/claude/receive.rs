@@ -86,20 +86,17 @@ async fn deliver(
                     waiting.push((message, files));
                 }
             }
-            if !waiting.is_empty() {
+            if let Some((last, _)) = waiting.last() {
                 // Every message it passes, so the next server knows what
                 // was taken, and not what arrived among them since.
                 let id = format!("{}/{}", chat.uid, uids.join(","));
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
-                let last_inbound = waiting
-                    .last()
-                    .map(|(m, _)| (chat.uid.clone(), m.uid.clone()));
                 inbox
                     .deliver(Turn {
                         id,
                         text,
-                        last_inbound,
+                        last_inbound: Some((chat.uid.clone(), last.uid.clone())),
                     })
                     .await;
             }
