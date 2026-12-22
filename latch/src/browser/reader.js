@@ -148,6 +148,7 @@
   // Hidden from the page's readers: `aria-hidden` or inert, itself or by an
   // ancestor (checkouts carry such copies of their fields).
   const unread = (el) => !!el.closest('[aria-hidden="true"], [inert]');
+  const visible = (el) => rendered(el) && !unread(el);
 
   // Whether `box` draws a ::before or ::after out of its flow, which can
   // lie over what it holds and take the clicks meant for it (one that
@@ -351,8 +352,9 @@
     const fields = [...el.form.elements];
     for (let i = fields.indexOf(el) - 1; i >= 0; --i) {
       const field = fields[i];
-      if (!field.matches('input, select, textarea') || !rendered(field) || unread(field)) continue;
-      const token = field.autocomplete.split(/\s+/).pop() || field.name;
+      if (!field.matches('input, select, textarea') || !visible(field)) continue;
+      const hint = field.autocomplete;
+      const token = !hint || hint === 'off' || hint === 'on' ? field.name : hint.split(/\s+/).pop();
       if (['cc-exp', 'cc-exp-month', 'cc-exp-year'].includes(token)) continue;
       return token === 'cc-number' && field.localName === 'input' && ['text', 'tel', 'number'].includes(field.type);
     }
@@ -381,7 +383,7 @@
       role: r,
       name: name(el),
       max_length: el.maxLength > 0 ? el.maxLength : null,
-      hidden: !rendered(el) || unread(el),
+      hidden: !visible(el),
       disabled: isDisabled(el),
       readonly: !!el.readOnly,
       covered: over !== null,
@@ -400,7 +402,7 @@
   // password or a code.
   const stageMark = () => {
     const shown = [...document.querySelectorAll('input:not([type=hidden]), textarea, select')]
-      .filter((el) => rendered(el) && !unread(el));
+      .filter(visible);
     const tokens = (el) => (el.getAttribute('autocomplete') || '').toLowerCase().split(/\s+/);
     return {
       mark: shown.map((el) => [el.localName, (el.getAttribute('type') || '').toLowerCase(),
@@ -417,7 +419,7 @@
   const shownErrors = () => {
     const errors = [];
     const add = (el) => {
-      const text = el && rendered(el) && !unread(el) ? clean(el.innerText, 160) : '';
+      const text = el && visible(el) ? clean(el.innerText, 160) : '';
       if (text && !errors.includes(text)) errors.push(text);
     };
     document.querySelectorAll('[role=alert], [aria-live=assertive]').forEach(add);
@@ -429,7 +431,7 @@
   };
   const signInShown = () => {
     const shownField = (selector) => [...document.querySelectorAll(selector)]
-      .find((el) => rendered(el) && !unread(el));
+      .find(visible);
     const state = (el) => (el ? (el.value ? 'filled' : 'empty') : null);
     return {
       password: state(shownField('input[type=password]')),
@@ -443,7 +445,7 @@
   // text. A page that marks nothing says nothing about its form.
   const marks = () => {
     const fields = [...document.querySelectorAll('input, select, textarea, [role=textbox], [role=combobox], [role=searchbox]')]
-      .filter((el) => el.type !== 'hidden' && !isDisabled(el) && rendered(el) && !unread(el));
+      .filter((el) => el.type !== 'hidden' && !isDisabled(el) && visible(el));
     // A native required field is missing what the browser says it is (a
     // radio group with one checked is not); one required only for its
     // readers, when it is empty.

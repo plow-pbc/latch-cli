@@ -288,13 +288,12 @@ pub fn offers(controls: &[Control]) -> Vec<&'static str> {
     let fields: Vec<&Control> = controls.iter().filter(|c| c.eligible()).collect();
     let token =
         |wanted: &dyn Fn(&str) -> bool| fields.iter().any(|c| c.token().is_some_and(wanted));
-    let password = fields.iter().any(|c| c.password() && !c.masked_card_code());
-    let username = fields.iter().any(|user| {
-        user.token() == Some("username")
-            && !fields
-                .iter()
-                .any(|c| c.masked_card_code() && c.group() == user.group())
-    });
+    let password = fields
+        .iter()
+        .any(|c| c.password() && !masked_checkout(controls, &c.group()));
+    let username = fields
+        .iter()
+        .any(|c| c.token() == Some("username") && !masked_checkout(controls, &c.group()));
     let mut offers = Vec::new();
     if password {
         offers.push("password");
@@ -446,6 +445,13 @@ fn groups(controls: &[Control]) -> Vec<String> {
     groups
 }
 
+/// A disabled or read-only code still identifies the form as a checkout.
+fn masked_checkout(controls: &[Control], group: &str) -> bool {
+    controls
+        .iter()
+        .any(|c| c.masked_card_code() && c.group() == group)
+}
+
 /// A login in one form: the password field and the single text or email
 /// field before it (a `username` token first); a lone `username` field; or
 /// a password field alone. None on a registration or masked card form.
@@ -454,9 +460,7 @@ fn login_map(item: &Meta, controls: &[Control], group: &str) -> Option<Mapped> {
         .iter()
         .filter(|c| c.eligible() && c.group() == group)
         .collect();
-    if fields
-        .iter()
-        .any(|c| c.token() == Some("new-password") || c.masked_card_code())
+    if masked_checkout(controls, group) || fields.iter().any(|c| c.token() == Some("new-password"))
     {
         return None;
     }
@@ -774,7 +778,7 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
                     ""
                 };
                 return Err(format!(
-                    "{} is a {}, and a card's {label} goes only into a text, tel or number input{extra}",
+                    "{} is a {}. Expected a text, tel or number input{extra}",
                     control.reference,
                     if control.tag == "input" {
                         format!("{} input", control.kind)
@@ -1025,11 +1029,14 @@ mod tests {
     #[test]
     fn only_the_card_code_can_go_into_a_masked_csc() {
         let masked = input("e1", "password", "billing cc-csc");
-        let checkout = [
+        let mut checkout = [
             input("e2", "text", "username"),
             masked.clone(),
             submit("pay"),
         ];
+        assert!(suggest(&login(), "o1", &checkout).is_empty());
+        assert!(!offers(&checkout).contains(&"username_only"));
+        checkout[1].unusable = Some("read-only".into());
         assert!(suggest(&login(), "o1", &checkout).is_empty());
         assert!(!offers(&checkout).contains(&"username_only"));
         assert!(!offers(std::slice::from_ref(&masked)).contains(&"password"));
