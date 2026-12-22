@@ -174,7 +174,7 @@ struct ActivityTableTests {
             ("2026-12-21T07:59:00Z", "Dec 20, 11:59 PM"),
             ("2026-12-19T22:30:00Z", "Dec 19, 2:30 PM"),
         ] {
-            let shown = ActivityController.when(try Date(time, strategy: .iso8601), now: now, calendar: calendar)
+            let shown = AuditRecord.when(try Date(time, strategy: .iso8601), now: now, calendar: calendar)
             // Foundation puts a narrow no-break space before AM and PM.
             #expect(shown.replacingOccurrences(of: "\u{202F}", with: " ") == says)
             let width = (shown as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
@@ -196,7 +196,7 @@ struct ActivityTableTests {
         // No turn given up from here: another test's post would redraw it too.
         try #require(drawn()).stringValue = "stale"
         NotificationCenter.default.post(name: change, object: nil)
-        #expect(drawn()?.stringValue == ActivityController.when(controller.rows[0].record.time))
+        #expect(drawn()?.stringValue == AuditRecord.when(controller.rows[0].record.time))
     }
 
     @Test func outcomeAgentAndSearchFilterTheRows() async throws {

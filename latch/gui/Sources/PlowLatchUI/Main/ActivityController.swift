@@ -233,9 +233,10 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         if preview != nil { previewSelected() }
     }
 
-    /// Redraws a column's cells, wherever the person moved it.
-    private func reloadColumn(_ column: Column) {
-        table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: [table.column(withIdentifier: .init(column.rawValue))])
+    /// Redraws a column's cells, in every row or those given, wherever the
+    /// person moved it.
+    private func reloadColumn(_ column: Column, at indexes: IndexSet? = nil) {
+        table.reloadData(forRowIndexes: indexes ?? IndexSet(rows.indices), columnIndexes: [table.column(withIdentifier: .init(column.rawValue))])
     }
 
     private func select(_ row: Int?) {
@@ -260,7 +261,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     private func text(of row: ActivityRow, _ column: Column) -> String {
         let record = row.record
         return switch column {
-        case .time: Self.when(record.time)
+        case .time: AuditRecord.when(record.time)
         case .host: row.host.name
         case .status: record.status.title
         case .request: record.request ?? "—"
@@ -269,18 +270,6 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         case .intent: app.keptCalls[record.id]?.cited ?? ""
         case .caller: app.caller(of: record, on: row.host).who
         }
-    }
-
-    /// When a request was made, by the viewer's clock: "2:30:05 PM" today,
-    /// else with its day, "Yesterday 2:30 PM" or "Dec 19, 2:30 PM".
-    static func when(_ time: Date, now: Date = .now, calendar: Calendar = .current) -> String {
-        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
-        let clock = style.hour().minute()
-        if calendar.isDate(time, inSameDayAs: now) { return time.formatted(clock.second()) }
-        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(time, inSameDayAs: yesterday) {
-            return "Yesterday \(time.formatted(clock))"
-        }
-        return "\(time.formatted(style.month(.abbreviated).day())), \(time.formatted(clock))"
     }
 
     /// The status column as wide as its widest status: a status is never
@@ -303,9 +292,8 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         guard record.gate?.keptRequest != nil, app.keptCalls[record.id] == nil, !app.still, citing.insert(record.id).inserted else { return }
         Task { [weak self] in
             guard let self, await app.readKeptCall(record, on: row.host) != nil,
-                  let index = rows.firstIndex(where: { $0.id == row.id }),
-                  let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == Column.intent.rawValue }) else { return }
-            table.reloadData(forRowIndexes: [index], columnIndexes: [column])
+                  let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+            reloadColumn(.intent, at: [index])
         }
     }
 

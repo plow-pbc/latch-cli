@@ -242,7 +242,10 @@ private struct RecentRow: View {
             Spacer(minLength: 8)
             Text("\(caller.who) · \(caller.kind)").foregroundStyle(.secondary).lineLimit(1)
             StatusLabel(status: record.status).lineLimit(1)
-            Text(record.time, format: .dateTime.hour().minute()).foregroundStyle(.tertiary).monospacedDigit()
+            // Its day is another once midnight passes.
+            TimelineView(.everyMinute) { minute in
+                Text(AuditRecord.when(record.time, now: minute.date)).foregroundStyle(.tertiary).monospacedDigit().lineLimit(1).fixedSize()
+            }
         }
     }
 }
