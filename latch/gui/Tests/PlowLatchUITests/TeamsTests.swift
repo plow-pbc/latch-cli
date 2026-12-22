@@ -90,6 +90,14 @@ struct TeamsTests {
         #expect(app.shownRow?.id == "u3")
     }
 
+    // An agent that leads a team here is named as a team; one that
+    // doesn't, by who runs it.
+    @Test func anAgentThatLeadsATeamIsNamedAsATeam() async throws {
+        let app = await app(try Runner().kitchen)
+        let kinds = app.rows.compactMap { row in row.agent?.kindName(team: row.team, kinds: nil) }
+        #expect(kinds == ["Your team", "Cloud agent", "Your own agent"])
+    }
+
     // Start resumes the team in the background; Stop suspends it. Each
     // reads the teams again, the team busy until it has.
     @Test func startAndStopRunKitchenOnTheTeamsIdThenListAgain() async throws {
