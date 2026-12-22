@@ -600,67 +600,67 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
 
 /// An app copied into place, which no installer ran for, lacks the link to
 /// it, gog and the Messages reader, until each is where this latch looks.
-/// Beside another install, whose link leads to its own latch, it lacks
-/// nothing: it must not install itself over that one.
+/// Beside another install, another Plow.app or a link to another latch, it
+/// lacks nothing: it must not install itself over that one. Plow Latch.app,
+/// the app's name through build 217, is no such install: the installer
+/// replaces it, so its default link into it is a link still to make.
 #[test]
 fn an_app_copied_into_place_says_what_its_install_lacks() {
     let world = World::new();
     let state = &world.state.path;
     let home = tempfile::tempdir_in(world.dir.path()).unwrap();
-    let app = home.path().join("Applications/Plow.app/Contents/MacOS");
-    std::fs::create_dir_all(&app).unwrap();
-    let exe = app.join("latch");
-    std::fs::write(&exe, "").unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
-    assert_eq!(unfinished.tag, "v0.1.0-1328");
-    assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
+    let folders = [home.path().join("Applications"), home.path().join("Shared")];
+    let latch_in = |folder: &Path, app: &str| {
+        let latch = folder.join(app).join("Contents/MacOS/latch");
+        std::fs::create_dir_all(latch.parent().unwrap()).unwrap();
+        std::fs::write(&latch, "").unwrap();
+        latch
+    };
+    let exe = latch_in(&folders[0], "Plow.app");
+    let unfinished =
+        |state: &Path| unfinished_in(state, home.path(), &exe, &folders, "v0.1.0-1328");
+    let missing = |state: &Path| unfinished(state).map(|unfinished| unfinished.missing);
+    assert_eq!(unfinished(state).unwrap().tag, "v0.1.0-1328");
+    assert_eq!(missing(state).unwrap(), ["latch", "gog", "messages"]);
     // Cut off in its browser download, the installer's first helper: still
     // unfinished, and the engine folder it began has the next install name
     // Camoufox.
     std::fs::create_dir_all(state.join("plugins/camoufox/1.0/.download.abc")).unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
-    assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
+    assert_eq!(missing(state).unwrap(), ["latch", "gog", "messages"]);
     assert_eq!(helpers(state), ["--browser", "camoufox"]);
 
+    // Another Plow.app in the installer's folders: nothing, with no link too.
     let bin = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
+    latch_in(&folders[1], "Plow.app");
+    assert_eq!(missing(state), None);
+    std::fs::remove_dir_all(folders[1].join("Plow.app")).unwrap();
     let other = home.path().join("other-latch");
     std::fs::write(&other, "").unwrap();
-    // Another app in the installer's folders: nothing, with no link too.
-    let installed = [exe.canonicalize().unwrap(), other.canonicalize().unwrap()];
-    assert_eq!(
-        unfinished_in(state, home.path(), &exe, &installed, "v0.1.0-1328"),
-        None
-    );
     std::os::unix::fs::symlink(&other, bin.join("latch")).unwrap();
     let gog = state.join("plugins/gog").join(&crate::google::PIN.version);
     std::fs::create_dir_all(&gog).unwrap();
     std::fs::write(gog.join("gog"), "").unwrap();
-    assert_eq!(
-        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
-        None
-    );
+    assert_eq!(missing(state), None);
+
+    std::fs::remove_file(bin.join("latch")).unwrap();
+    let legacy = latch_in(&folders[1], "Plow Latch.app");
+    std::os::unix::fs::symlink(&legacy, bin.join("latch")).unwrap();
+    assert_eq!(missing(state).unwrap(), ["latch", "messages"]);
 
     std::fs::remove_file(bin.join("latch")).unwrap();
     std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
-    assert_eq!(unfinished.missing, ["messages"]);
+    assert_eq!(missing(state).unwrap(), ["messages"]);
     let reader = crate::messages::host::reader(state);
     std::fs::create_dir_all(reader.parent().unwrap()).unwrap();
     std::fs::write(&reader, "").unwrap();
-    assert_eq!(
-        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
-        None
-    );
+    assert_eq!(missing(state), None);
 
     // Installed alone, latch has no helpers to lack.
     let alone = World::new();
     std::fs::create_dir_all(alone.state.path.join("plugins")).unwrap();
     std::fs::write(alone.state.path.join("plugins/client-only"), "").unwrap();
-    assert_eq!(
-        unfinished_in(&alone.state.path, home.path(), &exe, &[], "v0.1.0-1328"),
-        None
-    );
+    assert_eq!(missing(&alone.state.path), None);
 }
 
 /// A state folder no installer has run on yet, as an app copied from the

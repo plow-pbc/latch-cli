@@ -2262,7 +2262,7 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
 /// that host's latch too. The agent runs its own copy of this build, which
 /// no other test's host runs; a local build, so on its own computer the
 /// update stops at `local_build`, past the agent's check and before any
-/// download.
+/// download. `may-update`, the installer's ask, answers as the check does.
 #[test]
 fn an_agent_updates_only_its_own_client_only_computer() {
     let (dir, token, server) = logged_in_agent(vec![]);
@@ -2292,6 +2292,7 @@ fn an_agent_updates_only_its_own_client_only_computer() {
         &["update"][..],
         &["update", "--check"],
         &["update", "v0.1.0-1"],
+        &["may-update"],
     ] {
         assert_eq!(update(args), (Some(4), json!("owner_only")), "{args:?}");
     }
@@ -2302,18 +2303,33 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     for args in [&["update"][..], &["update", "v0.1.0-1"]] {
         assert_eq!(update(args), (Some(1), json!("local_build")), "{args:?}");
     }
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
 
-    // A host on another state folder, from the same latch.
+    // A host on another state folder, from the same latch: on a Mac, from
+    // Plow Latch.app, which this updater knows only by its name.
+    let served = match cfg!(target_os = "macos") {
+        true => dir
+            .path()
+            .join("Applications/Plow Latch.app/Contents/MacOS/latch"),
+        false => installed.clone(),
+    };
+    fs::create_dir_all(served.parent().unwrap()).unwrap();
+    fs::copy(latch_bin(), &served).unwrap();
     let plow = LivePlow::start();
     let host = owner_host_on(&plow, dir.path());
     let (_relay, relay) = local_relay();
-    let mut command = Command::new(&installed);
+    let mut command = Command::new(&served);
     command.env("LATCH_TEST_LOOPBACK", "1");
     let (serving, log, _) = serving_with(configure_serve_command(command, &host, &relay));
     thread::spawn(move || log.lines().for_each(drop));
     until_serving(&host, &serving);
     assert_eq!(update(&["update"]), (Some(4), json!("owner_only")));
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
+    // No login yet, as for a first --client-only install: the same.
+    fs::remove_file(state.join("config.json")).unwrap();
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
     drop(serving);
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
     assert_eq!(update(&["update"]), (Some(1), json!("local_build")));
 }
 

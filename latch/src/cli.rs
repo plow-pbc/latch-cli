@@ -305,6 +305,11 @@ pub enum Command {
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]
     StateDir,
+    /// Internal: refuses as `latch update` does when this state folder's
+    /// login may not replace the latch a host runs; the installer runs it
+    /// before a --client-only install replaces or removes an app
+    #[command(hide = true)]
+    MayUpdate,
     /// Internal: the app's check that a program its teams run on is
     /// installed and current, or (`check`) of what a team still lacks
     #[command(hide = true)]
