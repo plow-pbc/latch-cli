@@ -5821,7 +5821,7 @@ fn local_status_says_login_serving_and_how_the_host_ended_without_asking_plow() 
         json!({"running": false, "ready": false, "configuring": false, "managed": false, "attached": false,
                "state": "stopped", "pid": null, "blocked": null, "waiting": null,
                "deny_exec": {"every_agent": false, "agent_uids": []},
-               "keep_awake": {"enabled": false, "held": false, "reason": "disabled"}})
+               "keep_awake": {"display_awake":"safari","display_held":false,"enabled": false, "held": false, "reason": "disabled"}})
     );
     assert_eq!(before["last_error"], Value::Null);
 
@@ -5840,7 +5840,7 @@ fn local_status_says_login_serving_and_how_the_host_ended_without_asking_plow() 
         json!({"running": true, "ready": true, "configuring": false, "managed": false, "attached": false,
                "state": "serving", "pid": pid, "blocked": null, "waiting": null,
                "deny_exec": {"every_agent": false, "agent_uids": []},
-               "keep_awake": {"enabled": false, "held": false, "reason": "disabled"}})
+               "keep_awake": {"display_awake":"safari","display_held":false,"enabled": false, "held": false, "reason": "disabled"}})
     );
     drop(serve);
     let stopped = local(&host);
@@ -5862,6 +5862,32 @@ fn local_status_says_login_serving_and_how_the_host_ended_without_asking_plow() 
 }
 
 #[test]
+fn display_awake_defaults_to_safari_and_preserves_system_sleep_settings() {
+    let dir = test_dir();
+    let state = dir.path();
+    let set = |option, value| {
+        let out = latch(state, &["settings", "set", option, value], &[]);
+        assert!(out.status.success(), "{out:?}");
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["settings"].clone()
+    };
+    assert_eq!(set("--keep-awake", "on")["display_awake"], "safari");
+    assert_eq!(set("--display-awake", "always")["keep_awake"], true);
+    assert_eq!(set("--keep-awake", "off")["display_awake"], "always");
+    assert!(!latch(state, &["settings", "set"], &[]).status.success());
+    assert!(
+        !latch(state, &["settings", "set", "--display-awake", "on"], &[])
+            .status
+            .success()
+    );
+    let out = latch(state, &["status", "--local"], &[]);
+    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let awake = &status["this_machine"]["hosting"]["keep_awake"];
+    assert_eq!(awake["display_awake"], "always");
+    assert_eq!(awake["display_held"], false);
+    assert_eq!(set("--display-awake", "safari")["display_awake"], "safari");
+}
+
+#[test]
 fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_restart() {
     let plow = LivePlow::start();
     let (_relay, relay) = local_relay();
@@ -5873,7 +5899,7 @@ fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_re
         let on = on == "on";
         assert_eq!(
             saved,
-            json!({"settings": {"keep_awake": on}, "next": "latch status --local"})
+            json!({"settings": {"keep_awake": on, "display_awake":"safari"}, "next": "latch status --local"})
         );
     };
     let keep_awake = |state: &Path| {
@@ -5893,14 +5919,14 @@ fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_re
     set(&never, "on");
     assert_eq!(
         keep_awake(&never),
-        json!({"enabled": true, "held": false, "reason": stopped})
+        json!({"display_awake":"safari","display_held":false,"enabled": true, "held": false, "reason": stopped})
     );
 
     let host = owner_host_on(&plow, dir.path());
     set(&host, "on");
     assert_eq!(
         keep_awake(&host),
-        json!({"enabled": true, "held": false, "reason": stopped})
+        json!({"display_awake":"safari","display_held":false,"enabled": true, "held": false, "reason": stopped})
     );
     let serve = serving(&host, &relay);
     let pid = serve.0.id();
@@ -5917,15 +5943,16 @@ fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_re
         // On AC it holds; on battery it says so.
         let held = next_keep_awake(&|keep_awake| keep_awake["held"] != Value::Null);
         assert!(
-            held == json!({"enabled": true, "held": true, "reason": null})
-                || held == json!({"enabled": true, "held": false, "reason": "on_battery"}),
+            held == json!({"display_awake":"safari","display_held":false,"enabled": true, "held": true, "reason": null})
+                || held
+                    == json!({"display_awake":"safari","display_held":false,"enabled": true, "held": false, "reason": "on_battery"}),
             "{held}"
         );
     } else {
         let unsupported = next_keep_awake(&|_| true);
         assert_eq!(
             unsupported,
-            json!({"enabled": true, "held": false, "reason": "unsupported"})
+            json!({"display_awake":"safari","display_held":false,"enabled": true, "held": false, "reason": "unsupported"})
         );
     }
     set(&host, "off");
@@ -5933,8 +5960,29 @@ fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_re
         // Until the host reads it, the saved choice is off but the hold is
         // still on.
         next_keep_awake(&|keep_awake| keep_awake["reason"] == "disabled"),
-        json!({"enabled": false, "held": false, "reason": "disabled"})
+        json!({"display_awake":"safari","display_held":false,"enabled": false, "held": false, "reason": "disabled"})
     );
+    #[cfg(target_os = "macos")]
+    {
+        let holding = || {
+            let output = Command::new("pmset")
+                .args(["-g", "assertions"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let owner = format!("pid {pid}(");
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line.contains(&owner) && line.contains("PreventUserIdleDisplaySleep"))
+        };
+        assert!(!holding());
+        for (mode, held) in [("always", true), ("safari", false)] {
+            let out = latch(&host, &["settings", "set", "--display-awake", mode], &[]);
+            assert!(out.status.success(), "{out:?}");
+            next_keep_awake(&|k| k["display_awake"] == mode && k["display_held"] == held);
+            assert!(eventually(5, || holding() == held));
+        }
+    }
     status.close();
     drop(serve);
 }

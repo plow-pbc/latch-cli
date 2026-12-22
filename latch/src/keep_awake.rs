@@ -1,8 +1,8 @@
 //! Keeping this machine awake while its host serves, once its owner turns
 //! that on (`latch settings set --keep-awake on`). On macOS the serving host
 //! holds one `PreventUserIdleSystemSleep` assertion, in its own process, while
-//! the Mac runs on AC power. The display still sleeps and locks as macOS
-//! decides, and a closed lid or a low battery still sleeps the Mac. On
+//! the Mac runs on AC power. A separate display assertion belongs to each Safari
+//! session and, in always mode, to the serving host even on battery. On
 //! battery (or a UPS) the host lets go 750 ms after the power changed, so a
 //! charger that flickers does not put a long-idle Mac to sleep at once;
 //! plugging back in holds again at once; power it cannot read never holds.
@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::failure::Failure;
 use crate::lifecycle::{Host, Phase};
+use crate::settings::DisplayAwake;
 
 const FILE: &str = "keep-awake.json";
 
@@ -40,6 +41,9 @@ pub enum Reason {
 pub struct KeepAwake {
     /// The saved setting.
     pub enabled: bool,
+    pub display_awake: DisplayAwake,
+    /// The host's own assertion, excluding Safari workers.
+    pub display_held: bool,
     /// The serving host holds the machine awake now; `null` while it has
     /// not said yet.
     pub held: Option<bool>,
@@ -51,6 +55,8 @@ pub struct KeepAwake {
 #[derive(Serialize, Deserialize)]
 struct Observed {
     run: String,
+    #[serde(default)]
+    display_held: bool,
     held: bool,
     reason: Option<Reason>,
 }
@@ -58,11 +64,14 @@ struct Observed {
 /// `status --local`'s field for the state folder `dir`, whose host is
 /// `host`. Reads only.
 pub fn status(dir: &Path, host: &Host) -> Result<KeepAwake, Failure> {
-    let enabled = crate::settings::load(dir)?.keep_awake;
+    let settings = crate::settings::load(dir)?;
+    let enabled = settings.keep_awake;
+    let observed = observed(dir, host);
+    let display_held = observed.as_ref().is_some_and(|o| o.display_held);
     let not = |reason| (Some(false), Some(reason));
     let (held, reason) = if !enabled {
         // A host lets go the moment it reads the change.
-        match observed(dir, host) {
+        match observed {
             Some(Observed { held: true, .. }) => (Some(true), None),
             _ => not(Reason::Disabled),
         }
@@ -71,12 +80,14 @@ pub fn status(dir: &Path, host: &Host) -> Result<KeepAwake, Failure> {
     } else if !host.running || host.state != Phase::Serving {
         not(Reason::NotServing)
     } else {
-        match observed(dir, host) {
+        match observed {
             Some(observed) => (Some(observed.held), observed.reason),
             None => (None, None),
         }
     };
     Ok(KeepAwake {
+        display_awake: settings.display_awake,
+        display_held,
         enabled,
         held,
         reason,
@@ -261,7 +272,7 @@ mod macos {
         pub fn display() -> Option<Self> {
             Self::hold(
                 "PreventUserIdleDisplaySleep",
-                "Plow: Safari browser session",
+                "Plow: keeping the display awake",
             )
         }
 
@@ -345,16 +356,22 @@ mod macos {
         let run = crate::lifecycle::this_run().expect("a serving host has recorded its run");
         let thread = std::thread::spawn(move || {
             let mut keeper = Keeper::new(|| Idle::hold("PreventUserIdleSystemSleep", NAME));
+            let mut display = None;
             loop {
-                let enabled = match crate::settings::load(&dir) {
-                    Ok(settings) => settings.keep_awake,
+                let settings = match crate::settings::load(&dir) {
+                    Ok(settings) => settings,
                     Err(failure) => {
                         log(&format!("keep awake: {}", failure.message));
-                        false
+                        crate::settings::Settings::default()
                     }
                 };
-                let look = keeper.look(enabled, power(), Instant::now());
-                write(&dir, run, &look);
+                if settings.display_awake == super::DisplayAwake::Safari {
+                    display = None;
+                } else if display.is_none() {
+                    display = Idle::display();
+                }
+                let look = keeper.look(settings.keep_awake, power(), Instant::now());
+                write(&dir, run, &look, display.is_some());
                 let event = match look.again {
                     Some(at) => woke.recv_timeout(at.saturating_duration_since(Instant::now())),
                     None => woke.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -364,13 +381,13 @@ mod macos {
                     Ok(Event::Stop) | Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
-            drop(keeper);
+            drop((keeper, display));
             let stopped = Look {
                 held: false,
                 reason: Some(Reason::NotServing),
                 again: None,
             };
-            write(&dir, run, &stopped);
+            write(&dir, run, &stopped, false);
         });
         Holding {
             events,
@@ -378,9 +395,10 @@ mod macos {
         }
     }
 
-    fn write(dir: &Path, run: &str, look: &Look) {
+    fn write(dir: &Path, run: &str, look: &Look, display_held: bool) {
         let observed = Observed {
             run: run.to_string(),
+            display_held,
             held: look.held,
             reason: look.reason,
         };
@@ -530,6 +548,8 @@ mod tests {
         };
         let status = |host: &Host| status(dir.path(), host).unwrap();
         let shown = |enabled, held, reason| KeepAwake {
+            display_awake: DisplayAwake::Safari,
+            display_held: false,
             enabled,
             held,
             reason,
@@ -542,9 +562,10 @@ mod tests {
         let state = crate::state::StateDir {
             path: dir.path().to_path_buf(),
         };
-        crate::settings::set(&state, true).unwrap();
+        crate::settings::set(&state, Some(true), None).unwrap();
         let held = Observed {
             run: "1-1".into(),
+            display_held: false,
             held: true,
             reason: None,
         };

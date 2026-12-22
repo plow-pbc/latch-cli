@@ -733,19 +733,17 @@ final class AppModel {
         installUpdateError = failure
     }
 
-    /// Stops this Mac's host; agents can't reach it until it's started.
-    /// "Keep this Mac awake while plugged in": latch saves it (no host or
-    /// restart needed), then the switch shows what latch reads back.
+    /// The sleep controls show what latch reads back after a save.
     private(set) var settingKeepAwake = false
     private(set) var keepAwakeError: LatchError?
 
-    func setKeepAwake(_ on: Bool) async {
+    func setSleepSetting(_ option: String, _ value: String) async {
         // One save at a time; a click meanwhile is dropped.
         guard !settingKeepAwake else { return }
         settingKeepAwake = true
         defer { settingKeepAwake = false }
         do {
-            try await client.perform(["settings", "set", "--keep-awake", on ? "on" : "off"])
+            try await client.perform(["settings", "set", option, value])
             keepAwakeError = nil
         } catch {
             keepAwakeError = .from(error)

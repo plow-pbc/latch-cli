@@ -39,6 +39,8 @@ nonisolated struct LocalStatus: Decodable, Equatable {
     struct KeepAwake: Decodable, Equatable {
         /// The saved choice, which the switch shows.
         var enabled: Bool
+        var displayAwake: String?
+        var displayHeld: Bool?
         /// Whether the serving host holds off idle sleep now; nil until a
         /// starting host says.
         var held: Bool?
