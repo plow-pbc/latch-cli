@@ -13,14 +13,9 @@ struct TextAgentTests {
         return #"{"name":"\#(name)","uid":"\#(name)-uid","kind":"cloud","line":\#(line),"status":\#(status),"created_at":"\#(created)"}"#
     }
 
-    private func start(_ agents: [String], plugins: String = Fixtures.studioPlugins) throws -> (Onboarding, () -> [URL]) {
-        let (flow, opened, _) = try started(agents, plugins: plugins)
-        return (flow, opened)
-    }
-
-    private func started(_ agents: [String], plugins: String = Fixtures.studioPlugins, client: FakeLatchClient? = nil) throws -> (Onboarding, () -> [URL], AppModel) {
+    private func start(_ agents: [String], client: FakeLatchClient? = nil) throws -> (Onboarding, () -> [URL]) {
         let memory = ProgressStore.Memory()
-        let status = Fixtures.status(Fixtures.serving, plugins: plugins)
+        let status = Fixtures.status(Fixtures.serving, plugins: Fixtures.studioPlugins)
         var client = client ?? FakeLatchClient()
         client.status = status
         let app = AppModel(client: client, store: ProgressStore(memory: memory, stateDir: "/Users/me/.latch"), still: true)
@@ -29,7 +24,7 @@ struct TextAgentTests {
         app.setLoginItem = { _ in }
         app.stage(status: try Fixtures.decode(status))
         app.stage(agents: try Fixtures.decode(#"{"agents":[\#(agents.joined(separator: ","))]}"#), standings: [:])
-        return (app.stage(.start, progress: Progress()), { opened }, app)
+        return (app.stage(.start, progress: Progress()), { opened })
     }
 
     /// The button press, to its end.
@@ -66,9 +61,9 @@ struct TextAgentTests {
         #expect(opened().count == 1)
     }
 
-    /// The starter follows the connections the cards show completed when
-    /// Text is pressed: a Google account that finished connecting, not
-    /// Google's plugin alone, and Messages and Contacts both on.
+    /// Without latch's answer, the starter follows the cards as Text is
+    /// pressed: Google on with an account that works, and Messages and
+    /// Contacts both on.
     @Test(arguments: [
         (true, false, "What’s on my calendar tomorrow?"),
         (false, true, "What did I miss in my texts today?"),
@@ -76,9 +71,8 @@ struct TextAgentTests {
         (false, false, #"Use Plow to say "hello world" out loud on my Mac."#),
     ])
     func theStarterFollowsWhatCompleted(google: Bool, access: Bool, starter: String) async throws {
-        // Every plugin on as latch last said: only the cards count.
         let (flow, opened) = try start([Self.scout])
-        if google { flow.googleAccounts = GoogleAccounts(accounts: ["ada@example.com"]) }
+        if google { flow.googleAccounts = GoogleAccounts(accounts: ["ada@example.com"]); flow.google = .connected }
         if access { flow.messages = .done; flow.contacts = .done }
         #expect(flow.starter == starter)
         await press(flow)
@@ -93,17 +87,24 @@ struct TextAgentTests {
         #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
     }
 
-    /// Relaunched straight into Keep Plow ready, the cards weren't read
-    /// this launch: latch's word that Google and Messages & contacts are
-    /// done counts for the starter.
-    @Test func aRelaunchCountsWhatIsAlreadyConnected() async throws {
+    /// Keep Plow ready counts what latch says is connected, whatever the
+    /// cards show (a relaunch resumes here with none read): Google on here
+    /// with a working account, and Messages and Contacts both on. Accounts
+    /// in Plow with Google off here aren't Google.
+    @Test(arguments: [
+        (Fixtures.googleOn, ["messages", "contacts"], "Help me get organized for tomorrow. What’s coming up, and what do I need to follow up on?"),
+        (Fixtures.googleConnectedOff, ["messages", "contacts"], "What did I miss in my texts today?"),
+        (Fixtures.googleConnectedOff, ["messages"], #"Use Plow to say "hello world" out loud on my Mac."#),
+    ])
+    func theDraftCountsWhatLatchSaysIsConnected(google: String, on: [String], starter: String) async throws {
         var client = FakeLatchClient()
-        client.google = Fixtures.googleOn
-        client.connectorsOn = ["messages", "contacts"]
-        let (flow, _, _) = try started([Self.scout], client: client)
-        #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
-        await flow.readConnectionsForStarter()
-        #expect(flow.starter == "Help me get organized for tomorrow. What’s coming up, and what do I need to follow up on?")
+        client.google = google
+        client.connectorsOn = on
+        let (flow, opened) = try start([Self.scout], client: client)
+        flow.readConnections()
+        await flow.connectionsRead?.value
+        await press(flow)
+        #expect(opened().first?.absoluteString.removingPercentEncoding?.hasSuffix("body=" + starter) == true)
     }
 
     /// Text pressed while those connections are still being read waits
@@ -112,7 +113,7 @@ struct TextAgentTests {
         var client = FakeLatchClient()
         client.google = Fixtures.googleOn
         client.connectorsOn = ["messages", "contacts"]
-        let (flow, opened, _) = try started([Self.scout], client: client)
+        let (flow, opened) = try start([Self.scout], client: client)
         flow.readConnections()
         flow.primary()
         #expect(flow.starting)
@@ -128,7 +129,7 @@ struct TextAgentTests {
     @Test func aHungReadHoldsStartOnlyUpToTheCap() async throws {
         var client = FakeLatchClient()
         client.setupHangs = true
-        let (flow, opened, _) = try started([Self.scout], client: client)
+        let (flow, opened) = try start([Self.scout], client: client)
         flow.startWait = .milliseconds(200)
         flow.readConnections()
         flow.primary()
@@ -140,7 +141,7 @@ struct TextAgentTests {
 
     /// Closing the window while a press waits on that read drops it.
     @Test func closingDuringTheReadDropsThePress() async throws {
-        let (flow, opened, _) = try started([Self.scout])
+        let (flow, opened) = try start([Self.scout])
         flow.readConnections()
         flow.primary()
         flow.stopWork()
@@ -149,19 +150,11 @@ struct TextAgentTests {
         #expect(opened().isEmpty && !flow.progress.finished)
     }
 
-    /// Google's accounts in Plow without its connector done here aren't Google.
-    @Test func accountsNotTurnedOnHereArentGoogle() async throws {
-        var client = FakeLatchClient()
-        client.google = Fixtures.googleConnectedOff
-        let (flow, _, _) = try started([Self.scout], client: client)
-        await flow.readConnectionsForStarter()
-        #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
-    }
-
     /// A Google account that needs signing in again doesn't count.
     @Test func anAccountNeedingSignInIsntGoogle() throws {
         let (flow, _) = try start([Self.scout])
         flow.googleAccounts = GoogleAccounts(accounts: ["ada@example.com"], needsSignIn: ["ada@example.com"])
+        flow.google = .connected
         #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
     }
 

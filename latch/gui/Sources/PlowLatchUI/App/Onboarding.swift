@@ -242,11 +242,11 @@ final class Onboarding {
         }
     }
 
-    /// Start pressed: the draft for what is connected now, then Plow
-    /// started.
+    /// Start pressed: the draft to the agent, for what is connected now,
+    /// then Plow started.
     private func go(texting agent: AgentsList.Agent?) {
-        let draft = agent.map { Draft(agent: $0, body: starter) }
-        Task { await startLatch(texting: draft) }
+        let link = agent?.line?.number.map { Self.smsLink(to: $0, body: starter) }
+        Task { await startLatch(texting: link) }
     }
 
     /// The agent the last screen offers to text: the newest with a phone
@@ -271,23 +271,16 @@ final class Onboarding {
         }
     }
 
-    /// The starter for what is connected now: Google once an account
-    /// finished connecting (not its plugin alone), Messages & contacts once
-    /// both are on, as their cards show them.
+    /// The starter for what is connected now, as latch said at Keep Plow
+    /// ready: Google on here with an account that works, Messages and
+    /// Contacts both on. Without that answer, as the cards show it.
     var starter: String {
-        Self.starter(google: !googleAccounts.working.isEmpty, messages: accessDone)
-    }
-
-    /// What Text ‹agent› opens: chosen at the press, kept while Start runs.
-    struct Draft: Equatable {
-        var agent: AgentsList.Agent
-        var body: String
-    }
-
-    /// Messages, to the agent's line, with the draft's text, unsent.
-    func text(_ draft: Draft) {
-        guard let number = draft.agent.line?.number else { return }
-        app.open(Self.smsLink(to: number, body: draft.body))
+        guard let connected else {
+            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessDone)
+        }
+        let google = connected.step("google")
+        return Self.starter(google: google?.state == "done" && GoogleAccounts(google)?.addsAccount == true,
+                            messages: ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
     }
 
     static func smsLink(to number: String, body: String) -> URL {
@@ -725,7 +718,7 @@ final class Onboarding {
     /// Text ‹agent› or Start Plow: starts the host in the background, sets
     /// the login item as its switch says, then finishes onboarding; texting
     /// opens Messages to the agent with the starter, unsent.
-    func startLatch(texting draft: Draft?) async {
+    func startLatch(texting link: URL?) async {
         starting = true
         defer { starting = false }
         startError = nil
@@ -733,7 +726,7 @@ final class Onboarding {
             if app.status?.thisMachine.hosting.ready != true { try await app.startHost() }
             if app.loginItemOffered { try app.setLoginItem(startAtLogin) }
             await app.refreshStatus()
-            if let draft { text(draft) }
+            if let link { app.open(link) }
             finish()
         } catch {
             startError = .from(error)
@@ -752,6 +745,8 @@ final class Onboarding {
     /// What latch says is connected, read beside the agents; a press made
     /// meanwhile waits for it.
     private(set) var connectionsRead: Task<Void, Never>?
+    /// Its answer, which the starter counts; nil when latch didn't give one.
+    private(set) var connected: SetupStatus?
     /// A press waiting on that read.
     private var pressTask: Task<Void, Never>?
     /// The longest a press waits on that read.
@@ -760,23 +755,8 @@ final class Onboarding {
     func readConnections() {
         guard connectionsRead == nil else { return }
         connectionsRead = Task {
-            await readConnectionsForStarter()
+            connected = try? await client.setupStatus()
             connectionsRead = nil
-        }
-    }
-
-    /// Opened at Keep Plow ready (a relaunch resumes here), the cards'
-    /// connections weren't read this launch: what latch says is done, so
-    /// the starter counts them. Turns nothing on.
-    func readConnectionsForStarter() async {
-        guard googleAccounts.accounts.isEmpty || !accessDone,
-              let setup = try? await client.setupStatus() else { return }
-        if googleAccounts.accounts.isEmpty, let step = setup.step("google"), step.state == "done",
-           let accounts = GoogleAccounts(step) {
-            googleAccounts = accounts
-        }
-        for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
-            set(plugin, .done)
         }
     }
 
