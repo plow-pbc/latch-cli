@@ -14,7 +14,7 @@ pub struct Turn {
     pub id: String,
     pub text: String,
     #[serde(skip)]
-    pub last_inbound: Option<(String, String)>,
+    pub last_inbound: Option<(String, Option<String>, String)>,
 }
 
 pub struct Inbox {
@@ -32,8 +32,12 @@ impl Inbox {
         }
     }
 
-    pub fn presented(&self, chat: &str, uid: &str) {
-        self.read.lock().unwrap().insert(chat.into(), uid.into());
+    /// A pending turn or request must not overwrite a newer presentation.
+    pub fn presented(&self, chat: &str, previous: Option<&str>, uid: &str) {
+        let mut read = self.read.lock().unwrap();
+        if read.get(chat).map(String::as_str) == previous {
+            read.insert(chat.into(), uid.into());
+        }
     }
 
     pub fn last_read(&self, chat: &str) -> Option<String> {
@@ -62,9 +66,11 @@ impl Inbox {
     pub fn ack(&self, id: &str) {
         self.offer.send_if_modified(|offered| {
             let matches = offered.as_ref().is_some_and(|turn| turn.id == id);
-            if matches && let Some((chat, uid)) = offered.take().and_then(|turn| turn.last_inbound)
+            if matches
+                && let Some((chat, previous, uid)) =
+                    offered.take().and_then(|turn| turn.last_inbound)
             {
-                self.presented(&chat, &uid);
+                self.presented(&chat, previous.as_deref(), &uid);
             }
             matches
         });

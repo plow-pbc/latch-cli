@@ -47,7 +47,7 @@ pub fn began(
     )
 }
 
-/// The turn that hands over `messages`, oldest first, all of `chat`, each
+/// The turn that hands over `messages`, in arrival order, all of `chat`, each
 /// with its files. `now` is what a message's age is told from.
 pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timestamp) -> String {
     let tags: String = (messages.iter())
@@ -56,7 +56,7 @@ pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timesta
     let several = match messages.len() {
         1 => String::new(),
         n => format!(
-            "These {n} messages were waiting, oldest first. Read them all before you answer any: a later one may settle an earlier one.\n"
+            "These {n} messages are in arrival order. Read them all before answering. Check sent times when messages conflict.\n"
         ),
     };
     let ask = if messages.iter().any(|(m, _)| m.reaction.is_some()) {

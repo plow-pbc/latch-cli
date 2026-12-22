@@ -238,13 +238,13 @@ impl<S: Source> Server<S> {
                     None => None,
                 };
                 let client = self.source.client().await?;
-                let page = client
-                    .read(text("chat")?, limit, args["before"].as_str())
-                    .await?;
+                let chat = text("chat")?;
+                let previous = self.inbox.last_read(chat);
+                let page = client.read(chat, limit, args["before"].as_str()).await?;
                 if args["before"].is_null()
                     && let Some(newest) = page.messages.first()
                 {
-                    self.inbox.presented(&page.chat_uid, &newest.uid);
+                    self.inbox.presented(chat, previous.as_deref(), &newest.uid);
                 }
                 Ok(json!(page))
             }
@@ -274,7 +274,7 @@ impl<S: Source> Server<S> {
                             .and_then(|messages| messages.last())
                             .and_then(|last| last["uid"].as_str())
                         {
-                            self.inbox.presented(chat, uid);
+                            self.inbox.presented(chat, cursor.as_deref(), uid);
                         }
                     })?;
                 // A courtesy: the message is sent either way.
@@ -401,7 +401,7 @@ fn tools() -> Value {
         },
         {
             "name": "read_chat",
-            "description": "One page of a chat, newest first, and `next_before` for the older page.",
+            "description": "Latest arrivals first, with `next_before` for the previous page. Check sent times when messages conflict.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "limit": {"type": "integer", "minimum": 1, "maximum": 100, "description": "How many messages; Plow's default when left out."},
@@ -657,6 +657,9 @@ mod tests {
         assert!(!failed, "{sent}");
         assert_eq!(sent["message"]["body"], "Revised");
         assert_eq!(sent_cursors(&stub)[1], "msg_change");
+        stub.push(&stub.inbound("Still waiting"));
+        let pending = agent.offered().await;
+        assert!(pending["text"].as_str().unwrap().contains("Still waiting"));
         let last = stub.inbound("New plan");
         agent
             .tool("read_chat", json!({"chat":CHAT}), "toolu_3")
@@ -669,6 +672,7 @@ mod tests {
             )
             .await;
         assert!(!failed);
+        agent.plugin(json!({"op":"ack","id":pending["id"]})).await;
         agent.tool("send_message", send, "toolu_4").await;
         assert_eq!(sent_cursors(&stub)[2], last["uid"]);
     }
@@ -1299,6 +1303,10 @@ mod tests {
         let text = next.take().await.unwrap();
         let (asked, settled) = (text.find(">are you here?<"), text.find(">never mind<"));
         assert!(asked.is_some() && asked < settled, "{text}");
+        assert!(
+            text.contains("arrival order") && text.contains("sent times"),
+            "{text}"
+        );
         let sent = " sent=\"2026-12-07T12:00:00Z\" age=\"";
         assert_eq!(text.matches(sent).count(), 2, "{text}");
         assert_eq!(text.matches("Reply with send_message").count(), 1, "{text}");

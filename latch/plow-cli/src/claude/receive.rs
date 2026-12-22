@@ -72,6 +72,7 @@ async fn deliver(
         };
         for chat in &chats {
             let handed = cursors.get(&chat.uid).map_or(&[][..], Vec::as_slice);
+            let previous = inbox.last_read(&chat.uid);
             let Ok(messages) = source.after(&chat.uid, handed).await else {
                 continue;
             };
@@ -96,7 +97,7 @@ async fn deliver(
                     .deliver(Turn {
                         id,
                         text,
-                        last_inbound: Some((chat.uid.clone(), last.uid.clone())),
+                        last_inbound: Some((chat.uid.clone(), previous, last.uid.clone())),
                     })
                     .await;
             }
