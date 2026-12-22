@@ -33,8 +33,7 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     var state: String {
         switch problem {
         case nil: running ? "Running" : "Stopped"
-        case .neverStarted?, .exited?: "Not running"
-        case .unchecked?: "Can't tell"
+        case .neverStarted?, .exited?, .unchecked?: "Not running"
         }
     }
 

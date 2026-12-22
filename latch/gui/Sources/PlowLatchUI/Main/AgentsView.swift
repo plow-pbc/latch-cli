@@ -10,6 +10,15 @@ enum TeamRow: Identifiable, Equatable {
     var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
     var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
     var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name } }
+
+    /// Where it runs, titled as its section of the list, in their order.
+    enum Place: String, CaseIterable {
+        case thisMac = "This Mac", cloud = "Cloud", other = "Other"
+    }
+
+    /// Other is an agent you run that leads no team here: Plow doesn't say
+    /// where it runs.
+    var place: Place { team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
 }
 
 /// What Agent Teams shows under its notices.
@@ -126,15 +135,22 @@ private struct Notice: View {
     }
 }
 
-/// Every row, by name, with an agent's number and a team's state; one
-/// picked shows beside it.
+/// Every row, in a section for where it runs, with an agent's number and
+/// the state of a team on this Mac; one picked shows beside it.
 private struct RowList: View {
     var rows: [TeamRow]
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        List(rows, selection: selection) { row in
-            Row(row: row)
+        List(selection: selection) {
+            ForEach(TeamRow.Place.allCases, id: \.self) { place in
+                let here = rows.filter { $0.place == place }
+                if !here.isEmpty {
+                    Section(place.rawValue) {
+                        ForEach(here) { Row(row: $0) }
+                    }
+                }
+            }
         }
         .contextMenu(forSelectionType: TeamRow.ID.self) { ids in
             if ids.count == 1, let agent = rows.first(where: { ids.contains($0.id) })?.agent {
@@ -194,7 +210,7 @@ private struct TeamSection: View {
                 case nil: EmptyView()
                 case .neverStarted?: Text("Its lead never started.")
                 case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Kitchen couldn't say whether its lead is running.")
+                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't check on its lead.")
                 }
             }
             HStack {

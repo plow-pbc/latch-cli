@@ -845,9 +845,9 @@ final class AppModel {
         return selectedRow.flatMap { id in rows.first { $0.id == id || $0.team?.id == id } } ?? rows.first
     }
 
-    /// Agent Teams' rows: the account's agents in Plow's order, each with
-    /// the team on this Mac whose lead it is (of several, the lowest
-    /// kitchen id), then the other teams, by name.
+    /// Agent Teams' rows, by place, and in each the account's agents in
+    /// Plow's order, each with the team on this Mac whose lead it is (of
+    /// several, the lowest kitchen id), then the other teams, by name.
     var rows: [TeamRow] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
@@ -855,7 +855,8 @@ final class AppModel {
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return agentRows + alone.map(TeamRow.local)
+        let all = agentRows + alone.map(TeamRow.local)
+        return TeamRow.Place.allCases.flatMap { place in all.filter { $0.place == place } }
     }
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
