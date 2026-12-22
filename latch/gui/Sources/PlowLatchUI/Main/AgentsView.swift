@@ -30,7 +30,7 @@ enum AgentsPage: Equatable {
         if let row = app.shownRow { self = .rows(row) }
         // Its notices say what failed, each with Try Again.
         else if app.agentsError != nil || app.teamsError != nil { self = .failed }
-        else if app.agents == nil || (app.kitchen != nil && app.teams == nil) { self = .listing }
+        else if app.agents == nil || app.teamsUnknown { self = .listing }
         else { self = .empty }
     }
 }
@@ -55,7 +55,7 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 if let missing = app.teamsMissing {
-                    if missing == .claudeSignIn ? app.claudeSignIn != nil : app.setup != nil && app.setup?.error == nil {
+                    if missing != .claudeSignIn, app.setup != nil, app.setup?.error == nil {
                         ProgressView().controlSize(.small).accessibilityHidden(true)
                     } else {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
@@ -386,7 +386,9 @@ struct AgentMenuItems: View {
             Button("Copy Phone Number") { app.copy(number) }
         }
         Divider()
-        Button("Remove \(agent.name)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        Button("Remove \(agent.name)…", role: .destructive) { Task { await app.askRemove(agent) } }
+            // Its team, if it leads one here, is to be closed with it.
+            .disabled(app.teamsUnknown)
     }
 }
 

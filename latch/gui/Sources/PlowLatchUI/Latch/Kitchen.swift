@@ -74,8 +74,6 @@ nonisolated struct Kitchen: Sendable {
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
     var missing: @Sendable () async throws -> Missing? = { nil }
-    /// Claude's own sign-in, in the browser, until it's done.
-    var signIn: @Sendable () async throws -> Void = {}
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
     enum Missing: String, Decodable {
@@ -170,9 +168,9 @@ nonisolated struct Kitchen: Sendable {
         "\(installed):\(environment["PATH"] ?? "")"
     }
 
-    /// The program (kitchen, plow, tmux, claude) found first on `path`.
-    private static func locate(_ program: String, path: String = path()) throws -> URL {
-        guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
+    /// The program (kitchen, plow) found first on `path`.
+    private static func locate(_ program: String) throws -> URL {
+        guard let found = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw LatchError.unreachable("Teams aren't set up on this Mac.")
         }
@@ -201,20 +199,7 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, signIn: { try await signIn(path: path()) })
-
-    /// `claude auth login`, which opens the browser. Its stdin, where a code
-    /// could be pasted, stays open; a cancelled caller stops it.
-    static func signIn(path: String) async throws {
-        let process = LatchProcess(executable: try locate("claude", path: path), arguments: ["auth", "login"],
-                                   environment: environment(ProcessInfo.processInfo.environment))
-        try await withTaskCancellationHandler {
-            for await _ in try process.lines() {}
-            if let error = await process.failure() { throw error }
-        } onCancel: {
-            process.terminate()
-        }
-    }
+    }, program: { try locate("kitchen") })
 
     /// `kitchen attach` for the team, for a terminal in the app.
     func attach(_ team: Team) throws -> TerminalCommand {
@@ -227,6 +212,11 @@ nonisolated struct Kitchen: Sendable {
     /// since Terminal's may have neither it nor tmux. It removes itself once started.
     func terminalScript(team: String) throws -> URL {
         try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
+    }
+
+    /// A script Terminal runs for Claude's own sign-in.
+    func signInScript() throws -> URL {
+        try script(named: "plow-claude-sign-in", "claude auth login && echo \"Done. Switch back to Plow.\"")
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }

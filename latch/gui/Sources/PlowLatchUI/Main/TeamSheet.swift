@@ -95,7 +95,7 @@ final class TeamSheet {
 }
 
 /// What teams lack here, and the button that fixes it: setup, as at launch,
-/// or Claude's own sign-in in the browser.
+/// or Claude's own sign-in in Terminal.
 struct MissingNotice: View {
     let missing: Kitchen.Missing
     /// Who can start once signed in.
@@ -103,13 +103,7 @@ struct MissingNotice: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if missing == .claudeSignIn, let signIn = app.claudeSignIn {
-            Text("Finish signing in to Claude in your browser.")
-            Button("Cancel Sign-In") { signIn.cancel() }
-        } else if missing == .claudeSignIn, app.claudeSignInFailed {
-            Text("Couldn't sign in to Claude.")
-            Button("Try Again") { app.signInToClaude() }
-        } else if missing == .claudeSignIn {
+        if missing == .claudeSignIn {
             Text("Sign in to Claude so \(teams) can start.")
             Button("Sign In") { app.signInToClaude() }
         } else if let setup = app.setup, setup.error == nil {

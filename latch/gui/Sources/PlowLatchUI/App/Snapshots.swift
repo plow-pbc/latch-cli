@@ -465,6 +465,7 @@ package enum SnapshotRunner {
                 $0.contacts = .done
             }),
             ("07-start", .start, Fixtures.stopped, Progress(), { _ in }),
+            ("07-start-starting", .start, Fixtures.stopped, Progress(), { $0.starting = true }),
             ("07-start-background-off", .start, Fixtures.stopped, Progress(), { $0.runInBackground = false }),
             ("07-start-already-running", .start, Fixtures.serving, Progress(), { _ in }),
             ("07-start-keep-awake-held", .start, Fixtures.keepAwake(#"{"enabled":true,"held":true,"reason":null}"#), Progress(), { _ in }),
@@ -820,10 +821,6 @@ package enum SnapshotRunner {
                 }),
                 ("15-teams-claude-signed-out", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
-                ("15-teams-claude-signing-in", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn, signingIn: true)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in

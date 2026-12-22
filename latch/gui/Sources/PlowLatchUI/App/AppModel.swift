@@ -179,20 +179,19 @@ final class AppModel {
 
     /// What a screen's reads depend on, which the window keys them by: a
     /// host's screen, its host and whether Plow counts it online; Agents,
-    /// every host it can ask, and whether setup or Claude's sign-in runs, as
-    /// either ending changes what teams lack; Connections, no host.
+    /// every host it can ask, and whether setup runs, as its ending changes
+    /// what teams lack; Connections, no host.
     struct Entry: Hashable {
         var place: Place
         var hosts: [String] = []
         var online: Bool?
         var settingUp = false
-        var signingIn = false
     }
 
     var entry: Entry {
         switch route {
         case .account(.agents):
-            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil, signingIn: claudeSignIn != nil)
+            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil)
         case .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
         case .account: Entry(place: place)
         case let .host(_, host): Entry(place: place, hosts: host.map { [$0.name] } ?? [], online: host?.online)
@@ -882,6 +881,8 @@ final class AppModel {
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
+    /// Whether this Mac may have teams not listed here.
+    var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
@@ -944,18 +945,22 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
+        openInTerminal(team.name) { try $0.terminalScript(team: team.id) }
+    }
+
+    /// Terminal, running `script`, or a notice that `name` couldn't open.
+    private func openInTerminal(_ name: String, script: (Kitchen) throws -> URL) {
         guard let kitchen else { return }
         do {
-            open(try kitchen.terminalScript(team: team.id))
+            open(try script(kitchen))
         } catch {
-            teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
+            teamFailure = TeamFailure(title: "Couldn't open \(name) in Terminal", error: .from(error))
         }
     }
 
     /// For snapshots: as `kitchen ls` said.
-    func stage(teams: [Team], missing: Kitchen.Missing? = nil, signingIn: Bool = false) {
+    func stage(teams: [Team], missing: Kitchen.Missing? = nil) {
         self.teams = teams
-        claudeSignIn = signingIn ? Task {} : nil
         teamsMissing = missing
     }
 
@@ -1026,30 +1031,16 @@ final class AppModel {
         case let .success(missing): teamsMissing = missing
         case .failure: teamsMissing = .tools
         }
-        if teamsMissing != .claudeSignIn { claudeSignInFailed = false }
         if let teamsMissing {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
         }
         return teamsMissing
     }
 
-    /// Claude's own sign-in, while it waits on the person's browser.
-    private(set) var claudeSignIn: Task<Void, Never>?
-    /// Claude's last sign-in failed (not cancelled), until it's tried again.
-    private(set) var claudeSignInFailed = false
-
-    /// However it ends, what shows is whether Claude is signed in: checked
-    /// again by Agent Teams as it does.
+    /// Terminal, running Claude's own sign-in; what teams lack is checked
+    /// again on the return to Plow.
     func signInToClaude() {
-        guard let kitchen, claudeSignIn == nil else { return }
-        claudeSignInFailed = false
-        claudeSignIn = Task {
-            if case let .failure(error)? = await Self.result({ try await kitchen.signIn() }) {
-                Self.teamsLog.error("Claude's sign-in failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
-                claudeSignInFailed = true
-            }
-            claudeSignIn = nil
-        }
+        openInTerminal("Claude's sign-in") { try $0.signInScript() }
     }
 
     /// A new agent of yours on `line`, named after the folder, with its
@@ -1109,6 +1100,13 @@ final class AppModel {
             if agentsError != nil { return }
         }
         ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
+    }
+
+    /// Asks to remove `agent`: with a team on this Mac, as Close asks, so
+    /// the team never runs on without it.
+    func askRemove(_ agent: AgentsList.Agent) async {
+        guard let team = rows.first(where: { $0.agent?.uid == agent.uid })?.team else { return ask(.removeAgent(agent)) }
+        await askClose(team)
     }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
