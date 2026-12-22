@@ -898,7 +898,7 @@ final class AppModel {
         }
     }
 
-    var teamsStarting: Bool { teams?.contains { $0.running && [.starting, .waiting].contains($0.lead) } == true }
+    var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
 
     /// Reads the teams again until none is starting or waiting, as Agent
     /// Teams does while it shows.

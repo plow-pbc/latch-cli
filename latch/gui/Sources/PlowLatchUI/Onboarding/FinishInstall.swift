@@ -33,7 +33,7 @@ struct SetupProgress: View {
                 .accessibilityAddTraits(.isHeader)
             if let error = setup.error {
                 // One with nothing to put under Details says its sentence.
-                if error.details == nil { ErrorText(error: error) } else { ErrorDetails(error: error).disclosureGroupStyle(CenteredDisclosure()) }
+                if error.details == nil { ErrorText(error: error) } else { ErrorDetails(error: error).fixedSize(horizontal: true, vertical: false) }
             } else {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
@@ -41,22 +41,6 @@ struct SetupProgress: View {
                 }
             }
         }
-    }
-}
-
-/// A disclosure centered under a centered heading; the system's own starts
-/// at the leading edge.
-private struct CenteredDisclosure: DisclosureGroupStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isExpanded.toggle() } label: {
-            HStack(spacing: 4) {
-                Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right").accessibilityHidden(true)
-                configuration.label
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
-        if configuration.isExpanded { configuration.content }
     }
 }
 

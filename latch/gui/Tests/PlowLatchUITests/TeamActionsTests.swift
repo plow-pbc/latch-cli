@@ -229,8 +229,8 @@ final class TeamActionsTests {
         #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
-        #expect(runner.runs == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
-                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"]), ToolRun(arguments: ["ls"])])
+        #expect(runner.runs.filter { $0.arguments != ["ls"] } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
+                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team)])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
