@@ -111,7 +111,7 @@ pub(super) async fn tmux(
     path: &OsStr,
 ) -> Result<Value, Failure> {
     if find("tmux", home, path).is_none() {
-        let archive = pinned(url, sha256, "tmux").await?;
+        let archive = pinned(url, sha256).await?;
         let dir = tempfile::tempdir_in(home).map_err(|err| io_failure("a download folder", err))?;
         let file = dir.path().join("tmux.tar.gz");
         std::fs::write(&file, &archive).map_err(|err| io_failure("tmux.tar.gz", err))?;
@@ -127,10 +127,10 @@ pub(super) async fn tmux(
 }
 
 /// The file at `url`, refused unless its sha256 is `sha256`.
-async fn pinned(url: &str, sha256: &str, what: &str) -> Result<Vec<u8>, Failure> {
+async fn pinned(url: &str, sha256: &str) -> Result<Vec<u8>, Failure> {
     let bytes = fetch(url).await?;
     if to_hex(&Sha256::digest(&bytes)) != sha256 {
-        let message = format!("{url} is not the {what} this latch was built to install");
+        let message = format!("The download from {url} didn't match the expected checksum.");
         return Err(Failure::new(code::bad_download, message));
     }
     Ok(bytes)
@@ -145,7 +145,7 @@ pub(super) async fn claude(
     path: &OsStr,
 ) -> Result<Value, Failure> {
     if !claude_is_current(home, path).await {
-        let installer = pinned(url, sha256, "Claude Code installer").await?;
+        let installer = pinned(url, sha256).await?;
         let (_dir, mut command) = script("bash", &installer, home)?;
         run_installer(state, &mut command, "Claude Code's install.sh").await?;
         if !claude_is_current(home, path).await {
