@@ -28,8 +28,8 @@ const RETRY = 5_000
 const FAILED = 3
 const FIX = 'Check that plow is on the PATH this session was started with, then restart it the same way (/exit, then claude --resume).'
 
-// The id of the last turn this session took. A turn's id is its newest message's,
-// so it is the same however often it is offered. Shaped: a change of what is
+// The id of the last turn this session took. A turn's id names every message it
+// passes, so it is the same however often it is offered. Shaped: a change of what is
 // kept declines an earlier version's value.
 const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-1' })
 // The last note that receiving began, kept apart: a new server's note, taken

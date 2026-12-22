@@ -42,7 +42,7 @@ pub async fn run(
     }
     tokio::join!(source.watch(), async {
         if let Some(taken) = &taken {
-            until_ok(|| keep(&*source, &receiving, taken)).await;
+            until_ok(|| std::future::ready(keep(&receiving, taken))).await;
         }
         deliver(&*source, &receiving, &inbox, made).await
     });
@@ -78,7 +78,7 @@ async fn deliver(
             if messages.is_empty() {
                 continue;
             }
-            let uids = uids(&messages);
+            let uids: Vec<String> = messages.iter().map(|m| m.uid.clone()).collect();
             let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
@@ -86,10 +86,10 @@ async fn deliver(
                     waiting.push((message, files));
                 }
             }
-            if let Some((newest, _)) = waiting.last() {
-                // The newest message's identity, so the same turn offered
-                // again, by this server or the next, is known as taken.
-                let id = format!("{}/{}", newest.chat_uid, newest.uid);
+            if !waiting.is_empty() {
+                // Every message it passes, so the next server knows what
+                // was taken, and not what arrived among them since.
+                let id = format!("{}/{}", chat.uid, uids.join(","));
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
                 inbox.deliver(Turn { id, text }).await;
@@ -114,24 +114,15 @@ async fn deliver(
 
 /// Keeps the cursor of `taken`, a turn the session took from a server that
 /// ended before keeping it: what came since is then a turn without it.
-async fn keep(source: &impl Source, receiving: &Receiving, taken: &str) -> Result<(), Failure> {
-    let chats = source.chats().await?;
-    let Some((chat, uid)) = taken.split_once('/') else {
-        return Ok(());
-    };
-    if !chats.iter().any(|known| known.uid == chat) {
-        return Ok(());
+fn keep(receiving: &Receiving, taken: &str) -> Result<(), Failure> {
+    match taken.split_once('/') {
+        // A reaction's turn has its event after another `/`.
+        Some((chat, uids)) if !uids.contains('/') => {
+            let uids: Vec<String> = uids.split(',').map(str::to_owned).collect();
+            receiving.advance(chat, &uids)
+        }
+        _ => Ok(()),
     }
-    let handed = receiving.cursors().remove(chat).unwrap_or_default();
-    let after = source.after(chat, &handed).await?;
-    match after.iter().position(|message| message.uid == uid) {
-        Some(at) => receiving.advance(chat, &uids(&after[..=at])),
-        None => Ok(()),
-    }
-}
-
-fn uids(messages: &[Message]) -> Vec<String> {
-    messages.iter().map(|message| message.uid.clone()).collect()
 }
 
 /// The note that receiving began, if it did since last told: ahead of the

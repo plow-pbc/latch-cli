@@ -1037,6 +1037,28 @@ mod tests {
         assert_eq!(text.matches("<plow-message ").count(), 1, "{text}");
     }
 
+    #[tokio::test]
+    async fn a_late_message_that_ends_the_newest_page_still_arrives() {
+        use crate::claude::stub::Stub;
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        connected(&stub, &mut agent).await;
+        for body in ["first", "second"] {
+            stub.push(&stub.inbound(body));
+            assert!(agent.take().await.unwrap().contains(body));
+        }
+        stub.inbound_late("late");
+        let mut last = Value::Null;
+        for n in 1..=98 {
+            last = stub.inbound(&format!("number {n}"));
+        }
+        stub.push(&last);
+        let text = agent.take().await.unwrap();
+        assert!(text.contains(">late<"), "{text}");
+        assert_eq!(text.matches("<plow-message ").count(), 99, "{text}");
+    }
+
     /// Without a credential, Plow's tools say so and the server keeps serving.
     #[tokio::test]
     async fn without_a_credential_the_tools_answer_no_credential() {
@@ -1197,6 +1219,14 @@ mod tests {
         say(chats.path(), "c1", "m2", "inbound", "book it");
         let taken = first.offered().await;
         first.end().await;
+        // Sent before the taken one, but arriving after it was taken.
+        let path = chats.path().join("c1.jsonl");
+        let taken_last = fs::read_to_string(&path).unwrap();
+        let (before, book) = taken_last.trim_end().rsplit_once('\n').unwrap();
+        fs::write(&path, format!("{before}\n")).unwrap();
+        say(chats.path(), "c1", "late", "inbound", "for two");
+        let before = fs::read_to_string(&path).unwrap();
+        fs::write(&path, format!("{before}{book}\n")).unwrap();
         say(chats.path(), "c1", "m3", "inbound", "thanks");
         // Another chat's turn, taken first, doesn't hide the one before.
         say(chats.path(), "c0", "n1", "inbound", "a new chat");
@@ -1215,6 +1245,7 @@ mod tests {
         let mut third = Session::bare(home.path(), source, false);
         let (answer, _) = third.plugin(ask(other)).await;
         let text = answer["turn"]["text"].as_str().unwrap();
+        assert!(text.contains(">for two<"), "{text}");
         assert!(text.contains(">thanks<"), "{text}");
         assert!(!text.contains(">book it<"), "{text}");
     }

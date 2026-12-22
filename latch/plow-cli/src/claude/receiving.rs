@@ -29,9 +29,9 @@ use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
 type Cursors = BTreeMap<String, Vec<String>>;
 
-/// How many messages a chat's cursor keeps: two of Plow's largest pages, so
-/// a message it forgot is older than those read again.
-const KEPT: usize = 200;
+/// How many messages a chat's cursor keeps: one more of Plow's largest pages
+/// than the two read again, so a message it forgot is older than those.
+const KEPT: usize = 300;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
@@ -153,6 +153,8 @@ impl Receiving {
         let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
         let kept = cursors.entry(chat.into()).or_default();
+        // A turn taken from an earlier server may be kept already.
+        kept.retain(|id| !ids.contains(id));
         kept.extend_from_slice(ids);
         kept.drain(..kept.len().saturating_sub(KEPT));
         let record = Record { cursors };

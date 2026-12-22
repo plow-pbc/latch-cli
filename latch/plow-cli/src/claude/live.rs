@@ -138,30 +138,33 @@ impl Source for Live {
             return Ok(Vec::new());
         };
         let client = self.client().await?;
-        // Newest first, page by page, back to the oldest message handed over
-        // on the first page with any. When the chat's history no longer has
-        // one, only the newest page is left.
+        // Newest first, page by page, back to one with a message handed
+        // over, and one page more when that one ends on a message that
+        // wasn't: it may have arrived late, or be older than all handed over.
+        // When the chat's history no longer has any, only the newest page is
+        // left.
+        let known = |m: &api::Message| handed.contains(&m.uid);
         let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
+        let mut found = 0;
         loop {
             let page = client.read(chat, Some(PAGE), before.as_deref()).await?;
-            let known = |m: &api::Message| handed.contains(&m.uid);
-            let at = page.messages.iter().rposition(known);
-            let newer = page.messages.into_iter().take(at.unwrap_or(usize::MAX));
-            messages.extend(newer.filter(|m| !known(m)));
+            messages.extend(page.messages);
             if before.is_none() {
                 newest = messages.len();
             }
-            match (at, page.next_before) {
-                (Some(_), _) => break,
-                (None, Some(next)) => before = Some(next),
-                (None, None) => {
-                    if !handed.is_empty() {
-                        messages.truncate(newest);
-                    }
-                    break;
-                }
+            let had = std::mem::replace(&mut found, messages.iter().filter(|m| known(m)).count());
+            let whole = found > 0 && (found == handed.len() || messages.last().is_some_and(known));
+            before = page.next_before;
+            if had > 0 || whole || before.is_none() {
+                break;
             }
         }
+        match messages.iter().rposition(known) {
+            Some(oldest) => messages.truncate(oldest),
+            None if !handed.is_empty() => messages.truncate(newest),
+            None => {}
+        }
+        messages.retain(|m| !known(m));
         if messages.is_empty() {
             let mut changed = self.changed.lock().unwrap();
             if changed.chats.get(chat) == Some(&ring) {
