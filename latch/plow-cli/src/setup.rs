@@ -616,14 +616,13 @@ fn claude_config(home: &Path) -> PathBuf {
 
 /// Claude Code's first-run questions, answered ahead for an agent's or
 /// team's session in `folder`: onboarding is done, and the text style is
-/// Claude Code's default where none was chosen. For a folder in
-/// ~/Plow/agents, that parent is trusted, whose trust covers the plain
-/// folders in it; any other question is left to the person.
+/// Claude Code's default where none was chosen. The folder is trusted if
+/// it's in ~/Plow/agents; any other question is left to the person.
 pub(crate) fn claude_first_run_done(folder: &Path) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
-    let folder = folder.canonicalize().ok();
     let agents = home.join("Plow/agents").canonicalize().ok();
-    let trusted = agents.filter(|agents| folder.is_some_and(|f| f.parent() == Some(agents)));
+    let real = folder.canonicalize().ok();
+    let trusted = real.filter(|real| agents.is_some() && real.parent() == agents.as_deref());
     answer_first_run(&claude_config(&home), trusted.as_deref())
 }
 
@@ -638,9 +637,9 @@ fn answer_first_run(config: &Path, trusted: Option<&Path>) -> Result<(), Failure
 }
 
 /// Changes `config`, Claude Code's `.claude.json`, by `more`, and trusts
-/// `folder` (its real path) in it, if given. Every other key is kept, with what Claude Code
-/// saves meanwhile, and the file is replaced whole, only when something
-/// changes, private to this user: it can hold credentials.
+/// `folder` (its real path) in it, if given. Every other key is kept, with
+/// what Claude Code saves meanwhile, and the file is replaced whole, only
+/// when something changes, private to this user: it can hold credentials.
 fn change_claude_config(
     config: &Path,
     folder: Option<&Path>,

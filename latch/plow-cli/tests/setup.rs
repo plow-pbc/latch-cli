@@ -528,11 +528,11 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
         serde_json::from_slice(&std::fs::read(config.join(".claude.json")).unwrap()).unwrap()
     };
     let config = claude(mac.home.path());
-    let agents = mac.home.path().join("Plow/agents").canonicalize().unwrap();
+    let real = folder.canonicalize().unwrap();
     assert_eq!(config["hasCompletedOnboarding"], true);
     assert_eq!(config["theme"], "dark");
     assert_eq!(
-        config["projects"][agents.to_str().unwrap()]["hasTrustDialogAccepted"],
+        config["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"],
         true
     );
     let calls = mac.calls();
@@ -571,7 +571,8 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     assert!(mac.calls().contains("--name=Wren"), "{}", mac.calls());
     let second = mac.home.path().join("Plow/agents/wren");
     assert!(second.join(".plow/agent.env").is_file() && second.join(".kitchen.json").is_file());
-    let trusted = &claude(&config_dir)["projects"][agents.to_str().unwrap()];
+    let real = second.canonicalize().unwrap();
+    let trusted = &claude(&config_dir)["projects"][real.to_str().unwrap()];
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
 }
 
