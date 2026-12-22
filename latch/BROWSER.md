@@ -143,14 +143,25 @@ tab can be closed in the pane.
 
 ## Safari (macOS)
 
+If a site shows a bot or block page in Camoufox or Chrome, retry the
+page once in a fresh Safari session on the same Mac. Stop if it is still
+blocked. Do not bypass a CAPTCHA or retry a rejected sign-in.
+
 `--engine safari` opens a window of its own in the **owner's own Safari**,
 with their signed-in sites. It needs Plow in Accessibility, the
 owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
 Apple Events, local browsing allowed for it in `host.json` (Safari
 reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
 allows it for Safari's sessions alone, and Chrome and Camoufox stay off
-the local network. It also needs the Mac **unlocked**: on a locked
-screen `open` is `screen_locked`. It has no screenshots, downloads or
+the local network. Safari bypasses latch's network proxy, so latch cannot
+restrict where a filled password goes. Vault fill returns `fill_refused`.
+
+Start with the Mac **unlocked**. Each Safari session keeps the display
+awake until it closes or times out, even on battery. This prevents idle
+display sleep but cannot unlock the Mac, override a manual lock or keep
+a closed laptop awake. On a locked screen, `open` returns `screen_locked`.
+
+Safari has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
 
 ## Calling from the host itself

@@ -185,7 +185,7 @@ const SUPPORTED: bool = true;
 const SUPPORTED: bool = false;
 
 #[cfg(target_os = "macos")]
-pub use macos::start;
+pub use macos::{Idle, start};
 
 /// Nothing to hold here: `status` says `unsupported`.
 #[cfg(not(target_os = "macos"))]
@@ -263,15 +263,19 @@ mod macos {
     }
 
     /// An IOPM assertion; it also ends with this process.
-    #[derive(Default)]
-    struct Idle {
-        id: Option<u32>,
-    }
+    pub struct Idle(u32);
 
-    impl Assertion for Idle {
-        fn take(&mut self) -> bool {
-            let kind = CFString::from_static_string("PreventUserIdleSystemSleep");
-            let name = CFString::new(NAME);
+    impl Idle {
+        pub fn display() -> Option<Self> {
+            Self::hold(
+                "PreventUserIdleDisplaySleep",
+                "Plow: Safari browser session",
+            )
+        }
+
+        fn hold(kind: &'static str, name: &str) -> Option<Self> {
+            let kind = CFString::from_static_string(kind);
+            let name = CFString::new(name);
             let mut id = 0;
             // SAFETY: live CFStrings for the type and name; `id` is
             // written only on success, which is checked.
@@ -287,18 +291,47 @@ mod macos {
                 log(&format!(
                     "keep awake: macOS refused the assertion ({result:#x})"
                 ));
-                return false;
+                return None;
             }
-            self.id = Some(id);
-            true
+            Some(Self(id))
+        }
+    }
+
+    impl Drop for Idle {
+        fn drop(&mut self) {
+            // SAFETY: this guard owns the id returned by IOKit.
+            unsafe { IOPMAssertionRelease(self.0) };
+        }
+    }
+
+    impl Assertion for Option<Idle> {
+        fn take(&mut self) -> bool {
+            *self = Idle::hold("PreventUserIdleSystemSleep", NAME);
+            self.is_some()
         }
 
         fn release(&mut self) {
-            if let Some(id) = self.id.take() {
-                // SAFETY: an id this process was given and has not released.
-                unsafe { IOPMAssertionRelease(id) };
-            }
+            *self = None;
         }
+    }
+
+    #[test]
+    fn display_hold_ends_with_its_owner() {
+        let held = || {
+            let output = std::process::Command::new("pmset")
+                .args(["-g", "assertions"])
+                .output()
+                .unwrap();
+            assert!(output.status.success());
+            let pid = format!("pid {}(", std::process::id());
+            String::from_utf8_lossy(&output.stdout)
+                .lines()
+                .any(|line| line.contains(&pid) && line.contains("PreventUserIdleDisplaySleep"))
+        };
+        let display = Idle::display().unwrap();
+        assert!(held());
+        drop(display);
+        assert!(!held());
     }
 
     enum Event {
@@ -330,7 +363,7 @@ mod macos {
         on_folder_change(&dir, events.clone());
         let run = crate::lifecycle::this_run().expect("a serving host has recorded its run");
         let thread = std::thread::spawn(move || {
-            let mut keeper = Keeper::new(Idle::default());
+            let mut keeper = Keeper::new(None::<Idle>);
             loop {
                 let enabled = match crate::settings::load(&dir) {
                     Ok(settings) => settings.keep_awake,

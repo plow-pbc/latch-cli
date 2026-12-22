@@ -103,9 +103,12 @@ then read each account's `status` too.
   (`latch google --help` lists them).
 - `latch browser …` drives a real browser on the host: `open` a session,
   then name its id on every later call (`latch browser --host H --session
-  ID observe`) and act on the refs it returns. `--engine safari` uses the
-  owner's own Safari; opening a session on a locked Mac is
-  `screen_locked`.
+  ID observe`) and act on the refs it returns. If a site shows a bot or
+  block page in Camoufox or Chrome, retry the page once on the same Mac
+  with `open --engine safari`. Stop if blocked again. Do not bypass a
+  CAPTCHA or retry a rejected sign-in. Safari uses the owner's signed-in
+  browser and refuses vault fills. It keeps the display awake during the
+  session but cannot unlock the Mac (`screen_locked`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
   `--from` takes a handle, never a name: `latch contacts search --host M
