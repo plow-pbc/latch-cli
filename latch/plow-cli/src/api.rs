@@ -80,7 +80,7 @@ pub struct NewChat {
     pub created: bool,
 }
 
-/// How many pages of 100 a download reads for its attachment.
+/// How many pages of 100 to search for a reply target or attachment.
 const SEARCHED_PAGES: usize = 10;
 
 /// A file saved from a chat.
@@ -316,6 +316,78 @@ impl Client {
         })
     }
 
+    /// Compare before uploading or sending. A later arrival can still race the POST.
+    pub(crate) async fn send_checked(
+        &self,
+        chat: &str,
+        text: &str,
+        files: &[PathBuf],
+        read_through: Option<&str>,
+    ) -> Result<Value, Failure> {
+        if let Some(cursor) = read_through {
+            let newer = self.newer_inbound(chat, cursor).await?;
+            if !newer.is_empty() {
+                return Ok(json!({"sent":false, "newer":newer}));
+            }
+        }
+        Ok(json!({"message": self.send(chat, text, files).await?}))
+    }
+
+    async fn newer_inbound(&self, chat: &str, cursor: &str) -> Result<Vec<Message>, Failure> {
+        let mut newer = Vec::new();
+        let found = self
+            .search_messages(chat, |mut message| {
+                if message.direction != "inbound" {
+                    return None;
+                }
+                if message.uid == cursor {
+                    return Some(());
+                }
+                // Refusals keep attachment IDs for download, never signed links.
+                for file in message
+                    .attachments
+                    .iter_mut()
+                    .filter_map(Value::as_object_mut)
+                {
+                    file.remove("url");
+                    file.remove("url_expires_at");
+                }
+                newer.push(message);
+                None
+            })
+            .await?;
+        if found.is_some() {
+            newer.reverse();
+            return Ok(newer);
+        }
+        Err(Failure::new(
+            code::no_such_message,
+            format!(
+                "No inbound {cursor} in the newest {} messages of {chat}. Read the chat before replying.",
+                SEARCHED_PAGES * 100
+            ),
+        ))
+    }
+
+    async fn search_messages<T>(
+        &self,
+        chat: &str,
+        mut find: impl FnMut(Message) -> Option<T>,
+    ) -> Result<Option<T>, Failure> {
+        let mut before = None;
+        for _ in 0..SEARCHED_PAGES {
+            let page = self.read(chat, Some(100), before.as_deref()).await?;
+            if let Some(found) = page.messages.into_iter().find_map(&mut find) {
+                return Ok(Some(found));
+            }
+            before = page.next_before;
+            if before.is_none() {
+                break;
+            }
+        }
+        Ok(None)
+    }
+
     /// Sends `text` and `files` to `chat`, once: each file is uploaded
     /// first, and nothing is sent if one fails. Plow holds a repeat of this
     /// agent's last message: that is `repeat`, with the earlier message's
@@ -376,19 +448,15 @@ impl Client {
         to: &Path,
     ) -> Result<Downloaded, Failure> {
         let attachment = uid(attachment)?;
-        let mut before: Option<String> = None;
-        let mut found = None;
-        for _ in 0..SEARCHED_PAGES {
-            let page = self.read(chat, Some(100), before.as_deref()).await?;
-            found = (page.messages.iter())
-                .flat_map(|message| message.attachments.iter().map(move |a| (message, a)))
-                .find(|(_, a)| a["uid"] == attachment)
-                .map(|(message, a)| (message.uid.clone(), a.clone()));
-            before = page.next_before;
-            if found.is_some() || before.is_none() {
-                break;
-            }
-        }
+        let found = self
+            .search_messages(chat, |message| {
+                let record = message
+                    .attachments
+                    .into_iter()
+                    .find(|a| a["uid"] == attachment)?;
+                Some((message.uid, record))
+            })
+            .await?;
         let Some((message_uid, record)) = found else {
             let message = format!(
                 "no attachment {attachment} in the newest {} messages of {chat}",

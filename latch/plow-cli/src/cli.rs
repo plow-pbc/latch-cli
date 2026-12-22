@@ -210,6 +210,10 @@ pub struct SendArgs {
     #[arg(value_name = "TEXT", required_unless_present = "files")]
     pub text: Option<String>,
 
+    /// Check for newer inbound messages after this ID. If found, return sent=false and newer instead of sending
+    #[arg(long, value_name = "MESSAGE")]
+    pub read_through: Option<String>,
+
     /// A file to send with it, up to four: a photo, video, audio or document
     #[arg(long = "file", value_name = "PATH")]
     pub files: Vec<PathBuf>,
