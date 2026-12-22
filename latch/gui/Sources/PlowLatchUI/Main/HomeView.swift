@@ -6,7 +6,13 @@ import SwiftUI
 struct HomeView: View {
     @Environment(AppModel.self) private var app
 
+    /// By the minute, so today's counts and the latest requests' times
+    /// turn to a new day together, with nothing new arriving.
     var body: some View {
+        TimelineView(.everyMinute) { form(at: $0.date) }
+    }
+
+    private func form(at now: Date) -> some View {
         Form {
             if let notice = app.plowNotice {
                 Section {
@@ -27,12 +33,12 @@ struct HomeView: View {
             if let host = app.host {
                 if host.isThisMac {
                     NeedsSection(host: host)
-                    ActivitySections(feed: app.feed(for: host), host: host)
+                    ActivitySections(feed: app.feed(for: host), host: host, now: now)
                     OnHostSection(host: host)
                 } else if host.online == false {
                     OfflineSection(host: host)
                 } else {
-                    ActivitySections(feed: app.feed(for: host), host: host)
+                    ActivitySections(feed: app.feed(for: host), host: host, now: now)
                     OnHostSection(host: host)
                 }
             } else if app.viewerOnly {
@@ -142,10 +148,12 @@ private struct NeedsSection: View {
 private struct ActivitySections: View {
     var feed: ActivityFeed
     var host: HostEntry
+    var now: Date
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let calls = HomeActivity(feed.records, today: Calendar.current.dateInterval(of: .day, for: .now)!)
+        let day = Calendar.current.dateInterval(of: .day, for: now)!
+        let calls = HomeActivity(feed.records, today: day)
         if calls.recent.isEmpty, let error = feed.error {
             Section("Activity") {
                 if error.code == "no_host_here" {
@@ -162,7 +170,7 @@ private struct ActivitySections: View {
         } else {
             // Only the newest records are held: if the oldest held is from
             // today, there were more today than these.
-            let more = feed.hasOlder && feed.records.first.map { Calendar.current.isDateInToday($0.time) } == true ? "+" : ""
+            let more = feed.hasOlder && feed.records.first.map { $0.time >= day.start } == true ? "+" : ""
             Section("Today") {
                 GoRow(hint: "Opens Activity") { app.openActivity(host) } label: {
                     LabeledContent("Requests", value: "\(calls.today)\(more)")
@@ -181,7 +189,7 @@ private struct ActivitySections: View {
                 }
                 ForEach(calls.recent) { record in
                     GoRow(hint: "Opens it in Activity") { app.openRecord(record, on: host) } label: {
-                        RecentRow(record: record, caller: app.caller(of: record, on: host))
+                        RecentRow(record: record, caller: app.caller(of: record, on: host), time: AuditRecord.when(record.time, now: now))
                     }
                 }
                 // Home reaches back only a few pages on its own; the rest is
@@ -235,6 +243,7 @@ nonisolated struct HomeActivity {
 private struct RecentRow: View {
     var record: AuditRecord
     var caller: (who: String, kind: String)
+    var time: String
 
     var body: some View {
         HStack(spacing: 12) {
@@ -242,10 +251,7 @@ private struct RecentRow: View {
             Spacer(minLength: 8)
             Text("\(caller.who) · \(caller.kind)").foregroundStyle(.secondary).lineLimit(1)
             StatusLabel(status: record.status).lineLimit(1)
-            // Its day is another once midnight passes.
-            TimelineView(.everyMinute) { minute in
-                Text(AuditRecord.when(record.time, now: minute.date)).foregroundStyle(.tertiary).monospacedDigit().lineLimit(1).fixedSize()
-            }
+            Text(time).foregroundStyle(.tertiary).monospacedDigit().lineLimit(1).fixedSize()
         }
     }
 }
