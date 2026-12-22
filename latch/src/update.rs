@@ -376,9 +376,7 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
         Some(_) => state.path.join("plugins/client-only").is_file(),
         None => true,
     };
-    if alone
-        && !crate::status::local(state)?.this_machine.hosting.running
-        && !host_runs_this_latch(installations)
+    if alone && !crate::lifecycle::now(&state.path).running && !host_runs_this_latch(installations)
     {
         return Ok(());
     }

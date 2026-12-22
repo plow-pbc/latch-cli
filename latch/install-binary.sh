@@ -679,7 +679,7 @@ if [ -n "$other$legacy_shared$legacy_own" ]; then
     if [ -n "$left_running" ]; then
       say "left $copy in place, since a host from another latch version may run from it; remove it once that host is stopped"
     elif [ -n "$unrelated" ]; then
-      say "$unrelated is not latch's app, so nothing in $(dirname "$copy") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
+      say "skipped removing $copy, since $unrelated is not latch's app; move $unrelated out, then install again"
     elif ! quit_windows "$copy"; then
       say "left $copy in place, since ${name%.app}'s window from it did not quit; quit it, then remove $copy"
     elif rm -rf "$@" 2>/dev/null; then
