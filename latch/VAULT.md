@@ -271,6 +271,8 @@ its form, a lone field marked `username`, cards by their `cc-*` tokens,
 identities by theirs; the press button is the form's single submit button
 (a card's or an identity's suggestion has none: the agent presses the
 page's button itself).
+A form with a masked card security code gets no login suggestion, even
+when it also asks for a username.
 None is made on a registration form (`new-password`, or two password
 fields), for a code field (`one-time-code` can't tell an authenticator
 code from a texted one), or where the map would be ambiguous. `--suggested
@@ -285,7 +287,11 @@ site), or a field marked `current-password`, never a code field; a
 username never into a password or
 search field; a code never into the sign-in's password field; a card's
 number and code only into a text, tel or number input whose token, if any,
-is theirs; anything else unless the markup contradicts it. Hidden,
+is theirs. A card code also goes into a password input marked `cc-csc`.
+For an explicit mapping without an autofill hint, the masked input must
+be named or labelled CVV, CVC or security code and follow a `cc-number`
+field in the same form, with only expiry fields between. Other fields
+are allowed unless the markup contradicts them. Hidden,
 `aria-hidden`, inert, disabled, read-only and covered elements are
 refused, a covered one naming what covers it. A value goes in with no
 click, so only a layer that keeps a person from the field covers it:

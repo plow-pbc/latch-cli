@@ -289,7 +289,12 @@ pub fn offers(controls: &[Control]) -> Vec<&'static str> {
     let token =
         |wanted: &dyn Fn(&str) -> bool| fields.iter().any(|c| c.token().is_some_and(wanted));
     let password = fields.iter().any(|c| c.password() && !c.masked_card_code());
-    let username = token(&|t| t == "username");
+    let username = fields.iter().any(|user| {
+        user.token() == Some("username")
+            && !fields
+                .iter()
+                .any(|c| c.masked_card_code() && c.group() == user.group())
+    });
     let mut offers = Vec::new();
     if password {
         offers.push("password");
@@ -443,19 +448,19 @@ fn groups(controls: &[Control]) -> Vec<String> {
 
 /// A login in one form: the password field and the single text or email
 /// field before it (a `username` token first); a lone `username` field; or
-/// a password field alone. None on a registration-like form.
+/// a password field alone. None on a registration or masked card form.
 fn login_map(item: &Meta, controls: &[Control], group: &str) -> Option<Mapped> {
     let fields: Vec<&Control> = controls
         .iter()
         .filter(|c| c.eligible() && c.group() == group)
         .collect();
-    if fields.iter().any(|c| c.token() == Some("new-password")) {
+    if fields
+        .iter()
+        .any(|c| c.token() == Some("new-password") || c.masked_card_code())
+    {
         return None;
     }
-    let passwords: Vec<&&Control> = fields
-        .iter()
-        .filter(|c| c.password() && !c.masked_card_code())
-        .collect();
+    let passwords: Vec<&&Control> = fields.iter().filter(|c| c.password()).collect();
     let usernames: Vec<&&Control> = fields
         .iter()
         .filter(|c| c.token() == Some("username") && !c.password())
@@ -1020,7 +1025,13 @@ mod tests {
     #[test]
     fn only_the_card_code_can_go_into_a_masked_csc() {
         let masked = input("e1", "password", "billing cc-csc");
-        assert!(suggest(&login(), "o1", std::slice::from_ref(&masked)).is_empty());
+        let checkout = [
+            input("e2", "text", "username"),
+            masked.clone(),
+            submit("pay"),
+        ];
+        assert!(suggest(&login(), "o1", &checkout).is_empty());
+        assert!(!offers(&checkout).contains(&"username_only"));
         assert!(!offers(std::slice::from_ref(&masked)).contains(&"password"));
         for label in ["code", "cvv", "security code"] {
             assert_eq!(check("card", label, &masked), Ok(None));

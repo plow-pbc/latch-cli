@@ -345,18 +345,16 @@
   // Some shops mask a code without an autofill token. Look back to the
   // preceding card number in this form, allowing an intervening expiry.
   const maskedCode = (el) => {
-    if (el.type !== 'password' || !/^(?:on|off)?$/i.test(el.getAttribute('autocomplete') || '')) return false;
-    const named = (field, pattern) => [field.name, name(field)].some((text) => pattern.test(text));
-    if (!named(el, /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i)) return false;
-    const fields = [...el.getRootNode().querySelectorAll('input, select, textarea')];
+    if (el.type !== 'password' || !el.form || !/^(?:on|off)?$/i.test(el.getAttribute('autocomplete') || '')) return false;
+    const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
+    if (!code.test(el.name) && !code.test(name(el))) return false;
+    const fields = [...el.form.elements];
     for (let i = fields.indexOf(el) - 1; i >= 0; --i) {
       const field = fields[i];
-      if (!rendered(field) || unread(field)) continue;
-      if (field.form !== el.form) return false;
-      if (field.matches('[autocomplete~="cc-exp" i], [autocomplete~="cc-exp-month" i], [autocomplete~="cc-exp-year" i]')
-          || named(field, /^(?:expiry|expiration|cc-exp)$/i)) continue;
-      return field.localName === 'input' && ['text', 'tel', 'number'].includes(field.type)
-        && (field.matches('[autocomplete~="cc-number" i]') || named(field, /^(?:cc|card)[ _-]?number$/i));
+      if (!field.matches('input, select, textarea') || !rendered(field) || unread(field)) continue;
+      const token = field.autocomplete.split(/\s+/).pop() || field.name;
+      if (['cc-exp', 'cc-exp-month', 'cc-exp-year'].includes(token)) continue;
+      return token === 'cc-number' && field.localName === 'input' && ['text', 'tel', 'number'].includes(field.type);
     }
     return false;
   };
