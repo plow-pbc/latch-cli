@@ -31,10 +31,7 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
 
     /// Its state in a word or two.
     var state: String {
-        switch problem {
-        case nil: running ? "Running" : "Stopped"
-        case .neverStarted?, .exited?, .unchecked?: "Not running"
-        }
+        problem != nil ? "Not running" : running ? "Running" : "Stopped"
     }
 
     /// The uid on the `# plow-agent-uid:` line of credential `file` (a

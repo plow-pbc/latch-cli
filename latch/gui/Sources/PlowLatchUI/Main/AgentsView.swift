@@ -65,7 +65,7 @@ struct AgentsView: View {
                 switch AgentsPage(app) {
                 case let .rows(row):
                     HStack(spacing: 0) {
-                        RowList(rows: app.rows)
+                        RowList()
                             .frame(width: 240)
                         Divider()
                         switch row {
@@ -138,22 +138,18 @@ private struct Notice: View {
 /// Every row, in a section for where it runs, with an agent's number and
 /// the state of a team on this Mac; one picked shows beside it.
 private struct RowList: View {
-    var rows: [TeamRow]
     @Environment(AppModel.self) private var app
 
     var body: some View {
         List(selection: selection) {
-            ForEach(TeamRow.Place.allCases, id: \.self) { place in
-                let here = rows.filter { $0.place == place }
-                if !here.isEmpty {
-                    Section(place.rawValue) {
-                        ForEach(here) { Row(row: $0) }
-                    }
+            ForEach(app.teamSections, id: \.place) { place, rows in
+                Section(place.rawValue) {
+                    ForEach(rows) { Row(row: $0) }
                 }
             }
         }
         .contextMenu(forSelectionType: TeamRow.ID.self) { ids in
-            if ids.count == 1, let agent = rows.first(where: { ids.contains($0.id) })?.agent {
+            if ids.count == 1, let agent = app.rows.first(where: { ids.contains($0.id) })?.agent {
                 AgentMenuItems(agent: agent)
             }
         }

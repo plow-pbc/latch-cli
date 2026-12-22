@@ -92,11 +92,13 @@ struct TeamsTests {
         #expect(app.shownRow?.id == "u3")
         await app.enter(.account(.agents))
         #expect(runner.runs == [["ls"], ["ls"]])
+        // Another agent's team, first once the agents are reversed.
+        app.stage(teams: try #require(app.teams) + [Team(id: "k4", name: "second", cwd: "/s", running: false, agentUID: "u1")])
         app.selectedRow = "k2"
         app.stage(agents: .init(agents: try #require(app.agents).reversed()), standings: [:])
         #expect(app.shownRow?.id == "u3")
         app.selectedRow = nil
-        #expect(app.shownRow?.id == "u3")
+        #expect(app.shownRow?.id == "u1")
     }
 
     // `kitchen ls` says running for a kitchen whose supervisor is up, though
