@@ -7,16 +7,14 @@ extension AppModel.SetupStep {
         switch self {
         // Mostly the browser engine's download.
         case .app: "Installing the browser…"
-        case .kitchen, .plow, .tmux: "Setting up Agent Teams…"
-        case .claude: "Installing Claude Code…"
+        case .kitchen, .plow, .tmux, .claude: "Setting up Agent Teams…"
         }
     }
 
     var failure: String {
         switch self {
         case .app: "Couldn't finish installing Plow."
-        case .kitchen, .plow, .tmux: "Couldn't set up Agent Teams."
-        case .claude: "Couldn't install Claude Code."
+        case .kitchen, .plow, .tmux, .claude: "Couldn't set up Agent Teams."
         }
     }
 }

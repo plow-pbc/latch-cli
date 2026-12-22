@@ -45,6 +45,12 @@ struct AgentsView: View {
             // The page's own buttons, above it: the window's toolbar is the
             // same on every page.
             HStack {
+                if let missing = app.teamsMissing {
+                    if missing == .claudeSignIn || app.setup == nil || app.setup?.error != nil {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
+                    }
+                    MissingNotice(missing: missing)
+                }
                 Spacer()
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
                     .help("Start a team on this Mac")
@@ -76,6 +82,12 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Checked as the page opens, and once setup is over.
+        .task(id: app.setup == nil) { if !app.still { _ = await app.teamNeeds() } }
+        // Back from Terminal, or from anywhere: checked again.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if app.teamsMissing != nil { Task { await app.teamNeeds() } }
+        }
     }
 }
 
@@ -94,6 +106,9 @@ private struct Notices: View {
             }
             if let error = app.agentRemoveError {
                 Notice(title: "Couldn't remove the agent", error: error, button: "OK") { app.agentRemoveError = nil }
+            }
+            if app.teamsMissing != nil, let setup = app.setup, let error = setup.error {
+                Notice(title: setup.step.failure, error: error, button: "Try Again") { Task { await app.setUp() } }
             }
             if let failure = app.teamFailure {
                 Notice(title: failure.title, error: failure.error, button: "OK") { app.teamFailure = nil }
@@ -220,6 +235,7 @@ private struct TeamActions: View {
                     .help("Stop \(team.name), keeping its conversations and queued work")
             } else {
                 Button("Start") { Task { await app.setRunning(team, true) } }
+                    .disabled(app.teamsMissing != nil)
                     .help("Start \(team.name) in the background, with its conversations and queued work")
             }
         }

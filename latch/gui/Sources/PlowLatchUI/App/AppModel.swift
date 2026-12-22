@@ -884,6 +884,8 @@ final class AppModel {
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
+            // What's missing shows in the page's bar instead.
+            if running, await self.teamNeeds() != nil { return }
             running ? try await kitchen.start(team) : try await kitchen.stop(team)
         }
     }
@@ -910,7 +912,10 @@ final class AppModel {
     }
 
     /// For snapshots: as `kitchen ls` said.
-    func stage(teams: [Team]) { self.teams = teams }
+    func stage(teams: [Team], missing: Kitchen.Missing? = nil) {
+        self.teams = teams
+        teamsMissing = missing
+    }
 
     /// The lines a new agent of yours can take.
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
@@ -965,20 +970,27 @@ final class AppModel {
     /// Where New Team and Give It a Line say what went wrong, for Console.
     static let teamsLog = Logger(subsystem: "co.plow.latch", category: "teams")
 
-    /// What this Mac lacks for kitchen to start a team, if anything.
+    /// What this Mac lacks for a team to start, as last checked: Agent Teams
+    /// says so and dims Start.
+    private(set) var teamsMissing: Kitchen.Missing?
+
+    /// What this Mac lacks for kitchen to start a team, if anything, checked
+    /// again.
     func teamNeeds() async -> Kitchen.Missing? {
-        guard let missing = await kitchen?.missing() else { return nil }
-        Self.teamsLog.notice("A team can't start here: \(missing.rawValue, privacy: .public) is missing")
-        return missing
+        teamsMissing = await kitchen?.missing()
+        if let teamsMissing {
+            Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
+        }
+        return teamsMissing
     }
 
-    /// Terminal, running what gives this Mac what a team lacks.
-    func openTeamSetup() {
+    /// Terminal, running Claude's own sign-in.
+    func signInToClaude() {
         guard let kitchen else { return }
         do {
-            open(try kitchen.setupScript())
+            open(try kitchen.signInScript())
         } catch {
-            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .private)")
+            Self.teamsLog.error("Couldn't open Terminal for Claude's sign-in: \(error.localizedDescription, privacy: .private)")
         }
     }
 

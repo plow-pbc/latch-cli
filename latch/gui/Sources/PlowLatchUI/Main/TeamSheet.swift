@@ -85,16 +85,24 @@ final class TeamSheet {
     }
 }
 
-/// What a team lacks here, and the button that opens Terminal to fix it.
-private struct MissingNotice: View {
+/// What teams lack here, and the button that fixes it: setup, as at launch,
+/// or Claude's own sign-in in Terminal.
+struct MissingNotice: View {
     let missing: Kitchen.Missing
+    /// Who can start once signed in.
+    var teams = "your teams"
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let signIn = missing == .claudeSignIn
-        VStack(alignment: .leading, spacing: 6) {
-            Text(signIn ? "Sign in to Claude so this team can start." : "Teams aren't set up on this Mac.")
-            Button(signIn ? "Sign In" : "Set Up") { app.openTeamSetup() }
+        if missing == .claudeSignIn {
+            Text("Sign in to Claude so \(teams) can start.")
+            Button("Sign In") { app.signInToClaude() }
+        } else if let setup = app.setup, setup.error == nil {
+            ProgressView().controlSize(.small).accessibilityHidden(true)
+            Text(setup.step.line)
+        } else {
+            Text("Agent Teams aren't set up on this Mac.")
+            Button("Set Up") { Task { await app.setUp() } }
         }
     }
 }
@@ -141,7 +149,7 @@ struct TeamSheetView: View {
                     }
                 }
                 if let missing = flow.missing {
-                    MissingNotice(missing: missing)
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice(missing: missing, teams: "this team") }
                 }
                 if let error = flow.error {
                     ErrorText(error: error)
@@ -170,7 +178,8 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        .task { if !app.still { await flow.check(app: app) } }
+        // And once setup, at launch or from Set Up, is over.
+        .task(id: app.setup == nil) { if !app.still { await flow.check(app: app) } }
         // Back from Terminal, or from anywhere: check again.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if flow.missing != nil, !flow.working { Task { await flow.recheck(app: app) } }

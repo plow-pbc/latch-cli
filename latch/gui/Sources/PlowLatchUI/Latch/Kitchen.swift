@@ -164,29 +164,9 @@ nonisolated struct Kitchen: Sendable {
         try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
     }
 
-    /// A script Terminal runs to give this Mac only what a team lacks:
-    /// tmux from Homebrew (or where to get
-    /// Homebrew), Claude Code from its installer, downloaded whole before
-    /// it runs, then its sign-in.
-    func setupScript() throws -> URL {
-        try script(named: "plow-team-setup", """
-            if ! command -v tmux >/dev/null; then
-              if ! command -v brew >/dev/null; then
-                echo "Teams need tmux, which Homebrew installs. Install Homebrew from https://brew.sh, then press Set Up in Plow again."
-                exit 1
-              fi
-              brew install tmux || exit
-            fi
-            if ! command -v claude >/dev/null; then
-              # Run only once all of it has arrived.
-              dir=$(mktemp -d) || exit
-              trap 'rm -rf "$dir"' EXIT
-              curl -fsSL --proto '=https' --proto-redir '=https' https://claude.ai/install.sh -o "$dir/install.sh" || exit
-              bash "$dir/install.sh" || exit
-            fi
-            claude auth status >/dev/null 2>&1 || claude auth login || exit
-            echo "Done. Switch back to Plow."
-            """)
+    /// A script Terminal runs for Claude's own sign-in.
+    func signInScript() throws -> URL {
+        try script(named: "plow-claude-sign-in", "claude auth login && echo \"Done. Switch back to Plow.\"")
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }

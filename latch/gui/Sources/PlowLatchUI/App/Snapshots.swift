@@ -783,6 +783,14 @@ package enum SnapshotRunner {
                 ("15-teams-stopped-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                 }),
+                ("15-teams-not-set-up", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claude)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
+                ("15-teams-claude-signed-out", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                     app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(
@@ -1086,12 +1094,12 @@ package enum SnapshotRunner {
                                        file: output.appending(path: "26-update-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
             // Setup on the loading screen, at the app's own install and at
-            // Claude Code, and failing at each; the main window's sheet; and
+            // what teams run on, and failing at each; the main window's sheet; and
             // an app opened on the disk image itself.
             let offline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
-            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("teams", .init(step: .tmux)), ("claude", .init(step: .claude)),
-                                                      ("app-failed", .init(step: .app, error: offline)), ("claude-failed", .init(step: .claude, error: offline))]
+            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("teams", .init(step: .claude)),
+                                                      ("app-failed", .init(step: .app, error: offline)), ("teams-failed", .init(step: .claude, error: offline))]
             for (name, setup) in setups {
                 let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
                 app.stage(status: try Fixtures.decode(Fixtures.unfinished))

@@ -213,8 +213,8 @@ final class TeamActionsTests {
     }
 
     // A Mac a team can't start on, as kitchen would find it, claims no
-    // line and makes nothing: the sheet says what's missing and opens
-    // Terminal on its fix, then, checked again, makes the team.
+    // line and makes nothing: the sheet says what's missing, then,
+    // checked again once it's fixed, makes the team.
     @Test(arguments: [Kitchen.Missing.claudeSignIn, .tmux]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
         runner.missing = missing
         let sheet = TeamSheet(home: folder)
@@ -224,16 +224,11 @@ final class TeamActionsTests {
         await sheet.submit(app: app)
         #expect(sheet.missing == missing && !sheet.ready && sheet.error == nil)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
-        // Where Terminal's scripts go, as the temporary folder is.
+        // Sign In is Claude's own, in Terminal. Where Terminal's scripts go,
+        // as the temporary folder is.
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        app.openTeamSetup()
-        // Only what's missing, never plow's setup, which goes on to make an
-        // agent.
-        let script = try terminal()
-        for step in ["brew install tmux", "https://brew.sh", "https://claude.ai/install.sh -o \"$dir/install.sh\" || exit\n  bash \"$dir/install.sh\"", "claude auth login", "Switch back to Plow"] {
-            #expect(script.contains(step))
-        }
-        #expect(!script.contains("plow setup") && !script.contains("| bash"))
+        app.signInToClaude()
+        #expect(try terminal().contains("\nclaude auth login "))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
@@ -246,6 +241,22 @@ final class TeamActionsTests {
         sheet.line = "ln_3"
         await sheet.submit(app: app)
         #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
+    }
+
+    // Start asks the same first: with something missing kitchen isn't told
+    // to start, and the page says what's missing, not that Start failed.
+    @Test func aTeamThatCantStartHereIsNotStarted() async {
+        let team = Team(id: "t1", name: "samson", cwd: "\(folder)/samson", running: false)
+        runner.missing = .claude
+        await app.setRunning(team, true)
+        #expect(app.teamsMissing == .claude && app.teamFailure == nil && app.teamsBusy.isEmpty)
+        #expect(runner.runs == [ToolRun(arguments: ["ls"])])
+        // Stop needs none of it.
+        await app.setRunning(team, false)
+        #expect(runner.runs.contains(ToolRun(arguments: ["suspend", "--kitchen-id", "t1"])))
+        runner.missing = nil
+        await app.setRunning(team, true)
+        #expect(app.teamsMissing == nil && runner.runs.contains { $0.arguments.first == "open" })
     }
 
     // The checks are kitchen's: tmux and claude on its PATH, and Claude
