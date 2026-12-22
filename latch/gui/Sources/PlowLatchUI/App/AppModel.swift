@@ -948,7 +948,7 @@ final class AppModel {
         }
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
-            throw LatchError.unreachable("Kitchen didn't list the new team.")
+            throw LatchError.unreachable("\(URL(filePath: folder).lastPathComponent) didn't start. Try again.")
         }
         openInTerminal(team)
     }
@@ -980,6 +980,7 @@ final class AppModel {
     /// again.
     func teamNeeds() async -> Kitchen.Missing? {
         teamsMissing = await kitchen?.missing()
+        if teamsMissing != .claudeSignIn { claudeSignInFailed = false }
         if let teamsMissing {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
         }
@@ -988,14 +989,18 @@ final class AppModel {
 
     /// Claude's own sign-in, while it waits on the person's browser.
     private(set) var claudeSignIn: Task<Void, Never>?
+    /// Claude's last sign-in failed (not cancelled), until it's tried again.
+    private(set) var claudeSignInFailed = false
 
     /// However it ends, what shows is whether Claude is signed in: checked
     /// again by Agent Teams and New Team as it does.
     func signInToClaude() {
         guard let kitchen, claudeSignIn == nil else { return }
+        claudeSignInFailed = false
         claudeSignIn = Task {
             if case let .failure(error)? = await Self.result({ try await kitchen.signIn() }) {
                 Self.teamsLog.error("Claude's sign-in failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
+                claudeSignInFailed = true
             }
             claudeSignIn = nil
         }

@@ -215,7 +215,7 @@ final class TeamActionsTests {
     // A Mac a team can't start on, as kitchen would find it, claims no
     // line and makes nothing: the sheet says what's missing, then,
     // checked again once it's fixed, makes the team.
-    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tmux]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
+    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tools]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
         runner.missing = missing
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
@@ -263,8 +263,10 @@ final class TeamActionsTests {
             try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(filePath: "\(bin)/\(name)"))
             chmod("\(bin)/\(name)", 0o755)
         }
-        #expect(await Kitchen.missing(path: bin) == .tmux)
-        try tool("tmux", "exit 0")
+        for program in ["kitchen", "plow", "tmux"] {
+            #expect(await Kitchen.missing(path: bin) == .tools)
+            try tool(program, "exit 0")
+        }
         #expect(await Kitchen.missing(path: bin) == .claude)
         try tool("claude", #"echo '{"loggedIn":false}'; exit 1"#)
         #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
@@ -277,6 +279,14 @@ final class TeamActionsTests {
         try await Kitchen.signIn(path: bin)
         try tool("claude", "exit 1")
         await #expect(throws: LatchError.self) { try await Kitchen.signIn(path: bin) }
+        // A sign-in that fails is said until it's tried again.
+        let failing = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
+        failing.signInToClaude()
+        await waitUntil { failing.claudeSignIn == nil }
+        #expect(failing.claudeSignInFailed)
+        failing.signInToClaude()
+        #expect(!failing.claudeSignInFailed)
+        await waitUntil { failing.claudeSignIn == nil }
         try tool("claude", "touch '\(bin)/waiting'; exec sleep 30")
         let started = ContinuousClock.now
         let app = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
@@ -284,7 +294,7 @@ final class TeamActionsTests {
         await waitUntil { FileManager.default.fileExists(atPath: "\(bin)/waiting") }
         app.claudeSignIn?.cancel()
         await waitUntil { app.claudeSignIn == nil }
-        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(ContinuousClock.now - started < .seconds(20) && !app.claudeSignInFailed)
     }
 
     // kitchen failing to start a team once it's made says the team is

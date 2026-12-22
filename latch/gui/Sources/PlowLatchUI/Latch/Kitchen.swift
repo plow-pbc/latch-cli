@@ -50,7 +50,9 @@ nonisolated struct Kitchen: Sendable {
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
     enum Missing: String, Sendable {
-        case tmux, claude
+        /// kitchen, plow or tmux.
+        case tools
+        case claude
         /// Claude Code is there, but not signed in.
         case claudeSignIn
     }
@@ -112,7 +114,7 @@ nonisolated struct Kitchen: Sendable {
     private static func locate(_ program: String, path: String = path()) throws -> URL {
         guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
-            throw LatchError.unreachable("Plow couldn't find \(program == "kitchen" ? "Kitchen" : "the \(program) command") on this Mac.")
+            throw LatchError.unreachable("Teams aren't set up on this Mac.")
         }
         return found
     }
@@ -154,10 +156,11 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
-    /// As kitchen checks before it starts a lead: tmux and claude on `path`,
+    /// As kitchen checks before it starts a lead: kitchen, plow, tmux and
+    /// claude on `path`,
     /// and `claude auth status` saying it's signed in, within 30 seconds.
     static func missing(path: String) async -> Missing? {
-        guard (try? locate("tmux", path: path)) != nil else { return .tmux }
+        for tool in ["kitchen", "plow", "tmux"] where (try? locate(tool, path: path)) == nil { return .tools }
         guard let claude = try? locate("claude", path: path) else { return .claude }
         struct Status: Decodable { var loggedIn: Bool }
         let said = try? await withThrowingTaskGroup(of: Data?.self) { group in
