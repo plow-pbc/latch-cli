@@ -48,6 +48,8 @@ final class TeamActionsTests {
         /// folder, not its check) that fails, if any; kitchen failing is
         /// kitchen missing.
         var failing: String?
+        /// What this Mac lacks for a team to start.
+        var missing: Kitchen.Missing?
         var runs: [ToolRun] { state.withLock { $0.runs } }
 
         func add(_ team: String) { state.withLock { $0.teams.append(team) } }
@@ -66,7 +68,7 @@ final class TeamActionsTests {
             }, program: {
                 if self.failing == "kitchen" { throw LatchError.unreachable("No kitchen.") }
                 return URL(filePath: "/opt/kitchen")
-            })
+            }, missing: { self.missing })
         }
     }
 
@@ -205,6 +207,58 @@ final class TeamActionsTests {
             await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/\(program)", line: self.latch.lines[0]) }
         }
         #expect(latch.said.isEmpty && runner.runs.isEmpty)
+    }
+
+    // A Mac a team can't start on, as kitchen would find it, claims no
+    // line and makes nothing: the sheet says what's missing and opens
+    // Terminal on its fix, then, checked again, makes the team.
+    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tmux]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
+        runner.missing = missing
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        sheet.wantsLine = true
+        await sheet.load(app: app)
+        await sheet.submit(app: app)
+        #expect(sheet.missing == missing && !sheet.ready && sheet.error == nil)
+        #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
+        // Where Terminal's scripts go, as the temporary folder is.
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        app.openFix(missing)
+        #expect(try terminal().hasSuffix(missing == .claudeSignIn ? "\nexec claude auth login\n" : "\nexec plow setup\n"))
+        runner.missing = nil
+        await sheet.check(app: app)
+        await sheet.submit(app: app)
+        #expect(sheet.error == nil && latch.said.count == 1)
+    }
+
+    // The checks are kitchen's: tmux and claude on its PATH, and Claude
+    // Code saying it's signed in.
+    @Test func whatATeamNeedsIsFoundAsKitchenFindsIt() async throws {
+        let bin = "\(folder)/bin"
+        try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        func tool(_ name: String, _ body: String) throws {
+            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(filePath: "\(bin)/\(name)"))
+            chmod("\(bin)/\(name)", 0o755)
+        }
+        #expect(await Kitchen.missing(path: bin) == .tmux)
+        try tool("tmux", "exit 0")
+        #expect(await Kitchen.missing(path: bin) == .claude)
+        try tool("claude", #"echo '{"loggedIn":false}'; exit 1"#)
+        #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
+        try tool("claude", #"echo '{"loggedIn":true}'"#)
+        #expect(await Kitchen.missing(path: bin) == nil)
+    }
+
+    // kitchen failing to start a team once it's made says the team is
+    // there but didn't start, with kitchen's reason, not just that Plow
+    // couldn't.
+    @Test(arguments: [true, false]) func aTeamThatWontStartIsSaidToBeMade(withLine: Bool) async throws {
+        runner.failing = "open"
+        let error = await #expect(throws: LatchError.self) {
+            try await self.app.newTeam(in: "\(self.folder)/research", line: withLine ? self.latch.lines[0] : nil)
+        }
+        let said = withLine ? "research has its line, but its team couldn't start." : "research's folder is ready, but its team couldn't start."
+        #expect(error == .unreachable(said, detail: "No open."))
     }
 
     // A folder that already has a team is given a line on its page, which
