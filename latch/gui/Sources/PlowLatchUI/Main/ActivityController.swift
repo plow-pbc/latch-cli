@@ -136,10 +136,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         follow()
         // At midnight the times drawn as today's become yesterday's.
         dayChange = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.table.reloadData(forRowIndexes: IndexSet(self.rows.indices), columnIndexes: [self.table.column(withIdentifier: .init(Column.time.rawValue))])
-            }
+            MainActor.assumeIsolated { self?.reloadColumn(.time) }
         }
     }
 
@@ -229,11 +226,14 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         let names = app.agents?.map { "\($0.uid) \($0.name)" }
         if names != named {
             named = names
-            if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == Column.caller.rawValue }), !rows.isEmpty {
-                table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: [column])
-            }
+            reloadColumn(.caller)
         }
         if preview != nil { previewSelected() }
+    }
+
+    /// Redraws a column's cells, wherever the person moved it.
+    private func reloadColumn(_ column: Column) {
+        table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: [table.column(withIdentifier: .init(column.rawValue))])
     }
 
     private func select(_ row: Int?) {
