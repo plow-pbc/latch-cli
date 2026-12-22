@@ -488,6 +488,23 @@ final class TeamActionsTests {
         #expect(app.sheet == .confirm(.closeTeam(team, agent: agent)))
     }
 
+    // Remove on an agent that leads a team here asks as Close does, and its
+    // yes closes the team too; an agent with no team here is only removed.
+    @Test func removingATeamsAgentClosesTheTeam() async throws {
+        latch.other = "b2"
+        try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
+        let team = try #require(app.teams?.first)
+        let lead = try #require(app.agents?.first { $0.uid == "a9" }), alone = try #require(app.agents?.first { $0.uid == "b2" })
+        await app.askRemove(alone)
+        #expect(app.sheet == .confirm(.removeAgent(alone)))
+        await app.askRemove(lead)
+        #expect(app.sheet == .confirm(.closeTeam(team, agent: lead)))
+        guard case let .confirm(confirmation)? = app.sheet else { return }
+        await app.confirmed(confirmation)
+        #expect(runner.runs.contains(ToolRun(arguments: ["close", "--kitchen-id", "t9"])))
+        #expect(latch.said.contains("removed a9") && app.agents?.map(\.uid) == ["b2"])
+    }
+
     // An agent that can't be removed is said as Remove Agent says it.
     @Test(arguments: [false, true]) func closeClosesTheTeamAndRemovesItsAgent(refused: Bool) async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])

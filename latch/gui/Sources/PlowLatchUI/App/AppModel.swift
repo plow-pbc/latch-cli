@@ -1099,6 +1099,13 @@ final class AppModel {
         ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
     }
 
+    /// Asks to remove `agent`: with a team on this Mac, as Close asks, so
+    /// the team never runs on without it.
+    func askRemove(_ agent: AgentsList.Agent) async {
+        guard let team = rows.first(where: { $0.agent?.uid == agent.uid })?.team else { return ask(.removeAgent(agent)) }
+        await askClose(team)
+    }
+
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
     /// removes its lead's agent, if it has one, freeing its line.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
