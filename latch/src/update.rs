@@ -58,6 +58,13 @@ const APP_SIGNER: Signer = Signer {
 /// `crate::app::APP`. Delete this once no build 217 or older is left.
 const LEGACY_APP: &str = "Plow Latch.app";
 
+/// The apps a host may run from that an update replaces.
+const HOST_APPS: &[&str] = &[crate::app::APP, LEGACY_APP];
+
+/// The apps an app copied into place must not install itself over. Plow
+/// Latch.app is not one: the installer replaces it.
+const KEPT_APPS: &[&str] = &[crate::app::APP];
+
 /// How often a host looks for a newer build, whether the last look worked
 /// or not.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -295,7 +302,7 @@ pub fn current() -> Option<u64> {
 
 /// `latch update [--check] [TAG]`.
 pub async fn run(state: &StateDir, args: UpdateArgs) -> Result<Value, Failure> {
-    may_update(state, &installations())?;
+    may_update(state, &installations(HOST_APPS))?;
     let source = Source::releases();
     let bin = bin_dir();
     let tag = args.tag.as_deref();
@@ -388,33 +395,34 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
     Err(Failure::new(code::owner_only, message.into()))
 }
 
-/// The latch an update replaces: this one, and on macOS the app in each
-/// folder the installer puts it in, which it moves this one into: the
-/// shared one (`$LATCH_APPLICATIONS`, as the installer reads it, else
-/// /Applications) and the user's own; with `LEGACY_APP`, which the installer
-/// replaces too.
-fn installations() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
+/// The latch an update replaces: this one, and on macOS the latch of each
+/// app named in `apps` in each folder the installer puts it in, which it
+/// moves this one into: the shared one (`$LATCH_APPLICATIONS`, as the
+/// installer reads it, else /Applications) and the user's own.
+fn installations(apps: &[&str]) -> Vec<PathBuf> {
+    let mut folders = Vec::new();
     if cfg!(target_os = "macos") {
-        let shared = std::env::var_os("LATCH_APPLICATIONS").unwrap_or("/Applications".into());
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let folders = [
-            Some(PathBuf::from(shared)),
-            home.map(|home| home.join("Applications")),
-        ];
-        found.extend(app_latches(folders.into_iter().flatten()));
+        folders.push(
+            std::env::var_os("LATCH_APPLICATIONS")
+                .unwrap_or("/Applications".into())
+                .into(),
+        );
+        folders
+            .extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")));
     }
-    found
-        .into_iter()
-        .filter_map(|path| path.canonicalize().ok())
-        .collect()
+    installations_in(std::env::current_exe().ok(), &folders, apps)
 }
 
-/// The latch in each app the installer replaces in `folders`.
-fn app_latches(folders: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = PathBuf> {
-    folders.into_iter().flat_map(|folder| {
-        [crate::app::APP, LEGACY_APP].map(|app| folder.join(app).join("Contents/MacOS/latch"))
-    })
+/// `exe` and the latch of each of `apps` in each of `folders`, those that exist.
+fn installations_in(exe: Option<PathBuf>, folders: &[PathBuf], apps: &[&str]) -> Vec<PathBuf> {
+    let apps = folders.iter().flat_map(|folder| {
+        apps.iter()
+            .map(move |app| folder.join(app).join("Contents/MacOS/latch"))
+    });
+    exe.into_iter()
+        .chain(apps)
+        .filter_map(|path| path.canonicalize().ok())
+        .collect()
 }
 
 /// Whether a host runs on this machine from one of `installations`: a
@@ -689,7 +697,7 @@ pub fn unfinished(state: &Path) -> Option<Unfinished> {
     let exe = std::env::current_exe().ok()?;
     crate::app::bundle_of(&exe)?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    unfinished_in(state, &home, &exe, &installations(), tag)
+    unfinished_in(state, &home, &exe, &installations(KEPT_APPS), tag)
 }
 
 /// `installed`: the latch of each app in the installer's folders, and this one.

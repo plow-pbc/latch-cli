@@ -598,21 +598,34 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
     assert_eq!(complete.arguments(), None);
 }
 
-/// The installer replaces the app in each folder under its old name too, so
-/// a host or app running from Plow Latch.app counts as this latch's.
+/// A host running from Plow Latch.app, the app's name through build 217,
+/// runs this latch's install: an agent's update must not replace it. But an
+/// app copied from the disk image beside it still finishes its install,
+/// whose installer replaces Plow Latch.app.
 #[test]
-fn the_apps_an_update_replaces_include_the_old_name() {
-    let latches: Vec<PathBuf> = app_latches([PathBuf::from("/A"), PathBuf::from("/h/A")]).collect();
-    assert_eq!(
-        latches,
-        [
-            "/A/Plow.app/Contents/MacOS/latch",
-            "/A/Plow Latch.app/Contents/MacOS/latch",
-            "/h/A/Plow.app/Contents/MacOS/latch",
-            "/h/A/Plow Latch.app/Contents/MacOS/latch",
-        ]
-        .map(PathBuf::from)
+fn plow_latch_app_counts_for_the_host_check_only() {
+    let world = World::new();
+    let home = tempfile::tempdir_in(world.dir.path()).unwrap();
+    let folders = [home.path().join("Applications")];
+    let mut latches = Vec::new();
+    for app in ["Plow.app", "Plow Latch.app"] {
+        let latch = folders[0].join(app).join("Contents/MacOS/latch");
+        std::fs::create_dir_all(latch.parent().unwrap()).unwrap();
+        std::fs::write(&latch, "").unwrap();
+        latches.push(latch.canonicalize().unwrap());
+    }
+    let exe = &latches[0];
+    assert_eq!(installations_in(None, &folders, HOST_APPS), latches);
+    let installed = installations_in(Some(exe.clone()), &folders, KEPT_APPS);
+    assert_eq!(installed, [exe.clone(), exe.clone()]);
+    let unfinished = unfinished_in(
+        &world.state.path,
+        home.path(),
+        exe,
+        &installed,
+        "v0.1.0-219",
     );
+    assert_eq!(unfinished.unwrap().missing, ["latch", "gog", "messages"]);
 }
 
 /// An app copied into place, which no installer ran for, lacks the link to
