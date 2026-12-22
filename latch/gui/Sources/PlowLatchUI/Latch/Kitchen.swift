@@ -206,7 +206,7 @@ nonisolated struct Kitchen: Sendable {
 
     /// The oldest Claude Code kitchen can hand tickets to, as `latch clis
     /// claude` installs it (`CLAUDE_OLDEST`).
-    static let claudeOldest = [2, 1, 287]
+    static let claudeOldest = [2, 1, 337]
 
     /// As kitchen checks before it starts a lead: kitchen, plow, tmux and
     /// claude on `path`, claude no older than `claudeOldest`, and `claude

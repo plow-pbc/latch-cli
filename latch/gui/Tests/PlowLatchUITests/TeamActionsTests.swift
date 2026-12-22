@@ -327,9 +327,9 @@ final class TeamActionsTests {
         #expect(await Kitchen.missing(path: bin) == .claude)
         // One too old for kitchen is as good as none, though signed in.
         let claude = { (version: String, status: String) in #"[ "$1" = --version ] && echo '\#(version) (Claude Code)' && exit 0; echo '\#(status)'"# }
-        try tool("claude", claude("2.1.286", #"{"loggedIn":true}"#))
+        try tool("claude", claude("2.1.336", #"{"loggedIn":true}"#))
         #expect(await Kitchen.missing(path: bin) == .claude)
-        try tool("claude", claude("2.1.287", #"{"loggedIn":false}"#) + "; exit 1")
+        try tool("claude", claude("2.1.337", #"{"loggedIn":false}"#) + "; exit 1")
         #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
         try tool("claude", claude("2.2.0", #"{"loggedIn":true}"#))
         #expect(await Kitchen.missing(path: bin) == nil)

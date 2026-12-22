@@ -1046,11 +1046,11 @@ async fn claude_code_is_installed_when_missing_or_too_old() {
     let installed = home.join(".local/bin/claude");
     // The owner's, on PATH; what the installer leaves; whether it runs, and works.
     for (found, leaves, runs, works) in [
-        (Some("2.1.287"), "2.1.355", false, true),
+        (Some("2.1.337"), "2.1.355", false, true),
         (Some("2.2.0"), "2.1.355", false, true),
         (Some("2.1.99"), "2.1.355", true, true),
         (None, "2.1.355", true, true),
-        (None, "2.1.286", true, false),
+        (None, "2.1.336", true, false),
     ] {
         let _ = std::fs::remove_file(&installed);
         let _ = std::fs::remove_file(owners.join("claude"));

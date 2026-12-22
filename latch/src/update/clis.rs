@@ -46,8 +46,8 @@ const CLAUDE_INSTALLER: (&str, &str) = (
     "2c5506d110560bf618bbe88f678f2c2a0047c86a9c6585fc84976120b1de0b44",
 );
 
-/// The oldest Claude Code that kitchen can hand tickets to.
-const CLAUDE_OLDEST: [u64; 3] = [2, 1, 287];
+/// The oldest Claude Code kitchen can use: the version its CI tests.
+const CLAUDE_OLDEST: [u64; 3] = [2, 1, 337];
 
 /// How long one program may take, as the app's setup waits on it: a stalled
 /// download must end in an error. Claude Code alone is over 300 MB.
