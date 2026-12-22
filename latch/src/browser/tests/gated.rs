@@ -1755,13 +1755,14 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     host.look("eval", &id, json!({"script": back})).await;
 
     // Text typed into a secret field is never shown the judge or kept.
+    // Letters, as a random id or port can hold any digits.
     let pin = find(
         &host.look("observe", &id, json!({})).await,
         "textbox",
         "PIN",
     );
     let (keyed, _) = host
-        .agent("do", &id, act(&format!("type {pin} 4321\n")), None)
+        .agent("do", &id, act(&format!("type {pin} wxyz\n")), None)
         .await;
     let failure = keyed.unwrap_err();
     assert_eq!(failure.code, "confirm_needed", "{failure:?}");
@@ -1778,8 +1779,12 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
             .contains("a hidden value"),
         "{judged:#}"
     );
-    assert!(!judged.to_string().contains("4321"), "{judged:#}");
-    assert!(!Value::Object(audit).to_string().contains("4321"));
+    assert!(!judged.to_string().contains("wxyz"), "{judged:#}");
+    let keys: Vec<_> = audit.keys().cloned().collect();
+    assert!(
+        !Value::Object(audit).to_string().contains("wxyz"),
+        "{keys:?}"
+    );
 
     // A judge that can't be reached sends nothing either.
     let confirmation = paused(&host).await;
