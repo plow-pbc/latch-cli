@@ -361,8 +361,8 @@ fixes it.
   screen (`no_screen`), stop and tell the owner what the page needs.
 - Never drive a tab, window or page the owner may be using. If you ask
   them to sign in, enter a code or take another step, leave that page
-  alone until they tell you they're done. Use a separate tab or session
-  for your own work.
+  alone until they tell you they're done. Do your own work in a separate tab
+  or session. During `handoff`, only use another available session.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
