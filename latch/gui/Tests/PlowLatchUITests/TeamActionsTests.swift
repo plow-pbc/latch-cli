@@ -224,11 +224,6 @@ final class TeamActionsTests {
         await sheet.submit(app: app)
         #expect(sheet.missing == missing && !sheet.ready && sheet.error == nil)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
-        // Sign In is Claude's own, in Terminal. Where Terminal's scripts go,
-        // as the temporary folder is.
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        app.signInToClaude()
-        #expect(try terminal().contains("\nclaude auth login "))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
@@ -275,6 +270,21 @@ final class TeamActionsTests {
         #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
         try tool("claude", #"echo '{"loggedIn":true}'"#)
         #expect(await Kitchen.missing(path: bin) == nil)
+
+        // Its sign-in is Claude's own, which fails as it does, and Cancel
+        // stops it.
+        try tool("claude", #"[ "$*" = "auth login" ] || exit 1"#)
+        try await Kitchen.signIn(path: bin)
+        try tool("claude", "exit 1")
+        await #expect(throws: LatchError.self) { try await Kitchen.signIn(path: bin) }
+        try tool("claude", "touch '\(bin)/waiting'; exec sleep 30")
+        let started = ContinuousClock.now
+        let app = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
+        app.signInToClaude()
+        await waitUntil { FileManager.default.fileExists(atPath: "\(bin)/waiting") }
+        app.claudeSignIn?.cancel()
+        await waitUntil { app.claudeSignIn == nil }
+        #expect(ContinuousClock.now - started < .seconds(20))
     }
 
     // kitchen failing to start a team once it's made says the team is

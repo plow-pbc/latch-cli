@@ -40,7 +40,7 @@ struct WelcomeView: View {
             Spacer(minLength: 0)
             Group {
                 if let setup = app.loading {
-                    SetupProgress(setup: setup, title: Self.title).padding(.horizontal, 56)
+                    SetupProgress(setup: setup, font: Self.title).padding(.horizontal, 56)
                 } else {
                     VStack(spacing: 2) {
                         Text("Keep your passwords.")
@@ -56,10 +56,12 @@ struct WelcomeView: View {
             .offset(y: frame.taglineOffset)
             Spacer(minLength: 0)
             HStack {
-                if app.loading?.error != nil, app.loading?.step != .app {
-                    Button("Continue") { app.continueWithoutTeams() }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Brand.muted)
+                if let setup = app.loading, setup.error != nil {
+                    Button(setup.step == .app ? "Quit" : "Continue") {
+                        if setup.step == .app { NSApp.terminate(nil) } else { app.continueWithoutTeams() }
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Brand.muted)
                 }
                 Spacer()
                 if app.loading == nil {

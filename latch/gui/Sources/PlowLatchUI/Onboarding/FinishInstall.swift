@@ -7,14 +7,14 @@ extension AppModel.SetupStep {
         switch self {
         // Mostly the browser engine's download.
         case .app: "Installing the browser…"
-        case .kitchen, .plow, .tmux, .claude: "Setting up Agent Teams…"
+        case .kitchen, .plow, .tmux, .claude: "Setting up teams…"
         }
     }
 
     var failure: String {
         switch self {
         case .app: "Couldn't finish installing Plow."
-        case .kitchen, .plow, .tmux, .claude: "Couldn't set up Agent Teams."
+        case .kitchen, .plow, .tmux, .claude: "Couldn't set up teams."
         }
     }
 }
@@ -23,12 +23,13 @@ extension AppModel.SetupStep {
 /// tagline's place on Welcome, and over the main window (`FinishInstallSheet`).
 struct SetupProgress: View {
     var setup: AppModel.Setup
-    var title: Font
+    var title = "Getting Plow ready…"
+    var font: Font
 
     var body: some View {
         VStack(spacing: 12) {
-            Text(setup.error == nil ? "Getting Plow ready…" : setup.step.failure)
-                .font(title)
+            Text(setup.error == nil ? title : setup.step.failure)
+                .font(font)
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
             if let error = setup.error {
@@ -51,11 +52,11 @@ struct FinishInstallSheet: View {
     var body: some View {
         VStack(spacing: 16) {
             if let setup = app.finishing {
-                SetupProgress(setup: setup, title: .headline)
+                SetupProgress(setup: setup, title: "Finishing Plow…", font: .headline)
                 if setup.error != nil {
                     HStack {
                         Spacer()
-                        Button("Quit Plow") { NSApp.terminate(nil) }
+                        Button("Quit") { NSApp.terminate(nil) }
                         Button("Try Again") { Task { await app.setUp() } }
                             .keyboardShortcut(.defaultAction)
                     }

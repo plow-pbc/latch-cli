@@ -791,6 +791,10 @@ package enum SnapshotRunner {
                     app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
+                ("15-teams-claude-signing-in", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn, signingIn: true)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                     app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(

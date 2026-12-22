@@ -130,7 +130,7 @@ struct UpdateTests {
 
     /// The line changes with each phase and names no internal tool.
     @Test func setupSaysOneLineForEachPhase() {
-        let teams = "Setting up Agent Teams…"
+        let teams = "Setting up teams…"
         #expect(AppModel.SetupStep.allCases.map(\.line) == ["Installing the browser…", teams, teams, teams, teams])
     }
 

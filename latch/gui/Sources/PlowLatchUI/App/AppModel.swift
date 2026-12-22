@@ -912,8 +912,9 @@ final class AppModel {
     }
 
     /// For snapshots: as `kitchen ls` said.
-    func stage(teams: [Team], missing: Kitchen.Missing? = nil) {
+    func stage(teams: [Team], missing: Kitchen.Missing? = nil, signingIn: Bool = false) {
         self.teams = teams
+        claudeSignIn = signingIn ? Task {} : nil
         teamsMissing = missing
     }
 
@@ -984,15 +985,24 @@ final class AppModel {
         return teamsMissing
     }
 
-    /// Terminal, running Claude's own sign-in.
+    /// Claude's own sign-in, while it waits on the person's browser.
+    private(set) var claudeSignIn: Task<Void, Never>?
+
+    /// However it ends, what shows is whether Claude is signed in: checked
+    /// again by Agent Teams and New Team as it does.
     func signInToClaude() {
-        guard let kitchen else { return }
-        do {
-            open(try kitchen.signInScript())
-        } catch {
-            Self.teamsLog.error("Couldn't open Terminal for Claude's sign-in: \(error.localizedDescription, privacy: .private)")
+        guard let kitchen, claudeSignIn == nil else { return }
+        claudeSignIn = Task {
+            if case let .failure(error)? = await Self.result({ try await kitchen.signIn() }) {
+                Self.teamsLog.error("Claude's sign-in failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
+            }
+            claudeSignIn = nil
         }
     }
+
+    /// What Agent Teams and New Team check again on a change of: whether
+    /// setup and Claude's sign-in are over.
+    var teamsSettling: [Bool] { [setup == nil, claudeSignIn == nil] }
 
     /// A new agent of yours on `line`, named after the folder, with its
     /// credential in the folder's `.plow`, and the folder made ready for the

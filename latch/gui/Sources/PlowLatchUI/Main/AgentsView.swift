@@ -46,7 +46,9 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 if let missing = app.teamsMissing {
-                    if missing == .claudeSignIn || app.setup == nil || app.setup?.error != nil {
+                    if missing == .claudeSignIn ? app.claudeSignIn != nil : app.setup != nil && app.setup?.error == nil {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
+                    } else {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
                     }
                     MissingNotice(missing: missing)
@@ -82,9 +84,10 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Checked as the page opens, and once setup is over.
-        .task(id: app.setup == nil) { if !app.still { _ = await app.teamNeeds() } }
-        // Back from Terminal, or from anywhere: checked again.
+        // Checked as the page opens, and once setup or Claude's sign-in is
+        // over.
+        .task(id: app.teamsSettling) { if !app.still { _ = await app.teamNeeds() } }
+        // Back in Plow, from wherever it may have been fixed: checked again.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil { Task { await app.teamNeeds() } }
         }

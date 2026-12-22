@@ -49,7 +49,7 @@ final class TeamSheet {
         }
     }
 
-    /// Back from Terminal: the free lines read again, as what ran there may
+    /// Back in Plow: the free lines read again, as what ran elsewhere may
     /// have taken the one picked, then the team's needs checked again.
     func recheck(app: AppModel) async {
         await load(app: app, again: true)
@@ -86,7 +86,7 @@ final class TeamSheet {
 }
 
 /// What teams lack here, and the button that fixes it: setup, as at launch,
-/// or Claude's own sign-in in Terminal.
+/// or Claude's own sign-in in the browser.
 struct MissingNotice: View {
     let missing: Kitchen.Missing
     /// Who can start once signed in.
@@ -94,14 +94,16 @@ struct MissingNotice: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if missing == .claudeSignIn {
+        if missing == .claudeSignIn, let signIn = app.claudeSignIn {
+            Text("Finish signing in in your browser.")
+            Button("Cancel") { signIn.cancel() }
+        } else if missing == .claudeSignIn {
             Text("Sign in to Claude so \(teams) can start.")
             Button("Sign In") { app.signInToClaude() }
         } else if let setup = app.setup, setup.error == nil {
-            ProgressView().controlSize(.small).accessibilityHidden(true)
             Text(setup.step.line)
         } else {
-            Text("Agent Teams aren't set up on this Mac.")
+            Text("Teams aren't set up on this Mac.")
             Button("Set Up") { Task { await app.setUp() } }
         }
     }
@@ -178,9 +180,9 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        // And once setup, at launch or from Set Up, is over.
-        .task(id: app.setup == nil) { if !app.still { await flow.check(app: app) } }
-        // Back from Terminal, or from anywhere: check again.
+        // And once setup or Claude's sign-in is over.
+        .task(id: app.teamsSettling) { if !app.still { await flow.check(app: app) } }
+        // Back in Plow, from wherever it may have been fixed: check again.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if flow.missing != nil, !flow.working { Task { await flow.recheck(app: app) } }
         }

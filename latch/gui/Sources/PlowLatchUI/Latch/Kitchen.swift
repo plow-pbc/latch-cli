@@ -45,6 +45,8 @@ nonisolated struct Kitchen: Sendable {
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
     var missing: @Sendable () async -> Missing? = { nil }
+    /// Claude's own sign-in, in the browser, until it's done.
+    var signIn: @Sendable () async throws -> Void = {}
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
     enum Missing: String, Sendable {
@@ -137,7 +139,20 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, missing: { await missing(path: path()) })
+    }, program: { try locate("kitchen") }, missing: { await missing(path: path()) }, signIn: { try await signIn(path: path()) })
+
+    /// `claude auth login`, which opens the browser. Its stdin, where a code
+    /// could be pasted, stays open; a cancelled caller stops it.
+    static func signIn(path: String) async throws {
+        let process = LatchProcess(executable: try locate("claude", path: path), arguments: ["auth", "login"],
+                                   environment: environment(ProcessInfo.processInfo.environment))
+        try await withTaskCancellationHandler {
+            for await _ in try process.lines() {}
+            if let error = await process.failure() { throw error }
+        } onCancel: {
+            process.terminate()
+        }
+    }
 
     /// As kitchen checks before it starts a lead: tmux and claude on `path`,
     /// and `claude auth status` saying it's signed in, within 30 seconds.
@@ -162,11 +177,6 @@ nonisolated struct Kitchen: Sendable {
     /// since Terminal's may have neither it nor tmux. It removes itself once started.
     func terminalScript(team: String) throws -> URL {
         try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
-    }
-
-    /// A script Terminal runs for Claude's own sign-in.
-    func signInScript() throws -> URL {
-        try script(named: "plow-claude-sign-in", "claude auth login && echo \"Done. Switch back to Plow.\"")
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
