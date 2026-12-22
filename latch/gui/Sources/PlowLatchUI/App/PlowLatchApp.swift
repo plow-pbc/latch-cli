@@ -124,7 +124,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Quick Look's files a crash left.
         QuickLookFiles.shared.removeAll()
         guard let model = PlowLatchApp.model else { return }
-        Task { await model.ensureClis() }
+        Task { await model.setUp() }
         guard model.store.load().finished else { return }
         MainWindowController.open(model)
     }

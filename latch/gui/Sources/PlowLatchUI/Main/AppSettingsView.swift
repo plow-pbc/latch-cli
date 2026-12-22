@@ -18,10 +18,10 @@ struct AppSettingsView: View {
                         .disabled(app.checkingUpdate || app.installingUpdate)
                 }
                 HStack {
-                    LabeledContent("kitchen and plow", value: clisText)
-                    if case .failed? = app.clis { Button("Retry") { Task { await app.ensureClis() } } }
+                    LabeledContent("Team tools", value: toolsText)
+                    if app.setup?.error != nil { Button("Retry") { Task { await app.setUp() } } }
                 }
-                if case let .failed(error)? = app.clis {
+                if let error = app.setup?.error {
                     ErrorText(error: error, titled: true).foregroundStyle(.red)
                 }
                 if case .failure? = app.update {
@@ -119,14 +119,12 @@ struct AppSettingsView: View {
         Binding { app.checksForUpdates } set: { app.checksForUpdates = $0 }
     }
 
-    private var clisText: String {
-        switch app.clis {
-        case .running?: return "Checking…"
-        case let .done(found)?:
-            return found.clis.map { "\($0.name) \($0.build.map { "build \($0)" } ?? "local build")" }.joined(separator: " · ")
-        case .failed?: return "Couldn't install or update"
-        case nil: return "Not checked yet"
-        }
+    private var toolsText: String {
+        if let setup = app.setup { return setup.error == nil ? "Checking…" : "Couldn't install or update" }
+        // tmux and Claude Code are no builds of Plow's.
+        let builds = app.tools.filter { ["kitchen", "plow"].contains($0.name) }
+        if builds.isEmpty { return "Not checked yet" }
+        return builds.map { "\($0.name) \($0.build.map { "build \($0)" } ?? "local build")" }.joined(separator: " · ")
     }
 
     private var updateText: String {

@@ -15,10 +15,6 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
-            if let unfinished = status?.unfinishedInstall, !finishTried, !still {
-                finishTried = true
-                Task { await finishInstalling(unfinished.tag) }
-            }
         }
     }
     private(set) var statusError: LatchError?
@@ -673,57 +669,64 @@ final class AppModel {
         await refreshStatus()
     }
 
-    /// kitchen and plow, which the app keeps installed and current beside
-    /// latch: while latch sees to them, what they are, or why it couldn't.
-    enum ClisState: Equatable {
-        case running
-        case done(Clis)
-        case failed(LatchError)
+    /// What each launch sees to, in order: this app's own install, then what
+    /// teams run on, by the names `latch clis` takes.
+    enum SetupStep: String, CaseIterable {
+        case app, kitchen, plow, tmux, claude
     }
 
-    private(set) var clis: ClisState?
+    /// The step setup is on, or stopped at with `error`.
+    struct Setup: Equatable {
+        var step: SetupStep
+        var error: LatchError?
+    }
 
-    /// `latch clis`, at launch and again on Retry; nothing else waits on it.
-    func ensureClis() async {
-        guard clis != .running else { return }
-        clis = .running
-        switch await Self.result({ try await self.client.clis() }) {
-        case let .success(found)?: clis = .done(found)
-        case let .failure(error)?: clis = .failed(error)
-        case nil: clis = nil
+    /// nil before it starts and once every step is done.
+    private(set) var setup: Setup?
+    /// The tools it has seen to.
+    private(set) var tools: [Cli] = []
+    /// Continue, after a tool failed: Plow works without teams.
+    private var continued = false
+    /// What holds onboarding on its loading screen.
+    var loading: Setup? { continued ? nil : setup }
+    /// What the main window says of setup: only its own install, which an app
+    /// copied over an installed one can lack something of.
+    var finishing: Setup? {
+        setup?.step == .app && (setup?.error != nil || status?.unfinishedInstall != nil) ? setup : nil
+    }
+
+    /// Runs setup, or picks it up at the step that failed.
+    func setUp() async {
+        guard setup == nil || setup?.error != nil else { return }
+        let first = setup?.step ?? .app
+        for step in SetupStep.allCases.drop(while: { $0 != first }) {
+            setup = Setup(step: step)
+            let result = await Self.result {
+                if step == .app { try await self.finishInstalling() } else { self.tools.append(try await self.client.cli(step.rawValue)) }
+            }
+            if case let .failure(error)? = result {
+                // A latch built from a checkout installs nothing.
+                setup = error.code == "local_build" ? nil : Setup(step: step, error: error)
+                return
+            }
         }
+        setup = nil
     }
 
-    /// Finishing an install `status --local` says is unfinished, as an
-    /// app dragged from the disk image's is: while it runs, or how it failed.
-    enum FinishInstall: Equatable {
-        case running
-        case failed(LatchError)
-    }
+    func continueWithoutTeams() { continued = true }
 
-    private(set) var finishInstall: FinishInstall?
-    /// Finished once each launch on its own; again only on Try Again.
-    private var finishTried = false
-    /// The tag it installs, which Try Again installs again.
-    private var finishTag: String?
-
-    /// `latch update TAG` with this build's own tag: its installer puts in
-    /// what is missing and keeps this app, the same build, and its window.
-    /// One update at a time: it and Install Update share one runner.
-    func finishInstalling(_ tag: String) async {
-        guard !installingUpdate else { return }
+    /// If `status --local` says this app's install is unfinished, as one
+    /// dragged from the disk image is: `latch update TAG` with its own tag,
+    /// whose installer puts in what is missing and keeps this app, the same
+    /// build, and its window. One update at a time, with Install Update.
+    private func finishInstalling() async throws {
+        await refreshStatus()
+        guard let tag = status?.unfinishedInstall?.tag, !installingUpdate else { return }
         installingUpdate = true
         defer { installingUpdate = false }
-        finishTag = tag
-        finishInstall = .running
-        let result = await Self.result({ try await self.client.update(tag: tag) })
+        let result = await Self.result { try await self.client.update(tag: tag) }
         await refreshStatus()
-        // Said once the guard is about to let Try Again through.
-        if case let .failure(error)? = result { finishInstall = .failed(error) } else { finishInstall = nil }
-    }
-
-    func finishInstallingAgain() async {
-        if let finishTag { await finishInstalling(finishTag) }
+        _ = try result?.get()
     }
 
     /// How an update this app started and didn't see end failed, offered
@@ -1058,14 +1061,11 @@ final class AppModel {
         updateInstalled = installed
     }
 
-    /// For snapshots: kitchen and plow as latch last saw to them.
-    func stage(clis: ClisState) {
-        self.clis = clis
-    }
-
-    /// For snapshots: the app finishing its install, or how that failed.
-    func stage(finishInstall: FinishInstall) {
-        self.finishInstall = finishInstall
+    /// For snapshots: setup at a step, or how that failed, and the tools
+    /// already seen to.
+    func stage(setup: Setup?, tools: [Cli] = []) {
+        self.setup = setup
+        self.tools = tools
     }
 
     /// The account's agents (`latch agents`), and each one's standing on

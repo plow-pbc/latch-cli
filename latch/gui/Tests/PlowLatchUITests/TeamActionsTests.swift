@@ -118,6 +118,8 @@ final class TeamActionsTests {
         // checkout.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
+        // Terminal's own PATH may lack the folder setup puts tmux in.
+        #expect(try terminal().contains("export PATH='\(NSHomeDirectory())/.local/bin:"))
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 

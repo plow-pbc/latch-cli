@@ -87,12 +87,14 @@ nonisolated struct Kitchen: Sendable {
                                     + (check ? ["--check"] : [])))
     }
 
-    /// Where installers put programs, then `environment`'s PATH (a
-    /// LaunchServices launch has a minimal one).
+    /// Where installers put programs, as a PATH.
+    private static let installed = ["\(NSHomeDirectory())/.local/bin", "\(NSHomeDirectory())/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+        .joined(separator: ":")
+
+    /// `installed`, then `environment`'s PATH (a LaunchServices launch has a
+    /// minimal one).
     private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        let home = NSHomeDirectory()
-        return ["\(home)/.local/bin", "\(home)/.pixi/bin", "/opt/homebrew/bin", "/usr/local/bin",
-                environment["PATH"] ?? ""].joined(separator: ":")
+        "\(installed):\(environment["PATH"] ?? "")"
     }
 
     /// The program (kitchen, plow) found first on `path`.
@@ -129,13 +131,13 @@ nonisolated struct Kitchen: Sendable {
     }, program: { try locate("kitchen") })
 
     /// A script Terminal runs on opening it: `kitchen attach` for the team,
-    /// by the kitchen `program` finds, since Terminal's PATH may not have it.
-    /// It removes itself once started.
+    /// by the kitchen `program` finds with the app's folders first on PATH,
+    /// since Terminal's may have neither it nor tmux. It removes itself once started.
     func terminalScript(team: String) throws -> URL {
         let file = scripts.appending(path: "\(team).command")
         func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
         let line = "\(quote(try program().path)) attach --kitchen-id=\(quote(team))"
-        try Data("#!/bin/sh\nrm -f \"$0\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
+        try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(quote(Self.installed)):\"$PATH\"\nexec \(line)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }

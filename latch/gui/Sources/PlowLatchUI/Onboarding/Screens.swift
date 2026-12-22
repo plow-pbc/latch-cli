@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// Welcome: the Plow mark's entrance, the tagline and Get started.
+/// Welcome: the Plow mark's entrance, the tagline and Get started, which
+/// takes the place of setup's progress once that is done.
 struct WelcomeView: View {
     var flow: Onboarding
     /// A fixed moment of the entrance, for snapshots; nil plays it.
     var time: Double?
+    @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date.now
     @State private var settled = false
@@ -47,13 +49,17 @@ struct WelcomeView: View {
             .offset(y: frame.taglineOffset)
             Spacer(minLength: 0)
             HStack {
-                Spacer()
-                OnboardingPrimaryButton(flow: flow)
-                    .opacity(frame.button)
-                    .offset(y: frame.buttonOffset)
+                if let setup = app.loading {
+                    SetupProgress(setup: setup)
+                } else {
+                    Spacer()
+                    OnboardingPrimaryButton(flow: flow)
+                }
             }
+            .opacity(frame.button)
+            .offset(y: frame.buttonOffset)
             .padding(.horizontal, 28)
-            .frame(height: OnboardingFooter.height)
+            .frame(minHeight: OnboardingFooter.height)
         }
     }
 }

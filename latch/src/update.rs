@@ -116,28 +116,7 @@ impl Source {
 
     /// One file under the releases' URL.
     async fn get(&self, path: &str) -> Result<Vec<u8>, Failure> {
-        let url = format!("{}/{path}", self.url);
-        let unreachable = |why: String| {
-            let message = format!("could not download {url}: {why}");
-            Failure::new(code::releases_unreachable, message)
-        };
-        let response = http()?
-            .get(&url)
-            .send()
-            .await
-            .map_err(|err| unreachable(err.to_string()))?;
-        match response.status() {
-            status if status.is_success() => Ok(response
-                .bytes()
-                .await
-                .map_err(|err| unreachable(err.to_string()))?
-                .to_vec()),
-            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN => Err(Failure::new(
-                code::no_such_release,
-                format!("{url} does not exist"),
-            )),
-            status => Err(unreachable(status.to_string())),
-        }
+        fetch(&format!("{}/{path}", self.url)).await
     }
 
     /// `path`, once its minisign signature (`path.minisig`) checks out for
@@ -274,6 +253,31 @@ pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> 
     )
     .map_err(|why| Failure::new(code::bad_signature, format!("{} {why}", file.display())))?;
     Ok(json!({ "verified": file }))
+}
+
+/// The file at `url`.
+async fn fetch(url: &str) -> Result<Vec<u8>, Failure> {
+    let unreachable = |why: String| {
+        let message = format!("could not download {url}: {why}");
+        Failure::new(code::releases_unreachable, message)
+    };
+    let response = http()?
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| unreachable(err.to_string()))?;
+    match response.status() {
+        status if status.is_success() => Ok(response
+            .bytes()
+            .await
+            .map_err(|err| unreachable(err.to_string()))?
+            .to_vec()),
+        reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN => Err(Failure::new(
+            code::no_such_release,
+            format!("{url} does not exist"),
+        )),
+        status => Err(unreachable(status.to_string())),
+    }
 }
 
 fn http() -> Result<reqwest::Client, Failure> {

@@ -89,7 +89,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try Fixtures.decode(Fixtures.updateCheck) }
     func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
-    func clis() async throws -> Clis { try Fixtures.decode(Fixtures.clis) }
+    func cli(_ name: String) async throws -> Cli { Cli(name: name) }
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
@@ -228,7 +228,6 @@ nonisolated enum Fixtures {
     // `latch devices` (the studio account's, laptop logged in without hosting),
     // `update --check` and `agents catalog`: real runs.
     static let devices = #"{"devices":[{"key":"0cdaf3c7601ab886e37b9835cfe9902617aeed88ffd3d066b11bc77eef548b29","kind":"device","name":"laptop","relay_url":null,"last_seen_at":"2026-10-22T22:05:50.582906Z","online":true},{"key":"78d8cd12e343e28d70b1da3ac8a0bb8c37593b5f8d535a58b716b776a91f2edc","kind":"device","name":"pi-kitchen","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:30.037004Z","online":true},{"key":"b58ac41605d91211b1d5c052addea8d6e7b81702d4902f746e6d639e38909364","kind":"device","name":"sidecar","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:33.384336Z","online":true},{"key":"6b55a78fcd1400f6ac14f129cd1825744125406e25a2892be4abda157baaa23f","kind":"device","name":"studio","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:26.724881Z","online":true}]}"#
-    static let clis = #"{"clis":[{"name":"kitchen","build":37},{"name":"plow","build":15}]}"#
     static let updateCheck = #"{"available":false,"current":null,"latest":{"build":138,"tag":"v0.1.0-138"}}"#
     /// `audit`'s records moved so the newest is an hour old: today's, in a
     /// still taken any day.
@@ -1063,10 +1062,9 @@ package enum SnapshotRunner {
             // kitchen and plow in Settings: installed, and a failed download.
             let clisOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json: error sending request"))
-            let clisStates: [(String, AppModel.ClisState)] = [("done", .done(try Fixtures.decode(Fixtures.clis))), ("failed", .failed(clisOffline))]
-            for (name, state) in clisStates {
+            for (name, setup) in [("done", nil), ("failed", AppModel.Setup(step: .plow, error: clisOffline))] {
                 let app = try settingsApp(status: Fixtures.serving, account: Fixtures.studioHosts, chosen: nil, checked: true)
-                app.stage(clis: state)
+                app.stage(setup: setup, tools: [Cli(name: "kitchen", build: 37), Cli(name: "plow", build: 15), Cli(name: "tmux"), Cli(name: "claude")])
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 400), dark: dark,
                                        file: output.appending(path: "29-clis-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
@@ -1086,16 +1084,24 @@ package enum SnapshotRunner {
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 380), dark: dark,
                                        file: output.appending(path: "26-update-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
-            // An app dragged from the disk image finishing its install, and
-            // failing to; and one opened on the disk image itself.
+            // Setup on the loading screen, at the app's own install and at
+            // Claude Code, and failing at each; the main window's sheet; and
+            // an app opened on the disk image itself.
             let offline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
-            for (name, finish) in [("28-finish-install", AppModel.FinishInstall.running), ("28-finish-install-failed", .failed(offline))] {
+            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("claude", .init(step: .claude)),
+                                                      ("app-failed", .init(step: .app, error: offline)), ("claude-failed", .init(step: .claude, error: offline))]
+            for (name, setup) in setups {
                 let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
                 app.stage(status: try Fixtures.decode(Fixtures.unfinished))
-                app.stage(finishInstall: finish)
-                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: name.hasSuffix("failed") ? 170 : 150),
-                                 dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+                app.stage(setup: setup)
+                // Onboarding resumed at a later step waits behind it too.
+                _ = app.stage(.login)
+                try await render(OnboardingView(entranceTime: 10).environment(app), size: Brand.windowSize, dark: dark,
+                                 file: output.appending(path: "28-setup-\(name)-\(dark ? "dark" : "light").png"))
+                guard setup.step == .app else { continue }
+                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: setup.error == nil ? 80 : 190),
+                                 dark: dark, file: output.appending(path: "28-setup-\(name)-sheet-\(dark ? "dark" : "light").png"))
             }
             try await renderAlert(InstallPlace.moveAlert(), dark: dark, file: output.appending(path: "28-move-to-applications-\(dark ? "dark" : "light").png"))
             // Settings' account: what `latch status` says of it, and Plow down.

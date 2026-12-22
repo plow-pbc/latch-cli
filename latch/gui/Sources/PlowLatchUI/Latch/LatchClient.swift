@@ -93,9 +93,9 @@ nonisolated protocol LatchClient: Sendable {
     /// this window and opens it again on the new version; installing this
     /// very build again changes neither.
     func update(tag: String?) async throws -> UpdateResult
-    /// `latch clis`: kitchen and plow installed if missing, updated if a
-    /// newer release is out, each from its own signed releases.
-    func clis() async throws -> Clis
+    /// `latch clis NAME`: a program teams run on, installed if missing;
+    /// kitchen and plow updated if a newer release is out.
+    func cli(_ name: String) async throws -> Cli
     /// How an update this app started and didn't see end failed, once: a
     /// window the installer quit, or one quit while it ran.
     func unseenUpdateFailure() async -> LatchError?
@@ -326,8 +326,10 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(UpdateResult.self, out)
     }
 
-    func clis() async throws -> Clis {
-        try decode(Clis.self, try await run(["clis"]))
+    /// Looks for it where the app's teams do.
+    func cli(_ name: String) async throws -> Cli {
+        let process = LatchProcess(executable: executable, arguments: withState(["clis", name]), environment: Kitchen.environment(Self.environment))
+        return try decode(Cli.self, try await process.output())
     }
 
     func unseenUpdateFailure() async -> LatchError? {

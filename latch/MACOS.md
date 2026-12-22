@@ -211,16 +211,26 @@ bundle, into the state folder:
   the reader with Plow's Developer ID and notarizes it with the app;
 - the browser engines, `plugins/cft/` and `plugins/camoufox/`.
 
-On each launch the app runs `latch clis` (internal, `src/update/clis.rs`):
-`kitchen` or `plow` missing from `~/.local/bin` is installed by its
-release's `install.sh` (plow's with `--no-setup`, editing no shell
-profile), run only once the release's signed `SHA256SUMS` lists it; an
-older one is updated by
-`kitchen update`, or for plow, which has no updater, by its newer release's
-`install.sh`. A plow from before releases were numbered (`0.1.0 (commit
-…)`) counts as older; a local build of either says `local` and is kept. A
-failure shows in Settings with Retry. A latch built from a
-checkout leaves both alone.
+On each launch the app sees to what it needs, a step at a time: its own
+install, if unfinished, then `latch clis NAME` (internal,
+`src/update/clis.rs`) for each program its teams run on. Until onboarding is
+done it waits for them behind Welcome's Plow mark, with one line for the step;
+a failure shows there with Try Again and, for a team program, Continue.
+Otherwise they install in the background and a failure shows in Settings with
+Retry. A latch built from a checkout installs none of them.
+
+- `kitchen` or `plow` missing from `~/.local/bin` is installed by its
+  release's `install.sh` (plow's with `--no-setup`, editing no shell
+  profile), run only once the release's signed `SHA256SUMS` lists it; an
+  older one is updated by `kitchen update`, or for plow, which has no
+  updater, by its newer release's `install.sh`. A plow from before releases
+  were numbered (`0.1.0 (commit …)`) counts as older; a local build of
+  either says `local` and is kept.
+- `tmux`, if none is on the app's PATH, is the tmux project's own build,
+  pinned by sha256 in latch. Homebrew isn't used: on a Mac without it, it
+  needs an administrator's password.
+- `claude`, if missing or older than kitchen can use, is installed by
+  Claude Code's own `install.sh`. Setup never signs in to Claude.
 
 ## Dev and CI builds
 

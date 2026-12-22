@@ -1,31 +1,59 @@
 import AppKit
 import SwiftUI
 
-/// Over either window while the app finishes its own install: what it's
-/// doing, or why it couldn't and Try Again.
+/// Setup's one line, or why it stopped, with Try Again: on onboarding's
+/// loading screen, and over the main window (`FinishInstallSheet`).
+struct SetupProgress: View {
+    @Environment(AppModel.self) private var app
+    var setup: AppModel.Setup
+
+    var body: some View {
+        if let error = setup.error {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(what.map { "Plow Couldn't Install \($0)" } ?? "Plow Couldn't Finish Setup").font(.headline)
+                ErrorText(error: error, titled: true)
+                    .fixedSize(horizontal: false, vertical: true)
+                if what != nil { Text("You can continue without it, but agent teams need it.") }
+                HStack {
+                    Spacer()
+                    if what == nil {
+                        Button("Quit Plow") { NSApp.terminate(nil) }
+                    } else {
+                        Button("Continue") { app.continueWithoutTeams() }
+                    }
+                    Button("Try Again") { Task { await app.setUp() } }
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(.vertical, 20)
+        } else {
+            HStack(spacing: 10) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Getting Plow ready…\(what.map { " Installing \($0)" } ?? "")")
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    /// The tool it's on; nil for the app's own install.
+    private var what: String? {
+        switch setup.step {
+        case .app: nil
+        case .kitchen: "Kitchen"
+        case .plow: "the plow command"
+        case .tmux: "tmux"
+        case .claude: "Claude Code"
+        }
+    }
+}
+
+/// Over the main window while the app finishes its own install.
 struct FinishInstallSheet: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            if case let .failed(error)? = app.finishInstall {
-                Text("Plow Couldn't Finish Setup").font(.headline)
-                ErrorText(error: error, titled: true)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Spacer()
-                    Button("Quit Plow") { NSApp.terminate(nil) }
-                    Button("Try Again") { Task { await app.finishInstallingAgain() } }
-                    .keyboardShortcut(.defaultAction)
-                }
-            } else {
-                Text("Finishing Setup").font(.headline)
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    ProgressView().controlSize(.small).accessibilityHidden(true)
-                    Text("Downloading what Plow needs.\nThis takes a few minutes the first time.")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
+        Group {
+            if let setup = app.finishing { SetupProgress(setup: setup) }
         }
         .padding(20)
         .frame(width: 420)

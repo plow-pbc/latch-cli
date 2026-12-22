@@ -11,13 +11,15 @@ struct OnboardingView: View {
         ZStack {
             Brand.content.ignoresSafeArea()
             if let flow = app.onboarding {
+                // While setup runs, every step waits behind Welcome.
+                let step = app.loading == nil ? flow.step : .welcome
                 VStack(spacing: 0) {
-                    screen(flow)
-                        .id(flow.step)
+                    screen(flow, step)
+                        .id(step)
                         .transition(.opacity.combined(with: .offset(y: 6)))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .latchAnimation(Brand.stepChange, value: flow.step)
-                    if ![.welcome, .done].contains(flow.step) {
+                        .latchAnimation(Brand.stepChange, value: step)
+                    if ![.welcome, .done].contains(step) {
                         OnboardingFooter(flow: flow)
                     }
                 }
@@ -27,13 +29,12 @@ struct OnboardingView: View {
         .frame(width: Brand.windowSize.width, height: Brand.windowSize.height)
         .foregroundStyle(Brand.text)
         .tint(Brand.volt)
-        .sheet(isPresented: .constant(app.finishInstall != nil)) { FinishInstallSheet().environment(app) }
         .task { await app.resumeOnboarding() }
         .onDisappear { app.onboarding?.stopWork() }
     }
 
-    @ViewBuilder private func screen(_ flow: Onboarding) -> some View {
-        switch flow.step {
+    @ViewBuilder private func screen(_ flow: Onboarding, _ step: Step) -> some View {
+        switch step {
         case .welcome: WelcomeView(flow: flow, time: entranceTime)
         case .login: LoginView(flow: flow)
         case .privacy: PrivacyView(flow: flow)

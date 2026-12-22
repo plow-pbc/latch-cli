@@ -305,10 +305,13 @@ pub enum Command {
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]
     StateDir,
-    /// Internal: the app's check that kitchen and plow are installed and
-    /// current, each from its own signed releases
+    /// Internal: the app's check that a program its teams run on is
+    /// installed and current
     #[command(hide = true)]
-    Clis,
+    Clis {
+        #[arg(value_parser = ["kitchen", "plow", "tmux", "claude"])]
+        name: String,
+    },
     /// Internal: on a Mac, install.sh's check that FILE is signed, by
     /// FILE.minisig, with the release key it carries, as release TAG
     #[command(hide = true)]
