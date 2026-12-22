@@ -1014,18 +1014,18 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let mut agent = Session::on(home.path(), live(&stub), false).await;
         connected(&stub, &mut agent).await;
-        stub.push(&stub.inbound("May it approve these?"));
-        assert!(agent.take().await.unwrap().contains(">May it"));
+        let asked = stub.inbound("May it approve these?");
         let send = json!({"chat": CHAT, "text": "Sent to the guest."});
-        let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
-        stub.push(&sent["message"]);
-        let none = json!({"op": "next", "wait": 3});
-        assert_eq!(agent.plugin(none.clone()).await.0["turn"], Value::Null);
+        agent.tool("send_message", send, "toolu_1").await;
+        // Read with the agent's own message after it, so past both.
+        stub.push(&asked);
+        assert!(agent.take().await.unwrap().contains(">May it"));
 
         stub.push(&stub.inbound_late("Yes it can."));
         let text = agent.take().await.expect("the late message is a turn");
         assert!(text.contains(">Yes it can.<"), "{text}");
         assert!(!text.contains(">May it"), "{text}");
+        let none = json!({"op": "next", "wait": 3});
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
         // Nor does the next server in the folder hand any of them over again.
         agent.end().await;

@@ -3,7 +3,7 @@
 //!
 //! The folder a session runs in is the agent's identity there. Each
 //! (folder, API base, agent) has two files in `<home>/claude/receive/`,
-//! named by a digest of the three: `<key>.lock` and `<key>.json`.
+//! named by a digest of the three: `<key>.lock` and `<key>.v2.json`.
 //!
 //! The first `plow mcp claude` to start in a folder takes an exclusive OS
 //! lock on `<key>.lock` and holds it for as long as its process runs; the OS
@@ -11,7 +11,7 @@
 //! every chat of the agent; a server that finds the lock taken never
 //! receives.
 //!
-//! `<key>.json` keeps each chat's cursor (the last messages handed over,
+//! `<key>.v2.json` keeps each chat's cursor (the last messages handed over,
 //! acknowledged), written only by the lock's holder: the next session to
 //! take the lock carries on where the last one stopped.
 
@@ -36,27 +36,7 @@ const KEPT: usize = 200;
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
     /// Each chat's cursor; empty for a chat to deliver from its first message.
-    #[serde(deserialize_with = "cursors")]
     cursors: Cursors,
-}
-
-/// Each chat's cursor, also as the one message, or none, that plow kept
-/// before: refusing those would stop every agent already receiving.
-fn cursors<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Cursors, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Cursor {
-        Messages(Vec<String>),
-        Last(Option<String>),
-    }
-    let kept = BTreeMap::<String, Cursor>::deserialize(from)?;
-    let messages = |cursor| match cursor {
-        Cursor::Messages(messages) => messages,
-        Cursor::Last(last) => last.into_iter().collect(),
-    };
-    Ok((kept.into_iter())
-        .map(|(chat, cursor)| (chat, messages(cursor)))
-        .collect())
 }
 
 /// The lock this server holds, and the agent's cursors.
@@ -134,7 +114,7 @@ impl Receiving {
         (lock.set_len(0))
             .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
             .map_err(|e| broken(&path, e))?;
-        let file = self.home.join(format!("{key}.json"));
+        let file = self.home.join(format!("{key}.v2.json"));
         let record = read(&file)?;
         let fresh = record.is_none();
         *self.held.lock().unwrap() = Some(Held {
@@ -198,7 +178,7 @@ fn in_use() -> Failure {
 /// this returns.
 pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
     let dir = home.join("claude").join("receive");
-    let file = dir.join(format!("{}.json", key(folder, base, agent)));
+    let file = dir.join(format!("{}.v2.json", key(folder, base, agent)));
     std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
     // Published whole, and never over a record a receiver already keeps.
     let bytes = serde_json::to_vec(&Record::default()).expect("a record is JSON");
@@ -322,20 +302,6 @@ mod tests {
         underscored
             .take(Path::new("/work/a_b"), BASE, "agt_1")
             .unwrap();
-    }
-
-    #[test]
-    fn a_cursor_kept_as_one_message_is_still_read() {
-        let home = tempfile::tempdir().unwrap();
-        let folder = Path::new("/work/a");
-        seed(home.path(), folder, BASE, "agt_1").unwrap();
-        let name = format!("claude/receive/{}.json", key(folder, BASE, "agt_1"));
-        let kept = r#"{"cursors":{"c1":"m1","c2":null}}"#;
-        std::fs::write(home.path().join(name), kept).unwrap();
-        let receiving = Receiving::new(home.path());
-        assert!(!receiving.take(folder, BASE, "agt_1").unwrap());
-        let read = Cursors::from([("c1".into(), vec!["m1".into()]), ("c2".into(), vec![])]);
-        assert_eq!(receiving.cursors(), read);
     }
 
     #[test]
