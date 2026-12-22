@@ -6,8 +6,7 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     var name: String
     /// Its folder.
     var cwd: String
-    /// Its lead is live. `kitchen ls` calls a kitchen running while its
-    /// supervisor is, lead or none, so `Kitchen.teams` checks the lead too.
+    /// Its supervisor is running, whether or not its lead is.
     var running: Bool
     /// The shell command that shows its lead in a terminal; nil while it's
     /// stopped or has no session to show.
@@ -15,8 +14,9 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The agent its lead speaks as, for a folder, wherever it is, with
     /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
-    /// Why it isn't running though its supervisor is; nil once stopped.
+    /// Why its lead isn't known to be live though its supervisor is running.
     var problem: Problem? = nil
+    var leadLive: Bool { running && problem == nil }
 
     private enum CodingKeys: CodingKey { case id, name, cwd, running, attachCommand }
 
@@ -85,10 +85,7 @@ nonisolated struct Kitchen: Sendable {
             for (i, team) in teams.enumerated() where team.running {
                 group.addTask { (i, try await problem(of: team)) }
             }
-            for try await (i, problem) in group {
-                teams[i].problem = problem
-                teams[i].running = problem == nil
-            }
+            for try await (i, problem) in group { teams[i].problem = problem }
         }
         return teams
     }

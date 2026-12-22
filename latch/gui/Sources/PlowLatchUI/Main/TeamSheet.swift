@@ -94,7 +94,7 @@ struct TeamSheetView: View {
                                 }
                             }
                             if let team = flow.team {
-                                Text("If it's running, \(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
+                                Text("Unless its status is Stopped, \(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
                                     .foregroundStyle(.secondary)
                             }
                         }

@@ -111,7 +111,7 @@ struct TeamsTests {
             let app = await app(runner.kitchen)
             let team = try #require(app.shownRow?.team)
             #expect(team.id == "k2" && team.state == state && team.problem == problem)
-            #expect(team.running == (problem == nil))
+            #expect(team.running && team.leadLive == (problem == nil))
             #expect(app.teams?.first?.state == "Stopped")
         }
     }
@@ -135,7 +135,7 @@ struct TeamsTests {
         // Stopped, but not read again: no team shows running.
         runner.listing = { throw LatchError.unreachable("No kitchen.") }
         await app.setRunning(teams[2], false)
-        #expect(!app.rows.contains { $0.team?.running == true })
+        #expect(!app.rows.contains { $0.team?.leadLive == true })
     }
 
     // Open in Terminal opens a script that runs the team's attach command
