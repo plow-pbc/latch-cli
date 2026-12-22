@@ -65,7 +65,7 @@ pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timesta
         _ => String::new(),
     };
     let ask = if reaction {
-        "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. Before replying, call read_chat and use the latest inbound message ID as read_through in"
+        "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. Before replying, call read_chat. Use the latest inbound message ID as read_through. If the chat has no inbound message, omit it for an unchecked send. To reply, use"
     } else if chat.is_group() {
         "This is a group: reply only to a message that asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use"
     } else {

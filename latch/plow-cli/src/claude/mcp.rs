@@ -399,7 +399,7 @@ fn tools() -> Value {
             "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. If sent is false, nothing was uploaded or sent. Read `newer` (oldest first) and reconsider. Retry at most once with the last uid as read_through, then wait for another turn. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
-                "read_through": {"type": "string", "description": "Pass the newest inbound message ID you are replying to, never a reaction ID. Omit only for an unguarded new message."},
+                "read_through": {"type": "string", "description": "Pass the newest inbound message ID you are replying to, never a reaction ID. Omit for a new message or if the chat has no inbound message. This leaves the send unchecked."},
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
@@ -612,7 +612,7 @@ mod tests {
         stub.push(&first);
         let prompt = agent.take().await.unwrap();
         assert!(prompt.contains("read_through msg_1"), "{prompt}");
-        let change = stub.inbound("Wait");
+        let change = stub.inbound_file(Some("map.jpg"), b"jpg");
         let mut send = json!({"chat":CHAT, "text":"Answer", "read_through":first["uid"]});
         let mut with_file = send.clone();
         with_file["files"] = json!(["absent.txt"]);
@@ -620,6 +620,10 @@ mod tests {
         assert!(!failed, "{answer}");
         assert_eq!(answer["sent"], false);
         assert_eq!(answer["newer"][0]["uid"], change["uid"]);
+        let file = &answer["newer"][0]["attachments"][0];
+        assert_eq!(file["uid"], change["attachments"][0]["uid"]);
+        assert_eq!(file["filename"], "map.jpg");
+        assert!(file.get("url").is_none() && file.get("url_expires_at").is_none());
         assert!(
             !stub
                 .requests()
@@ -758,7 +762,8 @@ mod tests {
         for (event, from, emoji) in turns {
             let turn = agent.offered().await;
             assert_eq!(turn["id"], format!("{CHAT}/{uid}/{event}"));
-            assert!(turn["text"].as_str().unwrap().contains("read_chat"));
+            let prompt = turn["text"].as_str().unwrap();
+            assert!(prompt.contains("read_chat") && prompt.contains("unchecked"));
             assert!(
                 turn["text"].as_str().unwrap().starts_with(&format!(
                     "<plow-message chat=\"{CHAT}\" message=\"{uid}\" from=\"{from}\" reaction=\"{emoji}\">Shall I book it?</plow-message>\nThis is a reaction"

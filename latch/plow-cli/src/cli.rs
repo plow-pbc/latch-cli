@@ -210,7 +210,7 @@ pub struct SendArgs {
     #[arg(value_name = "TEXT", required_unless_present = "files")]
     pub text: Option<String>,
 
-    /// Reply to this inbound message. If stale, return sent=false and newer instead of sending
+    /// Check for newer inbound messages after this ID. If found, return sent=false and newer instead of sending
     #[arg(long, value_name = "MESSAGE")]
     pub read_through: Option<String>,
 

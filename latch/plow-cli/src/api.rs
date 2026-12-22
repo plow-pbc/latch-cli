@@ -334,25 +334,31 @@ impl Client {
     }
 
     async fn newer_inbound(&self, chat: &str, cursor: &str) -> Result<Vec<Message>, Failure> {
-        let mut before = None;
         let mut newer = Vec::new();
-        for _ in 0..SEARCHED_PAGES {
-            let page = self.read(chat, Some(100), before.as_deref()).await?;
-            for message in page
-                .messages
-                .into_iter()
-                .filter(|m| m.direction == "inbound")
-            {
+        let found = self
+            .search_messages(chat, |mut message| {
+                if message.direction != "inbound" {
+                    return None;
+                }
                 if message.uid == cursor {
-                    newer.reverse();
-                    return Ok(newer);
+                    return Some(());
+                }
+                // Refusals keep attachment IDs for download, never signed links.
+                for file in message
+                    .attachments
+                    .iter_mut()
+                    .filter_map(Value::as_object_mut)
+                {
+                    file.remove("url");
+                    file.remove("url_expires_at");
                 }
                 newer.push(message);
-            }
-            before = page.next_before;
-            if before.is_none() {
-                break;
-            }
+                None
+            })
+            .await?;
+        if found.is_some() {
+            newer.reverse();
+            return Ok(newer);
         }
         Err(Failure::new(
             code::no_such_message,
@@ -361,6 +367,25 @@ impl Client {
                 SEARCHED_PAGES * 100
             ),
         ))
+    }
+
+    async fn search_messages<T>(
+        &self,
+        chat: &str,
+        mut find: impl FnMut(Message) -> Option<T>,
+    ) -> Result<Option<T>, Failure> {
+        let mut before = None;
+        for _ in 0..SEARCHED_PAGES {
+            let page = self.read(chat, Some(100), before.as_deref()).await?;
+            if let Some(found) = page.messages.into_iter().find_map(&mut find) {
+                return Ok(Some(found));
+            }
+            before = page.next_before;
+            if before.is_none() {
+                break;
+            }
+        }
+        Ok(None)
     }
 
     /// Sends `text` and `files` to `chat`, once: each file is uploaded
@@ -423,19 +448,15 @@ impl Client {
         to: &Path,
     ) -> Result<Downloaded, Failure> {
         let attachment = uid(attachment)?;
-        let mut before: Option<String> = None;
-        let mut found = None;
-        for _ in 0..SEARCHED_PAGES {
-            let page = self.read(chat, Some(100), before.as_deref()).await?;
-            found = (page.messages.iter())
-                .flat_map(|message| message.attachments.iter().map(move |a| (message, a)))
-                .find(|(_, a)| a["uid"] == attachment)
-                .map(|(message, a)| (message.uid.clone(), a.clone()));
-            before = page.next_before;
-            if found.is_some() || before.is_none() {
-                break;
-            }
-        }
+        let found = self
+            .search_messages(chat, |message| {
+                let record = message
+                    .attachments
+                    .into_iter()
+                    .find(|a| a["uid"] == attachment)?;
+                Some((message.uid, record))
+            })
+            .await?;
         let Some((message_uid, record)) = found else {
             let message = format!(
                 "no attachment {attachment} in the newest {} messages of {chat}",
