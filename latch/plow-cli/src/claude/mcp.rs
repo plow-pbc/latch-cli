@@ -17,8 +17,8 @@ use super::source::{self, Source};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
-/// 2: the plugin sets up the session's latch as the agent.
-const PROTOCOL: u64 = 2;
+/// 3: a turn's id names every message it passes.
+const PROTOCOL: u64 = 3;
 /// How a tool call's `_meta` id starts when a plugin made it; a model's
 /// call never does, and nothing the model can reach sets it.
 const PLUGIN_CALL: &str = "toolu_plugin_";
@@ -1037,26 +1037,29 @@ mod tests {
         assert_eq!(text.matches("<plow-message ").count(), 1, "{text}");
     }
 
+    /// The newest page ends on the late message, or just before it.
     #[tokio::test]
-    async fn a_late_message_that_ends_the_newest_page_still_arrives() {
+    async fn a_late_message_at_the_newest_pages_end_still_arrives() {
         use crate::claude::stub::Stub;
-        let stub = Stub::start("");
-        let home = tempfile::tempdir().unwrap();
-        let mut agent = Session::on(home.path(), live(&stub), false).await;
-        connected(&stub, &mut agent).await;
-        for body in ["first", "second"] {
-            stub.push(&stub.inbound(body));
-            assert!(agent.take().await.unwrap().contains(body));
+        for since in [98, 99] {
+            let stub = Stub::start("");
+            let home = tempfile::tempdir().unwrap();
+            let mut agent = Session::on(home.path(), live(&stub), false).await;
+            connected(&stub, &mut agent).await;
+            for body in ["first", "second"] {
+                stub.push(&stub.inbound(body));
+                assert!(agent.take().await.unwrap().contains(body));
+            }
+            stub.inbound_late("late");
+            let mut last = Value::Null;
+            for n in 1..=since {
+                last = stub.inbound(&format!("number {n}"));
+            }
+            stub.push(&last);
+            let text = agent.take().await.unwrap();
+            assert!(text.contains(">late<"), "{since}: {text}");
+            assert_eq!(text.matches("<plow-message ").count(), since + 1, "{text}");
         }
-        stub.inbound_late("late");
-        let mut last = Value::Null;
-        for n in 1..=98 {
-            last = stub.inbound(&format!("number {n}"));
-        }
-        stub.push(&last);
-        let text = agent.take().await.unwrap();
-        assert!(text.contains(">late<"), "{text}");
-        assert_eq!(text.matches("<plow-message ").count(), 99, "{text}");
     }
 
     /// Without a credential, Plow's tools say so and the server keeps serving.
@@ -1220,13 +1223,12 @@ mod tests {
         let taken = first.offered().await;
         first.end().await;
         // Sent before the taken one, but arriving after it was taken.
-        let path = chats.path().join("c1.jsonl");
-        let taken_last = fs::read_to_string(&path).unwrap();
-        let (before, book) = taken_last.trim_end().rsplit_once('\n').unwrap();
-        fs::write(&path, format!("{before}\n")).unwrap();
         say(chats.path(), "c1", "late", "inbound", "for two");
-        let before = fs::read_to_string(&path).unwrap();
-        fs::write(&path, format!("{before}{book}\n")).unwrap();
+        let path = chats.path().join("c1.jsonl");
+        let history = fs::read_to_string(&path).unwrap();
+        let mut lines: Vec<&str> = history.lines().collect();
+        lines.swap(1, 2);
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
         say(chats.path(), "c1", "m3", "inbound", "thanks");
         // Another chat's turn, taken first, doesn't hide the one before.
         say(chats.path(), "c0", "n1", "inbound", "a new chat");

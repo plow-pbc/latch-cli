@@ -139,10 +139,9 @@ impl Source for Live {
         };
         let client = self.client().await?;
         // Newest first, page by page, back to one with a message handed
-        // over, and one page more when that one ends on a message that
-        // wasn't: it may have arrived late, or be older than all handed over.
-        // When the chat's history no longer has any, only the newest page is
-        // left.
+        // over, and one page more unless that one had them all: a late one
+        // may be anywhere among them. When the chat's history no longer has
+        // any, only the newest page is left.
         let known = |m: &api::Message| handed.contains(&m.uid);
         let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
         let mut found = 0;
@@ -152,10 +151,11 @@ impl Source for Live {
             if before.is_none() {
                 newest = messages.len();
             }
-            let had = std::mem::replace(&mut found, messages.iter().filter(|m| known(m)).count());
-            let whole = found > 0 && (found == handed.len() || messages.last().is_some_and(known));
+            let had = found;
+            found = messages.iter().filter(|m| known(m)).count();
             before = page.next_before;
-            if had > 0 || whole || before.is_none() {
+            let all = found > 0 && found == handed.len();
+            if had > 0 || all || before.is_none() {
                 break;
             }
         }
