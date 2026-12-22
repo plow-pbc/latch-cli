@@ -189,8 +189,8 @@ private struct TeamSection: View {
                 TeamState(team: team)
                 switch team.problem {
                 case nil: EmptyView()
-                case .neverStarted?: Text("Its lead never started. Click Start to try again. If it can't start, Plow says why.")
-                case .exited?: Text("Its lead has exited. Click Start to bring it back.")
+                case .neverStarted?: Text("Its lead never started.")
+                case .exited?: Text("Its lead exited.")
                 case let .unchecked(error)?: ErrorText(error: error, said: "Kitchen couldn't say whether its lead is running.")
                 }
             }
