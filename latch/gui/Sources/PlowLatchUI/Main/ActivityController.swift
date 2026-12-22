@@ -24,6 +24,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     /// Selecting rows to match the model, not a person's choice.
     private var selecting = false
     private var scheduled = false
+    private var dayChanges: [NSObjectProtocol] = []
     private let autosaveName: String?
     private let previews: QuickLookFiles
     /// The file Quick Look shows, while it shows one.
@@ -48,6 +49,8 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
 
     required init?(coder: NSCoder) { nil }
 
+    isolated deinit { dayChanges.forEach(NotificationCenter.default.removeObserver) }
+
     private static func hosting(_ view: some View, _ app: AppModel, sizing: NSHostingSizingOptions = []) -> NSView {
         let hosting = NSHostingView(rootView: view.environment(app))
         // No sizes of their own beyond what's asked: a hosting view's
@@ -62,7 +65,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         var title: String { self == .intent ? "Cited Message" : rawValue.capitalized }
         var widths: (min: CGFloat, ideal: CGFloat, max: CGFloat) {
             switch self {
-            case .time: (95, 100, 130)
+            case .time: (130, 135, 160)
             case .host: (70, 100, 200)
             case .status: (140, 180, 400)
             case .request: (160, 260, 10_000)
@@ -131,6 +134,12 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         ])
         view = container
         follow()
+        // At midnight, or in another time zone, the times drawn can be another day's.
+        dayChanges = [.NSCalendarDayChanged, .NSSystemTimeZoneDidChange].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.reloadColumn(.time) }
+            }
+        }
     }
 
     /// The screen went: Quick Look's file with it.
@@ -219,11 +228,15 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         let names = app.agents?.map { "\($0.uid) \($0.name)" }
         if names != named {
             named = names
-            if let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == Column.caller.rawValue }), !rows.isEmpty {
-                table.reloadData(forRowIndexes: IndexSet(rows.indices), columnIndexes: [column])
-            }
+            reloadColumn(.caller)
         }
         if preview != nil { previewSelected() }
+    }
+
+    /// Redraws a column's cells, in every row or those given, wherever the
+    /// person moved it.
+    private func reloadColumn(_ column: Column, at indexes: IndexSet? = nil) {
+        table.reloadData(forRowIndexes: indexes ?? IndexSet(rows.indices), columnIndexes: [table.column(withIdentifier: .init(column.rawValue))])
     }
 
     private func select(_ row: Int?) {
@@ -248,7 +261,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     private func text(of row: ActivityRow, _ column: Column) -> String {
         let record = row.record
         return switch column {
-        case .time: record.time.formatted(.dateTime.hour().minute().second())
+        case .time: AuditRecord.when(record.time)
         case .host: row.host.name
         case .status: record.status.title
         case .request: record.request ?? "—"
@@ -279,9 +292,8 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         guard record.gate?.keptRequest != nil, app.keptCalls[record.id] == nil, !app.still, citing.insert(record.id).inserted else { return }
         Task { [weak self] in
             guard let self, await app.readKeptCall(record, on: row.host) != nil,
-                  let index = rows.firstIndex(where: { $0.id == row.id }),
-                  let column = table.tableColumns.firstIndex(where: { $0.identifier.rawValue == Column.intent.rawValue }) else { return }
-            table.reloadData(forRowIndexes: [index], columnIndexes: [column])
+                  let index = rows.firstIndex(where: { $0.id == row.id }) else { return }
+            reloadColumn(.intent, at: [index])
         }
     }
 
