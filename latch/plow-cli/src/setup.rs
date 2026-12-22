@@ -648,13 +648,13 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
 }
 
 /// Trusts `folder` (its real path) in `config`, Claude Code's `.claude.json`,
-/// with `more` changed too. Every other key is kept, and the file is replaced
-/// whole, only when something changes, private to this user: it can hold
-/// credentials.
+/// with `more` changed too. Every other key is kept, with what Claude Code
+/// saves meanwhile, and the file is replaced whole, only when something
+/// changes, private to this user: it can hold credentials.
 fn change_claude_config(
     config: &Path,
     folder: &Path,
-    more: impl FnOnce(&mut Value),
+    more: impl Fn(&mut Value),
 ) -> Result<(), Failure> {
     // A linked config is changed where it is, not replaced by a copy; one
     // linked to nothing is not made anew in the link's place.
@@ -667,7 +667,9 @@ fn change_claude_config(
         );
         Failure::new(FAILED, message)
     };
-    let mut settings = match std::fs::read(config) {
+    let read = std::fs::read(config);
+    let text = read.as_ref().ok().cloned();
+    let mut settings = match read {
         Ok(text) => {
             serde_json::from_slice(&text).map_err(|e| not_json().detail("cause", e.to_string()))?
         }
@@ -688,6 +690,9 @@ fn change_claude_config(
     settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
     if settings == before {
         return Ok(());
+    }
+    if std::fs::read(config).ok() != text {
+        return change_claude_config(config, folder, more);
     }
     crate::write_file(
         config,
@@ -758,6 +763,20 @@ mod tests {
         claude_first_run_done(&config, Path::new("/a")).unwrap();
         let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
         assert_eq!(after["theme"], "dark");
+    }
+
+    #[test]
+    fn what_claude_saves_while_its_config_is_changed_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join(".claude.json");
+        std::fs::write(&config, "{}").unwrap();
+        change_claude_config(&config, Path::new("/a"), |_| {
+            std::fs::write(&config, r#"{"theme": "light"}"#).unwrap();
+        })
+        .unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+        let trusted = json!({"/a": {"hasTrustDialogAccepted": true}});
+        assert_eq!(after, json!({"theme": "light", "projects": trusted}));
     }
 
     #[test]
