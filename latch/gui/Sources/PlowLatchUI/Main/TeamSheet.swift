@@ -15,8 +15,6 @@ final class TeamSheet {
     var lines: [AgentLine]?
     var line: AgentLine.ID?
     var error: LatchError?
-    /// What this Mac lacks for the team to start, as last checked.
-    var missing: Kitchen.Missing?
     var working = false
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
@@ -33,18 +31,17 @@ final class TeamSheet {
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
         return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
-            && missing == nil
     }
 
-    /// The free lines, the first picked; read again, the one picked before
+    /// The free lines, the first picked; read again, the one already picked
     /// while it's still free, else none. None when they can't be read.
     func load(app: AppModel, again: Bool = false) async {
-        // Nothing to give while they're read again.
-        let kept = line
-        if again { line = nil }
+        // Nothing to pick or give while they're read again.
+        if again { lines = nil }
         do {
             let free = try await app.freeLines()
-            line = again ? free.first { $0.uid == kept }?.uid : free.first?.uid
+            // As picked now: another read may have ended meanwhile.
+            line = again ? free.first { $0.uid == line }?.uid : free.first?.uid
             lines = free
         } catch {
             (lines, line) = (nil, nil)
@@ -175,8 +172,6 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        // Agent Teams, under the sheet, checks again as setup or sign-in ends.
-        .task { if !app.still { _ = await app.teamNeeds() } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }

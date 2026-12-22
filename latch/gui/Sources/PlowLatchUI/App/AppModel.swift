@@ -993,7 +993,7 @@ final class AppModel {
     private(set) var claudeSignInFailed = false
 
     /// However it ends, what shows is whether Claude is signed in: checked
-    /// again by Agent Teams and New Team as it does.
+    /// again by Agent Teams as it does.
     func signInToClaude() {
         guard let kitchen, claudeSignIn == nil else { return }
         claudeSignInFailed = false
@@ -1006,7 +1006,7 @@ final class AppModel {
         }
     }
 
-    /// What Agent Teams and New Team check again on a change of: whether
+    /// What Agent Teams checks again on a change of: whether
     /// setup and Claude's sign-in are over.
     var teamsSettling: [Bool] { [setup == nil, claudeSignIn == nil] }
 

@@ -26,7 +26,9 @@ final class TeamActionsTests {
             let uids = (made ? ["a9"] : []) + [other].compactMap { $0 }
             return try Fixtures.decode(#"{"agents":[\#(uids.map { #"{"kind":"own","name":"\#($0)","uid":"\#($0)"}"# }.joined(separator: ","))]}"#)
         }
-        func agentLines() async throws -> [AgentLine] { lines }
+        /// Run as the lines are read.
+        var reading: (@Sendable () async -> Void)?
+        func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
         /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
@@ -81,11 +83,11 @@ final class TeamActionsTests {
     lazy var app = makeApp()
 
     /// The app as launched, a new one each time.
-    func makeApp() -> AppModel {
+    func makeApp(still: Bool = true) -> AppModel {
         var kitchen = runner.kitchen
         kitchen.scripts = URL(filePath: folder)
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
-        let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: still)
         app.open = { [unowned self] in opened.append($0) }
         return app
     }
@@ -266,6 +268,47 @@ final class TeamActionsTests {
         runner.checking = { await MainActor.run { sheet.line = nil } }
         await sheet.submit(app: app)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
+    }
+
+    // Lines read again, as each return to Plow does, hide the picker until
+    // they're in; one read that ends late, as the sheet checks, never swaps
+    // the line picked since for the one picked before.
+    @Test func linesReadAgainNeverSwapTheOnePicked() async throws {
+        latch.lines[1] = AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true)
+        let sheet = TeamSheet(team: Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), home: folder)
+        await sheet.load(app: app)
+        #expect(sheet.line == "ln_1")
+        let (begun, begin) = AsyncStream<Void>.makeStream(), (held, release) = AsyncStream<Void>.makeStream()
+        latch.reading = { begin.finish(); for await _ in held {} }
+        let late = Task { await sheet.load(app: app, again: true) }
+        for await _ in begun {}
+        #expect(sheet.lines == nil && !sheet.ready)
+        latch.reading = nil
+        await sheet.load(app: app, again: true)
+        sheet.line = "ln_3"
+        runner.checking = { release.finish(); await late.value }
+        await sheet.submit(app: app)
+        #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
+    }
+
+    // Agent Teams, under the sheet, does the checking as it opens: one of
+    // the sheet's own, stopped as it closes, would read as a missing Claude.
+    @Test func openingTheSheetChecksNothingItself() async throws {
+        let checks = Mutex(0)
+        runner.checking = { checks.withLock { $0 += 1 } }
+        let flow = TeamSheet(home: folder)
+        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
+                               backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(makeApp(still: false)))
+        // Its content put in, off every display again.
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        #expect(window.screen == nil)
+        await waitUntil { flow.lines != nil }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(flow.lines != nil && checks.withLock { $0 } == 0)
     }
 
     // The checks are kitchen's: its tools and claude on its PATH, claude
