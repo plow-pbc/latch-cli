@@ -161,16 +161,11 @@ fn run() -> Result<(), Failure> {
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
-    // Claude Code keeps its user config in $CLAUDE_CONFIG_DIR, else in home.
-    let config_dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
-    let config = config_dir
-        .map_or(home.clone(), PathBuf::from)
-        .join(".claude.json");
     let real = agent.folder.canonicalize().map_err(|e| {
         Failure::new(FAILED, format!("Can't find {}.", agent.folder.display()))
             .detail("cause", e.to_string())
     })?;
-    claude_first_run_done(&config, &real)?;
+    claude_first_run_done(&claude_config(&home), &real)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
     })?;
@@ -617,12 +612,50 @@ fn claude_signed_in(claude: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// Claude Code's user config: in $CLAUDE_CONFIG_DIR, else in `home`.
+fn claude_config(home: &Path) -> PathBuf {
+    let dir = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|dir| !dir.is_empty());
+    dir.map_or(home.into(), PathBuf::from).join(".claude.json")
+}
+
+/// For a team `folder` in ~/Plow/agents, that parent trusted in Claude Code,
+/// whose trust covers the plain folders in it; its other questions are left
+/// to the person. Elsewhere, nothing.
+pub(crate) fn trust_agents_folder(folder: &Path) -> Result<(), Failure> {
+    let home = std::env::home_dir().unwrap_or_default();
+    match (
+        folder.canonicalize(),
+        home.join("Plow/agents").canonicalize(),
+    ) {
+        (Ok(folder), Ok(agents)) if folder.parent() == Some(&agents) => {
+            change_claude_config(&claude_config(&home), &agents, |_| {})
+        }
+        _ => Ok(()),
+    }
+}
+
 /// Claude Code's first-run questions, answered ahead for the agent's
 /// session in `folder`: in `config`, its `.claude.json`, onboarding is done,
 /// the text style is Claude Code's default where none was chosen, and the
-/// folder (its real path) is trusted. Every other key is kept, and the file
-/// is replaced whole, private to this user: it can hold credentials.
+/// folder (its real path) is trusted.
 fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
+    change_claude_config(config, folder, |settings| {
+        settings["hasCompletedOnboarding"] = true.into();
+        if settings["theme"].is_null() {
+            settings["theme"] = "dark".into();
+        }
+    })
+}
+
+/// Trusts `folder` (its real path) in `config`, Claude Code's `.claude.json`,
+/// with `more` changed too. Every other key is kept, and the file is replaced
+/// whole, only when something changes, private to this user: it can hold
+/// credentials.
+fn change_claude_config(
+    config: &Path,
+    folder: &Path,
+    more: impl FnOnce(&mut Value),
+) -> Result<(), Failure> {
     // A linked config is changed where it is, not replaced by a copy; one
     // linked to nothing is not made anew in the link's place.
     let linked = config.symlink_metadata().is_ok();
@@ -651,10 +684,7 @@ fn claude_first_run_done(config: &Path, folder: &Path) -> Result<(), Failure> {
         return Err(not_json());
     }
     let before = settings.clone();
-    settings["hasCompletedOnboarding"] = true.into();
-    if settings["theme"].is_null() {
-        settings["theme"] = "dark".into();
-    }
+    more(&mut settings);
     settings["projects"][key.as_ref()]["hasTrustDialogAccepted"] = true.into();
     if settings == before {
         return Ok(());

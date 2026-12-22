@@ -888,13 +888,35 @@ final class AppModel {
     /// dismissed.
     var teamFailure: TeamFailure?
 
-    func refreshTeams() async {
+    /// When each team still starting was first seen to be, by id.
+    private var startingSince: [String: Date] = [:]
+
+    /// A team 30 seconds into starting is taken to wait on an answer, as
+    /// kitchen may go on saying it's starting.
+    func refreshTeams(now: Date = .now) async {
         guard let kitchen else { return }
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
-        case let .success(listed)?: (teams, teamsError) = (listed, nil)
+        case .success(var listed)?:
+            let starting = listed.filter { $0.start == .starting }.map { ($0.id, startingSince[$0.id] ?? now) }
+            startingSince = Dictionary(starting, uniquingKeysWith: { first, _ in first })
+            for i in listed.indices {
+                if let since = startingSince[listed[i].id], now.timeIntervalSince(since) >= 30 { listed[i].start = .waiting }
+            }
+            (teams, teamsError) = (listed, nil)
         // What kitchen said before may no longer hold, as after a stop.
         case let .failure(error)?: (teams, teamsError) = (nil, error)
+        }
+    }
+
+    var teamsStarting: Bool { teams?.contains { $0.start != nil } == true }
+
+    /// Reads the teams again until none is starting or waiting, as Agent
+    /// Teams does while it shows.
+    func watchStarts(every wait: Duration = .seconds(5)) async {
+        while teamsStarting {
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            await refreshTeams()
         }
     }
 
@@ -940,10 +962,10 @@ final class AppModel {
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
     /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given, else prepared to act as no one; then Terminal shows the
-    /// lead, for whatever Claude asks.
-    func newTeam(in folder: String, line: AgentLine?) async throws {
-        guard let kitchen else { return }
+    /// is given, else prepared to act as no one; picked in Agent Teams.
+    @discardableResult
+    func newTeam(in folder: String, line: AgentLine?) async throws -> Team? {
+        guard let kitchen else { return nil }
         if teams?.contains(where: { $0.cwd == folder }) == true {
             throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
         }
@@ -967,7 +989,8 @@ final class AppModel {
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
             throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
         }
-        openInTerminal(team)
+        selectedRow = team.id
+        return team
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as

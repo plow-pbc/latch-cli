@@ -125,6 +125,8 @@ final class TeamActionsTests {
         // checkout.
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]])
+        #expect(opened.isEmpty && app.selectedRow == "t9")
+        app.openInTerminal(try #require(app.teams?.first))
         // Terminal's own PATH may lack the folder setup puts tmux in.
         #expect(try terminal().contains("export PATH='\(NSHomeDirectory())/.local/bin:"))
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
@@ -182,7 +184,8 @@ final class TeamActionsTests {
 
     // No free line: the sheet says so and can't give one, and a new team
     // is made without one, its folder prepared by plow (its lead with no
-    // login of anyone's), opened, then shown in Terminal.
+    // login of anyone's) and opened. The sheet stays to say what's next;
+    // its Open Terminal closes it and shows the team there.
     @Test func noFreeLineIsSaidAndTheTeamIsMadeWithoutOne() async throws {
         latch.lines.removeAll()
         let sheet = TeamSheet(home: folder)
@@ -198,8 +201,12 @@ final class TeamActionsTests {
             #expect(!sheet.ready && runner.runs.isEmpty)
         }
         sheet.name = "research"
+        app.sheet = .team(sheet)
         await sheet.submit(app: app)
         #expect(sheet.error == nil)
+        #expect(sheet.made?.id == "t9" && app.sheet == .team(sheet) && opened.isEmpty)
+        sheet.openMade(app: app)
+        #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
         #expect(runner.runs == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),

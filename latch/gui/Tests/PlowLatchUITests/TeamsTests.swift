@@ -112,7 +112,9 @@ struct TeamsTests {
             (.success(#"{"agents":[],"sous":null}"#), "Not running", .neverStarted),
             (.success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#), "Not running", .exited),
             (.failure(missing), "Not running", .unchecked(missing)),
-            (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Running", nil),
+            (.success(#"{"agents":[{"name":"sous","state":"starting"}]}"#), "Starting…", nil),
+            (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Waiting for you", nil),
+            (.success(#"{"agents":[{"name":"sous","state":"busy"}]}"#), "Running", nil),
         ]
         for (status, state, problem) in cases {
             runner.status = { try status.get() }
@@ -122,6 +124,33 @@ struct TeamsTests {
             #expect(team.running && team.leadLive == (problem == nil))
             #expect(app.teams?.first?.state == "Stopped")
         }
+    }
+
+    // A lead kitchen still calls starting after 30 seconds likely has a
+    // question in Terminal; once ready, it's running, and a later start has
+    // its own 30 seconds.
+    @Test func aTeamLongInStartingWaitsForYou() async throws {
+        let runner = try Runner(), said = Mutex("starting")
+        runner.status = { #"{"agents":[{"name":"sous","state":"\#(said.withLock { $0 })"}]}"# }
+        let app = AppModel(client: Agents(), kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        let start = Date.now
+        for (state, after, shows) in [("starting", 0, "Starting…"), ("starting", 29, "Starting…"), ("starting", 30, "Waiting for you"),
+                                      ("idle", 40, "Running"), ("starting", 50, "Starting…"), ("exited", 90, "Not running")] {
+            said.withLock { $0 = state }
+            await app.refreshTeams(now: start + TimeInterval(after))
+            #expect(app.teams?.first { $0.id == "k2" }?.state == shows, "\(after)")
+        }
+    }
+
+    // While a team starts or waits, Agent Teams reads it again by itself,
+    // and stops once it's running.
+    @Test func aStartIsWatchedUntilItsRunning() async throws {
+        let runner = try Runner(), states = Mutex(["idle", "blocked", "starting"])
+        runner.status = { #"{"agents":[{"name":"sous","state":"\#(states.withLock { $0.popLast() ?? "exited" })"}]}"# }
+        let app = await app(runner.kitchen)
+        #expect(app.teamsStarting)
+        await app.watchStarts(every: .milliseconds(1))
+        #expect(app.teams?.last?.state == "Running" && states.withLock { $0.isEmpty })
     }
 
     // Whatever a team's state, its agent's number is drawn whole: just as
@@ -137,9 +166,10 @@ struct TeamsTests {
             return try #require(NSBitmapImageRep(cgImage: number).tiffRepresentation)
         }
         let whole = try number(nil)
-        let states: [(Bool, Team.Problem?)] = [(true, nil), (false, nil), (true, .neverStarted), (true, .exited), (true, .unchecked(.unreachable("")))]
-        for (running, problem) in states {
-            let team = Team(id: "k1", name: "scout", cwd: "/s", running: running, problem: problem)
+        let states: [(Bool, Team.Problem?, Team.Start?)] = [(true, nil, nil), (false, nil, nil), (true, .neverStarted, nil), (true, .exited, nil),
+                                                            (true, .unchecked(.unreachable("")), nil), (true, nil, .starting), (true, nil, .waiting)]
+        for (running, problem, start) in states {
+            let team = Team(id: "k1", name: "scout", cwd: "/s", running: running, problem: problem, start: start)
             #expect(try number(team) == whole, "\(team.state)")
         }
     }

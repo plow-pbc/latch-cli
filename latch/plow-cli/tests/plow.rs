@@ -277,3 +277,45 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     let said = String::from_utf8_lossy(&out.stderr).contains("can't read credential");
     assert!(!out.status.success() && said, "{out:?}");
 }
+
+// A team in ~/Plow/agents has that folder trusted in Claude Code, once, not
+// its own; Claude Code's other questions stay unanswered, and a config that
+// can't be changed is left alone. A team elsewhere has nothing trusted.
+#[test]
+fn a_new_team_trusts_only_the_folder_plow_keeps_teams_in() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+    let config = dir.path().join(".claude.json");
+    let prepare = |folder: &str, more: &[&str]| {
+        std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_plow"))
+            .args(["install", "claude", "--files-only", "--new-agent-folder"])
+            .arg(dir.path().join(folder))
+            .args(more)
+            .env_remove("PLOW_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env("HOME", dir.path())
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    };
+    prepare("code/ada", &[]);
+    prepare("Plow/agents/ada", &["--check"]);
+    assert!(!config.exists());
+    prepare("Plow/agents/ada", &[]);
+    let read = || std::fs::read_to_string(&config).unwrap();
+    let agents = dir.path().join("Plow/agents");
+    assert_eq!(
+        serde_json::from_str::<Value>(&read()).unwrap(),
+        json!({"projects": {agents.to_str().unwrap(): {"hasTrustDialogAccepted": true}}})
+    );
+    // Trusted already, it isn't written again.
+    let compact = serde_json::from_str::<Value>(&read()).unwrap().to_string();
+    std::fs::write(&config, &compact).unwrap();
+    prepare("Plow/agents/bo", &[]);
+    assert_eq!(read(), compact);
+    std::fs::write(&config, "{oops").unwrap();
+    prepare("Plow/agents/cy", &[]);
+    assert_eq!(read(), "{oops");
+}

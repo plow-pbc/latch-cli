@@ -17,6 +17,8 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// Why its lead isn't known to be live though its supervisor is running.
     var problem: Problem? = nil
     var leadLive: Bool { running && problem == nil }
+    /// Its live lead isn't ready yet.
+    var start: Start? = nil
 
     private enum CodingKeys: CodingKey { case id, name, cwd, running, attachCommand }
 
@@ -29,9 +31,21 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
         case unchecked(LatchError)
     }
 
-    /// Its state in a word or two.
+    enum Start {
+        case starting
+        /// It has taken so long that Claude is likely asking something.
+        case waiting
+    }
+
+    /// Its state in a few words.
     var state: String {
-        problem != nil ? "Not running" : running ? "Running" : "Stopped"
+        if problem != nil { return "Not running" }
+        guard running else { return "Stopped" }
+        return switch start {
+        case nil: "Running"
+        case .starting?: "Starting…"
+        case .waiting?: "Waiting for you"
+        }
     }
 
     /// The uid on the `# plow-agent-uid:` line of credential `file` (a
@@ -90,24 +104,34 @@ nonisolated struct Kitchen: Sendable {
         var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
         for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: "\(teams[i].cwd)/.plow/agent.env") }
         // At once: a busy supervisor takes seconds to answer.
-        try await withThrowingTaskGroup(of: (Int, Team.Problem?).self) { group in
+        try await withThrowingTaskGroup(of: (Int, Team.Problem?, Team.Start?).self) { group in
             for (i, team) in teams.enumerated() where team.running {
-                group.addTask { (i, try await problem(of: team)) }
+                group.addTask {
+                    let (problem, start) = try await lead(of: team)
+                    return (i, problem, start)
+                }
             }
-            for try await (i, problem) in group { teams[i].problem = problem }
+            for try await (i, problem, start) in group { (teams[i].problem, teams[i].start) = (problem, start) }
         }
         return teams
     }
 
     /// What `kitchen status` says is wrong with the lead (kitchen's `sous`)
-    /// of a team whose supervisor is running; nil when it's live.
-    private func problem(of team: Team) async throws -> Team.Problem? {
+    /// of a team whose supervisor is running, and how far a live one's start
+    /// has got; neither when it's ready.
+    private func lead(of team: Team) async throws -> (Team.Problem?, Team.Start?) {
         do {
             let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
-            guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }
-            return lead.state == "exited" ? .exited : nil
+            guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return (.neverStarted, nil) }
+            return switch lead.state {
+            case "exited": (.exited, nil)
+            case "starting": (nil, .starting)
+            // Of a lead, kitchen says this only of a start that's overdue.
+            case "blocked": (nil, .waiting)
+            default: (nil, nil)
+            }
         } catch let error as LatchError {
-            return .unchecked(error)
+            return (.unchecked(error), nil)
         }
     }
 
