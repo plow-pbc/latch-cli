@@ -1910,6 +1910,12 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     h.new_session().await;
     let observed = open(&mut h, "plain-checkout.html").await;
     assert!(suggested_for(&observed, &card.item).is_empty());
+    // A security code outside the card form could be for sign-in.
+    let unrelated = find(&observed, "textbox", "Security code");
+    let (refused, _) = h
+        .gated_fill(json!({"item": card.item, "fields": [["cvv", [unrelated]]]}))
+        .await;
+    assert_eq!(refused.unwrap_err().code, "bad_target");
     let (filled, _) = h
         .gated_fill(json!({"item": card.item,
                            "fields": [["number", [find(&observed, "textbox", "Card number")]],

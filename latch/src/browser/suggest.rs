@@ -3,10 +3,11 @@
 //! before a value leaves the vault. Pure: the worker reads each element's
 //! hints (`__latch.controls`), and this decides.
 //!
-//! Only standard evidence counts: `autocomplete` tokens (with their
+//! Suggestions use standard evidence: `autocomplete` tokens (with their
 //! section, `shipping`/`billing` and contact qualifiers parsed off),
-//! native input types, the page's forms and their submit buttons. Never a
-//! label or a button's words.
+//! native input types, the page's forms and their submit buttons. A masked
+//! code named beside a card number also rules out a login and allows an
+//! explicit card-code mapping.
 //!
 //! - **Offers:** `password`, `username_only`, `code`, `passkey`, `card`,
 //!   `address`.
@@ -190,6 +191,7 @@ pub struct Control {
     /// An input's type, lowercased (`text` when unset).
     pub kind: String,
     pub hint: Hint,
+    masked_csc: bool,
     /// Its form, within its frame; none outside a form.
     pub form: Option<String>,
     /// A button that submits its form.
@@ -234,6 +236,7 @@ impl Control {
             tag: text("tag"),
             kind: text("type"),
             hint: hint(found["autocomplete"].as_str().unwrap_or_default()),
+            masked_csc: found["masked_csc"] == true,
             form,
             submit: found["submit"] == true,
             clickable: found["clickable"] == true,
@@ -263,6 +266,10 @@ impl Control {
         self.tag == "input" && self.kind == "password"
     }
 
+    fn masked_card_code(&self) -> bool {
+        self.password() && (self.token() == Some("cc-csc") || self.masked_csc)
+    }
+
     fn token(&self) -> Option<&str> {
         self.hint.field.as_deref()
     }
@@ -281,7 +288,7 @@ pub fn offers(controls: &[Control]) -> Vec<&'static str> {
     let fields: Vec<&Control> = controls.iter().filter(|c| c.eligible()).collect();
     let token =
         |wanted: &dyn Fn(&str) -> bool| fields.iter().any(|c| c.token().is_some_and(wanted));
-    let password = fields.iter().any(|c| c.password());
+    let password = fields.iter().any(|c| c.password() && !c.masked_card_code());
     let username = token(&|t| t == "username");
     let mut offers = Vec::new();
     if password {
@@ -445,7 +452,10 @@ fn login_map(item: &Meta, controls: &[Control], group: &str) -> Option<Mapped> {
     if fields.iter().any(|c| c.token() == Some("new-password")) {
         return None;
     }
-    let passwords: Vec<&&Control> = fields.iter().filter(|c| c.password()).collect();
+    let passwords: Vec<&&Control> = fields
+        .iter()
+        .filter(|c| c.password() && !c.masked_card_code())
+        .collect();
     let usernames: Vec<&&Control> = fields
         .iter()
         .filter(|c| c.token() == Some("username") && !c.password())
@@ -698,6 +708,10 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
     let card_token = token.is_some_and(|t| t.starts_with("cc-"));
     let search = control.kind == "search";
     match role(kind, label) {
+        Role::Password | Role::Otp if control.masked_card_code() => Err(format!(
+            "{} is a card security code field",
+            control.reference
+        )),
         Role::Password => {
             if let Some(t) = token.filter(|t| *t == "one-time-code" || t.starts_with("cc-")) {
                 return Err(marked(t));
@@ -748,9 +762,14 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
         Role::CardSecret(wanted) => {
             let shape_ok = control.tag == "input"
                 && matches!(control.kind.as_str(), "text" | "tel" | "number");
-            if !shape_ok {
+            if !(shape_ok || wanted == "cc-csc" && control.masked_card_code()) {
+                let extra = if wanted == "cc-csc" {
+                    " or a masked card security code field"
+                } else {
+                    ""
+                };
                 return Err(format!(
-                    "{} is a {}, and a card's {label} goes only into a text, tel or number input",
+                    "{} is a {}, and a card's {label} goes only into a text, tel or number input{extra}",
                     control.reference,
                     if control.tag == "input" {
                         format!("{} input", control.kind)
@@ -996,6 +1015,27 @@ mod tests {
             input("e2", "text", "cc-csc"),
         ];
         assert!(suggest(&card, "o1", &page).is_empty());
+    }
+
+    #[test]
+    fn only_the_card_code_can_go_into_a_masked_csc() {
+        let masked = input("e1", "password", "billing cc-csc");
+        assert!(suggest(&login(), "o1", std::slice::from_ref(&masked)).is_empty());
+        assert!(!offers(std::slice::from_ref(&masked)).contains(&"password"));
+        for label in ["code", "cvv", "security code"] {
+            assert_eq!(check("card", label, &masked), Ok(None));
+        }
+        assert!(check("card", "number", &masked).is_err());
+        assert!(check("login", "password", &masked).is_err());
+        for token in [
+            "",
+            "current-password",
+            "new-password",
+            "one-time-code",
+            "cc-number",
+        ] {
+            assert!(check("card", "code", &input("e1", "password", token)).is_err());
+        }
     }
 
     #[test]

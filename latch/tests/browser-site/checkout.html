@@ -14,6 +14,7 @@
 <script>
   const given = new URLSearchParams(location.search);
   if (given.has('bare')) {
+    document.querySelector('[name=cc-csc]').type = 'password';
     for (const field of document.querySelectorAll('[autocomplete]')) field.removeAttribute('autocomplete');
   }
   if (given.has('nocode')) document.querySelector('[name=cc-csc]').closest('p').remove();

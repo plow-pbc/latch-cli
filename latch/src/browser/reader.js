@@ -342,11 +342,30 @@
   };
   const covered = (el) => cover(el) !== null;
 
+  // Some shops mask a code without an autofill token. Look back to the
+  // preceding card number in this form, allowing an intervening expiry.
+  const maskedCode = (el) => {
+    if (el.type !== 'password' || !/^(?:on|off)?$/i.test(el.getAttribute('autocomplete') || '')) return false;
+    const named = (field, pattern) => [field.name, name(field)].some((text) => pattern.test(text));
+    if (!named(el, /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i)) return false;
+    const fields = [...el.getRootNode().querySelectorAll('input, select, textarea')];
+    for (let i = fields.indexOf(el) - 1; i >= 0; --i) {
+      const field = fields[i];
+      if (!rendered(field) || unread(field)) continue;
+      if (field.form !== el.form) return false;
+      if (field.matches('[autocomplete~="cc-exp" i], [autocomplete~="cc-exp-month" i], [autocomplete~="cc-exp-year" i]')
+          || named(field, /^(?:expiry|expiration|cc-exp)$/i)) continue;
+      return field.localName === 'input' && ['text', 'tel', 'number'].includes(field.type)
+        && (field.matches('[autocomplete~="cc-number" i]') || named(field, /^(?:cc|card)[ _-]?number$/i));
+    }
+    return false;
+  };
+
   // What a fill needs to know of one element, from the page's own markup:
   // its tag and input type, its `autocomplete` attribute, its form (an
   // index into the document's forms), whether it is a submit button or a
   // button or link at all, its role and name, and whether a value could go
-  // into it now. Never its value, and never a guess from its words.
+  // into it now. Never its value.
   const controlOf = (el) => {
     const form = el.form || el.closest('form');
     const r = role(el);
@@ -357,6 +376,7 @@
       tag: el.isContentEditable ? 'editable' : el.localName,
       type: el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '',
       autocomplete: el.getAttribute('autocomplete') || '',
+      masked_csc: maskedCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
       submit: !!form && isSubmit(el),
       clickable: r === 'button' || r === 'link',
