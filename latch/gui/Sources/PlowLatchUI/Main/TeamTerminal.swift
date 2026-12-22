@@ -47,11 +47,12 @@ final class ProcessTerminal: TerminalView {
 
     /// The 16 ANSI colors, readable on the dark background: SwiftTerm's blue,
     /// which links take, isn't.
-    private static let palette = [
+    private static let palette: [SwiftTerm.Color] = [
         0x1D1F21, 0xE06C75, 0x8CC570, 0xE5C07B, 0x61AFEF, 0xC678DD, 0x56B6C2, 0xD0D0D0,
         0x7F848E, 0xFF7B86, 0xA5E075, 0xF0D399, 0x7CC3FF, 0xDE8CF2, 0x6AD1DE, 0xFFFFFF,
-    ].map { rgb in
-        SwiftTerm.Color(red: UInt16(rgb >> 16 & 0xFF) * 257, green: UInt16(rgb >> 8 & 0xFF) * 257, blue: UInt16(rgb & 0xFF) * 257)
+    ].map { (rgb: UInt32) in
+        let red = UInt16(rgb >> 16 & 0xFF), green = UInt16(rgb >> 8 & 0xFF), blue = UInt16(rgb & 0xFF)
+        return SwiftTerm.Color(red: red * 257, green: green * 257, blue: blue * 257)
     }
 
     /// Ends the program; of a team, that only detaches from its session.
