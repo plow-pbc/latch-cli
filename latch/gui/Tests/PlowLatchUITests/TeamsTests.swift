@@ -52,7 +52,7 @@ struct TeamsTests {
         var listed: String {
             #"""
             {"kitchens": [
-              {"attach_command": null, "cwd": "/nowhere/zeta", "id": "k1", "name": "zeta", "running": false},
+              {"attach_command": null, "cwd": "\#(folder.path)/Plow/agents/zeta", "id": "k1", "name": "zeta", "running": false},
               {"attach_command": null, "cwd": "\#(folder.path)/Plow/agents/scout-copy", "id": "k3", "name": "scout-copy", "running": false},
               {"attach_command": "kitchen attach --kitchen-id='k2'", "cwd": "\#(folder.path)/Plow/agents/scout", "id": "k2", "name": "kitchen-agents-agents-scout", "running": true}
             ]}
@@ -72,6 +72,7 @@ struct TeamsTests {
 
     private func app(_ kitchen: Kitchen, client: Agents = Agents()) async -> AppModel {
         let app = AppModel(client: client, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.agentsFolder = kitchen.scripts.appending(path: "Plow/agents").path
         await app.enter(.account(.agents))
         return app
     }
@@ -99,6 +100,26 @@ struct TeamsTests {
         #expect(app.shownRow?.id == "u3")
         app.selectedRow = nil
         #expect(app.shownRow?.id == "u1")
+    }
+
+    // `kitchen ls` lists every kitchen on this Mac, other tools' too: only
+    // one in Plow's agents folder, or led by one of the account's agents,
+    // is a team here, and no other is watched as it starts.
+    @Test func anotherToolsKitchenIsNotATeam() async {
+        let app = AppModel(client: Agents(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.agentsFolder = "/Users/me/Plow/agents"
+        await app.refreshAgentList()
+        let review = "20261205T015600Z-17ba"
+        app.stage(teams: [
+            Team(id: "k1", name: review, cwd: "/Users/me/.knightwatch/repos/acme/site/pr-6/4f1c2d/\(review)", running: true, lead: .waiting),
+            Team(id: "k2", name: "gone", cwd: "/Users/me/code/gone", running: false, agentUID: "not-in-the-account"),
+            Team(id: "k3", name: "beside", cwd: "/Users/me/Plow/agents-old/beside", running: false),
+            Team(id: "k4", name: "research", cwd: "/Users/me/Plow/agents/research", running: false),
+            Team(id: "k5", name: "site", cwd: "/Users/me/code/site", running: false, agentUID: "u1"),
+            Team(id: "k6", name: "site-copy", cwd: "/Users/me/code/site-copy", running: false, agentUID: "u1"),
+        ])
+        #expect(app.rows.compactMap { $0.team?.id } == ["k5", "k4", "k6"])
+        #expect(!app.teamsStarting)
     }
 
     // `kitchen ls` says running for a kitchen whose supervisor is up, though

@@ -90,6 +90,7 @@ final class TeamActionsTests {
         kitchen.scripts = URL(filePath: folder)
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
         let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: still)
+        app.agentsFolder = "\(folder)/Plow/agents"
         app.open = { [unowned self] in opened.append($0) }
         return app
     }

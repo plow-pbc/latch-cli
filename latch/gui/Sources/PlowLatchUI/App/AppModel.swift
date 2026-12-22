@@ -867,19 +867,27 @@ final class AppModel {
 
     /// Agent Teams' sections, a place each, none empty: the account's
     /// agents in Plow's order, each with the team on this Mac whose lead it
-    /// is (of several, the lowest kitchen id), then the other teams, by name.
+    /// is (of several, the lowest kitchen id), then the other teams, by name:
+    /// those one of the agents leads or in `agentsFolder`. Other tools make
+    /// kitchens too, which aren't teams here.
     var teamSections: [(place: TeamRow.Place, rows: [TeamRow])] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
             TeamRow.account(agent, teams.filter { $0.agentUID == agent.uid }.min { $0.id < $1.id })
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
-        let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let uids = Set(agentRows.compactMap(\.agent?.uid))
+        let alone = teams.filter { team in
+            !joined.contains(team.id) && (team.agentUID.map(uids.contains) == true || team.cwd.hasPrefix("\(agentsFolder)/"))
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         let byPlace = Dictionary(grouping: agentRows + alone.map(TeamRow.local), by: \.place)
         return TeamRow.Place.allCases.compactMap { place in byPlace[place].map { (place, $0) } }
     }
 
-    /// This Mac's teams (`kitchen ls`), and why the last read failed.
+    /// Where New Team makes a team's folder unless told otherwise.
+    var agentsFolder = TeamSheet().parent
+
+    /// This Mac's kitchens (`kitchen ls`), teams or not, and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
     /// The teams a start or stop is running for, by id.
@@ -898,7 +906,7 @@ final class AppModel {
         }
     }
 
-    var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
+    var teamsStarting: Bool { rows.contains { $0.team.map { [.starting, .waiting].contains($0.lead) } == true } }
 
     /// Reads the teams again until none is starting or waiting, as Agent
     /// Teams does while it shows.

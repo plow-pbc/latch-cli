@@ -340,13 +340,16 @@ nonisolated enum Fixtures {
     static let trioStudio = #"{"agents":[{"cloud_kind":"exe:hermes","created_at":"2026-10-21T17:02:11.204518","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/aspen.vcf","name":"Aspen","number":"+16505550136"},"name":"openclaw-test2","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"a5be0c1d2e3f40516273849506a7b8c9"},{"cloud_kind":null,"created_at":"2026-10-22T09:41:57.880113","failure_code":null,"kind":"own","last_seen_at":null,"line":{"name":null,"number":"+16505550104"},"name":"grok-bot","standing":{"exec_blocked":false,"swarm_id":"@scout:plow.co"},"status":null,"uid":"e1f0d2c3b4a5968778695a4b3c2d1e0f"},{"cloud_kind":"exe:meals-planner","created_at":"2026-10-24T12:15:03.551920","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/willow.vcf","name":"Willow","number":"+16505550171"},"name":"willow-meals","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"77a1b2c3d4e5f60718293a4b5c6d7e8f"}],"host":{"name":"studio","online":true}}"#
     static let trioKitchen = #"{"agents":[{"cloud_kind":"exe:hermes","created_at":"2026-10-21T17:02:11.204518","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/aspen.vcf","name":"Aspen","number":"+16505550136"},"name":"openclaw-test2","standing":{"exec_blocked":true,"swarm_id":null},"status":"running","uid":"a5be0c1d2e3f40516273849506a7b8c9"},{"cloud_kind":null,"created_at":"2026-10-22T09:41:57.880113","failure_code":null,"kind":"own","last_seen_at":null,"line":{"name":null,"number":"+16505550104"},"name":"grok-bot","standing":{"exec_blocked":false,"swarm_id":null},"status":null,"uid":"e1f0d2c3b4a5968778695a4b3c2d1e0f"},{"cloud_kind":"exe:meals-planner","created_at":"2026-10-24T12:15:03.551920","failure_code":null,"kind":"cloud","last_seen_at":null,"line":{"card_url":"https://plow.co/willow.vcf","name":"Willow","number":"+16505550171"},"name":"willow-meals","standing":{"exec_blocked":false,"swarm_id":null},"status":"running","uid":"77a1b2c3d4e5f60718293a4b5c6d7e8f"}],"host":{"name":"pi-kitchen","online":true}}"#
     // `kitchen ls` on studio: grok-bot's team, in the folder `plow setup`
-    // made for it, one with no agent running, and one stopped.
+    // made for it, one with no agent running, and one stopped; and a code
+    // review tool's kitchen, which isn't a team.
     static let teams = [
-        Team(id: "03eb48c3c0faff01", name: "research", cwd: "/Users/morgan/research", running: false),
-        Team(id: "a9b26a9500cb2138", name: "site-main", cwd: "/Users/morgan/code/site", running: true,
+        Team(id: "03eb48c3c0faff01", name: "research", cwd: "/Users/morgan/Plow/agents/research", running: false),
+        Team(id: "a9b26a9500cb2138", name: "site-main", cwd: "/Users/morgan/Plow/agents/site", running: true,
              attachCommand: "kitchen attach --kitchen-id='a9b26a9500cb2138'"),
         Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "/Users/morgan/Plow/agents/grok-bot", running: true,
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
+        Team(id: "5d0c7be1f2a93846", name: "20261205T015600Z-17ba",
+             cwd: "/Users/morgan/.knightwatch/repos/acme/site/pr-6/4f1c2d/20261205T015600Z-17ba", running: false),
     ]
     /// As a New Team leaves it when Claude Code or tmux is missing.
     static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
@@ -760,6 +763,7 @@ package enum SnapshotRunner {
                 with: #""self":false,"online":false,"last_seen_at":null"#)
             func app(_ agents: String) async throws -> AppModel {
                 let app = AppModel(client: FakeLatchClient(), still: true)
+                app.agentsFolder = "/Users/morgan/Plow/agents"
                 app.stage(status: try Fixtures.decode(Fixtures.serving))
                 app.stage(account: try Fixtures.decode(sidecarOffline))
                 app.stage(agents: try Fixtures.decode(agents), standings: [

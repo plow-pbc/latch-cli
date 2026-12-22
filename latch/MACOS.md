@@ -39,9 +39,11 @@ quits. Every other run of the same binary is the CLI and loads no AppKit or
 SwiftUI. The window gets everything it shows from this bundle's own latch,
 run with `--state-dir`, except Agent Teams' teams: those come from the
 separately installed `kitchen` (`kitchen ls`), joined to agents by the uid
-in each team's `.plow/agent.env`, so `--state-dir` doesn't change which of
-this Mac's teams show or can be started and stopped. The window remembers a `--state-dir` it was opened
-with and goes back to it on a launch with no arguments, since macOS's Quit &
+in each team's `.plow/agent.env`. Only a kitchen one of the account's agents
+leads, or in `~/Plow/agents`, shows; other tools make kitchens too. So
+`--state-dir` doesn't change which of this Mac's teams show or can be
+started and stopped. The window remembers a `--state-dir` it was opened with
+and goes back to it on a launch with no arguments, since macOS's Quit &
 Reopen (after Full Disk Access is granted) drops them; opening it with
 `--state-dir` naming latch's default folder forgets it.
 
