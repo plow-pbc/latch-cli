@@ -343,6 +343,8 @@
   };
   const covered = (el) => cover(el) !== null;
 
+  const inputType = (el) => el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
+
   // For a named, masked code, report the preceding number and up to
   // two expiry controls. The host interprets their hints, never values.
   const beforeCode = (el) => {
@@ -354,7 +356,7 @@
       .slice(-3).reverse().map((f) => ({
         autocomplete: f.getAttribute('autocomplete') || '',
         named: f.name.startsWith('cc-') ? f.name : '',
-        number_input: ['text', 'tel', 'number'].includes(f.type),
+        type: inputType(f),
       }));
   };
 
@@ -371,7 +373,7 @@
       // Editable first: a textarea made contenteditable takes its value as
       // text too, which its name and the page's text show.
       tag: el.isContentEditable ? 'editable' : el.localName,
-      type: el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '',
+      type: inputType(el),
       autocomplete: el.getAttribute('autocomplete') || '',
       before_code: beforeCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
@@ -394,7 +396,7 @@
     // A scope or element limit can leave a checkout's password input
     // outside the snapshot while keeping its username and submit button.
     const missing = new Set([...document.querySelectorAll('input[type=password]')]
-      .filter((el) => el.form && !elements.includes(el)).map((el) => el.form));
+      .filter((el) => el.form && visible(el) && !elements.includes(el)).map((el) => el.form));
     return {
       origin: self.origin === 'null' ? 'opaque' : self.origin,
       controls: elements.map((el) => el.isConnected

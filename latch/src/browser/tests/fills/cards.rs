@@ -464,7 +464,11 @@ async fn a_card_with_no_code_fills_only_where_the_page_asks_for_none(engine: &st
         })
         .unwrap()
         .item;
-    for (page, wanted) in [("checkout.html", true), ("checkout.html?nocode", false)] {
+    for (page, wanted) in [
+        ("checkout.html", true),
+        ("checkout.html?bare", true),
+        ("checkout.html?nocode", false),
+    ] {
         h.call("open", json!({"url": format!("{local}/{page}")}))
             .await
             .unwrap();

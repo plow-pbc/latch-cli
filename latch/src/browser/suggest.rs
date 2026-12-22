@@ -117,14 +117,14 @@ const IDENTITY_TOKENS: [(&str, &str); 17] = [
     ("bday", "date of birth"),
 ];
 
-/// Which of a card's `CARD_NEEDS` the page's own hints ask for. A page with
-/// no hints asks for nothing it can be held to.
+/// Which card fields the page requests by token or a recognized masked code.
 pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
     let mut asked = Vec::new();
     for control in controls.iter().filter(|c| c.eligible()) {
         let labels: &[&'static str] = match control.token() {
             Some("cc-number") => &["number"],
             Some("cc-csc") => &["code"],
+            None if control.masked_card_code() => &["code"],
             Some("cc-exp") => &["expiry month", "expiry year"],
             Some("cc-exp-month") => &["expiry month"],
             Some("cc-exp-year") => &["expiry year"],
@@ -187,11 +187,15 @@ fn autofill(field: &Value) -> Hint {
     }
 }
 
+fn card_input(kind: &str) -> bool {
+    matches!(kind, "text" | "tel" | "number")
+}
+
 fn follows_number(found: &Value) -> bool {
     for field in found["before_code"].as_array().into_iter().flatten() {
         match autofill(field).field.as_deref() {
             Some("cc-exp" | "cc-exp-month" | "cc-exp-year") => continue,
-            Some("cc-number") => return field["number_input"] == true,
+            Some("cc-number") => return card_input(field["type"].as_str().unwrap_or_default()),
             _ => return false,
         }
     }
@@ -792,22 +796,15 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
             Ok(token.filter(|t| *t != "one-time-code").map(str::to_string))
         }
         Role::CardSecret(wanted) => {
-            let shape_ok = control.tag == "input"
-                && matches!(control.kind.as_str(), "text" | "tel" | "number");
-            if !(shape_ok || wanted == "cc-csc" && control.masked_card_code()) {
-                let extra = if wanted == "cc-csc" {
-                    " or a masked card security code field"
-                } else {
-                    ""
+            let standard = control.tag == "input" && card_input(&control.kind);
+            if !(standard || wanted == "cc-csc" && control.masked_card_code()) {
+                let kind = match control.tag.as_str() {
+                    "input" => format!("{} input", control.kind),
+                    tag => tag.to_string(),
                 };
                 return Err(format!(
-                    "{} is a {}. Expected a text, tel or number input{extra}",
-                    control.reference,
-                    if control.tag == "input" {
-                        format!("{} input", control.kind)
-                    } else {
-                        control.tag.clone()
-                    }
+                    "{} is a {kind}, not a {wanted} field",
+                    control.reference
                 ));
             }
             if let Some(t) = token.filter(|t| *t != wanted) {
@@ -1054,11 +1051,11 @@ mod tests {
         let masked = input("e1", "password", "billing cc-csc");
         let user = input("e2", "text", "username");
         let mut checkout = [user, masked.clone(), submit("pay")];
-        assert!(suggest(&login(), "o1", &checkout).is_empty());
-        assert!(!offers(&checkout).contains(&"username_only"));
-        checkout[1].unusable = Some("read-only".into());
-        assert!(suggest(&login(), "o1", &checkout).is_empty());
-        assert!(!offers(&checkout).contains(&"username_only"));
+        for reason in [None, Some("read-only".into())] {
+            checkout[1].unusable = reason;
+            assert!(suggest(&login(), "o1", &checkout).is_empty());
+            assert!(!offers(&checkout).contains(&"username_only"));
+        }
         checkout[0].missing_password = true;
         assert!(suggest(&login(), "o1", &checkout[..1]).is_empty());
         for label in ["code", "cvv", "security code"] {
