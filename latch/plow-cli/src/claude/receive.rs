@@ -42,7 +42,7 @@ pub async fn run(
     }
     tokio::join!(source.watch(), async {
         if let Some(taken) = &taken {
-            until_ok(|| keep(&*source, &receiving, taken)).await;
+            until_ok(|| std::future::ready(keep(&receiving, taken))).await;
         }
         deliver(&*source, &receiving, &inbox, made).await
     });
@@ -71,13 +71,14 @@ async fn deliver(
             }
         };
         for chat in &chats {
-            let cursor = cursors.get(&chat.uid).cloned().flatten();
-            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
+            let handed = cursors.get(&chat.uid).map_or(&[][..], Vec::as_slice);
+            let Ok(messages) = source.after(&chat.uid, handed).await else {
                 continue;
             };
-            let Some(last) = messages.last().map(|message| message.uid.clone()) else {
+            if messages.is_empty() {
                 continue;
-            };
+            }
+            let uids: Vec<String> = messages.iter().map(|m| m.uid.clone()).collect();
             let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
@@ -85,17 +86,17 @@ async fn deliver(
                     waiting.push((message, files));
                 }
             }
-            if let Some((newest, _)) = waiting.last() {
-                // The newest message's identity, so the same turn offered
-                // again, by this server or the next, is known as taken.
-                let id = format!("{}/{}", newest.chat_uid, newest.uid);
+            if !waiting.is_empty() {
+                // Every message it passes, so the next server knows what
+                // was taken, and not what arrived among them since.
+                let id = format!("{}/{}", chat.uid, uids.join(","));
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
                 inbox.deliver(Turn { id, text }).await;
             }
             // Nothing later is offered until the cursor is kept: the
             // plugin knows only the last turn it took.
-            until_ok(|| std::future::ready(receiving.advance(&chat.uid, &last))).await;
+            until_ok(|| std::future::ready(receiving.advance(&chat.uid, &uids))).await;
         }
         // After the messages, so a reaction comes after the one it is on.
         for (event, message) in reactions.drain(..) {
@@ -113,19 +114,14 @@ async fn deliver(
 
 /// Keeps the cursor of `taken`, a turn the session took from a server that
 /// ended before keeping it: what came since is then a turn without it.
-async fn keep(source: &impl Source, receiving: &Receiving, taken: &str) -> Result<(), Failure> {
-    let chats = source.chats().await?;
-    let Some((chat, uid)) = taken.split_once('/') else {
-        return Ok(());
-    };
-    if !chats.iter().any(|known| known.uid == chat) {
-        return Ok(());
-    }
-    let cursor = receiving.cursors().get(chat).cloned().flatten();
-    let after = source.after(chat, cursor.as_deref()).await?;
-    match after.iter().any(|message| message.uid == uid) {
-        true => receiving.advance(chat, uid),
-        false => Ok(()),
+fn keep(receiving: &Receiving, taken: &str) -> Result<(), Failure> {
+    match taken.split_once('/') {
+        // A reaction's turn has its event after another `/`.
+        Some((chat, uids)) if !uids.contains('/') => {
+            let uids: Vec<String> = uids.split(',').map(str::to_owned).collect();
+            receiving.advance(chat, &uids)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -169,7 +165,7 @@ async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<()
     let mut cursors = std::collections::BTreeMap::new();
     for chat in source.chats().await? {
         let newest = source.newest(&chat.uid).await?;
-        cursors.insert(chat.uid, newest);
+        cursors.insert(chat.uid, newest.into_iter().collect());
     }
     receiving.begin(cursors)
 }

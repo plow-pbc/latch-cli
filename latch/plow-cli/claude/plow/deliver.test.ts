@@ -12,7 +12,7 @@ const connected = (on: Hooks) => {
   on('mcp.connect', () => ({ value: { isConnected: true, server: 'plugin:plow:plow' } }))
 }
 
-const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ protocol: 2, ...value }) }] } })
+const answer = (value: object) => ({ value: { content: [{ type: 'text', text: JSON.stringify({ protocol: 3, ...value }) }] } })
 
 // The inbox as `plow mcp claude` answers it: the first of `turns` handed out
 // on every ask until it is acknowledged; what was submitted and acknowledged.
@@ -23,7 +23,7 @@ const inbox = (on: Hooks, turns: { id: string; text: string }[], drops = 0) => {
   on('state.set', (_, e, next) => (seen.order.push('record'), next(e)))
   on('mcp.call', (_, e) => {
     const args = e.args as { op: string; id?: string; protocol: number; last?: unknown }
-    expect([e.server, e.tool, args.protocol]).toEqual(['plugin:plow:plow', 'inbox', 2])
+    expect([e.server, e.tool, args.protocol]).toEqual(['plugin:plow:plow', 'inbox', 3])
     seen.lasts.push(args.last)
     if (args.op === 'ack') {
       seen.acked.push(args.id!)
@@ -57,7 +57,7 @@ test('each turn is submitted once and acknowledged', async ($, on) => {
 
 test('a turn handed out again after a reload is acknowledged, not submitted twice', async ($, on) => {
   const clock = mock.clock(on)
-  on('state.get', () => ({ value: { value: { shape: 'last-1', value: 't-1' }, version: 1 } }))
+  on('state.get', () => ({ value: { value: { shape: 'last-2', value: 't-1' }, version: 1 } }))
   const seen = inbox(on, [{ id: 't-1', text: 'x' }])
   await start($, on)
   await clock.advance(1_000)
@@ -124,14 +124,14 @@ test('a protocol the server does not speak is told with the fix', async ($, on) 
   const clock = mock.clock(on)
   connected(on)
   const notices: string[] = []
-  const error = { code: 'protocol_mismatch', message: "plow's plugin in this session speaks protocol 2, and its server speaks 3." }
+  const error = { code: 'protocol_mismatch', message: "plow's plugin in this session speaks protocol 3, and its server speaks 4." }
   on('mcp.call', () => ({ value: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error }) }] } }))
   on('ui.status', () => ({ value: undefined }))
   on('ui.toast', () => ({ value: undefined }))
   on('prompt.submit', (_, e) => (notices.push(e.text), { text: e.text, origin: e.origin }))
   await start($, on)
   await clock.advance(30_000)
-  expect(notices).toEqual([expect.stringContaining('its server speaks 3')])
+  expect(notices).toEqual([expect.stringContaining('its server speaks 4')])
   expect(notices[0]).toContain('restart it the same way')
 })
 

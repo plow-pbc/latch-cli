@@ -111,6 +111,17 @@ impl Stub {
         message
     }
 
+    /// Adds an inbound message that reached Plow after `cht_1`'s newest one
+    /// but was sent before it: history, sorted by when each was sent, holds
+    /// it second newest.
+    pub fn inbound_late(&self, body: &str) -> Value {
+        let message = self.inbound(body);
+        let mut state = self.state.lock().unwrap();
+        let newest = state.messages.len() - 1;
+        state.messages.swap(newest - 1, newest);
+        message
+    }
+
     /// Adds an inbound message from the owner to `cht_1`'s history with a
     /// file, `name` holding `bytes`, linked as Plow links it: a signed path
     /// below the API's base.

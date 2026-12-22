@@ -2,9 +2,9 @@
 //! read through Plow's API, and Plow's WebSocket ringing when to read again.
 //!
 //! The socket says which chat changed; only a changed chat is read, newest
-//! page first, back to its cursor. A reconnect marks every chat changed, so
-//! what came while the socket was down is read too, but for reactions:
-//! one added while the socket was down is never handed over.
+//! page first, back to what was handed over. A reconnect marks every chat
+//! changed, so what came while the socket was down is read too, but for
+//! reactions: one added while the socket was down is never handed over.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -133,32 +133,38 @@ impl Source for Live {
         Ok(chats)
     }
 
-    async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
+    async fn after(&self, chat: &str, handed: &[String]) -> Result<Vec<Message>, Failure> {
         let Some(ring) = self.changed.lock().unwrap().chats.get(chat).copied() else {
             return Ok(Vec::new());
         };
         let client = self.client().await?;
-        // Newest first, page by page, back to the cursor. A cursor no longer
-        // in the chat's history leaves only the newest page.
+        // Newest first, page by page, back to one with a message handed
+        // over, and one page more unless that one had them all: a late one
+        // may be anywhere among them. When the chat's history no longer has
+        // any, only the newest page is left.
+        let known = |m: &api::Message| handed.contains(&m.uid);
         let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
+        let mut found = 0;
         loop {
             let page = client.read(chat, Some(PAGE), before.as_deref()).await?;
-            let at = cursor.and_then(|cursor| page.messages.iter().position(|m| m.uid == cursor));
-            messages.extend(page.messages.into_iter().take(at.unwrap_or(usize::MAX)));
+            messages.extend(page.messages);
             if before.is_none() {
                 newest = messages.len();
             }
-            match (at, page.next_before) {
-                (Some(_), _) => break,
-                (None, Some(next)) => before = Some(next),
-                (None, None) => {
-                    if cursor.is_some() {
-                        messages.truncate(newest);
-                    }
-                    break;
-                }
+            let had = found;
+            found = messages.iter().filter(|m| known(m)).count();
+            before = page.next_before;
+            let all = found > 0 && found == handed.len();
+            if had > 0 || all || before.is_none() {
+                break;
             }
         }
+        match messages.iter().rposition(known) {
+            Some(oldest) => messages.truncate(oldest),
+            None if !handed.is_empty() => messages.truncate(newest),
+            None => {}
+        }
+        messages.retain(|m| !known(m));
         if messages.is_empty() {
             let mut changed = self.changed.lock().unwrap();
             if changed.chats.get(chat) == Some(&ring) {

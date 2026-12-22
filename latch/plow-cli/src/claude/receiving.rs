@@ -3,7 +3,7 @@
 //!
 //! The folder a session runs in is the agent's identity there. Each
 //! (folder, API base, agent) has two files in `<home>/claude/receive/`,
-//! named by a digest of the three: `<key>.lock` and `<key>.json`.
+//! named by a digest of the three: `<key>.lock` and `<key>.v2.json`.
 //!
 //! The first `plow mcp claude` to start in a folder takes an exclusive OS
 //! lock on `<key>.lock` and holds it for as long as its process runs; the OS
@@ -11,7 +11,7 @@
 //! every chat of the agent; a server that finds the lock taken never
 //! receives.
 //!
-//! `<key>.json` keeps each chat's cursor (the last message handed over,
+//! `<key>.v2.json` keeps each chat's cursor (the last messages handed over,
 //! acknowledged), written only by the lock's holder: the next session to
 //! take the lock carries on where the last one stopped.
 
@@ -27,11 +27,15 @@ use sha2::{Digest, Sha256};
 
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
-type Cursors = BTreeMap<String, Option<String>>;
+type Cursors = BTreeMap<String, Vec<String>>;
+
+/// How many messages a chat's cursor keeps: one more of Plow's largest pages
+/// than the two read again, so a message it forgot is older than those.
+const KEPT: usize = 300;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
-    /// Each chat's cursor; none for a chat to deliver from its first message.
+    /// Each chat's cursor; empty for a chat to deliver from its first message.
     cursors: Cursors,
 }
 
@@ -110,7 +114,7 @@ impl Receiving {
         (lock.set_len(0))
             .and_then(|()| lock.write_all(holder.to_string().as_bytes()))
             .map_err(|e| broken(&path, e))?;
-        let file = self.home.join(format!("{key}.json"));
+        let file = self.home.join(format!("{key}.v2.json"));
         let record = read(&file)?;
         let fresh = record.is_none();
         *self.held.lock().unwrap() = Some(Held {
@@ -142,13 +146,17 @@ impl Receiving {
         Ok(())
     }
 
-    /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
+    /// Move `chat`'s cursor past `ids`. A cursor that can't be written stays
     /// where it was.
-    pub fn advance(&self, chat: &str, id: &str) -> Result<(), Failure> {
+    pub fn advance(&self, chat: &str, ids: &[String]) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
-        cursors.insert(chat.into(), Some(id.to_owned()));
+        let kept = cursors.entry(chat.into()).or_default();
+        // A turn taken from an earlier server may be kept already.
+        kept.retain(|id| !ids.contains(id));
+        kept.extend_from_slice(ids);
+        kept.drain(..kept.len().saturating_sub(KEPT));
         let record = Record { cursors };
         write(&held.file, &record)?;
         held.cursors = record.cursors;
@@ -172,7 +180,7 @@ fn in_use() -> Failure {
 /// this returns.
 pub fn seed(home: &Path, folder: &Path, base: &str, agent: &str) -> Result<(), Failure> {
     let dir = home.join("claude").join("receive");
-    let file = dir.join(format!("{}.json", key(folder, base, agent)));
+    let file = dir.join(format!("{}.v2.json", key(folder, base, agent)));
     std::fs::create_dir_all(&dir).map_err(|e| broken(&dir, e))?;
     // Published whole, and never over a record a receiver already keeps.
     let bytes = serde_json::to_vec(&Record::default()).expect("a record is JSON");
@@ -284,7 +292,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
         here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", "m1").unwrap();
+        here.advance("c1", &["m1".into()]).unwrap();
         let there = Receiving::new(home.path());
         there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
         assert_eq!(there.cursors(), Cursors::new());

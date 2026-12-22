@@ -17,8 +17,8 @@ use super::source::{self, Source};
 use crate::failure::{FAILED, Failure, NEEDS_SETUP, RECEIVING_OFF, USAGE};
 
 /// The inbox exchange's version; the plugin's module must speak the same.
-/// 2: the plugin sets up the session's latch as the agent.
-const PROTOCOL: u64 = 2;
+/// 3: a turn's id names every message it passes.
+const PROTOCOL: u64 = 3;
 /// How a tool call's `_meta` id starts when a plugin made it; a model's
 /// call never does, and nothing the model can reach sets it.
 const PLUGIN_CALL: &str = "toolu_plugin_";
@@ -1005,6 +1005,63 @@ mod tests {
         assert_eq!(bodies, sent, "{text}");
     }
 
+    /// Plow sorts a chat by when each message was sent, and someone's may
+    /// reach it after the agent's own later one.
+    #[tokio::test]
+    async fn a_message_sent_before_the_agents_own_but_arriving_after_it_is_a_turn_once() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        connected(&stub, &mut agent).await;
+        let asked = stub.inbound("May it approve these?");
+        let send = json!({"chat": CHAT, "text": "Sent to the guest."});
+        agent.tool("send_message", send, "toolu_1").await;
+        // Read with the agent's own message after it, so past both.
+        stub.push(&asked);
+        assert!(agent.take().await.unwrap().contains(">May it"));
+
+        stub.push(&stub.inbound_late("Yes it can."));
+        let text = agent.take().await.expect("the late message is a turn");
+        assert!(text.contains(">Yes it can.<"), "{text}");
+        assert!(!text.contains(">May it"), "{text}");
+        let none = json!({"op": "next", "wait": 3});
+        assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
+        // Nor does the next server in the folder hand any of them over again.
+        agent.end().await;
+        let mut next = Session::on(home.path(), live(&stub), false).await;
+        assert!(next.take().await.unwrap().starts_with("Plow: this session"));
+        stub.push(&stub.inbound("Thanks."));
+        let text = next.take().await.unwrap();
+        assert!(text.contains(">Thanks.<"), "{text}");
+        assert_eq!(text.matches("<plow-message ").count(), 1, "{text}");
+    }
+
+    /// The newest page ends on the late message, or just before it.
+    #[tokio::test]
+    async fn a_late_message_at_the_newest_pages_end_still_arrives() {
+        use crate::claude::stub::Stub;
+        for since in [98, 99] {
+            let stub = Stub::start("");
+            let home = tempfile::tempdir().unwrap();
+            let mut agent = Session::on(home.path(), live(&stub), false).await;
+            connected(&stub, &mut agent).await;
+            for body in ["first", "second"] {
+                stub.push(&stub.inbound(body));
+                assert!(agent.take().await.unwrap().contains(body));
+            }
+            stub.inbound_late("late");
+            let mut last = Value::Null;
+            for n in 1..=since {
+                last = stub.inbound(&format!("number {n}"));
+            }
+            stub.push(&last);
+            let text = agent.take().await.unwrap();
+            assert!(text.contains(">late<"), "{since}: {text}");
+            assert_eq!(text.matches("<plow-message ").count(), since + 1, "{text}");
+        }
+    }
+
     /// Without a credential, Plow's tools say so and the server keeps serving.
     #[tokio::test]
     async fn without_a_credential_the_tools_answer_no_credential() {
@@ -1165,6 +1222,13 @@ mod tests {
         say(chats.path(), "c1", "m2", "inbound", "book it");
         let taken = first.offered().await;
         first.end().await;
+        // Sent before the taken one, but arriving after it was taken.
+        say(chats.path(), "c1", "late", "inbound", "for two");
+        let path = chats.path().join("c1.jsonl");
+        let history = fs::read_to_string(&path).unwrap();
+        let mut lines: Vec<&str> = history.lines().collect();
+        lines.swap(1, 2);
+        fs::write(&path, lines.join("\n") + "\n").unwrap();
         say(chats.path(), "c1", "m3", "inbound", "thanks");
         // Another chat's turn, taken first, doesn't hide the one before.
         say(chats.path(), "c0", "n1", "inbound", "a new chat");
@@ -1183,6 +1247,7 @@ mod tests {
         let mut third = Session::bare(home.path(), source, false);
         let (answer, _) = third.plugin(ask(other)).await;
         let text = answer["turn"]["text"].as_str().unwrap();
+        assert!(text.contains(">for two<"), "{text}");
         assert!(text.contains(">thanks<"), "{text}");
         assert!(!text.contains(">book it<"), "{text}");
     }
