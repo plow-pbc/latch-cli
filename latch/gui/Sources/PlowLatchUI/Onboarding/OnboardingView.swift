@@ -137,7 +137,11 @@ struct OnboardingPrimaryButton: View {
         Button { flow.primary() } label: {
             HStack(spacing: 8) {
                 Text(flow.primaryTitle)
-                Image(systemName: "arrow.right").accessibilityHidden(true)
+                if flow.starting {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else {
+                    Image(systemName: "arrow.right").accessibilityHidden(true)
+                }
             }
         }
         .buttonStyle(PrimaryButtonStyle())
