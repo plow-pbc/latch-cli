@@ -149,8 +149,17 @@ owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
 Apple Events, local browsing allowed for it in `host.json` (Safari
 reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
 allows it for Safari's sessions alone, and Chrome and Camoufox stay off
-the local network. It also needs the Mac **unlocked**: on a locked
-screen `open` is `screen_locked`. It has no screenshots, downloads or
+the local network. Safari bypasses latch's network proxy, so latch cannot
+restrict where a filled password goes. Vault fill returns `fill_refused`.
+
+The gatekeeper judges opening Safari, even a blank window, because it keeps
+the display awake. Start with the Mac **unlocked**. Each session keeps
+the display
+awake until it closes or times out, even on battery. This prevents idle
+display sleep but cannot unlock the Mac, override a manual lock or keep
+a closed laptop awake. On a locked screen, `open` returns `screen_locked`.
+
+Safari has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.
 
 ## Calling from the host itself
@@ -424,9 +433,12 @@ exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
 rule denies. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
-URL` or `tab new URL` on another site) and downloads run unjudged. Judged,
+URL` or `tab new URL` on another site) and downloads run unjudged unless
+the call starts Safari. Judged,
 each before anything of it reaches the page:
 
+- starting Safari, including its display hold and the initial site origin, even
+  when Safari is the default engine;
 - each plan (`do`) and each `act`: its steps as written with each
   step's values, the page it starts on (URL and title), the sites it
   names and the vault items it may fill (kind, title and saved sites).
@@ -725,8 +737,12 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 - **A hard block is not a challenge.** A challenge has something to click
   or type (a CAPTCHA, "confirm you are human", a code prompt); a hard
   block ("You have been blocked", "Access denied", a check that never
-  finishes) has nothing, and often loads like any page. Neither a retry
-  of the same URL nor a wait gets through it: stop and tell the owner.
+  finishes) has nothing, and often loads like any page. If Camoufox
+  or Chrome shows a hard block
+  and the owner authorized their signed-in Safari for this task, close
+  the session and retry the page once with `open --engine safari` on
+  the same Mac. Otherwise, or if still blocked, stop and tell the owner.
+  Do not bypass a CAPTCHA or repeat a submitted action.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
