@@ -214,7 +214,7 @@ bundle, into the state folder:
 On each launch the app sees to what it needs, a step at a time: its own
 install, if unfinished, then `latch clis NAME` (internal,
 `src/update/clis.rs`) for each program its teams run on. Until onboarding is
-done it waits for them behind Welcome's Plow mark, with one line for the step;
+done it waits for them behind Welcome's Plow mark, with one line for the phase;
 a failure shows there with Try Again and, for a team program, Continue.
 Otherwise they install in the background and a failure shows in Settings with
 Retry. A latch built from a checkout installs none of them.

@@ -128,6 +128,12 @@ struct UpdateTests {
         #expect(client.calls.suffix(2) == ["claude", "claude"])
     }
 
+    /// The line changes with each phase and names no internal tool.
+    @Test func setupSaysOneLineForEachPhase() {
+        let teams = "Setting up Agent Teams…"
+        #expect(AppModel.SetupStep.allCases.map(\.line) == ["Installing the browser…", teams, teams, teams, "Installing Claude Code…"])
+    }
+
     /// A latch built from a checkout installs no tools: setup is over, with
     /// nothing to say.
     @Test func aDevBuildIsNotHeldOnTheLoadingScreen() async {

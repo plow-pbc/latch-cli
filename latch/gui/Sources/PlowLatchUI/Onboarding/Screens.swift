@@ -10,6 +10,7 @@ struct WelcomeView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var start = Date.now
     @State private var settled = false
+    private static let title = Font.system(.largeTitle, weight: .semibold)
 
     var body: some View {
         Group {
@@ -37,29 +38,42 @@ struct WelcomeView: View {
             EntranceMark(frame: frame, breathing: breathing)
                 .padding(.top, 70)
             Spacer(minLength: 0)
-            VStack(spacing: 2) {
-                Text("Keep your passwords.")
-                Text("Lose the busywork.").foregroundStyle(Brand.volt)
+            Group {
+                if let setup = app.loading {
+                    SetupProgress(setup: setup, title: Self.title).padding(.horizontal, 56)
+                } else {
+                    VStack(spacing: 2) {
+                        Text("Keep your passwords.")
+                        Text("Lose the busywork.").foregroundStyle(Brand.volt)
+                    }
+                    .font(Self.title)
+                    .multilineTextAlignment(.center)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
             }
-            .font(.system(.largeTitle, weight: .semibold))
-            .multilineTextAlignment(.center)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             .opacity(frame.tagline)
             .offset(y: frame.taglineOffset)
             Spacer(minLength: 0)
             HStack {
-                if let setup = app.loading {
-                    SetupProgress(setup: setup)
-                } else {
-                    Spacer()
+                if app.loading?.error != nil, app.loading?.step != .app {
+                    Button("Continue") { app.continueWithoutTeams() }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Brand.muted)
+                }
+                Spacer()
+                if app.loading == nil {
                     OnboardingPrimaryButton(flow: flow)
+                } else if app.loading?.error != nil {
+                    Button("Try Again") { Task { await app.setUp() } }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .keyboardShortcut(.defaultAction)
                 }
             }
             .opacity(frame.button)
             .offset(y: frame.buttonOffset)
             .padding(.horizontal, 28)
-            .frame(minHeight: OnboardingFooter.height)
+            .frame(height: OnboardingFooter.height)
         }
     }
 }

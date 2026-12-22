@@ -1089,7 +1089,7 @@ package enum SnapshotRunner {
             // an app opened on the disk image itself.
             let offline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
-            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("claude", .init(step: .claude)),
+            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("teams", .init(step: .tmux)), ("claude", .init(step: .claude)),
                                                       ("app-failed", .init(step: .app, error: offline)), ("claude-failed", .init(step: .claude, error: offline))]
             for (name, setup) in setups {
                 let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
@@ -1100,7 +1100,7 @@ package enum SnapshotRunner {
                 try await render(OnboardingView(entranceTime: 10).environment(app), size: Brand.windowSize, dark: dark,
                                  file: output.appending(path: "28-setup-\(name)-\(dark ? "dark" : "light").png"))
                 guard setup.step == .app else { continue }
-                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: setup.error == nil ? 80 : 190),
+                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: setup.error == nil ? 120 : 170),
                                  dark: dark, file: output.appending(path: "28-setup-\(name)-sheet-\(dark ? "dark" : "light").png"))
             }
             try await renderAlert(InstallPlace.moveAlert(), dark: dark, file: output.appending(path: "28-move-to-applications-\(dark ? "dark" : "light").png"))
