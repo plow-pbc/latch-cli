@@ -164,11 +164,11 @@ private struct Row: View {
                 }
             }
             Spacer(minLength: 0)
-            if let team = row.team { TeamState(running: team.running).font(.caption) }
+            if let team = row.team { TeamState(team: team).font(.caption) }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, under, row.team.map { $0.running ? "Running" : "Stopped" }].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([name, under, row.team?.state].compactMap { $0 }.joined(separator: ", "))
     }
 
     static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }
@@ -186,7 +186,13 @@ private struct TeamSection: View {
             LabeledContent {
                 TeamActions(team: team)
             } label: {
-                TeamState(running: team.running)
+                TeamState(team: team)
+                switch team.problem {
+                case nil: EmptyView()
+                case .neverStarted?: Text("Its lead never started. Click Start to try again. If it can't start, Plow says why.")
+                case .exited?: Text("Its lead has exited. Click Start to bring it back.")
+                case let .unchecked(error)?: ErrorText(error: error, said: "Kitchen couldn't say whether its lead is running.")
+                }
             }
             HStack {
                 Spacer()
@@ -227,12 +233,12 @@ private struct TeamActions: View {
 }
 
 private struct TeamState: View {
-    var running: Bool
+    var team: Team
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(running ? Color.green : Color.secondary).frame(width: 7, height: 7)
-            Text(running ? "Running" : "Stopped").foregroundStyle(.secondary)
+            Circle().fill(team.running ? Color.green : team.problem == nil ? Color.secondary : Color.orange).frame(width: 7, height: 7)
+            Text(team.state).foregroundStyle(.secondary)
         }
     }
 }

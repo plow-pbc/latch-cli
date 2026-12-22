@@ -942,7 +942,7 @@ final class AppModel {
         guard let kitchen else { return }
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
         await refreshTeams()
-        guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
+        guard let now = teams?.first(where: { $0.id == team.id }), now.running || now.problem != nil else { return }
         let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
         await refreshTeams()
         if case let .failure(error)? = restarted { throw error }

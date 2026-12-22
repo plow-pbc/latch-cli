@@ -55,6 +55,7 @@ final class TeamActionsTests {
         var kitchen: Kitchen {
             Kitchen(run: { run in
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
+                if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"idle"}]}"#.utf8) }
                 return self.state.withLock { state in
                     state.runs.append(run)
                     if run.arguments == ["open", "--detach", "--no-wait"], let folder = run.folder {

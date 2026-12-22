@@ -6,6 +6,8 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     var name: String
     /// Its folder.
     var cwd: String
+    /// Its lead is live. `kitchen ls` calls a kitchen running while its
+    /// supervisor is, lead or none, so `Kitchen.teams` checks the lead too.
     var running: Bool
     /// The shell command that shows its lead in a terminal; nil while it's
     /// stopped or has no session to show.
@@ -13,6 +15,28 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The agent its lead speaks as, for a folder, wherever it is, with
     /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
+    /// Why it isn't running though its supervisor is; nil once stopped.
+    var problem: Problem? = nil
+
+    private enum CodingKeys: CodingKey { case id, name, cwd, running, attachCommand }
+
+    enum Problem: Equatable {
+        /// Its supervisor is up with no lead, as when Claude Code or tmux
+        /// was missing as it opened.
+        case neverStarted
+        case exited
+        /// Kitchen couldn't say whether its lead is live.
+        case unchecked(LatchError)
+    }
+
+    /// Its state in a word or two.
+    var state: String {
+        switch problem {
+        case nil: running ? "Running" : "Stopped"
+        case .neverStarted?, .exited?: "Not running"
+        case .unchecked?: "Can't tell"
+        }
+    }
 
     /// The uid on the `# plow-agent-uid:` line of credential `file` (a
     /// folder's `.plow/agent.env`), which latch writes with the credential;
@@ -46,12 +70,39 @@ nonisolated struct Kitchen: Sendable {
 
     private struct Listed: Decodable { var kitchens: [Team] }
 
+    private struct Status: Decodable {
+        struct Agent: Decodable { var name: String; var state: String }
+        var agents: [Agent]
+    }
+
     /// `kitchen ls`: every team on this Mac, running or not, each with
-    /// the agent its lead speaks as.
+    /// the agent its lead speaks as, and whether that lead is live.
     func teams() async throws -> [Team] {
         var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
         for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: "\(teams[i].cwd)/.plow/agent.env") }
+        // At once: a busy supervisor takes seconds to answer.
+        try await withThrowingTaskGroup(of: (Int, Team.Problem?).self) { group in
+            for (i, team) in teams.enumerated() where team.running {
+                group.addTask { (i, try await problem(of: team)) }
+            }
+            for try await (i, problem) in group {
+                teams[i].problem = problem
+                teams[i].running = problem == nil
+            }
+        }
         return teams
+    }
+
+    /// What `kitchen status` says is wrong with the lead (kitchen's `sous`)
+    /// of a team whose supervisor is running; nil when it's live.
+    private func problem(of team: Team) async throws -> Team.Problem? {
+        do {
+            let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
+            guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }
+            return lead.state == "exited" ? .exited : nil
+        } catch let error as LatchError {
+            return .unchecked(error)
+        }
     }
 
     /// Starts a stopped team in the background, back with its saved
