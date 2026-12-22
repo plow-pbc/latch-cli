@@ -229,8 +229,7 @@ struct OnboardingFlowTests {
         let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), still: true)
         let flow = app.stage(.start)
         let button = NSHostingView(rootView: OnboardingPrimaryButton(flow: flow))
-        func spins(_ view: NSView) -> Bool { view is NSProgressIndicator || view.subviews.contains(where: spins) }
-        func shown() -> Bool { button.layoutSubtreeIfNeeded(); return spins(button) }
+        func shown() -> Bool { button.layoutSubtreeIfNeeded(); return views(in: button).contains { $0 is NSProgressIndicator } }
         #expect(!shown())
         flow.starting = true
         await waitUntil(within: .seconds(10), shown)
