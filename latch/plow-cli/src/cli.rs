@@ -111,10 +111,10 @@ pub enum InstallTool {
 pub struct InstallArgs {
     #[command(flatten)]
     pub scope: ScopeArgs,
-    /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone
+    /// Only write the plugin's files and say where, for a harness to load with --plugin-dir; Claude Code's config is left alone, but for the trust --new-agent-folder adds
     #[arg(long, conflicts_with = "scope")]
     pub files_only: bool,
-    /// With --files-only: the folder of an agent just made there, its credential in the folder's .plow: writes the plugin in that .plow and the folder's .kitchen.json, as plow setup does, and its first session there receives what was said to it since it was made. Without a credential in .plow (a team without a line), plow writes only .kitchen.json: the lead and cooks run without the plow plugin and share signed-out latch state in .plow/cooks/latch
+    /// With --files-only: the folder of an agent just made there, its credential in the folder's .plow: writes the plugin in that .plow and the folder's .kitchen.json, as plow setup does, and its first session there receives what was said to it since it was made. Without a credential in .plow (a team without a line), plow writes only .kitchen.json: the lead and cooks run without the plow plugin and share signed-out latch state in .plow/cooks/latch. For a folder in ~/Plow/agents, also marks ~/Plow/agents as trusted in Claude Code's config, once
     #[arg(long, requires = "files_only", conflicts_with = "scope")]
     pub new_agent_folder: Option<PathBuf>,
     /// With --new-agent-folder, before the agent is made: write nothing; confirm this plow supports --new-agent-folder, and refuse a plow setup unfinished in the folder
@@ -209,6 +209,10 @@ pub struct SendArgs {
     /// What to send; `-` reads it from stdin. May be left out with --file
     #[arg(value_name = "TEXT", required_unless_present = "files")]
     pub text: Option<String>,
+
+    /// Check for newer inbound messages after this ID. If found, return sent=false and newer instead of sending
+    #[arg(long, value_name = "MESSAGE")]
+    pub read_through: Option<String>,
 
     /// A file to send with it, up to four: a photo, video, audio or document
     #[arg(long = "file", value_name = "PATH")]

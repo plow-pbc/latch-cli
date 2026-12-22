@@ -310,10 +310,13 @@ pub enum Command {
     /// before a --client-only install replaces or removes an app
     #[command(hide = true)]
     MayUpdate,
-    /// Internal: the app's check that kitchen and plow are installed and
-    /// current, each from its own signed releases
+    /// Internal: the app's check that a program its teams run on is
+    /// installed and current, or (`check`) of what a team still lacks
     #[command(hide = true)]
-    Clis,
+    Clis {
+        #[arg(value_parser = ["kitchen", "plow", "tmux", "claude", "check"])]
+        name: String,
+    },
     /// Internal: on a Mac, install.sh's check that FILE is signed, by
     /// FILE.minisig, with the release key it carries, as release TAG
     #[command(hide = true)]

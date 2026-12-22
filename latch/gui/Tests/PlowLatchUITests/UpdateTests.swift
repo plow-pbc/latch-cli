@@ -4,13 +4,12 @@ import Testing
 @testable import PlowLatchUI
 
 /// A latch whose `update --check` says a newer build is published, and
-/// whose `update` and `clis` answer as scripted; it counts them.
+/// whose `update` answers as scripted; it counts them.
 final class UpdatingClient: LatchClient, @unchecked Sendable {
     private let counted = Mutex<[String]>([])
     var calls: [String] { counted.withLock { $0 } }
     var check = Fixtures.updateAvailable
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
-    var cliResult: Result<Clis, LatchError> = .success(Clis(clis: []))
 
     func updateCheck() async throws -> UpdateCheck {
         counted.withLock { $0.append("update --check") }
@@ -20,27 +19,31 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
         counted.withLock { $0.append((["update"] + (tag.map { [$0] } ?? [])).joined(separator: " ")) }
         return try installs.get()
     }
-    func clis() async throws -> Clis {
-        counted.withLock { $0.append("clis") }
-        return try cliResult.get()
-    }
 }
 
-/// A latch whose install is unfinished until an `update` works.
+/// A latch whose install is unfinished until an `update` works, and whose
+/// `clis` works but for the tool `failing` names.
 final class FinishingClient: LatchClient, @unchecked Sendable {
     private let counted = Mutex<[String]>([])
     var calls: [String] { counted.withLock { $0 } }
     private let finished = Mutex(false)
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
 
+    var statusError: LatchError?
     func localStatus() async throws -> LocalStatus {
-        try Fixtures.decode(finished.withLock { $0 } ? Fixtures.loggedOut : Fixtures.unfinished)
+        if let statusError { throw statusError }
+        return try Fixtures.decode(finished.withLock { $0 } ? Fixtures.loggedOut : Fixtures.unfinished)
     }
     func update(tag: String?) async throws -> UpdateResult {
         counted.withLock { $0.append("update \(tag ?? "")") }
         let result = try installs.get()
         finished.withLock { $0 = true }
         return result
+    }
+    var failing: (tool: String, error: LatchError)?
+    func cli(_ name: String) async throws {
+        counted.withLock { $0.append(name) }
+        if let failing, failing.tool == name { throw failing.error }
     }
 }
 
@@ -98,39 +101,62 @@ struct UpdateTests {
         #expect(client.calls == ["update --check", "update", "update --check", "update", "update --check"])
     }
 
-    /// kitchen and plow that couldn't be installed say why, and Retry asks
-    /// latch again.
-    @Test func aFailedCliInstallSaysWhyAndCanBeTriedAgain() async throws {
-        let client = UpdatingClient()
-        let offline = LatchFailure(code: "releases_unreachable", message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json")
-        client.cliResult = .failure(.failed(offline))
-        let app = app(client)
-        await app.ensureClis()
-        #expect(app.clis == .failed(.failed(offline)))
-
-        let installed: Clis = try Fixtures.decode(Fixtures.clis)
-        client.cliResult = .success(installed)
-        await app.ensureClis()
-        #expect(app.clis == .done(installed) && client.calls == ["clis", "clis"])
-    }
-
-    /// The first status that says the install is unfinished has the app
-    /// install its own build again, once; a failure says why and stays
-    /// until Try Again works.
-    @Test func anUnfinishedInstallIsFinishedWithTheAppsOwnBuild() async throws {
+    /// Setup finishes the app's own install with its own build, then sees to
+    /// each tool. A failure stops it, says why, and Try Again picks it up
+    /// there; only a tool's lets onboarding go on without it.
+    @Test func setupStopsAtAFailureAndTryAgainPicksItUpThere() async {
         let client = FinishingClient()
-        let refused = LatchFailure(code: "releases_unreachable", message: "could not download https://releases.plow.co/latch-cli/latest.json")
-        client.installs = .failure(.failed(refused))
+        let refused = LatchError.failed(LatchFailure(code: "releases_unreachable", message: "could not download it"))
+        client.installs = .failure(refused)
+        client.failing = ("claude", refused)
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
-        await app.refreshStatus()
-        await app.refreshStatus()
-        await waitUntil { app.finishInstall == .failed(.failed(refused)) }
+        await app.setUp()
+        #expect(app.loading == .init(step: .app, error: refused) && app.finishing == app.loading)
         #expect(client.calls == ["update v0.1.0-1342"])
 
         client.installs = .success(UpdateResult(updated: true))
-        await app.finishInstallingAgain()
-        #expect(app.finishInstall == nil && app.status?.unfinishedInstall == nil)
-        #expect(client.calls == ["update v0.1.0-1342", "update v0.1.0-1342"])
+        await app.setUp()
+        #expect(app.status?.unfinishedInstall == nil)
+        #expect(app.loading == .init(step: .claude, error: refused) && app.finishing == nil)
+        #expect(client.calls == ["update v0.1.0-1342", "update v0.1.0-1342", "kitchen", "plow", "tmux", "claude"])
+
+        // Settings still says so, and its Retry doesn't bring the screen back.
+        app.continueWithoutTeams()
+        #expect(app.loading == nil && app.setup?.error == refused)
+        client.failing = nil
+        await app.setUp()
+        #expect(app.setup == nil && app.teamsSetUp)
+        #expect(client.calls.suffix(2) == ["claude", "claude"])
+    }
+
+    /// Whether the install is finished can't be read: setup stops there,
+    /// not taking it as done, and Try Again asks again. The main window,
+    /// which knows of nothing unfinished, stays usable.
+    @Test func setupWaitsForAStatusItCantRead() async {
+        let client = FinishingClient(), failed = LatchError.unreachable("No status.")
+        client.statusError = failed
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        await app.setUp()
+        #expect(app.loading == .init(step: .app, error: failed) && app.finishing == nil && client.calls.isEmpty)
+        client.statusError = nil
+        await app.setUp()
+        #expect(app.setup == nil && client.calls == ["update v0.1.0-1342", "kitchen", "plow", "tmux", "claude"])
+    }
+
+    /// The line changes with each phase and names no internal tool.
+    @Test func setupSaysOneLineForEachPhase() {
+        let teams = "Setting up teams…"
+        #expect(AppModel.SetupStep.allCases.map(\.line) == ["Installing the agent browser…", teams, teams, teams, teams])
+    }
+
+    /// A latch built from a checkout installs no tools: setup is over, with
+    /// nothing to say.
+    @Test func aDevBuildIsNotHeldOnTheLoadingScreen() async {
+        let client = FinishingClient()
+        client.failing = ("kitchen", .failed(LatchFailure(code: "local_build", message: "built from a checkout")))
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        await app.setUp()
+        #expect(app.setup == nil && !app.teamsSetUp && client.calls.last == "kitchen")
     }
 }
 

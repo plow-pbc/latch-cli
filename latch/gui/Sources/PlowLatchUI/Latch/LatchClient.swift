@@ -93,9 +93,9 @@ nonisolated protocol LatchClient: Sendable {
     /// this window and opens it again on the new version; installing this
     /// very build again changes neither.
     func update(tag: String?) async throws -> UpdateResult
-    /// `latch clis`: kitchen and plow installed if missing, updated if a
-    /// newer release is out, each from its own signed releases.
-    func clis() async throws -> Clis
+    /// `latch clis NAME`: a program teams run on, installed if missing;
+    /// kitchen and plow updated if a newer release is out.
+    func cli(_ name: String) async throws
     /// How an update this app started and didn't see end failed, once: a
     /// window the installer quit, or one quit while it ran.
     func unseenUpdateFailure() async -> LatchError?
@@ -326,8 +326,15 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(UpdateResult.self, out)
     }
 
-    func clis() async throws -> Clis {
-        try decode(Clis.self, try await run(["clis"]))
+    /// Looks for it where the app's teams do.
+    func cli(_ name: String) async throws {
+        _ = try await run(["clis", name], environment: Kitchen.environment(Self.environment))
+    }
+
+    /// `latch clis check`: what a team lacks here, by `environment`'s PATH.
+    func teamsMissing(environment: [String: String] = Kitchen.environment(Self.environment)) async throws -> Kitchen.Missing? {
+        struct Checked: Decodable { var missing: Kitchen.Missing? }
+        return try decode(Checked.self, try await run(["clis", "check"], environment: environment)).missing
     }
 
     func unseenUpdateFailure() async -> LatchError? {
@@ -365,8 +372,8 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(NewAgentAnswer.self, try await run(arguments)).agent
     }
 
-    private func run(_ arguments: [String], input: Data? = nil) async throws -> Data {
-        try await LatchProcess(executable: executable, arguments: withState(arguments), input: input, environment: Self.environment).output()
+    private func run(_ arguments: [String], input: Data? = nil, environment: [String: String] = Self.environment) async throws -> Data {
+        try await LatchProcess(executable: executable, arguments: withState(arguments), input: input, environment: environment).output()
     }
 
     /// The app's environment, less what would pick a target for latch: the

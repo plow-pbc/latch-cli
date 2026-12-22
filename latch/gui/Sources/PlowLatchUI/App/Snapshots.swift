@@ -89,7 +89,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func removeDevice(_ name: String) async throws {}
     func updateCheck() async throws -> UpdateCheck { try Fixtures.decode(Fixtures.updateCheck) }
     func update(tag: String?) async throws -> UpdateResult { UpdateResult(updated: false) }
-    func clis() async throws -> Clis { try Fixtures.decode(Fixtures.clis) }
+    func cli(_ name: String) async throws {}
     func unseenUpdateFailure() async -> LatchError? { nil }
     func logout() async throws -> LogoutResult { LogoutResult(device: nil) }
     func agentCatalog() async throws -> AgentCatalog { try Fixtures.decode(Fixtures.catalog) }
@@ -228,7 +228,6 @@ nonisolated enum Fixtures {
     // `latch devices` (the studio account's, laptop logged in without hosting),
     // `update --check` and `agents catalog`: real runs.
     static let devices = #"{"devices":[{"key":"0cdaf3c7601ab886e37b9835cfe9902617aeed88ffd3d066b11bc77eef548b29","kind":"device","name":"laptop","relay_url":null,"last_seen_at":"2026-10-22T22:05:50.582906Z","online":true},{"key":"78d8cd12e343e28d70b1da3ac8a0bb8c37593b5f8d535a58b716b776a91f2edc","kind":"device","name":"pi-kitchen","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:30.037004Z","online":true},{"key":"b58ac41605d91211b1d5c052addea8d6e7b81702d4902f746e6d639e38909364","kind":"device","name":"sidecar","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:33.384336Z","online":true},{"key":"6b55a78fcd1400f6ac14f129cd1825744125406e25a2892be4abda157baaa23f","kind":"device","name":"studio","relay_url":"https://usw1-1.relay.n0.iroh.link./","last_seen_at":"2026-10-22T22:06:26.724881Z","online":true}]}"#
-    static let clis = #"{"clis":[{"name":"kitchen","build":37},{"name":"plow","build":15}]}"#
     static let updateCheck = #"{"available":false,"current":null,"latest":{"build":138,"tag":"v0.1.0-138"}}"#
     /// `audit`'s records moved so the newest is an hour old: today's, in a
     /// still taken any day.
@@ -350,7 +349,13 @@ nonisolated enum Fixtures {
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
     /// As a New Team leaves it when Claude Code or tmux is missing.
-    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, problem: .neverStarted)
+    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
+    /// The same team with a lead that isn't ready yet.
+    static func starting(_ lead: Team.Lead) -> Team {
+        var team = leadless
+        (team.lead, team.attachCommand) = (lead, "kitchen attach --kitchen-id='\(team.id)'")
+        return team
+    }
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
@@ -786,14 +791,33 @@ package enum SnapshotRunner {
                 ("15-teams-stopped-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                 }),
+                ("15-teams-not-set-up", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claude)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
+                ("15-teams-claude-signed-out", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
+                ("15-teams-claude-signing-in", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn, signingIn: true)
+                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
+                }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
+                }),
+                // A new team's first seconds, then past them.
+                ("15-teams-starting", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.starting)]); app.selectedRow = Fixtures.leadless.id
+                }),
+                ("15-teams-waiting-for-you", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.waiting)]); app.selectedRow = Fixtures.leadless.id
                 }),
                 // grok-bot's team is on another Mac; kitchen can't say whether
                 // the picked team's lead is live.
                 ("15-teams-by-place", Fixtures.trio, { app in
                     var unchecked = Fixtures.leadless
-                    unchecked.problem = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                    unchecked.lead = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
                     app.stage(teams: Fixtures.teams.prefix(2) + [unchecked]); app.selectedRow = unchecked.id
                 }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
@@ -811,18 +835,27 @@ package enum SnapshotRunner {
             // Claude Code signed out; and a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
-            let sheets: [(String, TeamSheet, [AgentLine])] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
-                ("15-teams-new-claude-signed-out", { let sheet = TeamSheet(home: "/Users/morgan"); sheet.missing = .claudeSignIn; return sheet }(), [maple, cedar]),
-                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
+            let sheets: [(String, TeamSheet, [AgentLine], Kitchen.Missing?)] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar], nil),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), [], nil),
+                ("15-teams-new-claude-signed-out", TeamSheet(home: "/Users/morgan"), [maple, cedar], .claudeSignIn),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar], nil),
             ]
-            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+            for (name, sheet, lines, missing) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(Fixtures.trio)
+                app.stage(teams: [], missing: missing)
                 sheet.name = sheet.team == nil ? "research" : ""
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
+                                 file: output.appending(path: "\(name)-\(mode).png"))
+            }
+            // New Team once Create is clicked, and once the team is made.
+            for (name, made) in [("15-teams-new-setting-up", false), ("15-teams-new-almost-set", true)]
+            where wanted(output.appending(path: "\(name)-\(mode).png")) {
+                let sheet = TeamSheet(home: NSHomeDirectory())
+                (sheet.name, sheet.working, sheet.made) = ("samson", !made, made ? Fixtures.starting(.starting) : nil)
+                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 260), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
@@ -1073,15 +1106,14 @@ package enum SnapshotRunner {
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 300), dark: dark,
                                        file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
-            // kitchen and plow in Settings: installed, and a failed download.
+            // Teams in Settings: set up, and a failed download.
             let clisOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "plow: could not download https://releases.plow.co/latch-cli/plow/latest.json: error sending request"))
-            let clisStates: [(String, AppModel.ClisState)] = [("done", .done(try Fixtures.decode(Fixtures.clis))), ("failed", .failed(clisOffline))]
-            for (name, state) in clisStates {
+            for (name, setup) in [("done", nil), ("failed", AppModel.Setup(step: .plow, error: clisOffline))] {
                 let app = try settingsApp(status: Fixtures.serving, account: Fixtures.studioHosts, chosen: nil, checked: true)
-                app.stage(clis: state)
+                app.stage(setup: setup)
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 400), dark: dark,
-                                       file: output.appending(path: "29-clis-\(name)-settings-\(dark ? "dark" : "light").png"))
+                                       file: output.appending(path: "29-teams-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
             // A newer build found: the toolbar's pill, the sidebar's card,
             // Home and Settings; then installing it, and the install failing.
@@ -1099,16 +1131,24 @@ package enum SnapshotRunner {
                 try await renderWindow(AppSettingsView().environment(app), size: CGSize(width: 520, height: 380), dark: dark,
                                        file: output.appending(path: "26-update-\(name)-settings-\(dark ? "dark" : "light").png"))
             }
-            // An app dragged from the disk image finishing its install, and
-            // failing to; and one opened on the disk image itself.
+            // Setup on the loading screen, at the app's own install and at
+            // what teams run on, and failing at each; the main window's sheet; and
+            // an app opened on the disk image itself.
             let offline = LatchError.failed(LatchFailure(code: "releases_unreachable",
                 message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
-            for (name, finish) in [("28-finish-install", AppModel.FinishInstall.running), ("28-finish-install-failed", .failed(offline))] {
+            let setups: [(String, AppModel.Setup)] = [("app", .init(step: .app)), ("teams", .init(step: .claude)),
+                                                      ("app-failed", .init(step: .app, error: offline)), ("teams-failed", .init(step: .claude, error: offline))]
+            for (name, setup) in setups {
                 let app = AppModel(client: FakeLatchClient(status: Fixtures.unfinished), still: true)
                 app.stage(status: try Fixtures.decode(Fixtures.unfinished))
-                app.stage(finishInstall: finish)
-                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: name.hasSuffix("failed") ? 170 : 150),
-                                 dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+                app.stage(setup: setup)
+                // Onboarding resumed at a later step waits behind it too.
+                _ = app.stage(.login)
+                try await render(OnboardingView(entranceTime: 10).environment(app), size: Brand.windowSize, dark: dark,
+                                 file: output.appending(path: "28-setup-\(name)-\(dark ? "dark" : "light").png"))
+                guard setup.step == .app else { continue }
+                try await render(FinishInstallSheet().environment(app), size: CGSize(width: 420, height: setup.error == nil ? 120 : 170),
+                                 dark: dark, file: output.appending(path: "28-setup-\(name)-sheet-\(dark ? "dark" : "light").png"))
             }
             try await renderAlert(InstallPlace.moveAlert(), dark: dark, file: output.appending(path: "28-move-to-applications-\(dark ? "dark" : "light").png"))
             // Settings' account: what `latch status` says of it, and Plow down.

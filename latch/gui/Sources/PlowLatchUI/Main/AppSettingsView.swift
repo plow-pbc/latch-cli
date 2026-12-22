@@ -18,10 +18,10 @@ struct AppSettingsView: View {
                         .disabled(app.checkingUpdate || app.installingUpdate)
                 }
                 HStack {
-                    LabeledContent("kitchen and plow", value: clisText)
-                    if case .failed? = app.clis { Button("Retry") { Task { await app.ensureClis() } } }
+                    LabeledContent("Teams", value: teamsText)
+                    if app.setup?.error != nil { Button("Retry") { Task { await app.setUp() } } }
                 }
-                if case let .failed(error)? = app.clis {
+                if let error = app.setup?.error {
                     ErrorText(error: error, titled: true).foregroundStyle(.red)
                 }
                 if case .failure? = app.update {
@@ -119,14 +119,9 @@ struct AppSettingsView: View {
         Binding { app.checksForUpdates } set: { app.checksForUpdates = $0 }
     }
 
-    private var clisText: String {
-        switch app.clis {
-        case .running?: return "Checking…"
-        case let .done(found)?:
-            return found.clis.map { "\($0.name) \($0.build.map { "build \($0)" } ?? "local build")" }.joined(separator: " · ")
-        case .failed?: return "Couldn't install or update"
-        case nil: return "Not checked yet"
-        }
+    private var teamsText: String {
+        guard let setup = app.setup else { return app.teamsSetUp ? "Set up" : "Not checked yet" }
+        return setup.error == nil ? "Checking…" : "Couldn't set up"
     }
 
     private var updateText: String {

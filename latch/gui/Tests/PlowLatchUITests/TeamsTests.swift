@@ -108,20 +108,33 @@ struct TeamsTests {
     @Test func aTeamRunsOnlyWhileItsLeadIsLive() async throws {
         let runner = try Runner()
         let missing = LatchError.unreachable("", detail: "ERR_KITCHEN tmux not found in PATH")
-        let cases: [(Result<String, LatchError>, String, Team.Problem?)] = [
+        let cases: [(Result<String, LatchError>, String, Team.Lead)] = [
             (.success(#"{"agents":[],"sous":null}"#), "Not running", .neverStarted),
             (.success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#), "Not running", .exited),
             (.failure(missing), "Not running", .unchecked(missing)),
-            (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Running", nil),
+            (.success(#"{"agents":[{"name":"sous","state":"starting"}]}"#), "Starting…", .starting),
+            (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Waiting for you", .waiting),
+            (.success(#"{"agents":[{"name":"sous","state":"busy"}]}"#), "Running", .ready),
         ]
-        for (status, state, problem) in cases {
+        for (status, state, lead) in cases {
             runner.status = { try status.get() }
             let app = await app(runner.kitchen)
             let team = try #require(app.shownRow?.team)
-            #expect(team.id == "k2" && team.state == state && team.problem == problem)
-            #expect(team.running && team.leadLive == (problem == nil))
+            #expect(team.id == "k2" && team.state == state && team.lead == lead)
+            #expect(team.running && team.leadLive == (state != "Not running"))
             #expect(app.teams?.first?.state == "Stopped")
         }
+    }
+
+    // While a team starts or waits, Agent Teams reads it again by itself,
+    // and stops once it's running.
+    @Test func aStartIsWatchedUntilItsRunning() async throws {
+        let runner = try Runner(), states = Mutex(["idle", "blocked", "starting"])
+        runner.status = { #"{"agents":[{"name":"sous","state":"\#(states.withLock { $0.popLast() ?? "exited" })"}]}"# }
+        let app = await app(runner.kitchen)
+        #expect(app.teamsStarting)
+        await app.watchStarts(every: .milliseconds(1))
+        #expect(app.teams?.last?.state == "Running" && states.withLock { $0.isEmpty })
     }
 
     // Whatever a team's state, its agent's number is drawn whole: just as
@@ -137,9 +150,10 @@ struct TeamsTests {
             return try #require(NSBitmapImageRep(cgImage: number).tiffRepresentation)
         }
         let whole = try number(nil)
-        let states: [(Bool, Team.Problem?)] = [(true, nil), (false, nil), (true, .neverStarted), (true, .exited), (true, .unchecked(.unreachable("")))]
-        for (running, problem) in states {
-            let team = Team(id: "k1", name: "scout", cwd: "/s", running: running, problem: problem)
+        let states: [(Bool, Team.Lead)] = [(true, .ready), (false, .ready), (true, .starting), (true, .waiting), (true, .neverStarted), (true, .exited),
+                                           (true, .unchecked(.unreachable("")))]
+        for (running, lead) in states {
+            let team = Team(id: "k1", name: "scout", cwd: "/s", running: running, lead: lead)
             #expect(try number(team) == whole, "\(team.state)")
         }
     }
