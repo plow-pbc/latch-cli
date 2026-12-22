@@ -157,12 +157,10 @@ final class TeamActionsTests {
     @Test(arguments: [nil, "Hey!"]) func latchIsGivenTheGreeting(greeting: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let script = URL(filePath: "\(folder)/latch")
-        try Data("""
-            #!/bin/sh
+        try writeTool(script, """
             printf '%s\\n' "$@" > "\(folder)/argv"
             echo '{"agent":{"kind":"own","name":"ada","uid":"a9"}}'
-            """.utf8).write(to: script)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+            """)
         let client = LiveLatchClient(executable: script, stateDir: folder)
         _ = try await client.newOwnAgent(name: "ada", line: "ln_1", greeting: greeting, credentialFile: "/c")
         let argv = try String(contentsOfFile: "\(folder)/argv", encoding: .utf8).split(separator: "\n").map(String.init)
