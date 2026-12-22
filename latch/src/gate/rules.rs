@@ -20,7 +20,7 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::ErrorKind;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -202,15 +202,7 @@ impl Store {
 
     fn lock(&self) -> Result<File, Failure> {
         let path = self.made()?.join(".rule.lock");
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(|err| failure(&path, err))?;
-        file.lock().map_err(|err| failure(&path, err))?;
-        Ok(file)
+        crate::state::lock_private(&path).map_err(|err| failure(&path, err))
     }
 
     /// Moves an older latch's `rules/` folder aside, to

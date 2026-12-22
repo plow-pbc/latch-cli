@@ -820,15 +820,7 @@ const LOCK: &str = "audit.lock";
 /// Takes the audit lock, exclusive, until the returned file is dropped.
 fn lock(dir: &Path) -> Result<File, Failure> {
     let path = dir.join(LOCK);
-    let file = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|err| io_failure(&path, err))?;
-    file.lock().map_err(|err| io_failure(&path, err))?;
-    Ok(file)
+    crate::state::lock_private(&path).map_err(|err| io_failure(&path, err))
 }
 
 fn damaged() -> Failure {

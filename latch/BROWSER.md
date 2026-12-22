@@ -153,11 +153,17 @@ the local network. Safari bypasses latch's network proxy, so latch cannot
 restrict where a filled password goes. Vault fill returns `fill_refused`.
 
 The gatekeeper judges opening Safari, even a blank window, because it keeps
-the display awake. Start with the Mac **unlocked**. Each session keeps
-the display
-awake until it closes or times out, even on battery. This prevents idle
-display sleep but cannot unlock the Mac, override a manual lock or keep
-a closed laptop awake. On a locked screen, `open` returns `screen_locked`.
+the display awake. By default the display stays awake during Safari sessions
+only. To keep it awake between sessions, in Host Settings → Sleep turn on
+**Keep the display awake whenever Plow is serving**, or run
+`latch settings set --display-awake always` on the Mac. Return to the
+default with `latch settings set --display-awake safari`. Changes take
+effect without restarting the host.
+
+Both modes prevent idle display sleep and the lock it triggers, even on
+battery. Anyone nearby can use an unlocked Mac. Latch cannot unlock it.
+After a restart, manual lock or lid close, someone must sign in once.
+On a locked screen, `open` returns `screen_locked`.
 
 Safari has no screenshots, downloads or
 `eval`; a file Safari downloads lands in the owner's Downloads folder.

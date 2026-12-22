@@ -78,33 +78,40 @@ struct TeamsTests {
 
     // The team in the folder `plow setup` made for an agent is that
     // agent's row, by the uid its agent.env records, not by name; of two
-    // with its uid, the lower kitchen id, the other its own row. The
-    // agents come first, then the teams with no agent. The first row
-    // shows until one is picked; a team picked stays picked in its
-    // agent's row. Coming back reads the teams again.
+    // with its uid, the lower kitchen id, the other its own row. This
+    // Mac's teams come first, those with an agent leading, then cloud
+    // agents, then your own that lead none here. The first row shows
+    // until one is picked; a team picked stays picked in its agent's row.
+    // Coming back reads the teams again.
     @Test func aTeamWhoseLeadIsAnAgentIsOneRow() async throws {
         let runner = try Runner()
         let app = await app(runner.kitchen)
-        #expect(app.rows.map { $0.agent?.uid } == ["u3", "u2", "u1", nil, nil])
-        #expect(app.rows.map { $0.team?.id } == ["k2", nil, nil, "k3", "k1"])
+        #expect(app.rows.map { $0.agent?.uid } == ["u3", nil, nil, "u2", "u1"])
+        #expect(app.rows.map { $0.team?.id } == ["k2", "k3", "k1", nil, nil])
+        #expect(app.rows.map(\.place) == [.thisMac, .thisMac, .thisMac, .cloud, .other])
         #expect(app.shownRow?.id == "u3")
         await app.enter(.account(.agents))
         #expect(runner.runs == [["ls"], ["ls"]])
+        // Another agent's team, first once the agents are reversed.
+        app.stage(teams: try #require(app.teams) + [Team(id: "k4", name: "second", cwd: "/s", running: false, agentUID: "u1")])
         app.selectedRow = "k2"
         app.stage(agents: .init(agents: try #require(app.agents).reversed()), standings: [:])
         #expect(app.shownRow?.id == "u3")
+        app.selectedRow = nil
+        #expect(app.shownRow?.id == "u1")
     }
 
     // `kitchen ls` says running for a kitchen whose supervisor is up, though
     // its lead never started (as with Claude Code or tmux missing) or has
-    // exited: only a live lead shows running, and Start is what's offered.
+    // exited, or can't be checked: only a live lead shows running, and
+    // Start is what's offered.
     @Test func aTeamRunsOnlyWhileItsLeadIsLive() async throws {
         let runner = try Runner()
         let missing = LatchError.unreachable("", detail: "ERR_KITCHEN tmux not found in PATH")
         let cases: [(Result<String, LatchError>, String, Team.Problem?)] = [
             (.success(#"{"agents":[],"sous":null}"#), "Not running", .neverStarted),
             (.success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#), "Not running", .exited),
-            (.failure(missing), "Can't tell", .unchecked(missing)),
+            (.failure(missing), "Not running", .unchecked(missing)),
             (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Running", nil),
         ]
         for (status, state, problem) in cases {

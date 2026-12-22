@@ -1019,10 +1019,14 @@ pub enum SettingsCommand {
     /// Save a setting for this machine's host; needs no login, host or restart
     Set {
         /// Keep this machine from idle sleep while its host serves, on AC
-        /// power only (macOS; elsewhere `unsupported`). Safari sessions keep
-        /// the display awake independently, even on battery. Closing the lid still sleeps the Mac
-        #[arg(long, value_name = "on|off")]
-        keep_awake: OnOff,
+        /// power only (macOS). Display sleep is controlled separately
+        #[arg(long, value_name = "on|off", required_unless_present = "display_awake")]
+        keep_awake: Option<OnOff>,
+        /// Keep the Mac display awake during Safari sessions (safari, default)
+        /// or whenever the host serves (always), even on battery. Prevents idle
+        /// display sleep and the lock it triggers. Cannot unlock a locked Mac
+        #[arg(long)]
+        display_awake: Option<crate::settings::DisplayAwake>,
     },
 }
 
