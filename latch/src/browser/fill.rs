@@ -905,13 +905,11 @@ async fn next_stage(
         .filter(|c| c.form.is_some() && c.form == password.form)
         .collect();
     if password.form.is_none()
-        || form
-            .iter()
-            .any(|c| c.hint.field.as_deref() == Some("new-password"))
+        || !suggest::login_form(&controls, &password.group())
         || form.iter().filter(|c| c.kind == "password").count() > 1
     {
         return Ok(Stage::Ended(
-            "the next stage's password field is in no form, or in one that looks like a registration".into(),
+            "the next stage has no complete, unambiguous sign-in form".into(),
         ));
     }
     let submits: Vec<&&Control> = form

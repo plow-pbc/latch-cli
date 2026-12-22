@@ -15,7 +15,8 @@
   const given = new URLSearchParams(location.search);
   if (given.has('bare')) {
     document.querySelector('[name=cc-csc]').type = 'password';
-    for (const field of document.querySelectorAll('[autocomplete]')) field.autocomplete = 'off';
+    document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="elements">');
+    for (const field of document.querySelectorAll('[autocomplete]')) field.setAttribute('autocomplete', ' off ');
   }
   if (given.has('nocode')) document.querySelector('[name=cc-csc]').closest('p').remove();
   if (given.has('max16')) document.querySelector('[name=cc-number]').maxLength = 16;

@@ -343,22 +343,19 @@
   };
   const covered = (el) => cover(el) !== null;
 
-  // Some shops mask a code without an autofill token. Look back to the
-  // preceding card number in this form, allowing an intervening expiry.
-  const maskedCode = (el) => {
-    if (el.type !== 'password' || !el.form || !/^(?:on|off)?$/i.test(el.getAttribute('autocomplete') || '')) return false;
+  // For a named, masked code, report the preceding number and up to
+  // two expiry controls. The host interprets their hints, never values.
+  const beforeCode = (el) => {
+    if (el.type !== 'password' || !el.form) return;
     const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
-    if (!code.test(el.name) && !code.test(name(el))) return false;
-    const fields = [...el.form.elements];
-    for (let i = fields.indexOf(el) - 1; i >= 0; --i) {
-      const field = fields[i];
-      if (!field.matches('input, select, textarea') || !visible(field)) continue;
-      const hint = field.autocomplete;
-      const token = !hint || hint === 'off' || hint === 'on' ? field.name : hint.split(/\s+/).pop();
-      if (['cc-exp', 'cc-exp-month', 'cc-exp-year'].includes(token)) continue;
-      return token === 'cc-number' && field.localName === 'input' && ['text', 'tel', 'number'].includes(field.type);
-    }
-    return false;
+    if (!code.test(el.name) && !code.test(name(el))) return;
+    const fields = owned(el.form);
+    return fields.slice(0, fields.indexOf(el)).filter((f) => f.localName !== 'button' && visible(f))
+      .slice(-3).reverse().map((f) => ({
+        autocomplete: f.getAttribute('autocomplete') || '',
+        named: f.name.startsWith('cc-') ? f.name : '',
+        number_input: ['text', 'tel', 'number'].includes(f.type),
+      }));
   };
 
   // What a fill needs to know of one element, from the page's own markup:
@@ -376,7 +373,7 @@
       tag: el.isContentEditable ? 'editable' : el.localName,
       type: el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '',
       autocomplete: el.getAttribute('autocomplete') || '',
-      masked_csc: maskedCode(el),
+      before_code: beforeCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
       submit: !!form && isSubmit(el),
       clickable: r === 'button' || r === 'link',
@@ -392,10 +389,18 @@
   };
 
   // Every element of snapshot `snap`, as a fill sees it.
-  const controls = (snap) => ({
-    origin: self.origin === 'null' ? 'opaque' : self.origin,
-    controls: (snaps.get(snap) || []).map((el) => (el.isConnected ? controlOf(el) : { gone: true })),
-  });
+  const controls = (snap) => {
+    const elements = snaps.get(snap) || [];
+    // A scope or element limit can leave a checkout's password input
+    // outside the snapshot while keeping its username and submit button.
+    const missing = new Set([...document.querySelectorAll('input[type=password]')]
+      .filter((el) => el.form && !elements.includes(el)).map((el) => el.form));
+    return {
+      origin: self.origin === 'null' ? 'opaque' : self.origin,
+      controls: elements.map((el) => el.isConnected
+        ? { ...controlOf(el), missing_password: missing.has(el.form) } : { gone: true }),
+    };
+  };
 
   // The page's rendered fields as one mark, which changes when the page
   // moves to another stage of a sign-in, and whether one asks for a

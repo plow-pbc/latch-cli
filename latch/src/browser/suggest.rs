@@ -178,6 +178,26 @@ pub fn hint(raw: &str) -> Hint {
     Hint { field, webauthn }
 }
 
+/// A field name can stand in for a missing token, never a conflicting one.
+fn autofill(field: &Value) -> Hint {
+    let raw = field["autocomplete"].as_str().unwrap_or_default();
+    match raw.trim_ascii().to_ascii_lowercase().as_str() {
+        "" | "on" | "off" => hint(field["named"].as_str().unwrap_or_default()),
+        _ => hint(raw),
+    }
+}
+
+fn follows_number(found: &Value) -> bool {
+    for field in found["before_code"].as_array().into_iter().flatten() {
+        match autofill(field).field.as_deref() {
+            Some("cc-exp" | "cc-exp-month" | "cc-exp-year") => continue,
+            Some("cc-number") => return field["number_input"] == true,
+            _ => return false,
+        }
+    }
+    false
+}
+
 /// One element of a snapshot, as a fill sees it.
 #[derive(Debug, Clone, Default)]
 pub struct Control {
@@ -191,7 +211,8 @@ pub struct Control {
     /// An input's type, lowercased (`text` when unset).
     pub kind: String,
     pub hint: Hint,
-    masked_csc: bool,
+    beside_number: bool,
+    missing_password: bool,
     /// Its form, within its frame; none outside a form.
     pub form: Option<String>,
     /// A button that submits its form.
@@ -235,8 +256,9 @@ impl Control {
             origin: text("origin"),
             tag: text("tag"),
             kind: text("type"),
-            hint: hint(found["autocomplete"].as_str().unwrap_or_default()),
-            masked_csc: found["masked_csc"] == true,
+            hint: autofill(found),
+            beside_number: follows_number(found),
+            missing_password: found["missing_password"] == true,
             form,
             submit: found["submit"] == true,
             clickable: found["clickable"] == true,
@@ -267,7 +289,7 @@ impl Control {
     }
 
     fn masked_card_code(&self) -> bool {
-        self.password() && (self.token() == Some("cc-csc") || self.masked_csc)
+        self.password() && self.token().map_or(self.beside_number, |t| t == "cc-csc")
     }
 
     fn token(&self) -> Option<&str> {
@@ -276,24 +298,24 @@ impl Control {
 
     /// The group a login or identity suggestion is made in: its form, else
     /// its frame's document.
-    fn group(&self) -> String {
+    pub(super) fn group(&self) -> String {
         self.form
             .clone()
             .unwrap_or_else(|| format!("{}#doc", self.frame))
     }
 }
 
-/// What the page asks for, from standard hints only.
+/// What the page asks for, excluding checkout forms from sign-in.
 pub fn offers(controls: &[Control]) -> Vec<&'static str> {
     let fields: Vec<&Control> = controls.iter().filter(|c| c.eligible()).collect();
     let token =
         |wanted: &dyn Fn(&str) -> bool| fields.iter().any(|c| c.token().is_some_and(wanted));
     let password = fields
         .iter()
-        .any(|c| c.password() && !masked_checkout(controls, &c.group()));
+        .any(|c| c.password() && login_form(controls, &c.group()));
     let username = fields
         .iter()
-        .any(|c| c.token() == Some("username") && !masked_checkout(controls, &c.group()));
+        .any(|c| c.token() == Some("username") && login_form(controls, &c.group()));
     let mut offers = Vec::new();
     if password {
         offers.push("password");
@@ -445,11 +467,13 @@ fn groups(controls: &[Control]) -> Vec<String> {
     groups
 }
 
-/// A disabled or read-only code still identifies the form as a checkout.
-fn masked_checkout(controls: &[Control], group: &str) -> bool {
-    controls
-        .iter()
-        .any(|c| c.masked_card_code() && c.group() == group)
+/// Both automatic login paths need the whole password stage. A disabled
+/// or read-only masked code still identifies a checkout.
+pub(super) fn login_form(controls: &[Control], group: &str) -> bool {
+    !controls.iter().any(|c| {
+        (c.missing_password || c.masked_card_code() || c.token() == Some("new-password"))
+            && c.group() == group
+    })
 }
 
 /// A login in one form: the password field and the single text or email
@@ -460,8 +484,7 @@ fn login_map(item: &Meta, controls: &[Control], group: &str) -> Option<Mapped> {
         .iter()
         .filter(|c| c.eligible() && c.group() == group)
         .collect();
-    if masked_checkout(controls, group) || fields.iter().any(|c| c.token() == Some("new-password"))
-    {
+    if !login_form(controls, group) {
         return None;
     }
     let passwords: Vec<&&Control> = fields.iter().filter(|c| c.password()).collect();
@@ -1029,29 +1052,21 @@ mod tests {
     #[test]
     fn only_the_card_code_can_go_into_a_masked_csc() {
         let masked = input("e1", "password", "billing cc-csc");
-        let mut checkout = [
-            input("e2", "text", "username"),
-            masked.clone(),
-            submit("pay"),
-        ];
+        let user = input("e2", "text", "username");
+        let mut checkout = [user, masked.clone(), submit("pay")];
         assert!(suggest(&login(), "o1", &checkout).is_empty());
         assert!(!offers(&checkout).contains(&"username_only"));
         checkout[1].unusable = Some("read-only".into());
         assert!(suggest(&login(), "o1", &checkout).is_empty());
         assert!(!offers(&checkout).contains(&"username_only"));
-        assert!(!offers(std::slice::from_ref(&masked)).contains(&"password"));
+        checkout[0].missing_password = true;
+        assert!(suggest(&login(), "o1", &checkout[..1]).is_empty());
         for label in ["code", "cvv", "security code"] {
             assert_eq!(check("card", label, &masked), Ok(None));
         }
         assert!(check("card", "number", &masked).is_err());
         assert!(check("login", "password", &masked).is_err());
-        for token in [
-            "",
-            "current-password",
-            "new-password",
-            "one-time-code",
-            "cc-number",
-        ] {
+        for token in ["", "current-password", "one-time-code", "cc-number"] {
             assert!(check("card", "code", &input("e1", "password", token)).is_err());
         }
     }
