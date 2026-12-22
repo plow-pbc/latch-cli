@@ -27,6 +27,9 @@ struct TeamsTests {
         private let ran = Mutex<[[String]]>([])
         /// Runs as each `ls` does; `ls` fails if it throws.
         var listing: @Sendable () async throws -> Void = {}
+        /// What `status` says of a running kitchen, its lead live unless
+        /// changed; these runs aren't recorded.
+        var status: @Sendable () throws -> String = { #"{"agents":[{"name":"sous","state":"idle"}]}"# }
         var runs: [[String]] { ran.withLock { $0 } }
         let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams \(UUID().uuidString)").standardized
         var program: URL { folder.appending(path: "bin/kitchen") }
@@ -57,6 +60,7 @@ struct TeamsTests {
 
         var kitchen: Kitchen {
             Kitchen(run: { run in
+                if run.arguments == ["status", "--metadata", "--kitchen-id", "k2"] { return Data(try self.status().utf8) }
                 self.ran.withLock { $0.append(run.arguments) }
                 guard run.arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
@@ -90,6 +94,28 @@ struct TeamsTests {
         #expect(app.shownRow?.id == "u3")
     }
 
+    // `kitchen ls` says running for a kitchen whose supervisor is up, though
+    // its lead never started (as with Claude Code or tmux missing) or has
+    // exited: only a live lead shows running, and Start is what's offered.
+    @Test func aTeamRunsOnlyWhileItsLeadIsLive() async throws {
+        let runner = try Runner()
+        let missing = LatchError.unreachable("", detail: "ERR_KITCHEN tmux not found in PATH")
+        let cases: [(Result<String, LatchError>, String, Team.Problem?)] = [
+            (.success(#"{"agents":[],"sous":null}"#), "Not running", .neverStarted),
+            (.success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#), "Not running", .exited),
+            (.failure(missing), "Can't tell", .unchecked(missing)),
+            (.success(#"{"agents":[{"name":"sous","state":"blocked"}]}"#), "Running", nil),
+        ]
+        for (status, state, problem) in cases {
+            runner.status = { try status.get() }
+            let app = await app(runner.kitchen)
+            let team = try #require(app.shownRow?.team)
+            #expect(team.id == "k2" && team.state == state && team.problem == problem)
+            #expect(team.running && team.leadLive == (problem == nil))
+            #expect(app.teams?.first?.state == "Stopped")
+        }
+    }
+
     // An agent that leads a team here is named as a team; one that
     // doesn't, by who runs it.
     @Test func anAgentThatLeadsATeamIsNamedAsATeam() async throws {
@@ -117,7 +143,7 @@ struct TeamsTests {
         // Stopped, but not read again: no team shows running.
         runner.listing = { throw LatchError.unreachable("No kitchen.") }
         await app.setRunning(teams[2], false)
-        #expect(!app.rows.contains { $0.team?.running == true })
+        #expect(!app.rows.contains { $0.team?.leadLive == true })
     }
 
     // Open in Terminal opens a script that runs the team's attach command

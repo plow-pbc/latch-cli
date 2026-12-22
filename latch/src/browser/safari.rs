@@ -95,6 +95,7 @@ struct Point {
 }
 
 pub struct Safari {
+    _display: crate::keep_awake::Idle,
     pid: i32,
     window: i64,
     /// The session's window as accessibility sees it.
@@ -118,9 +119,11 @@ impl Safari {
         if screen_locked() {
             return Err(Failure::new(
                 code::screen_locked,
-                "the host Mac's screen is locked: unlock it to use Safari".into(),
+                "unlock the host Mac before opening Safari. Latch keeps the display awake during a session but cannot unlock it".into(),
             ));
         }
+        let display = crate::keep_awake::Idle::display()
+            .ok_or_else(|| failed("macOS refused to keep the display awake for Safari".into()))?;
         // An Apple Event starts Safari if it isn't running, without showing it.
         jxa(json!(["start", 0, null]), Instant::now() + EVENT)?;
         let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
@@ -144,6 +147,7 @@ impl Safari {
             }
         };
         Ok(Safari {
+            _display: display,
             pid,
             window,
             ax,

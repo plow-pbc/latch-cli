@@ -392,6 +392,18 @@ nonisolated extension AuditRecord {
         return said.prefix(1).uppercased() + said.dropFirst()
     }
 
+    /// When a request was made, by the viewer's clock: "2:30:05 PM" today,
+    /// else with its day, "Yesterday 2:30 PM" or "Dec 19, 2:30 PM".
+    static func when(_ time: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let clock = style.hour().minute()
+        if calendar.isDate(time, inSameDayAs: now) { return time.formatted(clock.second()) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(time, inSameDayAs: yesterday) {
+            return "Yesterday \(time.formatted(clock))"
+        }
+        return "\(time.formatted(style.month(.abbreviated).day())), \(time.formatted(clock))"
+    }
+
     /// Who asked: an agent by its name, else the owner, from which machine.
     /// `hostKey` is the key of the host the record is on.
     func callerLabel(hostKey: String?, hostName: String, isThisMac: Bool) -> (who: String, kind: String) {

@@ -244,7 +244,7 @@ nonisolated enum PluginCopy {
 /// it what the host makes of it.
 enum KeepAwakeSwitch {
     static let title = "Keep this Mac awake while plugged in"
-    static let detail = "The display still sleeps, and closing the lid still sleeps the Mac."
+    static let detail = "This setting lets the display sleep. Safari sessions keep it awake even on battery. Closing the lid still sleeps the Mac."
 
     /// What the host does about the choice, and a failed save. On Start,
     /// with Run Latch now on, a host not running yet is about to be.

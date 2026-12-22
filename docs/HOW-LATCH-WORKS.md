@@ -132,8 +132,8 @@ asks through Plow, on the host's own Plow login.
 
 | Call | Class |
 |---|---|
-| `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site or downloading a file | **Free:** runs unjudged. |
-| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
+| `file get`, `messages`, `contacts`, an agent's `vault list`, Google read commands and Gmail drafts (`drafts create`, `reply`, `update`), a browser opening a site (except when starting Safari) or downloading a file | **Free:** runs unjudged. |
+| `exec`, `file put`, other Google commands, an agent's `vault link` or `vault create`, starting Safari (even blank), a browser `do` or `act` that clicks, types, chooses, presses or fills, a fill, a script or an upload, and an operation the host doesn't know | **Judged.** |
 | `vault`, `rules`, `agents`, `plugins` (yours) | Never judged. |
 
 Reading a page, screenshots and a plan that only scrolls or goes back
@@ -265,7 +265,7 @@ without a model call.
 | Vault | `latch vault list\|show\|add\|edit\|remove\|import\|link\|link-state\|create` | add `--host NAME` | Yes, except `vault link` and `link-state` |
 | Connectors | `latch plugins enable\|disable google` (on a Mac, also `messages` and `contacts`) | `latch status` shows the ones each host has on; `latch status --host NAME` lists them all | Yes |
 | Refuse exec to agents | `latch serve --deny-exec` or `--deny-exec=AGENT_UID` | No | Set when the host starts |
-| Keep a Mac awake | `latch settings set --keep-awake on`: no idle sleep while the host serves on AC power. The display still sleeps and locks, and closing the lid still sleeps the Mac. | No | Yes |
+| Keep a Mac awake | `latch settings set --keep-awake on`: no idle sleep while the host serves on AC power. The setting lets the display sleep and lock. Separately, Safari sessions keep an unlocked display awake until they end. Closing the lid still sleeps the Mac. | No | Yes |
 | Audit log | `latch audit` (`--before ID`, `--all`, `--follow`), `latch audit judge ID`, `latch audit shot ID N --output FILE`, `latch audit verify`, `latch audit rotate-key` | `audit`, `audit judge` and `audit shot` with `--host NAME`; `verify` and `rotate-key` only on the host | Yes |
 | Watch it | `latch dashboard`, `latch logs [-f]`, `latch audit --follow`, `latch status --local --follow` | `latch audit --follow --host NAME`, `latch status --host NAME --follow` | Yes, except `dashboard` |
 

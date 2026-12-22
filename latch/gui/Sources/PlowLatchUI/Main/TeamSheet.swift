@@ -15,6 +15,8 @@ final class TeamSheet {
     var lines: [AgentLine]?
     var line: AgentLine.ID?
     var error: LatchError?
+    /// What this Mac lacks for the team to start, as last checked.
+    var missing: Kitchen.Missing?
     var working = false
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
@@ -31,6 +33,7 @@ final class TeamSheet {
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
         return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
+            && missing == nil
     }
 
     /// The free lines, the first picked; read again, the one picked before
@@ -134,7 +137,7 @@ struct TeamSheetView: View {
                                 }
                             }
                             if let team = flow.team {
-                                Text("If it's running, \(team.name) restarts to take up its line, interrupting work in progress. Terminal then opens so you can answer anything Claude asks.")
+                                Text("Unless it shows Stopped, \(team.name) restarts to take up its line, even if it shows Not running. That interrupts any work in progress. Terminal then opens so you can answer anything it asks.")
                                     .foregroundStyle(.secondary)
                             }
                         }
