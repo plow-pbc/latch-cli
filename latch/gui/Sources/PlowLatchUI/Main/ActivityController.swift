@@ -24,6 +24,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     /// Selecting rows to match the model, not a person's choice.
     private var selecting = false
     private var scheduled = false
+    private var dayChange: NSObjectProtocol?
     private let autosaveName: String?
     private let previews: QuickLookFiles
     /// The file Quick Look shows, while it shows one.
@@ -47,6 +48,8 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     }
 
     required init?(coder: NSCoder) { nil }
+
+    isolated deinit { dayChange.map(NotificationCenter.default.removeObserver) }
 
     private static func hosting(_ view: some View, _ app: AppModel, sizing: NSHostingSizingOptions = []) -> NSView {
         let hosting = NSHostingView(rootView: view.environment(app))
@@ -132,7 +135,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         view = container
         follow()
         // At midnight the times drawn as today's become yesterday's.
-        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+        dayChange = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.table.reloadData(forRowIndexes: IndexSet(self.rows.indices), columnIndexes: [self.table.column(withIdentifier: .init(Column.time.rawValue))])
