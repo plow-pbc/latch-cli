@@ -349,6 +349,8 @@ nonisolated enum Fixtures {
         Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "/Users/morgan/Plow/agents/grok-bot", running: true,
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
+    /// As a New Team leaves it when Claude Code or tmux is missing.
+    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, problem: .neverStarted)
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
@@ -783,6 +785,9 @@ package enum SnapshotRunner {
                 }),
                 ("15-teams-stopped-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
+                }),
+                ("15-teams-lead-not-running", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
