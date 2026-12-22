@@ -36,14 +36,24 @@ final class TeamSheet {
             && missing == nil
     }
 
-    /// The free lines, the first picked.
+    /// The free lines, the first picked, or the one picked before while
+    /// it's still free; none when they can't be read.
     func load(app: AppModel) async {
         do {
-            lines = try await app.freeLines()
-            line = lines?.first?.uid
+            let free = try await app.freeLines()
+            line = line == nil ? free.first?.uid : free.first { $0.uid == line }?.uid
+            lines = free
         } catch {
+            (lines, line) = (nil, nil)
             self.error = .from(error)
         }
+    }
+
+    /// Back from Terminal: the free lines read again, as what ran there may
+    /// have taken the one picked, then the team's needs checked again.
+    func recheck(app: AppModel) async {
+        await load(app: app)
+        await check(app: app)
     }
 
     /// Whether the team could start here, checked again.
@@ -69,7 +79,7 @@ final class TeamSheet {
             app.close(.team(self))
         } catch {
             let error = LatchError.from(error)
-            AppModel.teamsLog.error("\(self.team == nil ? "New Team" : "Give It a Line", privacy: .public) failed: \(error.message, privacy: .public) \(error.details ?? "", privacy: .public)")
+            AppModel.teamsLog.error("\(self.team == nil ? "New Team" : "Give It a Line", privacy: .public) failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
             self.error = error
         }
     }
@@ -82,8 +92,8 @@ private struct MissingNotice: View {
 
     private var said: String {
         switch missing {
-        case .tmux: "Teams need tmux, which this Mac doesn't have yet."
-        case .claude: "Teams need Claude Code, which this Mac doesn't have yet."
+        case .tmux: "Plow can't find tmux, which teams need."
+        case .claude: "Plow can't find Claude Code, which teams need."
         case .claudeSignIn: "Sign in to Claude Code so the team can start."
         }
     }
@@ -170,7 +180,7 @@ struct TeamSheetView: View {
         .task { if !app.still { await flow.check(app: app) } }
         // Back from Terminal, or from anywhere: check again.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if flow.missing != nil, !flow.working { Task { await flow.check(app: app) } }
+            if flow.missing != nil, !flow.working { Task { await flow.recheck(app: app) } }
         }
     }
 }

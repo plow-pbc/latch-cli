@@ -231,10 +231,16 @@ final class TeamActionsTests {
             #expect(script.contains(step))
         }
         #expect(!script.contains("plow setup"))
+        // Meanwhile the line picked was taken: back in Plow, another free
+        // line isn't picked in its place.
+        latch.lines[0].available = false
+        latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
         runner.missing = nil
-        await sheet.check(app: app)
+        await sheet.recheck(app: app)
+        #expect(sheet.missing == nil && sheet.line == nil && !sheet.ready)
+        sheet.line = "ln_3"
         await sheet.submit(app: app)
-        #expect(sheet.error == nil && latch.said.count == 1)
+        #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
     }
 
     // The checks are kitchen's: tmux and claude on its PATH, and Claude

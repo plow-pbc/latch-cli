@@ -975,7 +975,7 @@ final class AppModel {
         do {
             open(try kitchen.setupScript())
         } catch {
-            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .public)")
+            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .private)")
         }
     }
 
