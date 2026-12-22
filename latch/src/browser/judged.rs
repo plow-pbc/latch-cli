@@ -185,7 +185,7 @@ pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
 }
 
 /// A URL as the site rules read it: outside tests, itself.
-pub(super) fn url_as(browsers: &Browsers, url: &str) -> String {
+fn url_as(browsers: &Browsers, url: &str) -> String {
     let Ok(parsed) = url::Url::parse(url) else {
         return url.to_string();
     };

@@ -1871,10 +1871,14 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let host = Host::start(dir.path(), "http://127.0.0.1", &judge);
     for (name, args) in [
         ("safari", json!({})),
-        ("", json!({"url":"http://127.0.0.1/"})),
+        (
+            "",
+            json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"}),
+        ),
     ] {
         let result = host.agent("open", name, args, None).await;
         refused(&result, "unconnected");
         assert_eq!(result.1["judged"]["kind"], "open_safari");
     }
+    assert_eq!(judge.last_action()["url"], "https://shop.example");
 }

@@ -437,7 +437,7 @@ URL` or `tab new URL` on another site) and downloads run unjudged unless
 the call starts Safari. Judged,
 each before anything of it reaches the page:
 
-- starting Safari, including its display hold and any initial URL, even
+- starting Safari, including its display hold and the initial site origin, even
   when Safari is the default engine;
 - each plan (`do`) and each `act`: its steps as written with each
   step's values, the page it starts on (URL and title), the sites it

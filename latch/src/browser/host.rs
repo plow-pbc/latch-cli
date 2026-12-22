@@ -1029,7 +1029,7 @@ async fn open(
     // Record the gate even when no default engine is installed.
     if let Ok("safari") = engine {
         let action = judged::Action::OpenSafari {
-            url: url.map(|url| judged::url_as(browsers, url)),
+            url: url.map(|url| browsers.origin_as(&super::core::audited(url))),
             keeps_display_awake_even_on_battery: true,
         };
         judged::judge(caller.gate, action, &[], audit).await?;
