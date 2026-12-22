@@ -690,10 +690,7 @@ fn change_claude_config(
     if settings == before {
         return Ok(());
     }
-    let cant_write = |e: std::io::Error| {
-        let failure = Failure::new(FAILED, format!("Can't write {}.", config.display()));
-        failure.detail("cause", e.to_string())
-    };
+    let cant_write = |e| crate::cant_write(config, e);
     let text = serde_json::to_string_pretty(&settings).expect("JSON") + "\n";
     let staged = std::fs::create_dir_all(config.parent().expect("a file in a folder"))
         .and_then(|()| crate::stage(config, text.as_bytes()))

@@ -93,7 +93,8 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// as the cooks are.
 pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failure> {
     // Whole, as the sous may start in another folder.
-    let home = &std::path::absolute(folder.join(".plow")).map_err(|e| cant(folder, e))?;
+    let home =
+        &std::path::absolute(folder.join(".plow")).map_err(|e| crate::cant_write(folder, e))?;
     let pinned = |home: &Path| {
         let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch")});
         for name in PLOW_SESSION_ENV {
@@ -143,7 +144,7 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     {
         let set = &mut sous["settings"];
         let (mcp, had) = serde_json::from_str::<(bool, Value)>(&added)
-            .map_err(|e| cant(&folder.join(".kitchen.json"), e))?;
+            .map_err(|e| crate::cant_write(&folder.join(".kitchen.json"), e))?;
         if let Some(Value::Object(on)) = set.get_mut("enabledPlugins") {
             match had {
                 Value::Null => on.remove("plow@plow"),
@@ -162,7 +163,7 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     }
     let path = folder.join(".kitchen.json");
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
-    crate::replace_file(&path, text.as_bytes()).map_err(|e| cant(&path, e))
+    crate::replace_file(&path, text.as_bytes()).map_err(|e| crate::cant_write(&path, e))
 }
 
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
@@ -189,7 +190,7 @@ fn kept_settings(folder: &Path) -> Result<Value, Failure> {
                 .detail("cause", e.to_string())
             }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
-        Err(e) => Err(cant(&path, e)),
+        Err(e) => Err(crate::cant_write(&path, e)),
     }
 }
 
@@ -311,10 +312,6 @@ pub(crate) fn run_json(mut program: Command, args: &[&str], dir: &Path) -> Resul
         Some(next) => failure.next(next),
         None => failure,
     })
-}
-
-fn cant(path: &Path, e: impl ToString) -> Failure {
-    Failure::new(FAILED, format!("Can't write {}.", path.display())).detail("cause", e.to_string())
 }
 
 #[cfg(test)]
