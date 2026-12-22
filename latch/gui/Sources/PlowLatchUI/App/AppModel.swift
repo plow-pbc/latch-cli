@@ -931,16 +931,11 @@ final class AppModel {
 
     /// Terminal, showing a running team's lead.
     func openInTerminal(_ team: Team) {
-        openInTerminal(team.name) { try $0.terminalScript(team: team.id) }
-    }
-
-    /// Terminal, running `script`, or a notice that `name` couldn't open.
-    private func openInTerminal(_ name: String, script: (Kitchen) throws -> URL) {
         guard let kitchen else { return }
         do {
-            open(try script(kitchen))
+            open(try kitchen.terminalScript(team: team.id))
         } catch {
-            teamFailure = TeamFailure(title: "Couldn't open \(name) in Terminal", error: .from(error))
+            teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
         }
     }
 
@@ -1021,12 +1016,6 @@ final class AppModel {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
         }
         return teamsMissing
-    }
-
-    /// Terminal, running Claude's own sign-in; what teams lack is checked
-    /// again on the return to Plow.
-    func signInToClaude() {
-        openInTerminal("Claude's sign-in") { try $0.signInScript() }
     }
 
     /// A new agent of yours on `line`, named after the folder, with its

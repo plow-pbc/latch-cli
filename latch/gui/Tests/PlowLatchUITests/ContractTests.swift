@@ -47,7 +47,7 @@ final class ContractTests {
     }
 
     /// What a team lacks, as latch says it: on a Mac with nothing, then with
-    /// stand-ins for all it needs but a sign-in, then with that.
+    /// stand-ins for all it needs but Claude Code, then with one signed out.
     @Test func whatTeamsLack() async throws {
         let bin = URL(filePath: "\(state.path)-bin")
         defer { try? FileManager.default.removeItem(at: bin) }
@@ -56,9 +56,7 @@ final class ContractTests {
         #expect(try await client.teamsMissing(environment: environment) == .tools)
         for name in ["kitchen", "plow", "tmux"] { try writeTool(bin.appending(path: name), "") }
         #expect(try await client.teamsMissing(environment: environment) == .claude)
-        try writeTool(bin.appending(path: "claude"), "echo 99.0.0")
-        #expect(try await client.teamsMissing(environment: environment) == .claudeSignIn)
-        try writeTool(bin.appending(path: "claude"), #"[ "$1" = --version ] && echo 99.0.0 || echo '{"loggedIn":true}'"#)
+        try writeTool(bin.appending(path: "claude"), #"[ "$1" = --version ] && echo 99.0.0 || { echo '{"loggedIn":false}'; exit 1; }"#)
         #expect(try await client.teamsMissing(environment: environment) == nil)
     }
 

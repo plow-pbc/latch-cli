@@ -94,19 +94,13 @@ final class TeamSheet {
     }
 }
 
-/// What teams lack here, and the button that fixes it: setup, as at launch,
-/// or Claude's own sign-in in Terminal.
+/// That teams lack something here, and the button that fixes it: setup, as
+/// at launch.
 struct MissingNotice: View {
-    let missing: Kitchen.Missing
-    /// Who can start once signed in.
-    var teams = "your teams"
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if missing == .claudeSignIn {
-            Text("Sign in to Claude so \(teams) can start.")
-            Button("Sign In") { app.signInToClaude() }
-        } else if let setup = app.setup, setup.error == nil {
+        if let setup = app.setup, setup.error == nil {
             Text(setup.step.line)
         } else {
             Text("Teams aren't set up on this Mac.")
@@ -215,8 +209,8 @@ struct TeamSheetView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                if let missing = app.teamsMissing {
-                    VStack(alignment: .leading, spacing: 6) { MissingNotice(missing: missing, teams: "this team") }
+                if app.teamsMissing != nil {
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice() }
                 }
                 if let error = flow.error {
                     ErrorText(error: error)

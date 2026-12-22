@@ -796,10 +796,6 @@ package enum SnapshotRunner {
                     app.stage(teams: Fixtures.teams, missing: .claude)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
-                ("15-teams-claude-signed-out", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
@@ -828,19 +824,18 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, with no line free, and with
-            // Claude Code signed out; and a line for a running team.
+            // New Team with a line picked, and with no line free; and a line
+            // for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
-            let sheets: [(String, TeamSheet, [AgentLine], Kitchen.Missing?)] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar], nil),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), [], nil),
-                ("15-teams-new-claude-signed-out", TeamSheet(home: "/Users/morgan"), [maple, cedar], .claudeSignIn),
-                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar], nil),
+            let sheets: [(String, TeamSheet, [AgentLine])] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
-            for (name, sheet, lines, missing) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(Fixtures.trio)
-                app.stage(teams: [], missing: missing)
+                app.stage(teams: [])
                 sheet.name = sheet.team == nil ? "research" : ""
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)

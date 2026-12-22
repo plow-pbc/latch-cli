@@ -247,15 +247,15 @@ final class TeamActionsTests {
     // A Mac a team can't start on, as kitchen would find it, claims no
     // line and makes nothing: the sheet says what's missing, then,
     // checked again once it's fixed, makes the team.
-    @Test(arguments: [Kitchen.Missing.claudeSignIn, .tools]) func aTeamThatCantStartHereIsNotMade(missing: Kitchen.Missing) async throws {
-        runner.missing = missing
+    @Test func aTeamThatCantStartHereIsNotMade() async throws {
+        runner.missing = .tools
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
         sheet.wantsLine = true
         await sheet.load(app: app)
         await sheet.submit(app: app)
         // Said where Agent Teams says it, from the same check.
-        #expect(app.teamsMissing == missing && sheet.error == nil)
+        #expect(app.teamsMissing == .tools && sheet.error == nil)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
@@ -347,7 +347,7 @@ final class TeamActionsTests {
     // found still shows once the sheet has come and gone.
     @Test func theSheetLeavesWhatsMissingAsAgentTeamsFoundIt() async {
         let app = makeApp(still: false)
-        app.stage(teams: [], missing: .claudeSignIn)
+        app.stage(teams: [], missing: .tools)
         runner.missing = .claude
         let flow = TeamSheet(home: folder)
         let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
@@ -360,37 +360,17 @@ final class TeamActionsTests {
         #expect(window.screen == nil)
         await waitUntil { flow.lines != nil }
         window.close()
-        #expect(app.teamsMissing == .claudeSignIn)
+        #expect(app.teamsMissing == .tools)
     }
 
     // A check that's stopped, as a page left stops it, leaves what the last
     // one found.
     @Test func aStoppedCheckLeavesWhatWasFound() async {
-        runner.missing = .claudeSignIn
-        #expect(await app.teamNeeds() == .claudeSignIn)
+        runner.missing = .claude
+        #expect(await app.teamNeeds() == .claude)
         runner.missing = nil
         let stopped = Task { withUnsafeCurrentTask { $0?.cancel() }; return await app.teamNeeds() }
-        #expect(await stopped.value == .claudeSignIn && app.teamsMissing == .claudeSignIn)
-    }
-
-    // Sign In is Claude's own, in Terminal, with the folder setup puts
-    // claude in on PATH; the return to Plow finds it done. A script that
-    // can't be written, as with no folder for it, is said.
-    @Test func claudesSignInOpensInTerminal() async throws {
-        app.signInToClaude()
-        #expect(opened.isEmpty && app.teamFailure?.title == "Couldn't open Claude's sign-in in Terminal")
-        app.teamFailure = nil
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        app.place = .account(.agents)
-        runner.missing = .claudeSignIn
-        #expect(await app.teamNeeds() == .claudeSignIn)
-        app.signInToClaude()
-        let script = try terminal()
-        #expect(script.contains("export PATH='\(NSHomeDirectory())/.local/bin:") && script.contains("\nclaude auth login "))
-        #expect(app.teamsMissing == .claudeSignIn && app.teamFailure == nil)
-        runner.missing = nil
-        await app.activated()
-        #expect(app.teamsMissing == nil)
+        #expect(await stopped.value == .claude && app.teamsMissing == .claude)
     }
 
     // kitchen failing to start a team once it's made says the team is

@@ -80,8 +80,6 @@ nonisolated struct Kitchen: Sendable {
         /// kitchen, plow or tmux.
         case tools
         case claude
-        /// Claude Code is there, but not signed in.
-        case claudeSignIn = "claude_sign_in"
     }
 
     private struct Listed: Decodable { var kitchens: [Team] }
@@ -205,20 +203,12 @@ nonisolated struct Kitchen: Sendable {
     /// by the kitchen `program` finds with the app's folders first on PATH,
     /// since Terminal's may have neither it nor tmux. It removes itself once started.
     func terminalScript(team: String) throws -> URL {
-        try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
-    }
-
-    /// A script Terminal runs for Claude's own sign-in.
-    func signInScript() throws -> URL {
-        try script(named: "plow-claude-sign-in", "claude auth login && echo \"Done. Switch back to Plow.\"")
-    }
-
-    private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
-
-    private func script(named name: String, _ body: String) throws -> URL {
-        let file = scripts.appending(path: "\(name).command")
+        let body = "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))"
+        let file = scripts.appending(path: "\(team).command")
         try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }
+
+    private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
 }
