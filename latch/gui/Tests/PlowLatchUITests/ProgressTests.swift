@@ -1,5 +1,6 @@
 import Foundation
 import ServiceManagement
+import SwiftUI
 import Synchronization
 import Testing
 @testable import PlowLatchUI
@@ -220,6 +221,21 @@ struct OnboardingFlowTests {
         #expect(flow.step == .done)
         #expect(flow.startError == nil && !flow.loginItemNeedsApproval)
         #expect(settingsOpened == 1)
+    }
+
+    /// Starting the host can take most of a minute: the button shows a
+    /// spinner for as long as it does.
+    @Test func startShowsASpinnerWhileTheHostStarts() async {
+        let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), still: true)
+        let flow = app.stage(.start)
+        let button = NSHostingView(rootView: OnboardingPrimaryButton(flow: flow))
+        func spins(_ view: NSView) -> Bool { view is NSProgressIndicator || view.subviews.contains(where: spins) }
+        func shown() -> Bool { button.layoutSubtreeIfNeeded(); return spins(button) }
+        #expect(!shown())
+        flow.starting = true
+        await waitUntil(within: .seconds(10), shown)
+        flow.starting = false
+        await waitUntil(within: .seconds(10)) { !shown() }
     }
 
     /// Registering can also refuse outright while macOS waits for approval.
