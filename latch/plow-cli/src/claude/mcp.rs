@@ -241,6 +241,11 @@ impl<S: Source> Server<S> {
                 let page = client
                     .read(text("chat")?, limit, args["before"].as_str())
                     .await?;
+                if args["before"].is_null()
+                    && let Some(newest) = page.messages.first()
+                {
+                    self.inbox.presented(&page.chat_uid, &newest.uid);
+                }
                 Ok(json!(page))
             }
             "send_message" => {
@@ -257,7 +262,21 @@ impl<S: Source> Server<S> {
                 };
                 let client = self.source.client().await?;
                 let chat = text("chat")?;
-                let message = client.send(chat, body, &files).await?;
+                let cursor = self.inbox.last_read(chat);
+                let message = client
+                    .send(chat, body, &files, cursor.as_deref())
+                    .await
+                    .inspect_err(|failure| {
+                        if let Some(uid) = failure
+                            .details
+                            .get("messages")
+                            .and_then(Value::as_array)
+                            .and_then(|messages| messages.last())
+                            .and_then(|last| last["uid"].as_str())
+                        {
+                            self.inbox.presented(chat, uid);
+                        }
+                    })?;
                 // A courtesy: the message is sent either way.
                 let _ = client.typing(chat, "stop").await;
                 Ok(json!({"message": message}))
@@ -391,7 +410,7 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. On `unseen_messages`, nothing was sent. Read the returned messages and reconsider before replying. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
                 "text": {"type": "string", "description": "Required unless `files` is given."},
@@ -596,6 +615,50 @@ mod tests {
     }
 
     /// Plow chat itself, as a stub Plow serves it to the agent `agt_1`.
+    #[tokio::test]
+    async fn send_checks_the_read_cursor_and_shows_unseen_messages() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("/plow");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        connected(&stub, &mut agent).await;
+        let first = stub.inbound("Hello");
+        stub.push(&first);
+        assert!(agent.take().await.unwrap().contains("Hello"));
+        let path = format!("/v1/chats/{CHAT}/messages");
+        let error = json!({"code":"unseen_messages","message":"Not sent",
+            "details":{"messages":[{"uid":"msg_change","body":"Wait"}]}});
+        stub.answer("POST", &path, 409, json!({"error":error}));
+        let send = json!({"chat": CHAT, "text": "Answer"});
+        let (answer, failed) = agent.tool("send_message", send.clone(), "toolu_1").await;
+        assert!(failed);
+        let cursors = || {
+            stub.requests()
+                .into_iter()
+                .filter(|r| r.method == "POST" && r.path == path)
+                .map(|r| r.body["last_read_message_uid"].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(cursors(), [first["uid"].clone()]);
+        assert_eq!(answer["error"]["messages"][0]["body"], "Wait");
+        agent.tool("send_message", send.clone(), "toolu_2").await;
+        assert_eq!(cursors()[1], "msg_change");
+        let last = stub.inbound("New plan");
+        agent
+            .tool("read_chat", json!({"chat":CHAT}), "toolu_3")
+            .await;
+        let (_, failed) = agent
+            .tool(
+                "read_chat",
+                json!({"chat":CHAT, "before":last["uid"]}),
+                "toolu_older",
+            )
+            .await;
+        assert!(!failed);
+        agent.tool("send_message", send, "toolu_4").await;
+        assert_eq!(cursors()[2], last["uid"]);
+    }
+
     #[tokio::test]
     async fn the_folders_agent_receives_plow_chat_and_its_tools_reach_plow() {
         use crate::claude::stub::{CHAT, Stub};

@@ -92,7 +92,16 @@ async fn deliver(
                 let id = format!("{}/{}", chat.uid, uids.join(","));
                 tell(source, inbox, made).await;
                 let text = render::prompt(&waiting, chat, jiff::Timestamp::now());
-                inbox.deliver(Turn { id, text }).await;
+                let last_inbound = waiting
+                    .last()
+                    .map(|(m, _)| (chat.uid.clone(), m.uid.clone()));
+                inbox
+                    .deliver(Turn {
+                        id,
+                        text,
+                        last_inbound,
+                    })
+                    .await;
             }
             // Nothing later is offered until the cursor is kept: the
             // plugin knows only the last turn it took.
@@ -106,7 +115,13 @@ async fn deliver(
             let id = format!("{}/{}/{event}", message.chat_uid, message.uid);
             let text = render::prompt(&[(message, Vec::new())], chat, jiff::Timestamp::now());
             tell(source, inbox, made).await;
-            inbox.deliver(Turn { id, text }).await;
+            inbox
+                .deliver(Turn {
+                    id,
+                    text,
+                    last_inbound: None,
+                })
+                .await;
         }
         source.changed().await;
     }
@@ -135,7 +150,13 @@ async fn tell(source: &impl Source, inbox: &Inbox, made: Option<jiff::Timestamp>
         Some(Began::Again { at, heard }) => (at, Some(heard)),
     };
     let (id, text) = (format!("plow/began/{at}"), render::began(at, stopped, made));
-    inbox.deliver(Turn { id, text }).await;
+    inbox
+        .deliver(Turn {
+            id,
+            text,
+            last_inbound: None,
+        })
+        .await;
 }
 
 /// Each file on `message`, saved in `folder`, or why it couldn't be: the

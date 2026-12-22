@@ -29,7 +29,7 @@ pub async fn run(command: ChatCommand, pretty: bool) -> Result<(), Failure> {
                 Some("-") => stdin()?,
                 _ => args.text.unwrap_or_default(),
             };
-            let message = client.send(&args.chat, &text, &args.files).await?;
+            let message = client.send(&args.chat, &text, &args.files, None).await?;
             print_json(&json!({ "message": message }), pretty);
         }
         ChatCommand::Create(args) => {

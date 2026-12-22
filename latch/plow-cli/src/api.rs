@@ -325,6 +325,7 @@ impl Client {
         chat: &str,
         text: &str,
         files: &[PathBuf],
+        last_read: Option<&str>,
     ) -> Result<Message, Failure> {
         #[derive(Deserialize)]
         struct Sent {
@@ -343,10 +344,12 @@ impl Client {
             attachments.push(self.upload(chat_uid, file).await?);
         }
         let path = format!("/chats/{chat_uid}/messages");
-        let request = self
-            .request(Method::POST, &path)
-            // Exactly as written: Plow's default reads `_a_` as italics.
-            .json(&json!({ "body": text, "format": "none", "attachment_uids": attachments }));
+        // Exactly as written: Plow's default reads `_a_` as italics.
+        let mut body = json!({ "body": text, "format": "none", "attachment_uids": attachments });
+        if let Some(uid) = last_read {
+            body["last_read_message_uid"] = json!(uid);
+        }
+        let request = self.request(Method::POST, &path).json(&body);
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await
@@ -672,7 +675,9 @@ pub(crate) async fn call<T: DeserializeOwned>(
             Failure::new(code::failed, message)
         });
     }
-    let said = plow_said(&body);
+    let response: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let plow_code = response["error"]["code"].as_str();
+    let said = plow_said(&response);
     let failure =
         |code: Code, message: String| Failure::new(code, message).detail("status", status.as_u16());
     Err(match status {
@@ -685,17 +690,19 @@ pub(crate) async fn call<T: DeserializeOwned>(
             code::plow_denied,
             format!("Plow refused this agent's credential: {said}"),
         ),
-        StatusCode::NOT_FOUND if plow_code(&body).as_deref() == Some("message_not_found") => {
-            failure(
-                code::no_such_message,
-                format!("Plow has no such message in this chat: {said}"),
-            )
-        }
+        StatusCode::NOT_FOUND if plow_code == Some("message_not_found") => failure(
+            code::no_such_message,
+            format!("Plow has no such message in this chat: {said}"),
+        ),
         StatusCode::NOT_FOUND if missing == code::no_such_chat => failure(
             missing,
             format!("Plow has no such chat for this agent: {said}"),
         ),
         StatusCode::NOT_FOUND => failure(missing, format!("Plow found nothing there: {said}")),
+        StatusCode::CONFLICT if plow_code == Some("unseen_messages") => {
+            failure(code::unseen_messages, said)
+                .detail("messages", response["error"]["details"]["messages"].clone())
+        }
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             failure(code::usage, format!("Plow refused the request: {said}"))
         }
@@ -716,15 +723,8 @@ pub(crate) async fn call<T: DeserializeOwned>(
     })
 }
 
-/// Plow's own code for an error: `error.code`.
-fn plow_code(body: &[u8]) -> Option<String> {
-    let json: Value = serde_json::from_slice(body).ok()?;
-    json["error"]["code"].as_str().map(str::to_string)
-}
-
 /// Plow's own words for an error: `error.message`, or FastAPI's `detail`.
-fn plow_said(body: &[u8]) -> String {
-    let json: Value = serde_json::from_slice(body).unwrap_or_default();
+fn plow_said(json: &Value) -> String {
     let detail = &json["detail"];
     let said = (json["error"]["message"].as_str())
         .or(detail.as_str())
