@@ -216,6 +216,18 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
+    /// `kitchen attach` for the team, for a terminal in the app.
+    func attach(_ team: Team) throws -> TerminalCommand {
+        TerminalCommand(program: try program(), arguments: ["attach", "--kitchen-id=\(team.id)"],
+                        environment: Self.environment(ProcessInfo.processInfo.environment))
+    }
+
+    /// Claude's own sign-in, for a terminal in the app.
+    func signInCommand() throws -> TerminalCommand {
+        TerminalCommand(program: try Self.locate("claude"), arguments: ["auth", "login"],
+                        environment: Self.environment(ProcessInfo.processInfo.environment))
+    }
+
     /// A script Terminal runs on opening it: `kitchen attach` for the team,
     /// by the kitchen `program` finds with the app's folders first on PATH,
     /// since Terminal's may have neither it nor tmux. It removes itself once started.

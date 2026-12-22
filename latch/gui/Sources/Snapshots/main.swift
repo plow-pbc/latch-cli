@@ -12,4 +12,8 @@ final class FrontApplication: NSApplication {
 
 FrontApplication.shared.setActivationPolicy(.accessory)
 let arguments = CommandLine.arguments.dropFirst()
+if let mode = arguments.first, ["terminal", "sign-in"].contains(mode) {
+    try await TerminalProbe.run(mode, into: URL(filePath: arguments.dropFirst().first ?? "snapshots"))
+    exit(0)
+}
 try await SnapshotRunner.run(into: URL(filePath: arguments.first ?? "snapshots"), only: Array(arguments.dropFirst()))

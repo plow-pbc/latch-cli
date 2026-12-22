@@ -27,10 +27,12 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [.library(name: "PlowLatchUI", type: .dynamic, targets: ["PlowLatchUI"])],
     dependencies: [
-        .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.12")
+        .package(url: "https://github.com/PhoneNumberKit/PhoneNumberKit.git", exact: "5.0.12"),
+        .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.21.0"),
     ],
     targets: [
-        .target(name: "PlowLatchUI", dependencies: [.product(name: "PhoneNumberKit", package: "PhoneNumberKit")],
+        .target(name: "PlowLatchUI", dependencies: [.product(name: "PhoneNumberKit", package: "PhoneNumberKit"),
+                                                      .product(name: "SwiftTerm", package: "SwiftTerm")],
                 swiftSettings: isolated, linkerSettings: embedMetadata),
         // Renders every onboarding screen and state, light and dark, on the
         // sample latch to PNGs: `swift run Snapshots OUTPUT_DIR`.
