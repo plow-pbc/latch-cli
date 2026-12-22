@@ -943,7 +943,7 @@ final class AppModel {
             let cause = LatchError.from(error)
             let name = URL(filePath: folder).lastPathComponent
             await refreshTeams()
-            throw LatchError.unreachable(line == nil ? "\(name)'s folder is ready, but couldn't start." : "\(name) has its line, but couldn't start.",
+            throw LatchError.unreachable(line == nil ? "\(name) couldn't start. Its folder is ready." : "\(name) has its line, but couldn't start.",
                                          detail: cause.details ?? cause.message)
         }
         await refreshTeams()
