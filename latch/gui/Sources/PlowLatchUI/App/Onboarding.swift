@@ -495,6 +495,9 @@ final class Onboarding {
         self.verdicts = verdicts
     }
 
+    /// For snapshots: the gatekeeper demonstration held at one moment.
+    var stagedGate: GateDemo.Staged?
+
     /// For snapshots: a fresh sign-in moving on by itself.
     func stage(advancing: Bool) {
         self.advancing = advancing

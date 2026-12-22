@@ -404,13 +404,14 @@ package enum SnapshotRunner {
             ("02-login-name-taken-unnamed", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: nil, lastSeen: nil) }),
             ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
             ("03-privacy-not-read", .privacy, Fixtures.stopped, Progress(), { _ in }),
-            ("04-gatekeeper", .gatekeeper, Fixtures.stopped, Progress(), {
-                $0.stage(signedIn: true, verdicts: SampleRequest.all.map { Ruling(covered: FakeLatchClient.coveredActions.contains($0.action)) })
-            }),
-            // Signed out: no judge, so no marks.
-            ("04-gatekeeper-signed-out", .gatekeeper, Fixtures.stopped, Progress(), {
-                $0.stage(signedIn: false, verdicts: [nil, nil, nil, nil, nil])
-            }),
+            // The demonstration, each deck judged, mid-run and with a verdict opened.
+            ("04-gatekeeper-email", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 4) }),
+            ("04-gatekeeper-code", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .code, verdicts: 4) }),
+            ("04-gatekeeper-personal", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .personal, verdicts: 4) }),
+            ("04-gatekeeper-entering", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 0, analyzing: false) }),
+            ("04-gatekeeper-analyzing", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 0) }),
+            ("04-gatekeeper-midway", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .code, verdicts: 2) }),
+            ("04-gatekeeper-expanded", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 4, open: [2, 3]) }),
             ("05-grant-google-checking", .access, Fixtures.stopped, Progress(), { _ in }),
             ("05-grant-google-not-connected", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-waiting", .access, Fixtures.stopped, Progress(), {
