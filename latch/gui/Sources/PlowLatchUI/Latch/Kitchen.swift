@@ -14,15 +14,16 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The agent its lead speaks as, for a folder, wherever it is, with
     /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
-    /// Why its lead isn't known to be live though its supervisor is running.
-    var problem: Problem? = nil
-    var leadLive: Bool { running && problem == nil }
-    /// Its live lead isn't ready yet.
-    var start: Start? = nil
+    /// Its lead, while its supervisor is running.
+    var lead: Lead = .ready
+    var leadLive: Bool { running && [.ready, .starting, .waiting].contains(lead) }
 
     private enum CodingKeys: CodingKey { case id, name, cwd, running, attachCommand }
 
-    enum Problem: Equatable {
+    enum Lead: Equatable {
+        case ready, starting
+        /// Not ready 30 seconds into its start: Claude is likely asking something.
+        case waiting
         /// Its supervisor is up with no lead, as when Claude Code or tmux
         /// was missing as it opened.
         case neverStarted
@@ -31,20 +32,14 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
         case unchecked(LatchError)
     }
 
-    enum Start {
-        case starting
-        /// It has taken so long that Claude is likely asking something.
-        case waiting
-    }
-
     /// Its state in a few words.
     var state: String {
-        if problem != nil { return "Not running" }
         guard running else { return "Stopped" }
-        return switch start {
-        case nil: "Running"
-        case .starting?: "Starting…"
-        case .waiting?: "Waiting for you"
+        return switch lead {
+        case .ready: "Running"
+        case .starting: "Starting…"
+        case .waiting: "Waiting for you"
+        case .neverStarted, .exited, .unchecked: "Not running"
         }
     }
 
@@ -104,34 +99,31 @@ nonisolated struct Kitchen: Sendable {
         var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
         for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: "\(teams[i].cwd)/.plow/agent.env") }
         // At once: a busy supervisor takes seconds to answer.
-        try await withThrowingTaskGroup(of: (Int, Team.Problem?, Team.Start?).self) { group in
+        try await withThrowingTaskGroup(of: (Int, Team.Lead).self) { group in
             for (i, team) in teams.enumerated() where team.running {
-                group.addTask {
-                    let (problem, start) = try await lead(of: team)
-                    return (i, problem, start)
-                }
+                group.addTask { (i, try await lead(of: team)) }
             }
-            for try await (i, problem, start) in group { (teams[i].problem, teams[i].start) = (problem, start) }
+            for try await (i, lead) in group { teams[i].lead = lead }
         }
         return teams
     }
 
-    /// What `kitchen status` says is wrong with the lead (kitchen's `sous`)
-    /// of a team whose supervisor is running, and how far a live one's start
-    /// has got; neither when it's ready.
-    private func lead(of team: Team) async throws -> (Team.Problem?, Team.Start?) {
+    /// What `kitchen status` says of the lead (kitchen's `sous`) of a team
+    /// whose supervisor is running.
+    private func lead(of team: Team) async throws -> Team.Lead {
         do {
             let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
-            guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return (.neverStarted, nil) }
+            guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }
             return switch lead.state {
-            case "exited": (.exited, nil)
-            case "starting": (nil, .starting)
-            // Of a lead, kitchen says this only of a start that's overdue.
-            case "blocked": (nil, .waiting)
-            default: (nil, nil)
+            case "exited": .exited
+            case "starting": .starting
+            // Of a lead, kitchen says this only once its start is 30 seconds
+            // old, counted afresh each time it starts.
+            case "blocked": .waiting
+            default: .ready
             }
         } catch let error as LatchError {
-            return (.unchecked(error), nil)
+            return .unchecked(error)
         }
     }
 

@@ -214,11 +214,12 @@ private struct TeamSection: View {
                 TeamActions(team: team)
             } label: {
                 TeamState(team: team)
-                switch team.problem {
-                case nil: if team.start == .waiting { Text("It may have a question in Terminal.") }
-                case .neverStarted?: Text("Its lead never started.")
-                case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
+                switch team.lead {
+                case .ready, .starting: EmptyView()
+                case .waiting: Text("It may have a question in Terminal.")
+                case .neverStarted: Text("Its lead never started.")
+                case .exited: Text("Its lead exited.")
+                case let .unchecked(error): ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
                 }
             }
             HStack {
@@ -271,8 +272,8 @@ private struct TeamState: View {
     }
 
     private var color: Color {
-        if team.problem != nil || team.start == .waiting { return .orange }
-        return team.leadLive && team.start == nil ? .green : .secondary
+        guard team.running, team.lead != .starting else { return .secondary }
+        return team.lead == .ready ? .green : .orange
     }
 }
 

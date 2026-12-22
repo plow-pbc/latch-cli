@@ -349,11 +349,11 @@ nonisolated enum Fixtures {
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
     /// As a New Team leaves it when Claude Code or tmux is missing.
-    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, problem: .neverStarted)
+    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
     /// The same team with a lead that isn't ready yet.
-    static func starting(_ start: Team.Start) -> Team {
+    static func starting(_ lead: Team.Lead) -> Team {
         var team = leadless
-        (team.problem, team.start, team.attachCommand) = (nil, start, "kitchen attach --kitchen-id='\(team.id)'")
+        (team.lead, team.attachCommand) = (lead, "kitchen attach --kitchen-id='\(team.id)'")
         return team
     }
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
@@ -817,7 +817,7 @@ package enum SnapshotRunner {
                 // the picked team's lead is live.
                 ("15-teams-by-place", Fixtures.trio, { app in
                     var unchecked = Fixtures.leadless
-                    unchecked.problem = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                    unchecked.lead = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
                     app.stage(teams: Fixtures.teams.prefix(2) + [unchecked]); app.selectedRow = unchecked.id
                 }),
                 ("15-teams-start-failed", Fixtures.trio, { app in

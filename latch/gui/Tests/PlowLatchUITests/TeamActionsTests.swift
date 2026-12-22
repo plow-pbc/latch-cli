@@ -52,6 +52,8 @@ final class TeamActionsTests {
         var failing: String?
         /// What this Mac lacks for a team to start.
         var missing: Kitchen.Missing?
+        /// What `status` says of each lead.
+        var lead = "idle"
         /// Run as the check runs.
         var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
@@ -61,7 +63,7 @@ final class TeamActionsTests {
         var kitchen: Kitchen {
             Kitchen(run: { run in
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
-                if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"idle"}]}"#.utf8) }
+                if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(self.lead)"}]}"#.utf8) }
                 return self.state.withLock { state in
                     state.runs.append(run)
                     if run.arguments == ["open", "--detach", "--no-wait"], let folder = run.folder {
@@ -151,6 +153,24 @@ final class TeamActionsTests {
         if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
     }
 
+    // A new team whose lead stops while the sheet says what's next closes
+    // it, or its Open Terminal does, on Agent Teams' Start; no Terminal opens.
+    @Test(arguments: [false, true]) func aNewTeamThatStopsIsLeftToStart(clicked: Bool) async throws {
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        app.sheet = .team(sheet)
+        await sheet.submit(app: app)
+        let host = NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app))
+        host.layoutSubtreeIfNeeded()
+        #expect(app.sheet == .team(sheet))
+        runner.lead = "exited"
+        if clicked { await sheet.openMade(app: app) } else {
+            await app.refreshTeams()
+            await waitUntil { host.layoutSubtreeIfNeeded(); return self.app.sheet == nil }
+        }
+        #expect(app.sheet == nil && opened.isEmpty && app.shownRow?.team?.state == "Not running")
+    }
+
     // A team kitchen doesn't list now isn't restarted, as the sheet saw it.
     @Test func aLineForAnUnlistedTeamRestartsNothing() async throws {
         let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true)
@@ -205,12 +225,12 @@ final class TeamActionsTests {
         await sheet.submit(app: app)
         #expect(sheet.error == nil)
         #expect(sheet.made?.id == "t9" && app.sheet == .team(sheet) && opened.isEmpty)
-        sheet.openMade(app: app)
+        await sheet.openMade(app: app)
         #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
         #expect(runner.runs == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
-                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
+                                ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"]), ToolRun(arguments: ["ls"])])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 

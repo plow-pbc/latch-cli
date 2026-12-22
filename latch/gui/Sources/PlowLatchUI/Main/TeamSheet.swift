@@ -76,11 +76,21 @@ final class TeamSheet {
         }
     }
 
-    /// Open Terminal: the new team there, where Claude may ask something.
-    func openMade(app: AppModel) {
+    /// The new team, as last listed, has no live lead to open.
+    func madeStopped(_ app: AppModel) -> Bool {
+        guard let made, let teams = app.teams else { return false }
+        return teams.first { $0.id == made.id }?.leadLive != true
+    }
+
+    /// Open Terminal: the new team there, where Claude may ask something. One
+    /// that has stopped is left to its Start in Agent Teams.
+    func openMade(app: AppModel) async {
         guard let made else { return }
+        working = true
+        defer { working = false }
+        await app.refreshTeams()
         app.close(.team(self))
-        app.openInTerminal(made)
+        if !madeStopped(app) { app.openInTerminal(made) }
     }
 }
 
@@ -134,6 +144,7 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
+        .onChange(of: flow.madeStopped(app), initial: true) { if $1 { app.close(.team(flow)) } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
@@ -152,33 +163,26 @@ struct TeamSheetView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(height: Self.stepHeight)
+        .frame(height: 200)
     }
 
     private var almostSet: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("You're almost set").font(.title2.weight(.semibold))
             ForEach(["\(name) lives in \((flow.folder as NSString).abbreviatingWithTildeInPath).",
-                     "Next, we'll open \(name) in Terminal. If Claude asks a question or two, just answer to finish up.",
+                     "Next, we'll open \(name) in Terminal. If Claude asks a question, check the selected answer before pressing Return.",
                      "Close the window when you're done. \(name) stays running."], id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(line)
                 }
             }
-            Spacer(minLength: 0)
-            HStack {
-                Spacer()
-                Button("Open Terminal") { flow.openMade(app: app) }
-                    .keyboardShortcut(.defaultAction)
-            }
+            Button("Open Terminal") { Task { await flow.openMade(app: app) } }
+                .keyboardShortcut(.defaultAction)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .fixedSize(horizontal: false, vertical: true)
-        .frame(minHeight: Self.stepHeight, alignment: .top)
     }
-
-    /// About the form's, so the sheet keeps its size from step to step.
-    private static let stepHeight: CGFloat = 220
 
     private var form: some View {
         @Bindable var flow = flow

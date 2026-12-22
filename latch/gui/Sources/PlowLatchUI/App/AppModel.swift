@@ -888,28 +888,17 @@ final class AppModel {
     /// dismissed.
     var teamFailure: TeamFailure?
 
-    /// When each team still starting was first seen to be, by id.
-    private var startingSince: [String: Date] = [:]
-
-    /// A team 30 seconds into starting is taken to wait on an answer, as
-    /// kitchen may go on saying it's starting.
-    func refreshTeams(now: Date = .now) async {
+    func refreshTeams() async {
         guard let kitchen else { return }
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
-        case .success(var listed)?:
-            let starting = listed.filter { $0.start == .starting }.map { ($0.id, startingSince[$0.id] ?? now) }
-            startingSince = Dictionary(starting, uniquingKeysWith: { first, _ in first })
-            for i in listed.indices {
-                if let since = startingSince[listed[i].id], now.timeIntervalSince(since) >= 30 { listed[i].start = .waiting }
-            }
-            (teams, teamsError) = (listed, nil)
+        case let .success(listed)?: (teams, teamsError) = (listed, nil)
         // What kitchen said before may no longer hold, as after a stop.
         case let .failure(error)?: (teams, teamsError) = (nil, error)
         }
     }
 
-    var teamsStarting: Bool { teams?.contains { $0.start != nil } == true }
+    var teamsStarting: Bool { teams?.contains { $0.running && [.starting, .waiting].contains($0.lead) } == true }
 
     /// Reads the teams again until none is starting or waiting, as Agent
     /// Teams does while it shows.

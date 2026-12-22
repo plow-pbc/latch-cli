@@ -48,18 +48,15 @@ struct SetupProgress: View {
 /// at the leading edge.
 private struct CenteredDisclosure: DisclosureGroupStyle {
     func makeBody(configuration: Configuration) -> some View {
-        VStack(spacing: 4) {
-            Button { configuration.isExpanded.toggle() } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right").accessibilityHidden(true)
-                    configuration.label
-                }
-                .contentShape(.rect)
+        Button { configuration.isExpanded.toggle() } label: {
+            HStack(spacing: 4) {
+                Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right").accessibilityHidden(true)
+                configuration.label
             }
-            .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
-            if configuration.isExpanded { configuration.content }
         }
+        .buttonStyle(.plain)
+        .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+        if configuration.isExpanded { configuration.content }
     }
 }
 
