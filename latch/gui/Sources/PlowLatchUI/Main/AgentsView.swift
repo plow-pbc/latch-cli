@@ -167,7 +167,7 @@ private struct RowList: View {
     }
 }
 
-private struct Row: View {
+struct Row: View {
     var row: TeamRow
 
     var body: some View {
@@ -176,13 +176,16 @@ private struct Row: View {
         HStack(spacing: 10) {
             if let agent = row.agent { Monogram(agent: agent, size: 30) } else { TeamMark(size: 30) }
             VStack(alignment: .leading, spacing: 1) {
-                Text(name).lineLimit(1)
+                // On the name's line, so the number has the row's full width.
+                HStack(spacing: 10) {
+                    Text(name).lineLimit(1)
+                    Spacer(minLength: 0)
+                    if let team = row.team { TeamState(team: team).font(.caption).fixedSize() }
+                }
                 if let under {
                     Text(under).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
                 }
             }
-            Spacer(minLength: 0)
-            if let team = row.team { TeamState(team: team).font(.caption) }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import PlowLatchUI
@@ -113,6 +114,26 @@ struct TeamsTests {
             #expect(team.id == "k2" && team.state == state && team.problem == problem)
             #expect(team.running && team.leadLive == (problem == nil))
             #expect(app.teams?.first?.state == "Stopped")
+        }
+    }
+
+    // Whatever a team's state, its agent's number is drawn whole: just as
+    // it is with no team, at the width the list gives a row.
+    @Test func aTeamsStateNeverCutsItsNumber() throws {
+        let agent = AgentsList.Agent(uid: "u1", name: "scout", kind: "own", line: .init(number: "+16505550104"))
+        let app = AppModel(client: Agents(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        // The row's lower half, from past its picture to the number's end.
+        func number(_ team: Team?) throws -> Data {
+            let row = Row(row: .account(agent, team)).environment(app).frame(width: 208)
+            let image = try #require(ImageRenderer(content: row).cgImage)
+            let number = try #require(image.cropping(to: CGRect(x: 40, y: image.height / 2, width: 95, height: image.height / 2)))
+            return try #require(NSBitmapImageRep(cgImage: number).tiffRepresentation)
+        }
+        let whole = try number(nil)
+        let states: [(Bool, Team.Problem?)] = [(true, nil), (false, nil), (true, .neverStarted), (true, .exited), (true, .unchecked(.unreachable("")))]
+        for (running, problem) in states {
+            let team = Team(id: "k1", name: "scout", cwd: "/s", running: running, problem: problem)
+            #expect(try number(team) == whole, "\(team.state)")
         }
     }
 
