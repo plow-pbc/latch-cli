@@ -306,10 +306,10 @@ pub enum Command {
     #[command(hide = true)]
     StateDir,
     /// Internal: the app's check that a program its teams run on is
-    /// installed and current
+    /// installed and current, or (`check`) of what a team still lacks
     #[command(hide = true)]
     Clis {
-        #[arg(value_parser = ["kitchen", "plow", "tmux", "claude"])]
+        #[arg(value_parser = ["kitchen", "plow", "tmux", "claude", "check"])]
         name: String,
     },
     /// Internal: on a Mac, install.sh's check that FILE is signed, by

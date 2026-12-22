@@ -179,16 +179,21 @@ final class AppModel {
 
     /// What a screen's reads depend on, which the window keys them by: a
     /// host's screen, its host and whether Plow counts it online; Agents,
-    /// every host it can ask; Connections, no host.
+    /// every host it can ask, and whether setup or Claude's sign-in runs, as
+    /// either ending changes what teams lack; Connections, no host.
     struct Entry: Hashable {
         var place: Place
         var hosts: [String] = []
         var online: Bool?
+        var settingUp = false
+        var signingIn = false
     }
 
     var entry: Entry {
         switch route {
-        case .account(.agents), .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
+        case .account(.agents):
+            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil, signingIn: claudeSignIn != nil)
+        case .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
         case .account: Entry(place: place)
         case let .host(_, host): Entry(place: place, hosts: host.map { [$0.name] } ?? [], online: host?.online)
         }
@@ -272,13 +277,14 @@ final class AppModel {
             async let kinds: Void = readKinds ? refreshAgentKinds() : ()
             // A team can stop or start outside the app, as in Terminal.
             async let teams: Void = refreshTeams()
+            async let needs = teamNeeds()
             if refresh { await refreshAgents() } else {
                 if agents == nil, await !refreshAgentList() { return }
                 // Each host's standing it doesn't have yet, as when a visit
                 // was left before reading them all.
                 await readStandings(missing: true)
             }
-            _ = await (kinds, teams)
+            _ = await (kinds, teams, needs)
         case .account(.connections):
             if refresh || connections == nil { await refreshConnections() }
             if refresh || !Self.held(devices) { await refreshDevices() }
@@ -977,9 +983,14 @@ final class AppModel {
     private(set) var teamsMissing: Kitchen.Missing?
 
     /// What this Mac lacks for kitchen to start a team, if anything, checked
-    /// again.
+    /// again. A check that fails counts as not set up; one that's cancelled
+    /// changes nothing.
     func teamNeeds() async -> Kitchen.Missing? {
-        teamsMissing = await kitchen?.missing()
+        guard let kitchen, let found = await Self.result({ try await kitchen.missing() }) else { return teamsMissing }
+        switch found {
+        case let .success(missing): teamsMissing = missing
+        case .failure: teamsMissing = .tools
+        }
         if teamsMissing != .claudeSignIn { claudeSignInFailed = false }
         if let teamsMissing {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
@@ -1005,10 +1016,6 @@ final class AppModel {
             claudeSignIn = nil
         }
     }
-
-    /// What Agent Teams checks again on a change of: whether
-    /// setup and Claude's sign-in are over.
-    var teamsSettling: [Bool] { [setup == nil, claudeSignIn == nil] }
 
     /// A new agent of yours on `line`, named after the folder, with its
     /// credential in the folder's `.plow`, and the folder made ready for the

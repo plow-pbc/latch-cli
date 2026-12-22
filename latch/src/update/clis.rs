@@ -65,15 +65,18 @@ pub(super) struct Cli {
     pub(super) arguments: fn(&str) -> Vec<String>,
 }
 
-/// `latch clis NAME`. A latch built from a checkout leaves them alone, as it
-/// never updates itself.
+/// `latch clis NAME`, or `check`: what a team lacks here. A latch built from
+/// a checkout only checks: it leaves them alone, as it never updates itself.
 pub async fn ensure(state: &StateDir, name: &str) -> Result<Value, Failure> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if name == "check" {
+        return Ok(json!({"missing": missing(&home, &path).await}));
+    }
     if super::current().is_none() {
         let message = "this latch was built from a checkout; it leaves teams' tools as they are";
         return Err(Failure::new(code::local_build, message.into()));
     }
-    let home = std::env::home_dir().unwrap_or_default();
-    let path = std::env::var_os("PATH").unwrap_or_default();
     let ensured = async {
         match name {
             "kitchen" => Cli::kitchen().ensure(state, &home).await,
@@ -91,6 +94,26 @@ pub async fn ensure(state: &StateDir, name: &str) -> Result<Value, Failure> {
             );
             Err(Failure::new(code::timed_out, message))
         })
+}
+
+/// What kitchen needs to start a team's lead, if this Mac lacks it: its
+/// tools, a Claude Code it can use, or that one's sign-in.
+pub(super) async fn missing(home: &Path, path: &OsStr) -> Option<&'static str> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Status {
+        logged_in: bool,
+    }
+    let tools = ["kitchen", "plow", "tmux"];
+    if tools.iter().any(|name| find(name, home, path).is_none()) {
+        return Some("tools");
+    }
+    if !claude_is_current(home, path).await {
+        return Some("claude");
+    }
+    let status = claude_says(&["auth", "status"], home, path).await;
+    let status = status.and_then(|said| serde_json::from_slice::<Status>(&said).ok());
+    (!status.is_some_and(|status| status.logged_in)).then_some("claude_sign_in")
 }
 
 /// The program `name` in `home`'s ~/.local/bin, else on `path`.
@@ -120,7 +143,8 @@ pub(super) async fn tmux(
         tool("tar", &args, TOOL_WITHIN).await?;
         let bin = home.join(".local/bin");
         std::fs::create_dir_all(&bin)
-            .and_then(|()| std::fs::rename(dir.path().join("tmux"), bin.join("tmux")))
+            // A link, unlike a rename, never replaces a file already there.
+            .and_then(|()| std::fs::hard_link(dir.path().join("tmux"), bin.join("tmux")))
             .map_err(|err| io_failure("~/.local/bin/tmux", err))?;
     }
     Ok(json!({"name": "tmux"}))
@@ -161,18 +185,21 @@ pub(super) async fn claude(
 /// Whether the Claude Code found says a version (`2.1.355 (Claude Code)`)
 /// kitchen can use.
 async fn claude_is_current(home: &Path, path: &OsStr) -> bool {
-    let Some(program) = find("claude", home, path) else {
-        return false;
-    };
-    let run = Command::new(program)
-        .arg("--version")
-        .kill_on_drop(true)
-        .output();
-    let Ok(out) = run.await else { return false };
-    let text = String::from_utf8_lossy(&out.stdout);
+    let said = claude_says(&["--version"], home, path).await;
+    let text = String::from_utf8_lossy(said.as_deref().unwrap_or_default());
     let version = text.split_whitespace().next().unwrap_or_default();
     let numbers: Vec<u64> = version.split('.').map_while(|n| n.parse().ok()).collect();
     numbers.len() == 3 && numbers[..] >= CLAUDE_OLDEST[..]
+}
+
+/// What the Claude Code found prints for `args`, if it works, within 30
+/// seconds.
+async fn claude_says(args: &[&str], home: &Path, path: &OsStr) -> Option<Vec<u8>> {
+    let mut command = Command::new(find("claude", home, path)?);
+    let run = command.args(args).kill_on_drop(true).output();
+    let out = tokio::time::timeout(Duration::from_secs(30), run).await;
+    let out = out.ok()?.ok()?;
+    out.status.success().then_some(out.stdout)
 }
 
 /// `shell` running the installer `script` from a folder of its own in

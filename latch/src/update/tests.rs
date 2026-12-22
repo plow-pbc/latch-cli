@@ -1017,6 +1017,14 @@ async fn a_missing_tmux_is_the_pinned_build() {
     assert_eq!(failure.unwrap_err().code, "bad_download");
     assert!(!installed.exists());
 
+    // The owner's file there, though it can't run, is never replaced.
+    std::fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    std::fs::write(&installed, "the owner's").unwrap();
+    let failure = clis::tmux((&url, &sha256), &home, "".as_ref()).await;
+    assert_eq!(failure.unwrap_err().code, "update_io");
+    assert_eq!(std::fs::read(&installed).unwrap(), b"the owner's");
+    std::fs::remove_file(&installed).unwrap();
+
     let answer = clis::tmux((&url, &sha256), &home, "".as_ref()).await;
     assert_eq!(answer.unwrap(), json!({"name": "tmux"}));
     let ran = std::process::Command::new(&installed).output().unwrap();
@@ -1071,6 +1079,45 @@ async fn claude_code_is_installed_when_missing_or_too_old() {
     let answer = clis::claude(&world.state, (&url, "another"), &home, "".as_ref()).await;
     assert_eq!(answer.unwrap_err().code, "bad_download");
     assert!(!installed.exists());
+}
+
+/// What a team lacks is said in the order it's fixed: the tools, a Claude
+/// Code that is new enough and runs, then its sign-in.
+#[tokio::test]
+async fn what_a_team_lacks_is_said_in_order() {
+    let world = World::new();
+    let bin = world.dir.path().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let missing = || clis::missing(world.dir.path(), bin.as_os_str());
+    for tool in ["kitchen", "plow", "tmux"] {
+        assert_eq!(missing().await, Some("tools"));
+        write_executable(&bin.join(tool), "#!/bin/sh\n");
+    }
+    assert_eq!(missing().await, Some("claude"));
+    for (version, status, lacks) in [
+        (
+            "echo 2.1.336; exit 0",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 1",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 0",
+            r#"echo '{"loggedIn":false}'; exit 1"#,
+            Some("claude_sign_in"),
+        ),
+        ("echo 2.1.337; exit 0", r#"echo '{"loggedIn":true}'"#, None),
+    ] {
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then {version}; fi\n[ \"$*\" = 'auth status' ] || exit 2\n{status}\n"
+        );
+        write_executable(&bin.join("claude"), &script);
+        assert_eq!(missing().await, lacks, "{script}");
+    }
 }
 
 /// An install.sh its release's signed SHA256SUMS lists with another digest,

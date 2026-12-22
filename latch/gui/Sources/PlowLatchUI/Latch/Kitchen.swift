@@ -68,17 +68,17 @@ nonisolated struct Kitchen: Sendable {
     /// Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
-    var missing: @Sendable () async -> Missing? = { nil }
+    var missing: @Sendable () async throws -> Missing? = { nil }
     /// Claude's own sign-in, in the browser, until it's done.
     var signIn: @Sendable () async throws -> Void = {}
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
-    enum Missing: String, Sendable {
+    enum Missing: String, Decodable {
         /// kitchen, plow or tmux.
         case tools
         case claude
         /// Claude Code is there, but not signed in.
-        case claudeSignIn
+        case claudeSignIn = "claude_sign_in"
     }
 
     private struct Listed: Decodable { var kitchens: [Team] }
@@ -189,7 +189,7 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, missing: { await missing(path: path()) }, signIn: { try await signIn(path: path()) })
+    }, program: { try locate("kitchen") }, signIn: { try await signIn(path: path()) })
 
     /// `claude auth login`, which opens the browser. Its stdin, where a code
     /// could be pasted, stays open; a cancelled caller stops it.
@@ -202,36 +202,6 @@ nonisolated struct Kitchen: Sendable {
         } onCancel: {
             process.terminate()
         }
-    }
-
-    /// The oldest Claude Code kitchen can hand tickets to, as `latch clis
-    /// claude` installs it (`CLAUDE_OLDEST`).
-    static let claudeOldest = [2, 1, 337]
-
-    /// As kitchen checks before it starts a lead: kitchen, plow, tmux and
-    /// claude on `path`, claude no older than `claudeOldest`, and `claude
-    /// auth status` saying it's signed in, each run within 30 seconds.
-    static func missing(path: String) async -> Missing? {
-        for tool in ["kitchen", "plow", "tmux"] where (try? locate(tool, path: path)) == nil { return .tools }
-        guard let claude = try? locate("claude", path: path) else { return .claude }
-        func said(_ arguments: [String]) async -> Data? {
-            try? await withThrowingTaskGroup(of: Data?.self) { group in
-                group.addTask {
-                    try await LatchProcess(executable: claude, arguments: arguments,
-                                           environment: environment(ProcessInfo.processInfo.environment)).output()
-                }
-                group.addTask { try await Task.sleep(for: .seconds(30)); return nil }
-                defer { group.cancelAll() }
-                return try await group.next() ?? nil
-            }
-        }
-        // `2.1.355 (Claude Code)`
-        let version = await said(["--version"]).map { String(decoding: $0, as: UTF8.self).split(separator: " ").first ?? "" }
-        let numbers = version.map { $0.split(separator: ".").compactMap { Int($0) } } ?? []
-        guard numbers.count == 3, !numbers.lexicographicallyPrecedes(claudeOldest) else { return .claude }
-        struct Status: Decodable { var loggedIn: Bool }
-        let status = await said(["auth", "status"])
-        return status.flatMap { try? JSONDecoder().decode(Status.self, from: $0) }?.loggedIn == true ? nil : .claudeSignIn
     }
 
     /// A script Terminal runs on opening it: `kitchen attach` for the team,

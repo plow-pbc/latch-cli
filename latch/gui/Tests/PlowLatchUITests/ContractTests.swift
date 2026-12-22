@@ -40,6 +40,27 @@ final class ContractTests {
         #expect(status.thisMachine.hosting.state == "stopped" && !status.thisMachine.hosting.running)
     }
 
+    /// What a team lacks, as latch says it: on a Mac with nothing, then with
+    /// stand-ins for all it needs but a sign-in, then with that.
+    @Test func whatTeamsLack() async throws {
+        let bin = URL(filePath: "\(state.path)-bin")
+        defer { try? FileManager.default.removeItem(at: bin) }
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let environment = ["HOME": bin.path, "PATH": bin.path]
+        func tool(_ name: String, _ body: String) throws {
+            let file = bin.appending(path: name)
+            try "#!/bin/sh\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        #expect(try await client.teamsMissing(environment: environment) == .tools)
+        for name in ["kitchen", "plow", "tmux"] { try tool(name, "") }
+        #expect(try await client.teamsMissing(environment: environment) == .claude)
+        try tool("claude", "echo 99.0.0")
+        #expect(try await client.teamsMissing(environment: environment) == .claudeSignIn)
+        try tool("claude", #"[ "$1" = --version ] && echo 99.0.0 || echo '{"loggedIn":true}'"#)
+        #expect(try await client.teamsMissing(environment: environment) == nil)
+    }
+
     /// The first line of `status --local --follow` is the status; stopping
     /// the iteration ends that latch.
     @Test func statusFollowStartsWithTheStatusAndStopsWithTheApp() async throws {

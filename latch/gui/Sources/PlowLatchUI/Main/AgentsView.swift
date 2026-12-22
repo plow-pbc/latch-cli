@@ -84,13 +84,6 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        // Checked as the page opens, and once setup or Claude's sign-in is
-        // over.
-        .task(id: app.teamsSettling) { if !app.still { _ = await app.teamNeeds() } }
-        // Back in Plow, from wherever it may have been fixed: checked again.
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if app.teamsMissing != nil { Task { await app.teamNeeds() } }
-        }
     }
 }
 

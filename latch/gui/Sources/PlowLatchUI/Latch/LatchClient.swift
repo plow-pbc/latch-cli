@@ -326,10 +326,17 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(UpdateResult.self, out)
     }
 
-    /// Looks for it where the app's teams do.
-    func cli(_ name: String) async throws {
-        let process = LatchProcess(executable: executable, arguments: withState(["clis", name]), environment: Kitchen.environment(Self.environment))
-        _ = try await process.output()
+    func cli(_ name: String) async throws { _ = try await clis(name, Kitchen.environment(Self.environment)) }
+
+    /// `latch clis check`: what a team lacks here.
+    func teamsMissing(environment: [String: String] = Kitchen.environment(Self.environment)) async throws -> Kitchen.Missing? {
+        struct Checked: Decodable { var missing: Kitchen.Missing? }
+        return try decode(Checked.self, try await clis("check", environment)).missing
+    }
+
+    /// Looks where the app's teams do, by `environment`'s PATH.
+    private func clis(_ name: String, _ environment: [String: String]) async throws -> Data {
+        try await LatchProcess(executable: executable, arguments: withState(["clis", name]), environment: environment).output()
     }
 
     func unseenUpdateFailure() async -> LatchError? {

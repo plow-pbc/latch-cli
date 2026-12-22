@@ -336,29 +336,23 @@ final class TeamActionsTests {
         #expect(app.teamsMissing == .claudeSignIn)
     }
 
-    // The checks are kitchen's: its tools and claude on its PATH, claude
-    // new enough, and saying it's signed in.
-    @Test func whatATeamNeedsIsFoundAsKitchenFindsIt() async throws {
+    // A check that's stopped, as a page left stops it, leaves what the last
+    // one found.
+    @Test func aStoppedCheckLeavesWhatWasFound() async {
+        runner.missing = .claudeSignIn
+        #expect(await app.teamNeeds() == .claudeSignIn)
+        runner.missing = nil
+        let stopped = Task { withUnsafeCurrentTask { $0?.cancel() }; return await app.teamNeeds() }
+        #expect(await stopped.value == .claudeSignIn && app.teamsMissing == .claudeSignIn)
+    }
+
+    @Test func claudesSignInRunsUntilItsDoneOrCancelled() async throws {
         let bin = "\(folder)/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         func tool(_ name: String, _ body: String) throws {
             try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(filePath: "\(bin)/\(name)"))
             chmod("\(bin)/\(name)", 0o755)
         }
-        for program in ["kitchen", "plow", "tmux"] {
-            #expect(await Kitchen.missing(path: bin) == .tools)
-            try tool(program, "exit 0")
-        }
-        #expect(await Kitchen.missing(path: bin) == .claude)
-        // One too old for kitchen is as good as none, though signed in.
-        let claude = { (version: String, status: String) in #"[ "$1" = --version ] && echo '\#(version) (Claude Code)' && exit 0; echo '\#(status)'"# }
-        try tool("claude", claude("2.1.336", #"{"loggedIn":true}"#))
-        #expect(await Kitchen.missing(path: bin) == .claude)
-        try tool("claude", claude("2.1.337", #"{"loggedIn":false}"#) + "; exit 1")
-        #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
-        try tool("claude", claude("2.2.0", #"{"loggedIn":true}"#))
-        #expect(await Kitchen.missing(path: bin) == nil)
-
         // Its sign-in is Claude's own, which fails as it does, and Cancel
         // stops it.
         try tool("claude", #"[ "$*" = "auth login" ] || exit 1"#)
