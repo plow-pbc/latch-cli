@@ -156,23 +156,34 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
+    /// The oldest Claude Code kitchen can hand tickets to, as `latch clis
+    /// claude` installs it (`CLAUDE_OLDEST`).
+    static let claudeOldest = [2, 1, 287]
+
     /// As kitchen checks before it starts a lead: kitchen, plow, tmux and
-    /// claude on `path`,
-    /// and `claude auth status` saying it's signed in, within 30 seconds.
+    /// claude on `path`, claude no older than `claudeOldest`, and `claude
+    /// auth status` saying it's signed in, each run within 30 seconds.
     static func missing(path: String) async -> Missing? {
         for tool in ["kitchen", "plow", "tmux"] where (try? locate(tool, path: path)) == nil { return .tools }
         guard let claude = try? locate("claude", path: path) else { return .claude }
-        struct Status: Decodable { var loggedIn: Bool }
-        let said = try? await withThrowingTaskGroup(of: Data?.self) { group in
-            group.addTask {
-                try await LatchProcess(executable: claude, arguments: ["auth", "status"],
-                                       environment: environment(ProcessInfo.processInfo.environment)).output()
+        func said(_ arguments: [String]) async -> Data? {
+            try? await withThrowingTaskGroup(of: Data?.self) { group in
+                group.addTask {
+                    try await LatchProcess(executable: claude, arguments: arguments,
+                                           environment: environment(ProcessInfo.processInfo.environment)).output()
+                }
+                group.addTask { try await Task.sleep(for: .seconds(30)); return nil }
+                defer { group.cancelAll() }
+                return try await group.next() ?? nil
             }
-            group.addTask { try await Task.sleep(for: .seconds(30)); return nil }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
         }
-        return said.flatMap { try? JSONDecoder().decode(Status.self, from: $0) }?.loggedIn == true ? nil : .claudeSignIn
+        // `2.1.355 (Claude Code)`
+        let version = await said(["--version"]).map { String(decoding: $0, as: UTF8.self).split(separator: " ").first ?? "" }
+        let numbers = version.map { $0.split(separator: ".").compactMap { Int($0) } } ?? []
+        guard numbers.count == 3, !numbers.lexicographicallyPrecedes(claudeOldest) else { return .claude }
+        struct Status: Decodable { var loggedIn: Bool }
+        let status = await said(["auth", "status"])
+        return status.flatMap { try? JSONDecoder().decode(Status.self, from: $0) }?.loggedIn == true ? nil : .claudeSignIn
     }
 
     /// A script Terminal runs on opening it: `kitchen attach` for the team,

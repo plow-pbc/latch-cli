@@ -15,8 +15,6 @@ final class TeamSheet {
     var lines: [AgentLine]?
     var line: AgentLine.ID?
     var error: LatchError?
-    /// What this Mac lacks for the team to start, as last checked.
-    var missing: Kitchen.Missing?
     var working = false
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
@@ -33,32 +31,22 @@ final class TeamSheet {
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
         return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
-            && missing == nil
     }
 
     /// The free lines, the first picked; read again, the one picked before
     /// while it's still free, else none. None when they can't be read.
     func load(app: AppModel, again: Bool = false) async {
+        // Nothing to give while they're read again.
+        let kept = line
+        if again { line = nil }
         do {
             let free = try await app.freeLines()
-            line = again ? free.first { $0.uid == line }?.uid : free.first?.uid
+            line = again ? free.first { $0.uid == kept }?.uid : free.first?.uid
             lines = free
         } catch {
             (lines, line) = (nil, nil)
             self.error = .from(error)
         }
-    }
-
-    /// Back in Plow: the free lines read again, as what ran elsewhere may
-    /// have taken the one picked, then the team's needs checked again.
-    func recheck(app: AppModel) async {
-        await load(app: app, again: true)
-        await check(app: app)
-    }
-
-    /// Whether the team could start here, checked again.
-    func check(app: AppModel) async {
-        missing = await app.teamNeeds()
     }
 
     /// The new team, or the line for the team, once this Mac has what the
@@ -68,9 +56,8 @@ final class TeamSheet {
         guard ready else { return }
         working = true
         defer { working = false }
-        await check(app: app)
         // The line picked may have gone while the check ran.
-        guard ready else { return }
+        guard await app.teamNeeds() == nil, ready else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
@@ -155,7 +142,7 @@ struct TeamSheetView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                if let missing = flow.missing {
+                if let missing = app.teamsMissing {
                     VStack(alignment: .leading, spacing: 6) { MissingNotice(missing: missing, teams: "this team") }
                 }
                 if let error = flow.error {
@@ -174,7 +161,7 @@ struct TeamSheetView: View {
                     Task { await flow.submit(app: app) }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!flow.ready)
+                .disabled(!flow.ready || app.teamsMissing != nil)
             }
         }
         // Nothing, Cancel and Escape included, while a line or team is made.
@@ -185,11 +172,11 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        // And once setup or Claude's sign-in is over.
-        .task(id: app.teamsSettling) { if !app.still { await flow.check(app: app) } }
-        // Back in Plow, from wherever it may have been fixed: check again.
+        // Agent Teams, under the sheet, checks again as setup or sign-in ends.
+        .task { if !app.still { _ = await app.teamNeeds() } }
+        // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if flow.missing != nil, !flow.working { Task { await flow.recheck(app: app) } }
+            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
         }
     }
 }

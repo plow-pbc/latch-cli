@@ -813,11 +813,12 @@ package enum SnapshotRunner {
             let sheets: [(String, TeamSheet, [AgentLine])] = [
                 ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
                 ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
-                ("15-teams-new-claude-signed-out", { let sheet = TeamSheet(home: "/Users/morgan"); sheet.missing = .claudeSignIn; return sheet }(), [maple, cedar]),
+                ("15-teams-new-claude-signed-out", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
             for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(Fixtures.trio)
+                if name.hasSuffix("signed-out") { app.stage(teams: [], missing: .claudeSignIn) }
                 sheet.name = sheet.team == nil ? "research" : ""
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)

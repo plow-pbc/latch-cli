@@ -224,17 +224,18 @@ final class TeamActionsTests {
         sheet.wantsLine = true
         await sheet.load(app: app)
         await sheet.submit(app: app)
-        #expect(sheet.missing == missing && !sheet.ready && sheet.error == nil)
+        // Said where Agent Teams says it, from the same check.
+        #expect(app.teamsMissing == missing && sheet.error == nil)
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
         latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
-        await sheet.recheck(app: app)
-        #expect(sheet.missing == missing && sheet.line == nil)
+        await sheet.load(app: app, again: true)
+        #expect(sheet.line == nil)
         runner.missing = nil
-        await sheet.recheck(app: app)
-        #expect(sheet.missing == nil && sheet.line == nil && !sheet.ready)
+        await sheet.load(app: app, again: true)
+        #expect(await app.teamNeeds() == nil && sheet.line == nil && !sheet.ready)
         sheet.line = "ln_3"
         await sheet.submit(app: app)
         #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
@@ -266,8 +267,8 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
-    // The checks are kitchen's: tmux and claude on its PATH, and Claude
-    // Code saying it's signed in.
+    // The checks are kitchen's: its tools and claude on its PATH, claude
+    // new enough, and saying it's signed in.
     @Test func whatATeamNeedsIsFoundAsKitchenFindsIt() async throws {
         let bin = "\(folder)/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
@@ -280,9 +281,13 @@ final class TeamActionsTests {
             try tool(program, "exit 0")
         }
         #expect(await Kitchen.missing(path: bin) == .claude)
-        try tool("claude", #"echo '{"loggedIn":false}'; exit 1"#)
+        // One too old for kitchen is as good as none, though signed in.
+        let claude = { (version: String, status: String) in #"[ "$1" = --version ] && echo '\#(version) (Claude Code)' && exit 0; echo '\#(status)'"# }
+        try tool("claude", claude("2.1.286", #"{"loggedIn":true}"#))
+        #expect(await Kitchen.missing(path: bin) == .claude)
+        try tool("claude", claude("2.1.287", #"{"loggedIn":false}"#) + "; exit 1")
         #expect(await Kitchen.missing(path: bin) == .claudeSignIn)
-        try tool("claude", #"echo '{"loggedIn":true}'"#)
+        try tool("claude", claude("2.2.0", #"{"loggedIn":true}"#))
         #expect(await Kitchen.missing(path: bin) == nil)
 
         // Its sign-in is Claude's own, which fails as it does, and Cancel
