@@ -317,6 +317,12 @@ if [ -n "$app" ]; then
 elif [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(cksum < "$src")" = "$(cksum < "$dest")" ]; then
   replace=""
 fi
+# A --client-only install replaces or removes an app only as `latch update`
+# would: the new latch knows every app a host on this Mac may run from, on
+# any state folder, which the latch that started this install may not.
+if [ -n "$app" ] && [ -n "$client_only" ] && { [ -d "$installed" ] && [ -n "$replace" ] || [ -n "$moving" ]; }; then
+  "$src" --state-dir "$state_dir" may-update > /dev/null || die "nothing was installed (see above)"
+fi
 
 # 0. A host running the latch being replaced is stopped first; only a stop
 # it confirms counts, and a failed one changes nothing. If anything fails

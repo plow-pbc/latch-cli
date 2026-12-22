@@ -601,7 +601,8 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
 /// A host running from Plow Latch.app, the app's name through build 217,
 /// runs this latch's install: an agent's update must not replace it. But an
 /// app copied from the disk image beside it still finishes its install,
-/// whose installer replaces Plow Latch.app.
+/// whose installer replaces Plow Latch.app, and its `~/.local/bin/latch`
+/// leading into Plow Latch.app is a link still to make.
 #[test]
 fn plow_latch_app_counts_for_the_host_check_only() {
     let world = World::new();
@@ -614,17 +615,15 @@ fn plow_latch_app_counts_for_the_host_check_only() {
         std::fs::write(&latch, "").unwrap();
         latches.push(latch.canonicalize().unwrap());
     }
-    let exe = &latches[0];
-    assert_eq!(installations_in(None, &folders, HOST_APPS), latches);
+    let (exe, legacy) = (&latches[0], &latches[1]);
+    assert!(installations_in(None, &folders, HOST_APPS).contains(legacy));
     let installed = installations_in(Some(exe.clone()), &folders, KEPT_APPS);
-    assert_eq!(installed, [exe.clone(), exe.clone()]);
-    let unfinished = unfinished_in(
-        &world.state.path,
-        home.path(),
-        exe,
-        &installed,
-        "v0.1.0-219",
-    );
+    let replaced = installations_in(None, &folders, &[LEGACY_APP]);
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(legacy, bin.join("latch")).unwrap();
+    let state = &world.state.path;
+    let unfinished = unfinished_in(state, home.path(), exe, &installed, &replaced, "v0.1.0-219");
     assert_eq!(unfinished.unwrap().missing, ["latch", "gog", "messages"]);
 }
 
@@ -641,14 +640,14 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::create_dir_all(&app).unwrap();
     let exe = app.join("latch");
     std::fs::write(&exe, "").unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.tag, "v0.1.0-1328");
     assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
     // Cut off in its browser download, the installer's first helper: still
     // unfinished, and the engine folder it began has the next install name
     // Camoufox.
     std::fs::create_dir_all(state.join("plugins/camoufox/1.0/.download.abc")).unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.missing, ["latch", "gog", "messages"]);
     assert_eq!(helpers(state), ["--browser", "camoufox"]);
 
@@ -659,7 +658,7 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     // Another app in the installer's folders: nothing, with no link too.
     let installed = [exe.canonicalize().unwrap(), other.canonicalize().unwrap()];
     assert_eq!(
-        unfinished_in(state, home.path(), &exe, &installed, "v0.1.0-1328"),
+        unfinished_in(state, home.path(), &exe, &installed, &[], "v0.1.0-1328"),
         None
     );
     std::os::unix::fs::symlink(&other, bin.join("latch")).unwrap();
@@ -667,19 +666,19 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::create_dir_all(&gog).unwrap();
     std::fs::write(gog.join("gog"), "").unwrap();
     assert_eq!(
-        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
+        unfinished_in(state, home.path(), &exe, &[], &[], "v0.1.0-1328"),
         None
     );
 
     std::fs::remove_file(bin.join("latch")).unwrap();
     std::os::unix::fs::symlink(&exe, bin.join("latch")).unwrap();
-    let unfinished = unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328").unwrap();
+    let unfinished = unfinished_in(state, home.path(), &exe, &[], &[], "v0.1.0-1328").unwrap();
     assert_eq!(unfinished.missing, ["messages"]);
     let reader = crate::messages::host::reader(state);
     std::fs::create_dir_all(reader.parent().unwrap()).unwrap();
     std::fs::write(&reader, "").unwrap();
     assert_eq!(
-        unfinished_in(state, home.path(), &exe, &[], "v0.1.0-1328"),
+        unfinished_in(state, home.path(), &exe, &[], &[], "v0.1.0-1328"),
         None
     );
 
@@ -688,7 +687,14 @@ fn an_app_copied_into_place_says_what_its_install_lacks() {
     std::fs::create_dir_all(alone.state.path.join("plugins")).unwrap();
     std::fs::write(alone.state.path.join("plugins/client-only"), "").unwrap();
     assert_eq!(
-        unfinished_in(&alone.state.path, home.path(), &exe, &[], "v0.1.0-1328"),
+        unfinished_in(
+            &alone.state.path,
+            home.path(),
+            &exe,
+            &[],
+            &[],
+            "v0.1.0-1328"
+        ),
         None
     );
 }

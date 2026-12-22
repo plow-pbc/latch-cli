@@ -302,7 +302,7 @@ pub fn current() -> Option<u64> {
 
 /// `latch update [--check] [TAG]`.
 pub async fn run(state: &StateDir, args: UpdateArgs) -> Result<Value, Failure> {
-    may_update(state, &installations(HOST_APPS))?;
+    may_update_here(state)?;
     let source = Source::releases();
     let bin = bin_dir();
     let tag = args.tag.as_deref();
@@ -395,11 +395,23 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
     Err(Failure::new(code::owner_only, message.into()))
 }
 
+/// `latch may-update`: `latch update`'s refusal alone. The installer asks
+/// the latch it installs, which knows every app name a host may run from.
+pub fn may_update_here(state: &StateDir) -> Result<Value, Failure> {
+    may_update(state, &installations(HOST_APPS))?;
+    Ok(json!({"may_update": true}))
+}
+
 /// The latch an update replaces: this one, and on macOS the latch of each
 /// app named in `apps` in each folder the installer puts it in, which it
 /// moves this one into: the shared one (`$LATCH_APPLICATIONS`, as the
 /// installer reads it, else /Applications) and the user's own.
 fn installations(apps: &[&str]) -> Vec<PathBuf> {
+    installations_in(std::env::current_exe().ok(), &app_folders(), apps)
+}
+
+/// The folders the installer puts the app in, on macOS.
+fn app_folders() -> Vec<PathBuf> {
     let mut folders = Vec::new();
     if cfg!(target_os = "macos") {
         folders.push(
@@ -410,7 +422,7 @@ fn installations(apps: &[&str]) -> Vec<PathBuf> {
         folders
             .extend(std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications")));
     }
-    installations_in(std::env::current_exe().ok(), &folders, apps)
+    folders
 }
 
 /// `exe` and the latch of each of `apps` in each of `folders`, those that exist.
@@ -697,15 +709,26 @@ pub fn unfinished(state: &Path) -> Option<Unfinished> {
     let exe = std::env::current_exe().ok()?;
     crate::app::bundle_of(&exe)?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    unfinished_in(state, &home, &exe, &installations(KEPT_APPS), tag)
+    let replaced = installations_in(None, &app_folders(), &[LEGACY_APP]);
+    unfinished_in(
+        state,
+        &home,
+        &exe,
+        &installations(KEPT_APPS),
+        &replaced,
+        tag,
+    )
 }
 
-/// `installed`: the latch of each app in the installer's folders, and this one.
+/// `installed`: the latch of each app in the installer's folders, and this
+/// one; `replaced`, the latch of each app there the installer replaces, so
+/// a `~/.local/bin/latch` leading to one is a link still to make.
 fn unfinished_in(
     state: &Path,
     home: &Path,
     exe: &Path,
     installed: &[PathBuf],
+    replaced: &[PathBuf],
     tag: &str,
 ) -> Option<Unfinished> {
     let me = exe.canonicalize().ok();
@@ -717,6 +740,7 @@ fn unfinished_in(
     let mut missing = Vec::new();
     match home.join(".local/bin/latch").canonicalize() {
         Err(_) => missing.push("latch"),
+        Ok(linked) if replaced.contains(&linked) => missing.push("latch"),
         Ok(linked) if me.as_ref() != Some(&linked) => return None,
         Ok(_) => {}
     }

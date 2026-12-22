@@ -2260,7 +2260,7 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
 /// that host's latch too. The agent runs its own copy of this build, which
 /// no other test's host runs; a local build, so on its own computer the
 /// update stops at `local_build`, past the agent's check and before any
-/// download.
+/// download. `may-update`, the installer's ask, answers as the check does.
 #[test]
 fn an_agent_updates_only_its_own_client_only_computer() {
     let (dir, token, server) = logged_in_agent(vec![]);
@@ -2290,6 +2290,7 @@ fn an_agent_updates_only_its_own_client_only_computer() {
         &["update"][..],
         &["update", "--check"],
         &["update", "v0.1.0-1"],
+        &["may-update"],
     ] {
         assert_eq!(update(args), (Some(4), json!("owner_only")), "{args:?}");
     }
@@ -2300,6 +2301,7 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     for args in [&["update"][..], &["update", "v0.1.0-1"]] {
         assert_eq!(update(args), (Some(1), json!("local_build")), "{args:?}");
     }
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
 
     // A host on another state folder, from the same latch.
     let plow = LivePlow::start();
@@ -2311,6 +2313,7 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     thread::spawn(move || log.lines().for_each(drop));
     until_serving(&host, &serving);
     assert_eq!(update(&["update"]), (Some(4), json!("owner_only")));
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
     drop(serving);
     assert_eq!(update(&["update"]), (Some(1), json!("local_build")));
 }

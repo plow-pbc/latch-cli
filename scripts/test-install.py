@@ -666,12 +666,13 @@ class BinaryInstall(unittest.TestCase):
 
 def fake_latch(version, log, managed=True, stop_ok=True, start_ok=True, running=True,
                attached=False, other_version=False, stop=None, prune="echo '{\"removed\":[]}'",
-               login_item="not_registered"):
+               login_item="not_registered", may_update=True):
     """A latch that says `version`, reports a host (managed or not, attached
     or not, another version's or not) on `status --local` and its app's
     login item as `login_item`, and writes each stop, start and login item
     registered again to `log`. `stop`, if given, is its whole stop;
-    `prune`, its whole `prune-helpers`."""
+    `prune`, its whole `prune-helpers`; `may_update`, whether `may-update`
+    lets it replace the app."""
     blocked = '{"code":"other_version","message":"a host from another latch version"}'
     serve = '{"this_machine":{"hosting":{"running":%s,"ready":%s,"managed":%s,"attached":%s,"blocked":%s}}}' % (
         str(running).lower(), str(running and not other_version).lower(), str(managed).lower(),
@@ -680,12 +681,14 @@ def fake_latch(version, log, managed=True, stop_ok=True, start_ok=True, running=
         stop = 'echo "%s stop" >> "%s"; ' % (version, log) + (
             """echo '{"stopped":true}'""" if stop_ok else "exit 1")
     start = "echo '{}'" if start_ok else "exit 1"
+    allowed = "echo '{}'" if may_update else """echo '{"code":"owner_only"}' >&2; exit 1"""
     return f"""#!/bin/sh
 case "$*" in
   --version) echo '{{"version":"{version}"}}' ;;
   *"status --local") echo '{serve}' ;;
   *" stop") {stop} ;;
   *" prune-helpers") {prune} ;;
+  *" may-update") {allowed} ;;
   *"serve -d --again") echo "{version} serve -d --again" >> "{log}"; {start} ;;
   "login-item --again") echo "{version} login-item --again" >> "{log}"; echo '{{"login_item":"enabled"}}' ;;
   "login-item") echo '{{"login_item":"{login_item}"}}' ;;
@@ -871,7 +874,8 @@ class MacAppFolder(unittest.TestCase):
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
-                arrives=None, legacy=None, legacy_id="co.plow.latch.cli"):
+                arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
+                may_update=True):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -886,7 +890,8 @@ class MacAppFolder(unittest.TestCase):
         `legacy`, if given, is the folder ("shared" or "own") holding Plow
         Latch.app, the app's name through build 217, with bundle id
         `legacy_id` and a latch that says 0.1.0 (1); `window` is then open
-        from it.
+        from it. `client_only` installs with --client-only, whose new latch's
+        `may-update` says `may_update`.
         Returns the result, the stops, starts and opens, HOME and the
         stand-in /Applications."""
         parent = ROOT / ".dev/tests"
@@ -900,17 +905,18 @@ class MacAppFolder(unittest.TestCase):
         (setup / "latch").unlink()
         seed_camoufox(setup, state)
         new = fake_latch("0.1.0 (2)", log, running=host != "none", managed=host == "managed",
-                         other_version=host == "other_version", login_item=login_item)
-        apps = [(setup / "Plow.app", new)]
-        if own:
-            apps.append((home / "Applications/Plow.app",
-                         new if own == "0.1.0 (2)" else fake_latch(own, log)))
-        for app, latch in apps:
+                         other_version=host == "other_version", login_item=login_item,
+                         may_update=may_update)
+
+        def write_app(app, latch, bundle_id="co.plow.latch.cli"):
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/MacOS/latch").write_text(latch)
             (app / "Contents/MacOS/latch").chmod(0o755)
-            (app / "Contents/Info.plist").write_bytes(
-                plistlib.dumps({"CFBundleIdentifier": "co.plow.latch.cli"}))
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle_id}))
+
+        write_app(setup / "Plow.app", new)
+        if own:
+            write_app(home / "Applications/Plow.app", new if own == "0.1.0 (2)" else fake_latch(own, log))
         (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         if cut_short:
             (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
@@ -936,11 +942,7 @@ class MacAppFolder(unittest.TestCase):
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.domo-desktop"}))
         if legacy:
             window_app = (applications if legacy == "shared" else home / "Applications") / "Plow Latch.app"
-            (window_app / "Contents/MacOS").mkdir(parents=True)
-            (window_app / "Contents/MacOS/latch").write_text(fake_latch("0.1.0 (1)", log))
-            (window_app / "Contents/MacOS/latch").chmod(0o755)
-            (window_app / "Contents/Info.plist").write_bytes(
-                plistlib.dumps({"CFBundleIdentifier": legacy_id}))
+            write_app(window_app, fake_latch("0.1.0 (1)", log), legacy_id)
         # What macOS says is open from an app folder, and opening one; and
         # plutil, reading an app's bundle id.
         (tools / "lsappinfo").write_text(
@@ -963,6 +965,8 @@ class MacAppFolder(unittest.TestCase):
         env = {**os.environ, "HOME": str(home), "LATCH_APPLICATIONS": str(applications),
                "PATH": f"{tools}:{os.environ['PATH']}"}
         args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
+        if client_only:
+            args.insert(2, "--client-only")
         if engines_fail_first:
             engines = setup / "browser-engines.sh"
             engines.rename(setup / "engines")
@@ -1184,6 +1188,24 @@ class MacAppFolder(unittest.TestCase):
                                          f"open {applications}/Plow.app"])
                 self.assertIn(f"removed {old}; {applications}/Plow.app replaces it", result.stdout)
                 self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
+
+    def test_a_client_only_install_removes_no_app_the_new_latch_may_not_replace(self):
+        # `latch update` from a build that knows only Plow.app hands over to
+        # this installer; the new latch, which knows Plow Latch.app too, says
+        # whether a host on another state folder may run from it.
+        for may_update in [False, True]:
+            with self.subTest(may_update=may_update):
+                result, calls, home, applications = self.install(legacy="shared", client_only=True,
+                                                                 may_update=may_update)
+                self.assertEqual((applications / "Plow Latch.app").exists(), not may_update)
+                self.assertEqual((applications / "Plow.app").exists(), may_update)
+                self.assertEqual(calls, [])
+                if may_update:
+                    self.assert_installed_in(applications, home, result)
+                else:
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn('{"code":"owner_only"}', result.stderr)
+                    self.assertIn("nothing was installed (see above)", result.stderr)
 
     def test_another_app_named_plow_latch_is_left_running_and_in_place(self):
         window = self.window("sleep 60")

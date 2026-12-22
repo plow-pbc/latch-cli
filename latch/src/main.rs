@@ -554,6 +554,7 @@ async fn run(
             Ok(Printed(String::new()))
         }
         Command::PruneHelpers => json(pretty, plugins::prune_alone(&state.path)?),
+        Command::MayUpdate => json(pretty, update::may_update_here(&state)?),
         Command::Clis => json(pretty, update::ensure_clis(&state).await?),
         #[cfg(target_os = "macos")]
         Command::LoginItem { again } => json(
