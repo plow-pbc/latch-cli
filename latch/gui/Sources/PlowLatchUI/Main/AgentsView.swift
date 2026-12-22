@@ -206,7 +206,7 @@ private struct TeamSection: View {
                 case nil: EmptyView()
                 case .neverStarted?: Text("Its lead never started.")
                 case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't check on its lead.")
+                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
                 }
             }
             HStack {
@@ -428,9 +428,11 @@ extension AgentsList.Agent {
     /// What it is: the lead of a team here, or who runs it, with a cloud
     /// agent's kind as Plow's catalog names it.
     func kindName(team: Team?, kinds: [String: String]?) -> String {
-        if team != nil { return "Your team" }
-        guard kind == "cloud" else { return "Your own agent" }
-        return ["Cloud agent", cloudKind.flatMap { kinds?[$0] }].compactMap { $0 }.joined(separator: " · ")
+        switch TeamRow.account(self, team).place {
+        case .thisMac: "Your team"
+        case .cloud: ["Cloud agent", cloudKind.flatMap { kinds?[$0] }].compactMap { $0 }.joined(separator: " · ")
+        case .other: "Your own agent"
+        }
     }
 
     /// The host is known to be offline, so its standing there can't be read.
