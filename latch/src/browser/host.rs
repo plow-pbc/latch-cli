@@ -1017,30 +1017,26 @@ async fn open(
     if let Some(url) = url {
         off_web(browsers, url, named).await?;
     }
-    if let Some(url) = url {
-        let action = judged::open_site(browsers, url);
-        judged::judge(caller.gate, action, &[], audit).await?;
-    }
-    // Judged first, as a named engine's own check comes only at its launch.
     let engine = match named {
-        Some(engine) => engine,
+        Some(engine) => Ok(engine),
         None => {
             let state_dir = browsers.state_dir.clone();
             tokio::task::spawn_blocking(move || super::engine::default(&state_dir))
                 .await
-                .expect("the engine check does not panic")?
+                .expect("the engine check does not panic")
         }
     };
-    open_judged(browsers, caller, engine, args, audit).await
-}
-
-async fn open_judged(
-    browsers: &Browsers,
-    caller: Caller<'_>,
-    engine: &str,
-    args: &Value,
-    audit: &mut Map<String, Value>,
-) -> Result<(Value, Option<Vec<u8>>), Failure> {
+    // Record the gate even when no default engine is installed.
+    if let Ok("safari") = engine {
+        let action = judged::Action::OpenSafari {
+            url: url.map(|url| browsers.origin_as(&super::core::audited(url))),
+            keeps_display_awake_even_on_battery: true,
+        };
+        judged::judge(caller.gate, action, &[], audit).await?;
+    } else if let Some(url) = url {
+        judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
+    }
+    let engine = engine?;
     let (id, entry) = browsers
         .open(
             engine,

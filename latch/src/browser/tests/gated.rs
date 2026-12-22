@@ -1858,3 +1858,27 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     );
     host.look("close", &id, json!({})).await;
 }
+
+#[tokio::test]
+async fn safari_launch_is_judged_before_it_can_hold_the_display() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("host.json"),
+        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
+    )
+    .unwrap();
+    let judge = Judge::new(|_| NOT_COVERED);
+    let host = Host::start(dir.path(), "http://127.0.0.1", &judge);
+    for (name, args) in [
+        ("safari", json!({})),
+        (
+            "",
+            json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"}),
+        ),
+    ] {
+        let result = host.agent("open", name, args, None).await;
+        refused(&result, "unconnected");
+        assert_eq!(result.1["judged"]["kind"], "open_safari");
+    }
+    assert_eq!(judge.last_action()["url"], "https://shop.example");
+}

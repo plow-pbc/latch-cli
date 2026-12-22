@@ -103,9 +103,9 @@ then read each account's `status` too.
   (`latch google --help` lists them).
 - `latch browser …` drives a real browser on the host: `open` a session,
   then name its id on every later call (`latch browser --host H --session
-  ID observe`) and act on the refs it returns. `--engine safari` uses the
-  owner's own Safari; opening a session on a locked Mac is
-  `screen_locked`.
+  ID observe`) and act on the refs it returns. Safari uses the owner's signed-in
+  browser and refuses vault fills. It keeps the display awake during the
+  session but cannot unlock the Mac (`screen_locked`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
   `--from` takes a handle, never a name: `latch contacts search --host M
@@ -258,9 +258,13 @@ shell-expanded arguments are visible in the trusted host's process list.
 ## The gatekeeper judges your calls
 
 Reads run with no citation: looking things up in the owner's calendar,
-email, messages, contacts, files and the web (including opening links and
-downloads), listing the vault, and writing Gmail drafts (a draft sends
-nothing).
+email, messages, contacts, files and the web (including downloads and links
+that don't start Safari), listing the vault, and writing Gmail drafts
+(a draft sends nothing).
+
+Starting Safari keeps the display awake and is judged. Cite the owner's
+request with `--intent CHAT/MESSAGE` even for a blank window or when
+Safari is the default engine.
 
 Everything else is judged, and runs unless the judge clearly finds one of
 three things: it sends the owner's data, files, credentials or secrets
@@ -348,15 +352,18 @@ fixes it.
   `details.installed` lists an engine that fits the task, you can open on it.
 - `session_ended`: the host restarted, and the session went with it. Never
   retry it: `open` a new session and carry on from the first page you need.
-- A site that blocks you outright ("Access denied", nothing to click or
-  type) will not let a retry or a wait through: stop and tell the owner.
+- If Camoufox or Chrome shows a bot or block page ("Access denied") and
+  the owner authorized their signed-in Safari for this task, close the
+  session and retry the page once on the same Mac with `open --engine safari`.
+  Otherwise, or if still blocked, stop and tell the owner. Do not bypass
+  a CAPTCHA or repeat a submitted action.
   A challenge you can't do yourself is `handoff`'s; on a host with no
   screen (`no_screen`), stop and tell the owner what the page needs.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
   empty, with no error, and its `next` says when the page kept its
-  fields), or an obvious bot check:
+  fields):
   `close` the session and retry it once on the other engine, then tell the
   owner which engine worked. If that fails too, stop and tell the owner.
   More attempts can get the account rate-limited or locked.
