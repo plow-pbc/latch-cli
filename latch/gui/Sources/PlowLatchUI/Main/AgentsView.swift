@@ -55,7 +55,7 @@ struct AgentsView: View {
             // same on every page.
             HStack {
                 if let missing = app.teamsMissing {
-                    if missing == .claudeSignIn ? app.claudeSignIn != nil : app.setup != nil && app.setup?.error == nil {
+                    if missing != .claudeSignIn, app.setup != nil, app.setup?.error == nil {
                         ProgressView().controlSize(.small).accessibilityHidden(true)
                     } else {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)

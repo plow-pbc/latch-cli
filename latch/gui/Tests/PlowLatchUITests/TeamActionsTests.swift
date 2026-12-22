@@ -373,32 +373,24 @@ final class TeamActionsTests {
         #expect(await stopped.value == .claudeSignIn && app.teamsMissing == .claudeSignIn)
     }
 
-    @Test func claudesSignInRunsUntilItsDoneOrCancelled() async throws {
-        let bin = "\(folder)/bin"
-        try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-        let claude = URL(filePath: "\(bin)/claude")
-        // Its sign-in is Claude's own, which fails as it does, and Cancel
-        // stops it.
-        try writeTool(claude, #"[ "$*" = "auth login" ] || exit 1"#)
-        try await Kitchen.signIn(path: bin)
-        try writeTool(claude, "exit 1")
-        await #expect(throws: LatchError.self) { try await Kitchen.signIn(path: bin) }
-        // A sign-in that fails is said until it's tried again.
-        let failing = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
-        failing.signInToClaude()
-        await waitUntil { failing.claudeSignIn == nil }
-        #expect(failing.claudeSignInFailed)
-        failing.signInToClaude()
-        #expect(!failing.claudeSignInFailed)
-        await waitUntil { failing.claudeSignIn == nil }
-        try writeTool(claude, "touch '\(bin)/waiting'; exec sleep 30")
-        let started = ContinuousClock.now
-        let app = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
+    // Sign In is Claude's own, in Terminal, with the folder setup puts
+    // claude in on PATH; the return to Plow finds it done. A script that
+    // can't be written, as with no folder for it, is said.
+    @Test func claudesSignInOpensInTerminal() async throws {
         app.signInToClaude()
-        await waitUntil { FileManager.default.fileExists(atPath: "\(bin)/waiting") }
-        app.claudeSignIn?.cancel()
-        await waitUntil { app.claudeSignIn == nil }
-        #expect(ContinuousClock.now - started < .seconds(20) && !app.claudeSignInFailed)
+        #expect(opened.isEmpty && app.teamFailure?.title == "Couldn't open Claude's sign-in in Terminal")
+        app.teamFailure = nil
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        app.place = .account(.agents)
+        runner.missing = .claudeSignIn
+        #expect(await app.teamNeeds() == .claudeSignIn)
+        app.signInToClaude()
+        let script = try terminal()
+        #expect(script.contains("export PATH='\(NSHomeDirectory())/.local/bin:") && script.contains("\nclaude auth login "))
+        #expect(app.teamsMissing == .claudeSignIn && app.teamFailure == nil)
+        runner.missing = nil
+        await app.activated()
+        #expect(app.teamsMissing == nil)
     }
 
     // kitchen failing to start a team once it's made says the team is

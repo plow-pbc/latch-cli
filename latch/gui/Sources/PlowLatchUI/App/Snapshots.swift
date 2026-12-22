@@ -800,10 +800,6 @@ package enum SnapshotRunner {
                     app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
-                ("15-teams-claude-signing-in", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn, signingIn: true)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
