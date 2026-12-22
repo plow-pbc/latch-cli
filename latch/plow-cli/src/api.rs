@@ -207,6 +207,7 @@ pub(crate) enum Kind {
 
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
+    arrival_order: bool,
     http: reqwest::Client,
     /// For a file's bytes, up or down: time for a large file, and the
     /// credential only when the request names it.
@@ -260,6 +261,7 @@ impl Client {
             .build()
             .expect("the HTTP client builds");
         Ok(Client {
+            arrival_order: false,
             http,
             files,
             credential,
@@ -288,6 +290,13 @@ impl Client {
         Ok(list.data)
     }
 
+    /// MCP presents and acknowledges messages in Plow's send-cursor order,
+    /// even when a provider delivers an earlier text late.
+    pub fn in_arrival_order(mut self) -> Self {
+        self.arrival_order = true;
+        self
+    }
+
     /// One page of `chat`, newest first: `limit` messages (Plow's default
     /// when none), older than the message `before` when given.
     pub async fn read(
@@ -299,6 +308,9 @@ impl Client {
         // A body as its sender typed it: Plow's default, iMessage markdown,
         // escapes underscores and the like.
         let mut query = vec!["format=text_decorations".to_string()];
+        if self.arrival_order {
+            query.push("order=arrival".into());
+        }
         query.extend(limit.map(|limit| format!("limit={limit}")));
         if let Some(before) = before {
             query.push(format!("starting_after={}", uid(before)?));

@@ -100,7 +100,7 @@ impl Source for Live {
         if let Some(client) = self.client.lock().unwrap().clone() {
             return Ok(client);
         }
-        let client = Arc::new(Client::connect(&self.sources).await?);
+        let client = Arc::new(Client::connect(&self.sources).await?.in_arrival_order());
         let named = (
             client.agent().uid.clone(),
             client.credential().api_base.clone(),

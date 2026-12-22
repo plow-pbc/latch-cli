@@ -614,7 +614,15 @@ mod tests {
         }
     }
 
-    /// Plow chat itself, as a stub Plow serves it to the agent `agt_1`.
+    fn sent_cursors(stub: &crate::claude::stub::Stub) -> Vec<Value> {
+        let path = format!("/v1/chats/{}/messages", crate::claude::stub::CHAT);
+        stub.requests()
+            .into_iter()
+            .filter(|r| r.method == "POST" && r.path == path)
+            .map(|r| r.body["last_read_message_uid"].clone())
+            .collect()
+    }
+
     #[tokio::test]
     async fn send_checks_the_read_cursor_and_shows_unseen_messages() {
         use crate::claude::stub::{CHAT, Stub};
@@ -632,17 +640,23 @@ mod tests {
         let send = json!({"chat": CHAT, "text": "Answer"});
         let (answer, failed) = agent.tool("send_message", send.clone(), "toolu_1").await;
         assert!(failed);
-        let cursors = || {
-            stub.requests()
-                .into_iter()
-                .filter(|r| r.method == "POST" && r.path == path)
-                .map(|r| r.body["last_read_message_uid"].clone())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(cursors(), [first["uid"].clone()]);
+        assert_eq!(sent_cursors(&stub), [first["uid"].clone()]);
         assert_eq!(answer["error"]["messages"][0]["body"], "Wait");
-        agent.tool("send_message", send.clone(), "toolu_2").await;
-        assert_eq!(cursors()[1], "msg_change");
+        let mut delivered = first.clone();
+        delivered["uid"] = json!("msg_revised");
+        delivered["direction"] = json!("outbound");
+        delivered["body"] = json!("Revised");
+        stub.answer("POST", &path, 201, delivered);
+        let (sent, failed) = agent
+            .tool(
+                "send_message",
+                json!({"chat":CHAT,"text":"Revised"}),
+                "toolu_2",
+            )
+            .await;
+        assert!(!failed, "{sent}");
+        assert_eq!(sent["message"]["body"], "Revised");
+        assert_eq!(sent_cursors(&stub)[1], "msg_change");
         let last = stub.inbound("New plan");
         agent
             .tool("read_chat", json!({"chat":CHAT}), "toolu_3")
@@ -656,7 +670,7 @@ mod tests {
             .await;
         assert!(!failed);
         agent.tool("send_message", send, "toolu_4").await;
-        assert_eq!(cursors()[2], last["uid"]);
+        assert_eq!(sent_cursors(&stub)[2], last["uid"]);
     }
 
     #[tokio::test]
@@ -1093,7 +1107,10 @@ mod tests {
         let text = agent.take().await.expect("the late message is a turn");
         assert!(text.contains(">Yes it can.<"), "{text}");
         assert!(!text.contains(">May it"), "{text}");
-        // The send API orders arrivals, even when history puts this one earlier.
+        let (_, failed) = agent
+            .tool("read_chat", json!({"chat":CHAT}), "toolu_reread")
+            .await;
+        assert!(!failed);
         agent
             .tool(
                 "send_message",
@@ -1101,13 +1118,7 @@ mod tests {
                 "toolu_2",
             )
             .await;
-        let posted = stub
-            .requests()
-            .into_iter()
-            .rev()
-            .find(|r| r.method == "POST" && r.path.ends_with("/messages"))
-            .unwrap();
-        assert_eq!(posted.body["last_read_message_uid"], late["uid"]);
+        assert_eq!(sent_cursors(&stub)[1], late["uid"]);
         let none = json!({"op": "next", "wait": 3});
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
         // Nor does the next server in the folder hand any of them over again.
