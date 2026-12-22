@@ -38,9 +38,6 @@ final class Onboarding {
         case waiting
         /// On here, with an account connected in Plow.
         case connected
-        /// An account connected in Plow, Google off here: on only by the
-        /// owner's Turn on.
-        case off
         /// Plow didn't answer, so nobody can say whether Google is connected.
         case unreachable
         /// Latch couldn't check or turn Google on: why, in the app's words.
@@ -61,17 +58,9 @@ final class Onboarding {
     private var advanceTask: Task<Void, Never>?
     /// "Use another name": what the person typed.
     var loginName = ""
-    /// Whether this Mac is signed in to Plow, which judging the sample
-    /// requests needs: nil until read, or when it couldn't be.
+    /// Whether this Mac is signed in to Plow, for Privacy's banner: nil
+    /// until read, or when it couldn't be.
     private(set) var signedIn: Bool?
-    // The gatekeeper screen.
-    /// The message the samples are judged as citing: a demo, never saved.
-    var sampleMessage = SampleRequest.message
-    /// Each sample request's ruling against the message; nil until judged,
-    /// or when it couldn't be.
-    private(set) var verdicts = [Ruling?](repeating: nil, count: SampleRequest.all.count)
-    private var judging: Task<Void, Never>?
-    var judgeDelay: Duration = .milliseconds(800)
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
@@ -85,10 +74,6 @@ final class Onboarding {
     private(set) var googleCheck: Task<Void, Never>?
     /// One look at a time: a return to the app during a check adds none.
     private var lookingAtGoogle = false
-    /// Turn on under way, and how many have begun: a look that overlaps
-    /// one is older news than its answer, so it's dropped.
-    private var turningOnGoogle = false
-    private var googleTurnOns = 0
     // Contacts & Messages.
     var messages: Check = .unknown
     var contacts: Check = .unknown
@@ -169,8 +154,6 @@ final class Onboarding {
         advanceTask?.cancel()
         advanceTask = nil
         advancing = false
-        judging?.cancel()
-        judging = nil
         loginTask?.cancel()
         loginTask = nil
         googleTask?.cancel()
@@ -403,60 +386,26 @@ final class Onboarding {
         }
     }
 
-    // MARK: The gatekeeper screen
-
-    /// Reads whether this Mac is signed in, then judges the samples.
-    func loadGatekeeper() async {
-        await checkSignedIn()
-        judge(after: .zero)
-    }
+    // MARK: Privacy
 
     /// Reads whether this Mac is signed in to Plow, as `setup --status` says.
     func checkSignedIn() async {
         signedIn = try? await client.setupStatus().step("login").map { $0.state == "done" }
     }
 
-    /// The message changed: the samples are judged again once typing pauses.
-    func messageChanged() { judge(after: judgeDelay) }
-
-    /// Judges every sample with the real gate, as an agent's request citing
-    /// the message. Signed out, there's no judge, and a blank message cites
-    /// nothing (the gate would judge each as a request with no message), so
-    /// no rulings.
-    private func judge(after delay: Duration) {
-        judging?.cancel()
-        verdicts = verdicts.map { _ in nil }
-        let message = sampleMessage
-        guard signedIn == true, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        judging = Task {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await withTaskGroup(of: (Int, Ruling?).self) { group in
-                for (index, sample) in SampleRequest.all.enumerated() {
-                    group.addTask { [client] in
-                        (index, try? await client.rulesTry(message: message, action: sample.action))
-                    }
-                }
-                for await (index, ruling) in group where !Task.isCancelled {
-                    verdicts[index] = ruling
-                }
-            }
-        }
-    }
-
     // MARK: Connect Google
 
     /// What latch says of Google now: on arrival, on every return to the
-    /// app, and on Try again. Looking never turns Google on.
+    /// app, and on Try again. An account connected in Plow turns Google on
+    /// here, with no press.
     func checkGoogle() async {
-        // Turn on's own answer says what Google is.
-        guard !lookingAtGoogle, !turningOnGoogle else { return }
+        guard !lookingAtGoogle else { return }
         lookingAtGoogle = true
         defer { lookingAtGoogle = false }
         // Waiting, or already on, the screen keeps saying so until latch answers.
         if google != .waiting, google != .connected { google = .checking }
         let before = googleAccounts.working
-        if let seen = await lookAtGoogle(turnOns: googleTurnOns) { google = seen }
+        if let seen = await lookAtGoogle() { google = seen }
         // A sign-in finished after the wait ended, adding an account or
         // signing one in again: its timeout no longer holds.
         if googleAccounts.working.contains(where: { !before.contains($0) }) { googleWaitEnded = nil }
@@ -512,12 +461,6 @@ final class Onboarding {
 
     var canOpenGoogleSignInAgain: Bool { googleSignInLink != nil }
 
-    /// For snapshots: the sign-in as read, and the samples' marks.
-    func stage(signedIn: Bool?, verdicts: [Ruling?]) {
-        self.signedIn = signedIn
-        self.verdicts = verdicts
-    }
-
     /// For snapshots: the gatekeeper demonstration held at one moment.
     var stagedGate: GateDemo.Staged?
 
@@ -532,15 +475,16 @@ final class Onboarding {
     }
 
     /// One look: `setup --status` reads what Plow says without changing
-    /// anything. Nil when the screen went meanwhile.
-    private func lookAtGoogle(turnOns: Int) async -> Google? {
+    /// anything; an account there and Google off here runs `plugins enable
+    /// google`. Nil when the screen went meanwhile.
+    private func lookAtGoogle() async -> Google? {
         let setup: SetupStatus
         do {
             setup = try await client.setupStatus()
         } catch {
-            return Task.isCancelled || googleTurnOns != turnOns ? nil : Self.googleProblem(error)
+            return Task.isCancelled ? nil : Self.googleProblem(error)
         }
-        guard !Task.isCancelled, googleTurnOns == turnOns else { return nil }
+        guard !Task.isCancelled else { return nil }
         guard setup.step("login")?.state == "done" else { return .failed(Self.notLoggedIn) }
         guard let step = setup.step("google") else { return .failed(Self.couldNotCheck) }
         // Logged in as the owner, Google's step lacks accounts only when
@@ -550,29 +494,14 @@ final class Onboarding {
         if step.state == "done" { return .connected }
         // While latch waits for a sign-in, turning Google on is its to do.
         if google == .waiting { return .waiting }
-        // None working: signing in again turns it on, as for none connected.
-        return accounts.addsAccount ? .off : .notConnected
-    }
-
-    /// "Turn on": `plugins enable google` for the accounts already
-    /// connected in Plow; only ever on the owner's click.
-    func turnOnGoogle() {
-        google = .checking
-        googleTurnOns += 1
-        let turnOn = googleTurnOns
-        turningOnGoogle = true
-        googleTask?.cancel()
-        googleTask = Task {
-            defer { if googleTurnOns == turnOn { turningOnGoogle = false } }
-            do {
-                let enabled = try await client.enable("google")
-                guard !Task.isCancelled else { return }
-                googleAccounts = enabled.map(GoogleAccounts.init) ?? googleAccounts
-                google = .connected
-            } catch {
-                guard !Task.isCancelled else { return }
-                google = Self.googleProblem(error)
-            }
+        guard !accounts.accounts.isEmpty else { return .notConnected }
+        // Turning Google on is this screen's alone: not once it was left.
+        guard !Task.isCancelled, self.step == .access else { return nil }
+        do {
+            googleAccounts = try await client.enable("google").map(GoogleAccounts.init) ?? accounts
+            return .connected
+        } catch {
+            return Task.isCancelled ? nil : Self.googleProblem(error)
         }
     }
 
@@ -644,14 +573,16 @@ final class Onboarding {
     var accessRecheck: Duration = .seconds(2)
 
     /// Arriving at Contacts & Messages: what latch says is on shows as on,
-    /// and whether Full Disk Access is granted already. Looking never runs
-    /// `plugins enable`; turning one on is the person's click.
+    /// and whether Full Disk Access is granted already. Granted, the
+    /// connectors not on yet turn on with no press, as they would once
+    /// Grant access saw it land.
     func accessAppeared() async {
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
         for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
             set(plugin, .done)
         }
+        if accessGranted && !accessDone { checkAccess() }
     }
 
     /// One check of each connector not on yet, opening nothing.

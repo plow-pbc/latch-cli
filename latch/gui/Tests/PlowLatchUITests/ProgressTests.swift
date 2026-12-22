@@ -138,37 +138,10 @@ struct OnboardingFlowTests {
     @Test func theGatekeeperScreenSavesNoRule() async {
         let client = ScriptedClient { _ in nil }
         let flow = gatekeeper(client)
-        await flow.loadGatekeeper()
         #expect(flow.primaryTitle == "Continue")
         flow.primary()
         #expect(flow.step == .access)
         #expect(client.saved.isEmpty)
-    }
-
-    /// The samples are judged by the gate as citing the message, once
-    /// typing pauses. A sample the gate couldn't judge gets no mark; a
-    /// blank message isn't judged; signed out of Plow, with no judge,
-    /// nothing is ruled.
-    @Test func theSamplesAreJudgedAgainstTheMessage() async {
-        let client = ScriptedClient { _ in nil }
-        let flow = gatekeeper(client)
-        flow.judgeDelay = .zero
-        let asked = { flow.verdicts.map { $0?.covered } }
-        await flow.loadGatekeeper()
-        await waitUntil { client.triedCount == 5 && asked() == [nil, true, true, false, false] }
-        flow.sampleMessage = "Text Mary"
-        flow.messageChanged()
-        // The last message's marks go at once; the new ones follow.
-        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
-        await waitUntil { client.triedCount == 10 && asked() == [nil, false, true, false, false] }
-        flow.sampleMessage = " "
-        flow.messageChanged()
-        #expect(flow.verdicts == [nil, nil, nil, nil, nil])
-        flow.sampleMessage = SampleRequest.message
-        client.signedOut = true
-        await flow.loadGatekeeper()
-        #expect(flow.signedIn == false && flow.verdicts == [nil, nil, nil, nil, nil])
-        #expect(client.triedCount == 10)
     }
 
     /// Start Plow starts the host, sets the login item as its switch
@@ -326,24 +299,11 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
     var host: String?
     /// How many times `setup --status` was read.
     private(set) var looked = 0
-    /// `setup --status` says this Mac isn't signed in to Plow.
-    var signedOut = false
     func setupStatus() async throws -> SetupStatus {
         looked += 1
         await held("look \(looked)")
         let setup = host.map { Fixtures.setup(on: connectorsOn, google: google, host: $0) } ?? Fixtures.setup(on: connectorsOn, google: google)
-        return try Fixtures.decode(signedOut ? setup.replacingOccurrences(of: #""state":"done","reason":"Logged in"#, with: #""state":"needed","reason":"Not logged in"#) : setup)
-    }
-    /// The number of `rules try` calls, which run at once.
-    private let ruleTries = Mutex(0)
-    var triedCount: Int { ruleTries.withLock { $0 } }
-    /// The gate's rulings by message, as sample indexes asked for; it
-    /// can't judge the vault fill.
-    func rulesTry(message: String, action: String) async throws -> Ruling {
-        ruleTries.withLock { $0 += 1 }
-        if action == SampleRequest.all[0].action { throw LatchError.unreachable("no answer") }
-        let asked = [SampleRequest.message: 1...2, "Text Mary": 2...2][message]
-        return Ruling(covered: asked?.contains { SampleRequest.all[$0].action == action } == true)
+        return try Fixtures.decode(setup)
     }
     /// What `--check-access` says of Full Disk Access.
     var access: String?
@@ -595,17 +555,12 @@ struct ClosingTests {
         #expect(unreachable.google == .unreachable)
         #expect(client.enabled.isEmpty)
 
-        // Connected in Plow, off here: looking leaves it off; Turn on,
-        // the owner's click, turns it on.
+        // Connected in Plow, off here: on with no press.
         client.google = Fixtures.googleConnectedOff
         let off = app.stage(.access)
         await off.checkGoogle()
-        #expect(off.google == .off)
-        #expect(off.googleAccounts.accounts == ["testuser@plow.test"])
-        #expect(client.enabled.isEmpty)
-        off.turnOnGoogle()
-        await off.googleTask?.value
         #expect(off.google == .connected)
+        #expect(off.googleAccounts.accounts == ["testuser@plow.test"])
         #expect(client.enabled == ["google"])
 
         // Already on: nothing to run.
@@ -662,39 +617,6 @@ struct ClosingTests {
         #expect(client.looked == 1)
     }
 
-    /// A check that overlaps Turn on is older news than its answer: one
-    /// still answering when Turn on finishes is dropped, and none starts
-    /// while Turn on runs.
-    @Test func aCheckOverlappingTurnOnLeavesItsAnswer() async {
-        let client = ScriptedClient { _ in GoogleEnabled(accounts: ["testuser@plow.test"]) }
-        client.google = Fixtures.googleConnectedOff
-        let look = Gate()
-        client.holds["look 1"] = look
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        let flow = app.stage(.access)
-        flow.google = .off
-        flow.recheckGoogle()
-        await waitUntil { client.looked == 1 }
-        flow.turnOnGoogle()
-        await flow.googleTask?.value
-        #expect(flow.google == .connected)
-        // latch's look, begun before Turn on, answers "off" late.
-        look.open()
-        await flow.googleCheck?.value
-        #expect(flow.google == .connected)
-
-        let enable = Gate()
-        client.holds["enable 2"] = enable
-        flow.google = .off
-        flow.turnOnGoogle()
-        await waitUntil { client.enabled.count == 2 }
-        await flow.checkGoogle()
-        #expect(client.looked == 1)
-        enable.open()
-        await flow.googleTask?.value
-        #expect(flow.google == .connected)
-    }
-
     @Test func comingBackChecksAGoogleAlreadyOn() async {
         let client = ScriptedClient { _ in nil }
         client.google = Fixtures.googleOn
@@ -724,9 +646,6 @@ struct ClosingTests {
             let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
             let flow = app.stage(.access)
             await flow.checkGoogle()
-            #expect(flow.google == .off)
-            flow.turnOnGoogle()
-            await flow.googleTask?.value
             #expect(flow.google == shown)
             if case let .failed(why) = flow.google {
                 #expect(!why.contains("latch ") && !why.contains("http") && !why.contains("`"))
@@ -734,8 +653,8 @@ struct ClosingTests {
         }
     }
 
-    /// Full Disk Access already granted: Grant access turns Messages and
-    /// Contacts on with no trip to System Settings.
+    /// Full Disk Access already granted: arriving turns Messages and
+    /// Contacts on, with no press and no trip to System Settings.
     @Test func accessAlreadyGrantedTurnsOnWithoutSystemSettings() async {
         let client = ScriptedClient { _ in nil }
         client.access = "granted"
@@ -743,8 +662,6 @@ struct ClosingTests {
         app.open = { Issue.record("opened \($0)") }
         let flow = app.stage(.access)
         await flow.accessAppeared()
-        #expect(client.enabled.isEmpty)
-        flow.requestAccess()
         await waitUntil { flow.accessDone }
         #expect(client.enabled == ["messages", "contacts"])
     }
@@ -759,7 +676,7 @@ struct ClosingTests {
         await flow.accessTask?.value
         #expect(flow.messages == .done)
         #expect(flow.contacts == .unknown)
-        // Looking turns nothing on.
+        // Full Disk Access not granted: looking turns nothing on.
         #expect(client.enabled.isEmpty)
     }
 

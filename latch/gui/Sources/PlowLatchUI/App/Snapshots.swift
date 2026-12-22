@@ -59,12 +59,6 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    /// The samples the first message asks for, as the gate rules.
-    static let coveredActions = SampleRequest.all.prefix(3).map(\.action)
-    func rulesTry(message: String, action: String) async throws -> Ruling {
-        guard message == SampleRequest.message else { throw LatchError.unreachable("not scripted") }
-        return Ruling(covered: Self.coveredActions.contains(action))
-    }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {
@@ -439,7 +433,7 @@ package enum SnapshotRunner {
             ("05-grant-google-wait-ended", .access, Fixtures.stopped, Progress(), {
                 await $0.checkGoogle(); $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: false)
             }),
-            ("05-grant-google-connected-off", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-connected-turned-on", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-three-accounts", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle(); $0.google = .connected }),
             ("05-grant-google-adding-waiting", .access, Fixtures.stopped, Progress(), {
                 await $0.checkGoogle(); $0.google = .waiting; $0.stage(googleSignInLink: Fixtures.signInLink)
@@ -459,7 +453,6 @@ package enum SnapshotRunner {
             ("05-grant-google-plow-unreachable", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-tools-missing", .access, Fixtures.stopped, Progress(), { $0.google = .failed(Onboarding.toolsMissing) }),
             ("05-grant-access-not-checked", .access, Fixtures.stopped, Progress(), { _ in }),
-            ("05-grant-access-messages-only", .access, Fixtures.stopped, Progress(), { $0.messages = .done }),
             ("05-grant-access-already-granted", .access, Fixtures.stopped, Progress(), { $0.fullDiskAccess = "granted" }),
             ("05-grant-access-waiting", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access"); $0.waitingForAccess = true
@@ -1226,7 +1219,7 @@ package enum SnapshotRunner {
         "05-grant-google-waiting": Fixtures.googleNotConnected,
         "05-grant-google-waiting-no-link": Fixtures.googleNotConnected,
         "05-grant-google-wait-ended": Fixtures.googleNotConnected,
-        "05-grant-google-connected-off": Fixtures.googleConnectedOff,
+        "05-grant-google-connected-turned-on": Fixtures.googleConnectedOff,
         "05-grant-google-three-accounts": Fixtures.googleConnected(Fixtures.threeAccounts),
         "05-grant-google-adding-waiting": Fixtures.googleConnected(Fixtures.threeAccounts),
         "05-grant-google-adding-timed-out": Fixtures.googleConnected(Fixtures.threeAccounts),
