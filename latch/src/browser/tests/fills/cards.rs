@@ -464,19 +464,14 @@ async fn a_card_with_no_code_fills_only_where_the_page_asks_for_none(engine: &st
         })
         .unwrap()
         .item;
-    for (page, wanted) in [
-        ("checkout.html", true),
-        ("checkout.html?bare", true),
-        ("checkout.html?nocode", false),
-    ] {
-        h.call("open", json!({"url": format!("{local}/{page}")}))
-            .await
-            .unwrap();
+    for query in ["", "?bare", "?nocode"] {
+        let url = format!("{local}/checkout.html{query}");
+        h.call("open", json!({"url": url})).await.unwrap();
         let shown = h.call("observe", json!({})).await.unwrap();
         let number = find(&shown, "textbox", "Card number");
         let args = json!({"item": plain, "fields": [["number", [number]]]});
         let (filled, _) = h.gated_fill(args).await;
-        if wanted {
+        if query != "?nocode" {
             let failure = filled.unwrap_err();
             assert_eq!(failure.code, "card_incomplete");
             assert_eq!(failure.details["missing"], json!(["code"]));

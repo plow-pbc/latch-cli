@@ -121,7 +121,7 @@ const IDENTITY_TOKENS: [(&str, &str); 17] = [
 pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
     let mut asked = Vec::new();
     for control in controls.iter().filter(|c| c.eligible()) {
-        let labels: &[&'static str] = match control.token() {
+        asked.extend_from_slice(match control.token() {
             Some("cc-number") => &["number"],
             Some("cc-csc") => &["code"],
             None if control.masked_card_code() => &["code"],
@@ -129,8 +129,7 @@ pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
             Some("cc-exp-month") => &["expiry month"],
             Some("cc-exp-year") => &["expiry year"],
             _ => &[],
-        };
-        asked.extend_from_slice(labels);
+        });
     }
     asked
 }
@@ -437,6 +436,7 @@ pub fn suggest(item: &Meta, snapshot: &str, controls: &[Control]) -> Vec<Suggest
         "card" => {
             if let Some((fields, evidence)) = token_map(item, controls, &CARD_TOKENS, None)
                 && fields.iter().any(|(label, _)| label == "number")
+                && (holds(item, "code") || !card_asks(controls).contains(&"code"))
             {
                 // The agent presses Pay itself, as a click of its own.
                 made.push(build(item, snapshot, controls, fields, evidence, None));
@@ -799,13 +799,11 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
             let standard = control.tag == "input" && card_input(&control.kind);
             if !(standard || wanted == "cc-csc" && control.masked_card_code()) {
                 let kind = match control.tag.as_str() {
-                    "input" => format!("{} input", control.kind),
-                    tag => tag.to_string(),
+                    "input" => &control.kind,
+                    _ => &control.tag,
                 };
-                return Err(format!(
-                    "{} is a {kind}, not a {wanted} field",
-                    control.reference
-                ));
+                let target = &control.reference;
+                return Err(format!("{target} has an unsupported input type ({kind})"));
             }
             if let Some(t) = token.filter(|t| *t != wanted) {
                 return Err(marked(t));
@@ -1039,11 +1037,12 @@ mod tests {
     #[test]
     fn a_card_without_the_field_the_page_asks_for_gets_no_suggestion() {
         let card = meta("card", &[("number", true), ("expiry", false)], false);
-        let page = [
-            input("e1", "text", "cc-number"),
-            input("e2", "text", "cc-csc"),
-        ];
-        assert!(suggest(&card, "o1", &page).is_empty());
+        let mut masked = input("e2", "password", "");
+        masked.beside_number = true;
+        for code in [masked, input("e2", "text", "cc-csc")] {
+            let page = [input("e1", "text", "cc-number"), code];
+            assert!(suggest(&card, "o1", &page).is_empty());
+        }
     }
 
     #[test]
