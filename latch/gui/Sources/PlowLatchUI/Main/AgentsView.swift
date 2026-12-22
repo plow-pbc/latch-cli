@@ -265,7 +265,7 @@ struct AgentDetail: View {
                 Monogram(agent: agent, size: 56)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(agent.name).font(.title2.weight(.semibold)).lineLimit(1).textSelection(.enabled)
-                    Text(agent.kindName(kinds: app.agentKinds)).font(.callout).foregroundStyle(.secondary)
+                    Text(agent.kindName(team: team, kinds: app.agentKinds)).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if let sms = agent.number?.sms {
@@ -404,8 +404,10 @@ extension AgentsList.Agent {
         LatchJSON.parseTimestamp(text.hasSuffix("Z") || text.contains("+") ? text : text + "Z")
     }
 
-    /// Who runs it: for a cloud agent, its kind as Plow's catalog names it.
-    func kindName(kinds: [String: String]?) -> String {
+    /// What it is: the lead of a team here, or who runs it, with a cloud
+    /// agent's kind as Plow's catalog names it.
+    func kindName(team: Team?, kinds: [String: String]?) -> String {
+        if team != nil { return "Your team" }
         guard kind == "cloud" else { return "Your own agent" }
         return ["Cloud agent", cloudKind.flatMap { kinds?[$0] }].compactMap { $0 }.joined(separator: " · ")
     }
