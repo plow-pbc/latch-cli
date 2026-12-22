@@ -90,18 +90,11 @@ private struct MissingNotice: View {
     let missing: Kitchen.Missing
     @Environment(AppModel.self) private var app
 
-    private var said: String {
-        switch missing {
-        case .tmux: "Plow can't find tmux, which teams need."
-        case .claude: "Plow can't find Claude Code, which teams need."
-        case .claudeSignIn: "Sign in to Claude Code so the team can start."
-        }
-    }
-
     var body: some View {
+        let signIn = missing == .claudeSignIn
         VStack(alignment: .leading, spacing: 6) {
-            Text(said)
-            Button(missing == .claudeSignIn ? "Sign In in Terminal" : "Set Up in Terminal") { app.openTeamSetup() }
+            Text(signIn ? "Sign in to Claude so this team can start." : "Teams aren't set up on this Mac.")
+            Button(signIn ? "Sign In" : "Set Up") { app.openTeamSetup() }
         }
     }
 }

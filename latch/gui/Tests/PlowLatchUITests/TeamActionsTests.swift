@@ -271,7 +271,7 @@ final class TeamActionsTests {
         let error = await #expect(throws: LatchError.self) {
             try await self.app.newTeam(in: "\(self.folder)/research", line: withLine ? self.latch.lines[0] : nil)
         }
-        let said = withLine ? "research has its line, but its team couldn't start." : "research's folder is ready, but its team couldn't start."
+        let said = withLine ? "research has its line, but couldn't start." : "research's folder is ready, but its team couldn't start."
         #expect(error == .unreachable(said, detail: "No open."))
     }
 

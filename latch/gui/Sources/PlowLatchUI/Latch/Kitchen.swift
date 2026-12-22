@@ -171,7 +171,7 @@ nonisolated struct Kitchen: Sendable {
             export PATH=\(Self.quote(Self.path()))
             if ! command -v tmux >/dev/null; then
               if ! command -v brew >/dev/null; then
-                echo "Teams need tmux, which Homebrew installs. Install Homebrew from https://brew.sh, then press Set Up in Terminal in Plow again."
+                echo "Teams need tmux, which Homebrew installs. Install Homebrew from https://brew.sh, then press Set Up in Plow again."
                 exit 1
               fi
               brew install tmux || exit
