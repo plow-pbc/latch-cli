@@ -374,8 +374,12 @@ final class TeamActionsTests {
     }
 
     // Sign In is Claude's own, in Terminal, with the folder setup puts
-    // claude in on PATH; the return to Plow finds it done.
+    // claude in on PATH; the return to Plow finds it done. A script that
+    // can't be written, as with no folder for it, is said.
     @Test func claudesSignInOpensInTerminal() async throws {
+        app.signInToClaude()
+        #expect(opened.isEmpty && app.teamFailure?.title == "Couldn't open Claude's sign-in in Terminal")
+        app.teamFailure = nil
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         app.place = .account(.agents)
         runner.missing = .claudeSignIn
