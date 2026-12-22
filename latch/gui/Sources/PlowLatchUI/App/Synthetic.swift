@@ -335,7 +335,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("no card on the synthetic latch") }
     func removeAgent(_ uid: String) async throws {}
     func agentLines() async throws -> [AgentLine] { [] }
-    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+    func newOwnAgent(name: String, line: String, greeting: String?, credentialFile: String) async throws -> AgentsList.Agent {
         throw LatchError.unreachable("not here")
     }
 }
