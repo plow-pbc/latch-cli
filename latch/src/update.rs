@@ -54,6 +54,10 @@ const APP_SIGNER: Signer = Signer {
     identifier: "co.plow.latch.cli",
 };
 
+/// The app's name through build 217, which the installer replaces with
+/// `crate::app::APP`. Delete this once no build 217 or older is left.
+const LEGACY_APP: &str = "Plow Latch.app";
+
 /// How often a host looks for a newer build, whether the last look worked
 /// or not.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -387,7 +391,8 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
 /// The latch an update replaces: this one, and on macOS the app in each
 /// folder the installer puts it in, which it moves this one into: the
 /// shared one (`$LATCH_APPLICATIONS`, as the installer reads it, else
-/// /Applications) and the user's own.
+/// /Applications) and the user's own; with `LEGACY_APP`, which the installer
+/// replaces too.
 fn installations() -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
     if cfg!(target_os = "macos") {
@@ -397,17 +402,19 @@ fn installations() -> Vec<PathBuf> {
             Some(PathBuf::from(shared)),
             home.map(|home| home.join("Applications")),
         ];
-        found.extend(
-            folders
-                .into_iter()
-                .flatten()
-                .map(|folder| folder.join(crate::app::APP).join("Contents/MacOS/latch")),
-        );
+        found.extend(app_latches(folders.into_iter().flatten()));
     }
     found
         .into_iter()
         .filter_map(|path| path.canonicalize().ok())
         .collect()
+}
+
+/// The latch in each app the installer replaces in `folders`.
+fn app_latches(folders: impl IntoIterator<Item = PathBuf>) -> impl Iterator<Item = PathBuf> {
+    folders.into_iter().flat_map(|folder| {
+        [crate::app::APP, LEGACY_APP].map(|app| folder.join(app).join("Contents/MacOS/latch"))
+    })
 }
 
 /// Whether a host runs on this machine from one of `installations`: a

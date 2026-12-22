@@ -150,6 +150,10 @@ jobs:
           if [[ '${{ runner.os }}' == macOS ]]; then
             . "$GITHUB_WORKSPACE/latch/macos/identity.sh"
             codesign --verify --deep --strict --verbose=2 "$folder/$LATCH_APP_NAME.app"
+            # The app under its name through build 217, which those builds'
+            # `latch update` checks: a link to the app.
+            test "$(readlink "$folder/Plow Latch.app")" = "$LATCH_APP_NAME.app"
+            codesign --verify --deep --strict --verbose=2 "$folder/Plow Latch.app"
             # The universal disk image: notarized with its ticket stapled,
             # holding the archive's app, file for file, beside a link to
             # /Applications.

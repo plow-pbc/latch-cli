@@ -871,7 +871,7 @@ class MacAppFolder(unittest.TestCase):
 
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
-                arrives=None):
+                arrives=None, legacy=None, legacy_id="co.plow.latch.cli"):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -883,6 +883,10 @@ class MacAppFolder(unittest.TestCase):
         latch's. `engines_fail_first` runs the install once before, stopped
         by its browser engines. `arrives`, if given, is the name of an
         unrelated folder that gets to ~/Applications while they install.
+        `legacy`, if given, is the folder ("shared" or "own") holding Plow
+        Latch.app, the app's name through build 217, with bundle id
+        `legacy_id` and a latch that says 0.1.0 (1); `window` is then open
+        from it.
         Returns the result, the stops, starts and opens, HOME and the
         stand-in /Applications."""
         parent = ROOT / ".dev/tests"
@@ -930,6 +934,13 @@ class MacAppFolder(unittest.TestCase):
             (window_app / "Contents/MacOS/Plow").write_text("#!/bin/sh\n")
             (window_app / "Contents/Info.plist").write_bytes(
                 plistlib.dumps({"CFBundleIdentifier": "co.plow.domo-desktop"}))
+        if legacy:
+            window_app = (applications if legacy == "shared" else home / "Applications") / "Plow Latch.app"
+            (window_app / "Contents/MacOS").mkdir(parents=True)
+            (window_app / "Contents/MacOS/latch").write_text(fake_latch("0.1.0 (1)", log))
+            (window_app / "Contents/MacOS/latch").chmod(0o755)
+            (window_app / "Contents/Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleIdentifier": legacy_id}))
         # What macOS says is open from an app folder, and opening one; and
         # plutil, reading an app's bundle id.
         (tools / "lsappinfo").write_text(
@@ -1154,6 +1165,34 @@ class MacAppFolder(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertTrue((home / "Applications/Plow.app/Contents/MacOS/latch").exists())
         self.assertIn(f"left {home}/Applications/Plow.app in place", result.stdout)
+
+
+    def test_plow_latch_app_goes_for_plow_app_with_its_host_login_item_and_window(self):
+        # An install from build 217 or older, under the app's old name, in
+        # either folder, or in both when they are one.
+        for legacy, shared in [("shared", "writable"), ("own", "writable"), ("shared", "linked")]:
+            with self.subTest(legacy=legacy, shared=shared):
+                window = self.window("sleep 60")
+                result, calls, home, applications = self.install(
+                    shared=shared, legacy=legacy, host="managed", login_item="enabled", window=window)
+                self.assert_installed_in(applications, home, result)
+                old = (applications if legacy == "shared" else home / "Applications") / "Plow Latch.app"
+                self.assertFalse(old.exists())
+                self.assertFalse(self.is_running(window))
+                self.assertEqual(calls, ["0.1.0 (2) stop", "0.1.0 (2) serve -d --again",
+                                         "0.1.0 (2) login-item --again",
+                                         f"open {applications}/Plow.app"])
+                self.assertIn(f"removed {old}; {applications}/Plow.app replaces it", result.stdout)
+                self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
+
+    def test_another_app_named_plow_latch_is_left_running_and_in_place(self):
+        window = self.window("sleep 60")
+        result, calls, home, applications = self.install(legacy="shared", legacy_id="co.example.other",
+                                                         host="managed", window=window)
+        self.assert_installed_in(applications, home, result)
+        self.assertTrue((applications / "Plow Latch.app/Contents/MacOS/latch").exists())
+        self.assertTrue(self.is_running(window))
+        self.assertEqual(calls, [])
 
 
 class MessagesReaderInstall(unittest.TestCase):

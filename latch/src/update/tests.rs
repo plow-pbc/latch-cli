@@ -598,6 +598,23 @@ async fn a_cut_off_update_is_finished_by_the_next_one() {
     assert_eq!(complete.arguments(), None);
 }
 
+/// The installer replaces the app in each folder under its old name too, so
+/// a host or app running from Plow Latch.app counts as this latch's.
+#[test]
+fn the_apps_an_update_replaces_include_the_old_name() {
+    let latches: Vec<PathBuf> = app_latches([PathBuf::from("/A"), PathBuf::from("/h/A")]).collect();
+    assert_eq!(
+        latches,
+        [
+            "/A/Plow.app/Contents/MacOS/latch",
+            "/A/Plow Latch.app/Contents/MacOS/latch",
+            "/h/A/Plow.app/Contents/MacOS/latch",
+            "/h/A/Plow Latch.app/Contents/MacOS/latch",
+        ]
+        .map(PathBuf::from)
+    );
+}
+
 /// An app copied into place, which no installer ran for, lacks the link to
 /// it, gog and the Messages reader, until each is where this latch looks.
 /// Beside another install, whose link leads to its own latch, it lacks
