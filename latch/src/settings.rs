@@ -3,7 +3,6 @@
 //! watches the file while it runs, so a change needs no restart and no
 //! host at all; `serve -d --again` replays its flags, never these. See `keep_awake.rs`.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -59,15 +58,8 @@ pub fn set(
     state.create()?;
     // A concurrent save from Host Settings must preserve the other choice.
     let lock_path = state.path.join("settings.lock");
-    let failed = |err| Failure::new(code::state_io, format!("{}: {err}", lock_path.display()));
-    let lock = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(&lock_path)
-        .map_err(failed)?;
-    lock.lock().map_err(failed)?;
+    let _lock = crate::state::lock_private(&lock_path)
+        .map_err(|err| Failure::new(code::state_io, format!("{}: {err}", lock_path.display())))?;
     let mut settings = load(&state.path)?;
     if let Some(on) = keep_awake {
         settings.keep_awake = on;

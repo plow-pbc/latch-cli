@@ -734,16 +734,24 @@ final class AppModel {
     }
 
     /// The sleep controls show what latch reads back after a save.
-    private(set) var settingKeepAwake = false
+    enum SleepSetting: String {
+        case system = "--keep-awake"
+        case display = "--display-awake"
+    }
+    private(set) var savingSleep: SleepSetting?
     private(set) var keepAwakeError: LatchError?
 
-    func setSleepSetting(_ option: String, _ value: String) async {
+    func setSleepSetting(_ option: SleepSetting, _ on: Bool) async {
         // One save at a time; a click meanwhile is dropped.
-        guard !settingKeepAwake else { return }
-        settingKeepAwake = true
-        defer { settingKeepAwake = false }
+        guard savingSleep == nil else { return }
+        savingSleep = option
+        defer { savingSleep = nil }
+        let value = switch option {
+        case .system: on ? "on" : "off"
+        case .display: on ? "always" : "safari"
+        }
         do {
-            try await client.perform(["settings", "set", option, value])
+            try await client.perform(["settings", "set", option.rawValue, value])
             keepAwakeError = nil
         } catch {
             keepAwakeError = .from(error)

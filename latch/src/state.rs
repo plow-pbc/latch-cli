@@ -493,6 +493,19 @@ fn shell_word(path: &Path) -> String {
     crate::login::shell_quoted(&path.to_string_lossy())
 }
 
+/// Serialize writers across processes until the returned file is dropped.
+pub(crate) fn lock_private(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(path)?;
+    file.lock()?;
+    Ok(file)
+}
+
 /// Writes a file only its owner can read, atomically and durably: into a
 /// temporary file of this write's own beside it (0600), synced, renamed
 /// over it, and the folder synced, so the new file is on disk before

@@ -1182,6 +1182,8 @@ fn a_value_latch_rejects_exits_2_in_one_json_line() {
         ),
         (&["browser", "eval", "--script-file", missing], "local_file"),
         (&["browser", "upload", "e1", missing], "local_file"),
+        (&["settings", "set"], "usage"),
+        (&["settings", "set", "--display-awake", "on"], "usage"),
     ] {
         let output = latch(&state, args, &[]);
         assert_eq!(output.status.code(), Some(2), "{args:?}: {output:?}");
@@ -5873,15 +5875,7 @@ fn display_awake_defaults_to_safari_and_preserves_system_sleep_settings() {
     assert_eq!(set("--keep-awake", "on")["display_awake"], "safari");
     assert_eq!(set("--display-awake", "always")["keep_awake"], true);
     assert_eq!(set("--keep-awake", "off")["display_awake"], "always");
-    assert!(!latch(state, &["settings", "set"], &[]).status.success());
-    assert!(
-        !latch(state, &["settings", "set", "--display-awake", "on"], &[])
-            .status
-            .success()
-    );
-    let out = latch(state, &["status", "--local"], &[]);
-    let status: Value = serde_json::from_slice(&out.stdout).unwrap();
-    let awake = &status["this_machine"]["hosting"]["keep_awake"];
+    let awake = &local_serve(state)["keep_awake"];
     assert_eq!(awake["display_awake"], "always");
     assert_eq!(awake["display_held"], false);
     assert_eq!(set("--display-awake", "safari")["display_awake"], "safari");

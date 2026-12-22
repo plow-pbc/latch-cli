@@ -20,17 +20,17 @@ struct HostSettingsView: View {
                         .toggleStyle(.switch)
                         .accessibilityLabel(KeepAwakeSwitch.title)
                         .disabled(!app.canSetKeepAwake)
+                        KeepAwakeSwitch.Said().foregroundStyle(.secondary)
                         Toggle(isOn: app.displayAwakeBinding) {
                             Text("Keep the display awake whenever Plow is serving")
                             Text("Off keeps it awake during Safari sessions only. On prevents idle display sleep and locking even on battery. Anyone nearby may use the unlocked Mac. After a restart, manual lock or lid close, sign in again.")
                         }
                         .toggleStyle(.switch)
-                        .disabled(app.status?.thisMachine.hosting.keepAwake?.displayAwake == nil)
+                        .disabled(!app.canSetDisplayAwake)
                         if let hosting = app.status?.thisMachine.hosting, hosting.ready,
                            let awake = hosting.keepAwake, awake.displayAwake == "always", awake.displayHeld == false {
                             Text("Plow isn't holding the display awake.").foregroundStyle(.secondary)
                         }
-                        KeepAwakeSwitch.Said().foregroundStyle(.secondary)
                     }
                 }
                 if !host.isThisMac && host.online == false {
@@ -277,18 +277,19 @@ enum KeepAwakeSwitch {
 extension AppModel {
     var keepAwakeBinding: Binding<Bool> {
         Binding { self.status?.thisMachine.hosting.keepAwake?.enabled ?? false } set: { on in
-            Task { await self.setSleepSetting("--keep-awake", on ? "on" : "off") }
+            Task { await self.setSleepSetting(.system, on) }
         }
     }
 
     var displayAwakeBinding: Binding<Bool> {
         Binding { self.status?.thisMachine.hosting.keepAwake?.displayAwake == "always" } set: { on in
-            Task { await self.setSleepSetting("--display-awake", on ? "always" : "safari") }
+            Task { await self.setSleepSetting(.display, on) }
         }
     }
 
     /// Only once latch has said the choice. Not turned off while one saves:
     /// a switch disabled in the middle of its own click can stay drawn
     /// mid-flip, its knob gone (setSleepSetting drops a second click instead).
-    var canSetKeepAwake: Bool { status?.thisMachine.hosting.keepAwake != nil }
+    var canSetKeepAwake: Bool { savingSleep != .display && status?.thisMachine.hosting.keepAwake != nil }
+    var canSetDisplayAwake: Bool { savingSleep != .system && status?.thisMachine.hosting.keepAwake?.displayAwake != nil }
 }
