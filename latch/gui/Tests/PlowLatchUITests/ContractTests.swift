@@ -95,11 +95,14 @@ final class ContractTests {
     @Test func keepAwakeSavesAndReadsBack() async throws {
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: state.path), still: true)
         await app.refreshStatus()
-        #expect(app.status?.thisMachine.hosting.keepAwake == LocalStatus.KeepAwake(enabled: false, held: false, reason: "disabled"))
-        await app.setKeepAwake(true)
+        #expect(app.status?.thisMachine.hosting.keepAwake == LocalStatus.KeepAwake(enabled: false, displayAwake: "safari", displayHeld: false, held: false, reason: "disabled"))
+        await app.setSleepSetting(.system, true)
         #expect(app.keepAwakeError == nil)
-        #expect(app.status?.thisMachine.hosting.keepAwake == LocalStatus.KeepAwake(enabled: true, held: false, reason: "not_serving"))
-        await app.setKeepAwake(false)
+        #expect(app.status?.thisMachine.hosting.keepAwake == LocalStatus.KeepAwake(enabled: true, displayAwake: "safari", displayHeld: false, held: false, reason: "not_serving"))
+        await app.setSleepSetting(.display, true)
+        #expect(app.displayAwakeBinding.wrappedValue)
+        await app.setSleepSetting(.system, false)
+        #expect(app.displayAwakeBinding.wrappedValue)
         #expect(app.status?.thisMachine.hosting.keepAwake?.enabled == false)
     }
 

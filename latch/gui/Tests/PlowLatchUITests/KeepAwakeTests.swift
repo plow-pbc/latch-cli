@@ -4,7 +4,7 @@ import Testing
 /// "Keep this Mac awake while plugged in", on Start and in Host Settings.
 @MainActor
 struct KeepAwakeTests {
-    let off = Fixtures.keepAwake(#"{"enabled":false,"held":false,"reason":"disabled"}"#)
+    let off = Fixtures.keepAwake(#"{"display_awake":"safari","enabled":false,"held":false,"reason":"disabled"}"#)
     let held = Fixtures.keepAwake(#"{"enabled":true,"held":true,"reason":null}"#)
 
     /// The switch runs `settings set --keep-awake`, then shows what latch
@@ -17,18 +17,18 @@ struct KeepAwakeTests {
         #expect(!app.keepAwakeBinding.wrappedValue && app.canSetKeepAwake)
         // Saved, but latch still reads it off: the switch stays off.
         app.keepAwakeBinding.wrappedValue = true
-        await waitUntil { client.performed.count == 1 && !app.settingKeepAwake }
+        await waitUntil { client.performed.count == 1 && app.savingSleep == nil }
         #expect(client.performed == [["settings", "set", "--keep-awake", "on"]])
         #expect(!app.keepAwakeBinding.wrappedValue)
         // Latch reads it on and held: on, and said.
         client.status = held
         app.keepAwakeBinding.wrappedValue = true
-        await waitUntil { client.performed.count == 2 && !app.settingKeepAwake }
+        await waitUntil { client.performed.count == 2 && app.savingSleep == nil }
         #expect(app.keepAwakeBinding.wrappedValue)
         #expect(app.status?.thisMachine.hosting.keepAwake?.said() == "Plow is keeping this Mac awake while it's plugged in.")
         client.status = off
         app.keepAwakeBinding.wrappedValue = false
-        await waitUntil { client.performed.count == 3 && !app.settingKeepAwake }
+        await waitUntil { client.performed.count == 3 && app.savingSleep == nil }
         #expect(client.performed.last == ["settings", "set", "--keep-awake", "off"])
         #expect(!app.keepAwakeBinding.wrappedValue)
     }
@@ -68,14 +68,16 @@ struct KeepAwakeTests {
         client.holds["settings set --keep-awake on"] = saving
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         await app.refreshStatus()
+        #expect(app.canSetDisplayAwake)
         app.keepAwakeBinding.wrappedValue = true
-        await waitUntil { app.settingKeepAwake }
+        await waitUntil { app.savingSleep == .system }
+        #expect(!app.canSetDisplayAwake)
         #expect(app.canSetKeepAwake)
         app.keepAwakeBinding.wrappedValue = false
         await Task.yield()
         client.status = held
         saving.open()
-        await waitUntil { !app.settingKeepAwake }
+        await waitUntil { app.savingSleep == nil }
         #expect(client.performed == [["settings", "set", "--keep-awake", "on"]])
         #expect(app.keepAwakeBinding.wrappedValue)
     }
