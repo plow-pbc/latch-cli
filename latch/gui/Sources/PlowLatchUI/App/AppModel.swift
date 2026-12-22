@@ -751,6 +751,8 @@ final class AppModel {
     }
     private(set) var savingSleep: SleepSetting?
     private(set) var keepAwakeError: LatchError?
+    /// For snapshots: a keep-awake save that failed.
+    func stage(keepAwakeError: LatchError) { self.keepAwakeError = keepAwakeError }
 
     func setSleepSetting(_ option: SleepSetting, _ on: Bool) async {
         // One save at a time; a click meanwhile is dropped.

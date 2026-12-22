@@ -563,16 +563,16 @@ final class Onboarding {
         }
     }
 
-    static let notLoggedIn = "This Mac isn't logged in to Plow. Go back to log in, then try again."
-    static let couldNotCheck = "Plow couldn't check Google just now. Try again."
-    static let toolsMissing = "Plow's Google tools are missing from this Mac. Install Plow again, then try again."
+    static let notLoggedIn = "This Mac isn’t logged in to Plow. Go back to log in, then try again."
+    static let couldNotCheck = "Plow couldn’t check Google just now. Try again."
+    static let toolsMissing = "Plow’s Google tools are missing from this Mac. Install Plow again, then try again."
 
     /// latch's refusal, said plainly: decided on its code, never shown.
     private static func googleProblem(_ error: Error) -> Google {
         switch (error as? LatchError)?.code {
         case "plow_unreachable": .unreachable
         case "not_logged_in": .failed(notLoggedIn)
-        case "plow_error": .failed("Plow couldn't answer just now. Try again in a moment.")
+        case "plow_error": .failed("Plow couldn’t answer just now. Try again in a moment.")
         case "gog_not_configured": .failed(toolsMissing)
         // No connected account works until the owner signs in again:
         // Connect Google runs latch's sign-in, as for none connected.

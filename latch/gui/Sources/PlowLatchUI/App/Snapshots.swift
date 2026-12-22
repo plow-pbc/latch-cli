@@ -500,6 +500,10 @@ package enum SnapshotRunner {
             ("07-start-keep-awake-not-running", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"not_serving"}"#, in: Fixtures.stopped), Progress(), { _ in }),
             ("07-start-keep-awake-off", .start, Fixtures.keepAwake(#"{"enabled":false,"held":false,"reason":"disabled"}"#, in: Fixtures.stopped), Progress(), { _ in }),
             ("07-start-other-version", .start, Fixtures.otherVersion, Progress(), { _ in }),
+            ("07-start-keep-awake-refused", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"refused"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-save-failed", .start, Fixtures.stopped, Progress(), {
+                $0.app.stage(keepAwakeError: .failed(LatchFailure(code: "plow_error", message: "pmset: permission denied")))
+            }),
             ("07-start-error", .start, Fixtures.stopped, Progress(), {
                 $0.startError = LatchError.failed(LatchFailure(code: "serve_failed", message: "the host did not answer within 30 seconds (`latch logs` has its log)"))
             }),

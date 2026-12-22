@@ -85,7 +85,7 @@ private struct NameTaken: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("Another machine in your Plow account already has this Mac's name\(existing.map { ", “\($0)”" } ?? ""). Choose a new name for this Mac, or replace that machine.")
+            Text("Another machine in your Plow account already has this Mac’s name\(existing.map { ", “\($0)”" } ?? ""). Choose a new name for this Mac, or replace that machine.")
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -162,8 +162,8 @@ struct LoginView: View {
         case .starting: "Getting a code"
         case .waiting: "Scan this code to prepare a sign-in text."
         case .expired: "Expired sign-in code"
-        case .failed: "Couldn't get a sign-in code"
-        case .nameTaken: "This Mac's name is taken"
+        case .failed: "Couldn’t get a sign-in code"
+        case .nameTaken: "This Mac’s name is taken"
         case .verified: "Signed in"
         }
     }
@@ -445,7 +445,7 @@ struct GrantAccessView: View {
             }
             switch flow.google {
             case .unreachable:
-                problem("This Mac couldn't get an answer from Plow, so it can't tell whether Google is connected. Check your internet connection, then try again.")
+                problem("This Mac couldn’t get an answer from Plow, so it can’t tell whether Google is connected. Check your internet connection, then try again.")
             case let .failed(why):
                 problem(why)
             default:
@@ -482,8 +482,8 @@ struct GrantAccessView: View {
         case .notConnected: flow.googleAccounts.noneWorks ? "Needs sign-in" : "Not connected"
         case .off: "Off on this Mac"
         case .waiting: working > 0 ? accounts : flow.googleAccounts.noneWorks ? "Needs sign-in" : "Not connected"
-        case .unreachable: "Couldn't reach Plow"
-        case .failed: "Couldn't check"
+        case .unreachable: "Couldn’t reach Plow"
+        case .failed: "Couldn’t check"
         }
     }
 
@@ -503,7 +503,7 @@ struct GrantAccessView: View {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text("Waiting for sign-in").fontWeight(.semibold)
             }
-            Text("Finish signing in with Google in your browser. This screen updates when you're done.")
+            Text("Finish signing in with Google in your browser. This screen updates when you’re done.")
                 .foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
             // latch's newest link, once it has given one: the first may have expired unopened.
@@ -530,7 +530,7 @@ struct GrantAccessView: View {
         } content: {
             if !flow.accessDone {
                 HStack(spacing: 12) {
-                    PhosphorIcon(.lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
+                    PhosphorIcon(flow.accessGranted ? .checkCircle : .lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
                     Text(flow.accessGranted ? "Full Disk Access granted" : "Full Disk Access required").font(Brand.font(13))
                     Spacer(minLength: 0)
                     if !asked {
@@ -556,8 +556,8 @@ struct GrantAccessView: View {
     private var messagesStatus: String {
         if flow.accessDone { return "Enabled" }
         if flow.waitingForAccess { return "Waiting for access" }
-        if flow.messages == .done { return "Messages enabled" }
-        if flow.contacts == .done { return "Contacts enabled" }
+        if flow.messages == .done { return "Messages only" }
+        if flow.contacts == .done { return "Contacts only" }
         return "Not enabled"
     }
 
@@ -570,7 +570,7 @@ struct GrantAccessView: View {
             followUp(nil, "Check Again") { flow.requestAccess() }
         } else if let error = flow.restartError {
             VStack(alignment: .leading, spacing: 8) {
-                Text(flow.app.status?.thisMachine.hosting.running == true ? "Plow couldn't restart." : "Plow is stopped. It couldn't start again.")
+                Text(flow.app.status?.thisMachine.hosting.running == true ? "Plow couldn’t restart." : "Plow is stopped. It couldn’t start again.")
                 ErrorText(error: error, titled: true).foregroundStyle(Brand.clay)
             }
             followUp(nil, flow.restarting ? "Restarting…" : "Try again") { Task { await flow.restartLatch() } }
@@ -585,7 +585,7 @@ struct GrantAccessView: View {
         } else if flow.waitingForAccess {
             followUp(nil, "Open System Settings") { flow.requestAccess() }
         } else if asked {
-            followUp("Plow didn't get access yet.", "Open System Settings") { flow.requestAccess() }
+            followUp("Plow didn’t get access yet.", "Open System Settings") { flow.requestAccess() }
         }
     }
 
@@ -749,7 +749,7 @@ struct StartView: View {
         }
         // What the host makes of keep-awake: a failed save, settings it
         // couldn't read, or macOS refusing, as Host Settings says it.
-        KeepAwakeSwitch.Said(willRun: true).foregroundStyle(Brand.muted).font(.callout)
+        KeepAwakeSwitch.Said(willRun: true, onboarding: true).foregroundStyle(Brand.muted).font(.callout)
         if flow.loginItemNeedsApproval {
             // macOS waiting for the person, not a failure.
             VStack(alignment: .leading, spacing: 10) {

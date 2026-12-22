@@ -168,7 +168,7 @@ struct GateDemo: View {
             .focused($rowFocus, equals: index)
             .frame(height: Self.lane)
             .accessibilityValue(state.map { $0 == .allowed ? "Allowed" : "Denied" } ?? (analyzing ? "Analyzing" : ""))
-            .accessibilityHint(open.contains(index) ? "Hides the gatekeeper's verdict" : "Shows the gatekeeper's verdict")
+            .accessibilityHint(open.contains(index) ? "Hides the gatekeeper’s verdict" : "Shows the gatekeeper’s verdict")
             if open.contains(index), let state {
                 Detail(step: step, verdict: state)
                     .frame(width: width - Self.beam - 24, alignment: .leading)

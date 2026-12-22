@@ -82,7 +82,7 @@ enum InstallPlace {
     static func moveAlert() -> NSAlert {
         let alert = NSAlert()
         alert.messageText = "Move Plow to Applications"
-        alert.informativeText = "Plow can't run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
+        alert.informativeText = "Plow can’t run from the disk image or from Downloads. Drag Plow to your Applications folder, then open it from there."
         alert.addButton(withTitle: "Quit")
         return alert
     }
