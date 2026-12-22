@@ -31,7 +31,7 @@ const FIX = 'Check that plow is on the PATH this session was started with, then 
 // The id of the last turn this session took. A turn's id names every message it
 // passes, so it is the same however often it is offered. Shaped: a change of what is
 // kept declines an earlier version's value.
-const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-1' })
+const last = atom({ plugin: 'plow', key: 'last' } as const, null as string | null, { shape: 'last-2' })
 // The last note that receiving began, kept apart: a new server's note, taken
 // before a message offered again, must not hide that message as taken.
 const lastNote = atom({ plugin: 'plow', key: 'last-note' } as const, null as string | null, { shape: 'last-1' })
