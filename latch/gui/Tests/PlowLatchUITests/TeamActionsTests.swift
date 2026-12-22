@@ -499,6 +499,23 @@ final class TeamActionsTests {
         #expect(app.sheet == .confirm(.closeTeam(team, agent: lead)))
     }
 
+    // Until this Mac's teams are read, an agent may lead one unseen.
+    @Test func removeWaitsForTheTeamList() async throws {
+        latch.other = "b2"
+        await app.refreshAgentList()
+        let agent = try #require(app.agents?.first)
+        func drawn(disabled: Bool = false) throws -> Data {
+            let items = VStack { AgentMenuItems(agent: agent) }.buttonStyle(.plain).disabled(disabled).environment(app)
+            return try #require(ImageRenderer(content: items).nsImage?.tiffRepresentation)
+        }
+        #expect(try drawn() == drawn(disabled: true))
+        await app.refreshTeams()
+        #expect(try app.teams != nil && drawn() != drawn(disabled: true))
+        runner.failing = "ls"
+        await app.refreshTeams()
+        #expect(try app.teamsError != nil && drawn() == drawn(disabled: true))
+    }
+
     // An agent that can't be removed is said as Remove Agent says it.
     @Test(arguments: [false, true]) func closeClosesTheTeamAndRemovesItsAgent(refused: Bool) async throws {
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])

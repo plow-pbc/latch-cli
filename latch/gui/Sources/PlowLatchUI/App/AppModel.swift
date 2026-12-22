@@ -882,6 +882,8 @@ final class AppModel {
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
+    /// Whether this Mac may have teams not listed here.
+    var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
