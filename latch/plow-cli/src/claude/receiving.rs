@@ -11,7 +11,7 @@
 //! every chat of the agent; a server that finds the lock taken never
 //! receives.
 //!
-//! `<key>.json` keeps each chat's cursor (the last message handed over,
+//! `<key>.json` keeps each chat's cursor (the last messages handed over,
 //! acknowledged), written only by the lock's holder: the next session to
 //! take the lock carries on where the last one stopped.
 
@@ -27,12 +27,36 @@ use sha2::{Digest, Sha256};
 
 use crate::failure::{FAILED, FOLDER_IN_USE, Failure};
 
-type Cursors = BTreeMap<String, Option<String>>;
+type Cursors = BTreeMap<String, Vec<String>>;
+
+/// How many messages a chat's cursor keeps: two of Plow's largest pages, so
+/// a message it forgot is older than those read again.
+const KEPT: usize = 200;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Record {
-    /// Each chat's cursor; none for a chat to deliver from its first message.
+    /// Each chat's cursor; empty for a chat to deliver from its first message.
+    #[serde(deserialize_with = "cursors")]
     cursors: Cursors,
+}
+
+/// Each chat's cursor, also as the one message, or none, that plow kept
+/// before: refusing those would stop every agent already receiving.
+fn cursors<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Cursors, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Cursor {
+        Messages(Vec<String>),
+        Last(Option<String>),
+    }
+    let kept = BTreeMap::<String, Cursor>::deserialize(from)?;
+    let messages = |cursor| match cursor {
+        Cursor::Messages(messages) => messages,
+        Cursor::Last(last) => last.into_iter().collect(),
+    };
+    Ok((kept.into_iter())
+        .map(|(chat, cursor)| (chat, messages(cursor)))
+        .collect())
 }
 
 /// The lock this server holds, and the agent's cursors.
@@ -142,13 +166,15 @@ impl Receiving {
         Ok(())
     }
 
-    /// Move `chat`'s cursor to `id`. A cursor that can't be written stays
+    /// Move `chat`'s cursor past `ids`. A cursor that can't be written stays
     /// where it was.
-    pub fn advance(&self, chat: &str, id: &str) -> Result<(), Failure> {
+    pub fn advance(&self, chat: &str, ids: &[String]) -> Result<(), Failure> {
         let mut held = self.held.lock().unwrap();
         let held = held.as_mut().expect("the lock taken");
         let mut cursors = held.cursors.clone();
-        cursors.insert(chat.into(), Some(id.to_owned()));
+        let kept = cursors.entry(chat.into()).or_default();
+        kept.extend_from_slice(ids);
+        kept.drain(..kept.len().saturating_sub(KEPT));
         let record = Record { cursors };
         write(&held.file, &record)?;
         held.cursors = record.cursors;
@@ -284,7 +310,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let here = Receiving::new(home.path());
         here.take(Path::new("/work/a"), BASE, "agt_1").unwrap();
-        here.advance("c1", "m1").unwrap();
+        here.advance("c1", &["m1".into()]).unwrap();
         let there = Receiving::new(home.path());
         there.take(Path::new("/work/b"), BASE, "agt_1").unwrap();
         assert_eq!(there.cursors(), Cursors::new());
@@ -296,6 +322,20 @@ mod tests {
         underscored
             .take(Path::new("/work/a_b"), BASE, "agt_1")
             .unwrap();
+    }
+
+    #[test]
+    fn a_cursor_kept_as_one_message_is_still_read() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = Path::new("/work/a");
+        seed(home.path(), folder, BASE, "agt_1").unwrap();
+        let name = format!("claude/receive/{}.json", key(folder, BASE, "agt_1"));
+        let kept = r#"{"cursors":{"c1":"m1","c2":null}}"#;
+        std::fs::write(home.path().join(name), kept).unwrap();
+        let receiving = Receiving::new(home.path());
+        assert!(!receiving.take(folder, BASE, "agt_1").unwrap());
+        let read = Cursors::from([("c1".into(), vec!["m1".into()]), ("c2".into(), vec![])]);
+        assert_eq!(receiving.cursors(), read);
     }
 
     #[test]

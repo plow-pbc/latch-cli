@@ -121,12 +121,14 @@ pub trait Source: Send + Sync + 'static {
     /// The agent's chats.
     fn chats(&self) -> impl Future<Output = Result<Vec<Chat>, Failure>> + Send;
 
-    /// The chat's messages after `cursor`, oldest first; all of them when
-    /// there is no cursor.
+    /// The chat's messages not in `handed`, back to the oldest one that is,
+    /// oldest first; all of them when `handed` is empty. A chat is sorted by
+    /// when each message was sent, so one that arrived late is among those
+    /// handed over, not after them.
     fn after(
         &self,
         chat: &str,
-        cursor: Option<&str>,
+        handed: &[String],
     ) -> impl Future<Output = Result<Vec<Message>, Failure>> + Send;
 
     /// The id of the chat's newest message.
@@ -248,13 +250,12 @@ pub mod dir {
                 .collect())
         }
 
-        async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
+        async fn after(&self, chat: &str, handed: &[String]) -> Result<Vec<Message>, Failure> {
             let mut messages = self.read(chat)?;
-            if let Some(at) =
-                cursor.and_then(|cursor| messages.iter().position(|m| m.uid == cursor))
-            {
+            if let Some(at) = messages.iter().position(|m| handed.contains(&m.uid)) {
                 messages.drain(..=at);
             }
+            messages.retain(|m| !handed.contains(&m.uid));
             Ok(messages)
         }
 

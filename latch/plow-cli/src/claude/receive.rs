@@ -71,13 +71,14 @@ async fn deliver(
             }
         };
         for chat in &chats {
-            let cursor = cursors.get(&chat.uid).cloned().flatten();
-            let Ok(messages) = source.after(&chat.uid, cursor.as_deref()).await else {
+            let handed = cursors.get(&chat.uid).map_or(&[][..], Vec::as_slice);
+            let Ok(messages) = source.after(&chat.uid, handed).await else {
                 continue;
             };
-            let Some(last) = messages.last().map(|message| message.uid.clone()) else {
+            if messages.is_empty() {
                 continue;
-            };
+            }
+            let uids = uids(&messages);
             let mut waiting = Vec::new();
             for message in messages {
                 if message.direction == "inbound" {
@@ -95,7 +96,7 @@ async fn deliver(
             }
             // Nothing later is offered until the cursor is kept: the
             // plugin knows only the last turn it took.
-            until_ok(|| std::future::ready(receiving.advance(&chat.uid, &last))).await;
+            until_ok(|| std::future::ready(receiving.advance(&chat.uid, &uids))).await;
         }
         // After the messages, so a reaction comes after the one it is on.
         for (event, message) in reactions.drain(..) {
@@ -121,12 +122,16 @@ async fn keep(source: &impl Source, receiving: &Receiving, taken: &str) -> Resul
     if !chats.iter().any(|known| known.uid == chat) {
         return Ok(());
     }
-    let cursor = receiving.cursors().get(chat).cloned().flatten();
-    let after = source.after(chat, cursor.as_deref()).await?;
-    match after.iter().any(|message| message.uid == uid) {
-        true => receiving.advance(chat, uid),
-        false => Ok(()),
+    let handed = receiving.cursors().remove(chat).unwrap_or_default();
+    let after = source.after(chat, &handed).await?;
+    match after.iter().position(|message| message.uid == uid) {
+        Some(at) => receiving.advance(chat, &uids(&after[..=at])),
+        None => Ok(()),
     }
+}
+
+fn uids(messages: &[Message]) -> Vec<String> {
+    messages.iter().map(|message| message.uid.clone()).collect()
 }
 
 /// The note that receiving began, if it did since last told: ahead of the
@@ -169,7 +174,7 @@ async fn start_cursors(source: &impl Source, receiving: &Receiving) -> Result<()
     let mut cursors = std::collections::BTreeMap::new();
     for chat in source.chats().await? {
         let newest = source.newest(&chat.uid).await?;
-        cursors.insert(chat.uid, newest);
+        cursors.insert(chat.uid, newest.into_iter().collect());
     }
     receiving.begin(cursors)
 }

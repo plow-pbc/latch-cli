@@ -2,9 +2,9 @@
 //! read through Plow's API, and Plow's WebSocket ringing when to read again.
 //!
 //! The socket says which chat changed; only a changed chat is read, newest
-//! page first, back to its cursor. A reconnect marks every chat changed, so
-//! what came while the socket was down is read too, but for reactions:
-//! one added while the socket was down is never handed over.
+//! page first, back to what was handed over. A reconnect marks every chat
+//! changed, so what came while the socket was down is read too, but for
+//! reactions: one added while the socket was down is never handed over.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -133,18 +133,21 @@ impl Source for Live {
         Ok(chats)
     }
 
-    async fn after(&self, chat: &str, cursor: Option<&str>) -> Result<Vec<Message>, Failure> {
+    async fn after(&self, chat: &str, handed: &[String]) -> Result<Vec<Message>, Failure> {
         let Some(ring) = self.changed.lock().unwrap().chats.get(chat).copied() else {
             return Ok(Vec::new());
         };
         let client = self.client().await?;
-        // Newest first, page by page, back to the cursor. A cursor no longer
-        // in the chat's history leaves only the newest page.
+        // Newest first, page by page, back to the oldest message handed over
+        // on the first page with any. When the chat's history no longer has
+        // one, only the newest page is left.
         let (mut messages, mut newest, mut before) = (Vec::new(), 0, None);
         loop {
             let page = client.read(chat, Some(PAGE), before.as_deref()).await?;
-            let at = cursor.and_then(|cursor| page.messages.iter().position(|m| m.uid == cursor));
-            messages.extend(page.messages.into_iter().take(at.unwrap_or(usize::MAX)));
+            let known = |m: &api::Message| handed.contains(&m.uid);
+            let at = page.messages.iter().rposition(known);
+            let newer = page.messages.into_iter().take(at.unwrap_or(usize::MAX));
+            messages.extend(newer.filter(|m| !known(m)));
             if before.is_none() {
                 newest = messages.len();
             }
@@ -152,7 +155,7 @@ impl Source for Live {
                 (Some(_), _) => break,
                 (None, Some(next)) => before = Some(next),
                 (None, None) => {
-                    if cursor.is_some() {
+                    if !handed.is_empty() {
                         messages.truncate(newest);
                     }
                     break;

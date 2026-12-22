@@ -1005,6 +1005,38 @@ mod tests {
         assert_eq!(bodies, sent, "{text}");
     }
 
+    /// Plow sorts a chat by when each message was sent, and someone's may
+    /// reach it after the agent's own later one.
+    #[tokio::test]
+    async fn a_message_sent_before_the_agents_own_but_arriving_after_it_is_a_turn_once() {
+        use crate::claude::stub::{CHAT, Stub};
+        let stub = Stub::start("");
+        let home = tempfile::tempdir().unwrap();
+        let mut agent = Session::on(home.path(), live(&stub), false).await;
+        connected(&stub, &mut agent).await;
+        stub.push(&stub.inbound("May it approve these?"));
+        assert!(agent.take().await.unwrap().contains(">May it"));
+        let send = json!({"chat": CHAT, "text": "Sent to the guest."});
+        let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
+        stub.push(&sent["message"]);
+        let none = json!({"op": "next", "wait": 3});
+        assert_eq!(agent.plugin(none.clone()).await.0["turn"], Value::Null);
+
+        stub.push(&stub.inbound_late("Yes it can."));
+        let text = agent.take().await.expect("the late message is a turn");
+        assert!(text.contains(">Yes it can.<"), "{text}");
+        assert!(!text.contains(">May it"), "{text}");
+        assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
+        // Nor does the next server in the folder hand any of them over again.
+        agent.end().await;
+        let mut next = Session::on(home.path(), live(&stub), false).await;
+        assert!(next.take().await.unwrap().starts_with("Plow: this session"));
+        stub.push(&stub.inbound("Thanks."));
+        let text = next.take().await.unwrap();
+        assert!(text.contains(">Thanks.<"), "{text}");
+        assert_eq!(text.matches("<plow-message ").count(), 1, "{text}");
+    }
+
     /// Without a credential, Plow's tools say so and the server keeps serving.
     #[tokio::test]
     async fn without_a_credential_the_tools_answer_no_credential() {
