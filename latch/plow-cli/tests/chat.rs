@@ -51,6 +51,48 @@ fn error(out: Output) -> Value {
 }
 
 #[test]
+fn read_through_checks_inbound_history_across_pages() {
+    let stub = Stub::start("");
+    let token = [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ];
+    let first = stub.inbound("Start");
+    for _ in 0..100 {
+        stub.inbound("Change");
+    }
+    let last = stub.inbound("Wait");
+    let send = |id, body| {
+        plow(
+            &token,
+            &["chat", "send", CHAT, body, "--read-through", id],
+            "",
+        )
+    };
+    let refused = answer(send(first["uid"].as_str().unwrap(), "Reply"));
+    assert_eq!(refused["sent"], false);
+    assert_eq!(refused["newer"].as_array().unwrap().len(), 101);
+    assert_eq!(refused["newer"][100]["uid"], last["uid"]);
+    assert_eq!(
+        error(send("msg_missing", "Reply"))["code"],
+        "no_such_message"
+    );
+    let current = last["uid"].as_str().unwrap();
+    for body in ["Reply", "Follow up"] {
+        assert_eq!(answer(send(current, body))["message"]["body"], body);
+    }
+    stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 503, json!({}));
+    assert_eq!(error(send(current, "Blocked"))["code"], "plow_unreachable");
+    let posts: Vec<_> = stub
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path.ends_with("/messages"))
+        .collect();
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|r| r.body.get("read_through").is_none()));
+}
+
+#[test]
 fn a_token_agent_lists_reads_and_sends() {
     let stub = Stub::start("");
     // Codes and links keep their underscores both ways.

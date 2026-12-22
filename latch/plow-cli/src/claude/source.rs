@@ -121,8 +121,10 @@ pub trait Source: Send + Sync + 'static {
     /// The agent's chats.
     fn chats(&self) -> impl Future<Output = Result<Vec<Chat>, Failure>> + Send;
 
-    /// New messages in arrival order, including late arrivals with older
-    /// sent times. An empty delivery history asks for the whole chat.
+    /// The chat's messages not in `handed`, back to the oldest one that is,
+    /// oldest first; all of them when `handed` is empty. A chat is sorted by
+    /// when each message was sent, so one that arrived late is among those
+    /// handed over, not after them.
     fn after(
         &self,
         chat: &str,

@@ -80,7 +80,7 @@ pub struct NewChat {
     pub created: bool,
 }
 
-/// How many pages of 100 a download reads for its attachment.
+/// How many pages of 100 to search for a reply target or attachment.
 const SEARCHED_PAGES: usize = 10;
 
 /// A file saved from a chat.
@@ -207,7 +207,6 @@ pub(crate) enum Kind {
 
 /// A client for one agent, checked with Plow when it was made.
 pub struct Client {
-    arrival_order: bool,
     http: reqwest::Client,
     /// For a file's bytes, up or down: time for a large file, and the
     /// credential only when the request names it.
@@ -261,7 +260,6 @@ impl Client {
             .build()
             .expect("the HTTP client builds");
         Ok(Client {
-            arrival_order: false,
             http,
             files,
             credential,
@@ -290,13 +288,6 @@ impl Client {
         Ok(list.data)
     }
 
-    /// MCP presents and acknowledges messages in Plow's send-cursor order,
-    /// even when a provider delivers an earlier text late.
-    pub fn in_arrival_order(mut self) -> Self {
-        self.arrival_order = true;
-        self
-    }
-
     /// One page of `chat`, newest first: `limit` messages (Plow's default
     /// when none), older than the message `before` when given.
     pub async fn read(
@@ -308,9 +299,6 @@ impl Client {
         // A body as its sender typed it: Plow's default, iMessage markdown,
         // escapes underscores and the like.
         let mut query = vec!["format=text_decorations".to_string()];
-        if self.arrival_order {
-            query.push("order=arrival".into());
-        }
         query.extend(limit.map(|limit| format!("limit={limit}")));
         if let Some(before) = before {
             query.push(format!("starting_after={}", uid(before)?));
@@ -328,6 +316,53 @@ impl Client {
         })
     }
 
+    /// Compare before uploading or sending. A later arrival can still race the POST.
+    pub(crate) async fn send_checked(
+        &self,
+        chat: &str,
+        text: &str,
+        files: &[PathBuf],
+        read_through: Option<&str>,
+    ) -> Result<Value, Failure> {
+        if let Some(cursor) = read_through {
+            let newer = self.newer_inbound(chat, cursor).await?;
+            if !newer.is_empty() {
+                return Ok(json!({"sent":false, "newer":newer}));
+            }
+        }
+        Ok(json!({"message": self.send(chat, text, files).await?}))
+    }
+
+    async fn newer_inbound(&self, chat: &str, cursor: &str) -> Result<Vec<Message>, Failure> {
+        let mut before = None;
+        let mut newer = Vec::new();
+        for _ in 0..SEARCHED_PAGES {
+            let page = self.read(chat, Some(100), before.as_deref()).await?;
+            for message in page
+                .messages
+                .into_iter()
+                .filter(|m| m.direction == "inbound")
+            {
+                if message.uid == cursor {
+                    newer.reverse();
+                    return Ok(newer);
+                }
+                newer.push(message);
+            }
+            before = page.next_before;
+            if before.is_none() {
+                break;
+            }
+        }
+        Err(Failure::new(
+            code::no_such_message,
+            format!(
+                "No inbound {cursor} in the newest {} messages of {chat}. Read the chat before replying.",
+                SEARCHED_PAGES * 100
+            ),
+        ))
+    }
+
     /// Sends `text` and `files` to `chat`, once: each file is uploaded
     /// first, and nothing is sent if one fails. Plow holds a repeat of this
     /// agent's last message: that is `repeat`, with the earlier message's
@@ -337,7 +372,6 @@ impl Client {
         chat: &str,
         text: &str,
         files: &[PathBuf],
-        read_through: Option<&str>,
     ) -> Result<Message, Failure> {
         #[derive(Deserialize)]
         struct Sent {
@@ -356,12 +390,10 @@ impl Client {
             attachments.push(self.upload(chat_uid, file).await?);
         }
         let path = format!("/chats/{chat_uid}/messages");
-        // Exactly as written: Plow's default reads `_a_` as italics.
-        let mut body = json!({ "body": text, "format": "none", "attachment_uids": attachments });
-        if let Some(uid) = read_through {
-            body["read_through"] = json!(uid);
-        }
-        let request = self.request(Method::POST, &path).json(&body);
+        let request = self
+            .request(Method::POST, &path)
+            // Exactly as written: Plow's default reads `_a_` as italics.
+            .json(&json!({ "body": text, "format": "none", "attachment_uids": attachments }));
         let read = format!("plow chat read {chat}");
         let sent: Sent = call(request, Kind::Send, code::no_such_chat)
             .await
@@ -687,9 +719,7 @@ pub(crate) async fn call<T: DeserializeOwned>(
             Failure::new(code::failed, message)
         });
     }
-    let response: Value = serde_json::from_slice(&body).unwrap_or_default();
-    let plow_code = response["error"]["code"].as_str();
-    let said = plow_said(&response);
+    let said = plow_said(&body);
     let failure =
         |code: Code, message: String| Failure::new(code, message).detail("status", status.as_u16());
     Err(match status {
@@ -702,19 +732,17 @@ pub(crate) async fn call<T: DeserializeOwned>(
             code::plow_denied,
             format!("Plow refused this agent's credential: {said}"),
         ),
-        StatusCode::NOT_FOUND if plow_code == Some("message_not_found") => failure(
-            code::no_such_message,
-            format!("Plow has no such message in this chat: {said}"),
-        ),
+        StatusCode::NOT_FOUND if plow_code(&body).as_deref() == Some("message_not_found") => {
+            failure(
+                code::no_such_message,
+                format!("Plow has no such message in this chat: {said}"),
+            )
+        }
         StatusCode::NOT_FOUND if missing == code::no_such_chat => failure(
             missing,
             format!("Plow has no such chat for this agent: {said}"),
         ),
         StatusCode::NOT_FOUND => failure(missing, format!("Plow found nothing there: {said}")),
-        StatusCode::CONFLICT if response["sent"] == false && response["newer"].is_array() => {
-            failure(code::failed, "Newer messages arrived.".into())
-                .detail("newer", response["newer"].clone())
-        }
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             failure(code::usage, format!("Plow refused the request: {said}"))
         }
@@ -735,8 +763,15 @@ pub(crate) async fn call<T: DeserializeOwned>(
     })
 }
 
+/// Plow's own code for an error: `error.code`.
+fn plow_code(body: &[u8]) -> Option<String> {
+    let json: Value = serde_json::from_slice(body).ok()?;
+    json["error"]["code"].as_str().map(str::to_string)
+}
+
 /// Plow's own words for an error: `error.message`, or FastAPI's `detail`.
-fn plow_said(json: &Value) -> String {
+fn plow_said(body: &[u8]) -> String {
+    let json: Value = serde_json::from_slice(body).unwrap_or_default();
     let detail = &json["detail"];
     let said = (json["error"]["message"].as_str())
         .or(detail.as_str())

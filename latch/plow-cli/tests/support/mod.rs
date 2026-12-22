@@ -316,16 +316,6 @@ fn route(state: &mut State, request: &Request) -> (u16, Value) {
         ("GET", path) if path == messages => {
             let limit: usize = param("limit").map_or(20, |n| n.parse().unwrap());
             let mut newest_first: Vec<Value> = state.messages.iter().rev().cloned().collect();
-            if param("order").as_deref() == Some("arrival") {
-                // Stub UIDs are numbered in insertion order, even for inbound_late.
-                newest_first.sort_by_key(|message| {
-                    std::cmp::Reverse(
-                        message["uid"].as_str().unwrap()[4..]
-                            .parse::<usize>()
-                            .unwrap(),
-                    )
-                });
-            }
             if let Some(after) = param("starting_after") {
                 let at = newest_first.iter().position(|m| m["uid"] == after.as_str());
                 newest_first.drain(..at.map_or(newest_first.len(), |at| at + 1));

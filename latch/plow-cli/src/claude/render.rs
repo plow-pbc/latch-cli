@@ -47,7 +47,7 @@ pub fn began(
     )
 }
 
-/// The turn that hands over `messages`, in arrival order, all of `chat`, each
+/// The turn that hands over `messages`, oldest first, all of `chat`, each
 /// with its files. `now` is what a message's age is told from.
 pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timestamp) -> String {
     let tags: String = (messages.iter())
@@ -56,11 +56,16 @@ pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timesta
     let several = match messages.len() {
         1 => String::new(),
         n => format!(
-            "These {n} messages are in arrival order. Read them all before answering. Check sent times when messages conflict.\n"
+            "These {n} messages were waiting, oldest first. Read them all before you answer any: a later one may settle an earlier one.\n"
         ),
     };
-    let ask = if messages.iter().any(|(m, _)| m.reaction.is_some()) {
-        "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. To reply, use"
+    let reaction = messages.iter().any(|(m, _)| m.reaction.is_some());
+    let cursor = match messages.last() {
+        Some((message, _)) if !reaction => format!(", read_through {}", escape(&message.uid)),
+        _ => String::new(),
+    };
+    let ask = if reaction {
+        "This is a reaction to the message quoted, not a message: no reply is needed unless it changes what you are doing. Before replying, call read_chat and use the latest inbound message ID as read_through in"
     } else if chat.is_group() {
         "This is a group: reply only to a message that asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use"
     } else {
@@ -68,7 +73,7 @@ pub fn prompt(messages: &[(Message, Vec<File>)], chat: &Chat, now: jiff::Timesta
     };
     let chat = escape(&chat.uid);
     format!(
-        "{tags}{several}{ask} send_message (chat {chat}); text written here is not sent.\nIf you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
+        "{tags}{several}{ask} send_message (chat {chat}{cursor}); text written here is not sent.\nIf you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
     )
 }
 
@@ -282,7 +287,7 @@ mod tests {
                 &[]
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\" sent=\"1970-01-01T00:00:00Z\">hi</plow-message>\n\
-             Reply with send_message (chat cht_1); text written here is not sent.\n\
+             Reply with send_message (chat cht_1, read_through msg_1); text written here is not sent.\n\
              If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
         let member = prompt(
@@ -328,7 +333,7 @@ mod tests {
                 &[]
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"member\" name=\"Bo\" sent=\"1970-01-01T00:00:00Z\" group=\"true\" trusted=\"true\" members=\"Ann (owner), Bo\">hi all</plow-message>\n\
-             This is a group: reply only to a message that asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use send_message (chat cht_1); text written here is not sent.\n\
+             This is a group: reply only to a message that asks you, names you or is clearly addressed to you; otherwise stay silent and send nothing. To reply, use send_message (chat cht_1, read_through msg_1); text written here is not sent.\n\
              If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
         // One person and another agent is a group too.
@@ -366,7 +371,7 @@ mod tests {
             ),
             "<plow-message chat=\"cht_1\" message=\"msg_1\" from=\"owner\" name=\"Ann\" sent=\"1970-01-01T00:00:00Z\" file=\"/h/files/att_1.jpg /h/files/att_3\">look</plow-message>\n\
              The file att_2 wasn't saved: it answered &lt;404&gt;\n\
-             Reply with send_message (chat cht_1); text written here is not sent.\n\
+             Reply with send_message (chat cht_1, read_through msg_1); text written here is not sent.\n\
              If you'll reply, call typing on this chat first, alone, before any other work; not alongside send_message."
         );
     }

@@ -73,11 +73,11 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "chat.send",
-        output: "`message`: the message as Plow recorded it, outbound from the agent's line.",
+        output: "`message`: the message as Plow recorded it, outbound from the agent's line. With --read-through MESSAGE a stale reply returns `sent: false` and `newer` instead.",
         side_effects: Some(
-            "Texts everyone in the chat. Each --file is uploaded to Plow first; when one fails, nothing is sent.",
+            "Checks --read-through before uploads. Texts everyone in the chat. Each --file is uploaded to Plow first; when one fails, nothing is sent.",
         ),
-        retry: "Once only. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
+        retry: "If refused, read `newer` (oldest first) and reconsider before retrying at most once with the last uid. After `outcome_unknown`, read the chat before resending; `repeat` means Plow held a copy of the agent's last message and will never deliver it.",
         examples: &[
             Example {
                 what: "Send what stdin holds",
@@ -205,7 +205,7 @@ const ENTRIES: &[Entry] = &[
     },
     Entry {
         id: "mcp.claude",
-        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`. The plugin uses `inbox` internally. `send_message` takes optional `read_through` (newest message ID read, defaulting to the session's last presented message). It returns `message` on delivery to Plow. A stale reply returns `sent: false` and `newer` as a normal tool result. The reply was not delivered to the chat. Attached files may already have been uploaded. Read the new messages and reconsider before retrying at most once. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. So does a note, at start and on a reconnect after at least a minute without hearing from Plow, that texts sent while it wasn't receiving may not have been shown. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. Until plow's plugin calls `inbox` at this plow's protocol, the server neither receives nor takes the lock, and every tool answers needs_setup. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
+        output: "MCP (JSON-RPC 2.0, one message a line) on stdout, and nothing else. Tools: `list_chats`, `read_chat`, `send_message`, `create_chat`, `get_attachment`, `typing` and `react`. The plugin uses `inbox` internally. `send_message` takes optional `read_through` (inbound message ID being answered, unchecked when omitted). It returns `message` on delivery to Plow. A stale reply returns `sent: false` and `newer` as a normal tool result. No files were uploaded or messages sent on refusal. Read the new messages (oldest first) and reconsider before retrying at most once with the last uid. The first session's server in a folder is the agent: it takes the folder's lock until it ends, and every inbound message of the agent's chats arrives in that session as a prompt. So does a note, at start and on a reconnect after at least a minute without hearing from Plow, that texts sent while it wasn't receiving may not have been shown. The agent shows as typing in a chat when it calls `typing` there, until it sends or reacts there or about 90 seconds pass. Until plow's plugin calls `inbox` at this plow's protocol, the server neither receives nor takes the lock, and every tool answers needs_setup. In a later session in the folder, every tool answers folder_in_use; with PLOW_RECEIVE=off, receiving_off.",
         side_effects: Some(
             "Writes plow's plugin under $PLOW_HOME/claude/plugin where it differs from this plow's; the next Claude Code session reads it when its PLOW_HOME is the one plow install claude had. Holds a lock under $PLOW_HOME/claude/receive while it receives, and keeps there how far each chat was handed over.",
         ),
