@@ -898,6 +898,18 @@ final class AppModel {
         }
     }
 
+    /// Reads the teams again once `team`'s session has ended in the app's
+    /// terminal. For a moment after a lead exits, kitchen calls it starting,
+    /// so that isn't shown unless it lasts.
+    func sessionEnded(_ team: Team, every wait: Duration = .milliseconds(500)) async {
+        guard let kitchen else { return }
+        for _ in 0..<20 {
+            guard let listed = try? await kitchen.teams(), listed.first(where: { $0.id == team.id })?.lead == .starting else { break }
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+        }
+        await refreshTeams()
+    }
+
     var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
 
     /// Reads the teams again until none is starting or waiting, as Agent

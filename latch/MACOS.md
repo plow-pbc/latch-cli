@@ -40,7 +40,9 @@ SwiftUI. The window gets everything it shows from this bundle's own latch,
 run with `--state-dir`, except Agent Teams' teams: those come from the
 separately installed `kitchen` (`kitchen ls`), joined to agents by the uid
 in each team's `.plow/agent.env`, so `--state-dir` doesn't change which of
-this Mac's teams show or can be started and stopped. The window remembers a `--state-dir` it was opened
+this Mac's teams show or can be started and stopped. A team whose lead is
+live shows its session in a terminal in the window (`kitchen attach`, in
+SwiftTerm); closing it or leaving the row only detaches. The window remembers a `--state-dir` it was opened
 with and goes back to it on a launch with no arguments, since macOS's Quit &
 Reopen (after Full Disk Access is granted) drops them; opening it with
 `--state-dir` naming latch's default folder forgets it.
