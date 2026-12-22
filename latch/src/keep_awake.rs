@@ -463,67 +463,40 @@ mod tests {
     }
 
     #[test]
-    fn it_holds_on_ac_lets_go_on_battery_after_the_debounce_and_holds_again_when_plugged_in() {
-        let hold = Rc::new(());
-        let mut keeper = Keeper::new(|| Some(hold.clone()));
+    fn keeper_power_transitions() {
         let start = Instant::now();
-        assert_eq!(keeper.look(true, Power::Ac, start), look(true, None, None));
-        assert_eq!(Rc::strong_count(&hold), 2);
-
-        // Unplugged: still held until the debounce runs out.
         let due = start + RELEASE_AFTER;
-        assert_eq!(
-            keeper.look(true, Power::Battery, start),
-            look(true, None, Some(due))
-        );
         let before = due - Duration::from_millis(1);
-        assert_eq!(
-            keeper.look(true, Power::Battery, before),
-            look(true, None, Some(due))
-        );
-        assert_eq!(Rc::strong_count(&hold), 2);
-        assert_eq!(
-            keeper.look(true, Power::Battery, due),
-            look(false, Some(Reason::OnBattery), None)
-        );
-        assert_eq!(Rc::strong_count(&hold), 1);
-
-        // Plugged back in: held at once.
-        assert_eq!(keeper.look(true, Power::Ac, due), look(true, None, None));
-        assert_eq!(Rc::strong_count(&hold), 2);
-    }
-
-    #[test]
-    fn a_flicker_within_the_debounce_keeps_the_one_hold() {
-        let hold = Rc::new(());
-        let mut keeper = Keeper::new(|| Some(hold.clone()));
-        let start = Instant::now();
-        keeper.look(true, Power::Ac, start);
-        keeper.look(true, Power::Battery, start);
-        let back = start + Duration::from_millis(100);
-        assert_eq!(keeper.look(true, Power::Ac, back), look(true, None, None));
-        // The old deadline does not let go later.
-        let later = start + RELEASE_AFTER;
-        assert_eq!(keeper.look(true, Power::Ac, later), look(true, None, None));
-        assert_eq!(Rc::strong_count(&hold), 2);
-    }
-
-    #[test]
-    fn turning_it_off_lets_go_at_once_and_unknown_power_never_holds() {
-        let hold = Rc::new(());
-        let mut keeper = Keeper::new(|| Some(hold.clone()));
-        let start = Instant::now();
-        keeper.look(true, Power::Ac, start);
-        assert_eq!(
-            keeper.look(false, Power::Ac, start),
-            look(false, Some(Reason::Disabled), None)
-        );
-        assert_eq!(Rc::strong_count(&hold), 1);
-        assert_eq!(
-            keeper.look(true, Power::Unknown, start),
-            look(false, Some(Reason::Unknown), None)
-        );
-        assert_eq!(Rc::strong_count(&hold), 1);
+        let held = || look(true, None, None);
+        let pending = || look(true, None, Some(due));
+        let released = |why| look(false, Some(why), None);
+        let check = |steps: &[(bool, Power, Instant, Look)]| {
+            let hold = Rc::new(());
+            let mut keeper = Keeper::new(|| Some(hold.clone()));
+            for (enabled, power, now, expected) in steps {
+                assert_eq!(keeper.look(*enabled, *power, *now), *expected);
+                assert_eq!(Rc::strong_count(&hold), 1 + usize::from(expected.held));
+            }
+        };
+        check(&[
+            (true, Power::Ac, start, held()),
+            (true, Power::Battery, start, pending()),
+            (true, Power::Battery, before, pending()),
+            (true, Power::Battery, due, released(Reason::OnBattery)),
+            (true, Power::Ac, due, held()),
+        ]);
+        // Plugging back in during the debounce cancels the release.
+        check(&[
+            (true, Power::Ac, start, held()),
+            (true, Power::Battery, start, pending()),
+            (true, Power::Ac, before, held()),
+            (true, Power::Ac, due, held()),
+        ]);
+        check(&[
+            (true, Power::Ac, start, held()),
+            (false, Power::Ac, start, released(Reason::Disabled)),
+            (true, Power::Unknown, start, released(Reason::Unknown)),
+        ]);
     }
 
     #[test]

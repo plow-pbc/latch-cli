@@ -1018,15 +1018,16 @@ async fn open(
         off_web(browsers, url, named).await?;
     }
     let engine = match named {
-        Some(engine) => engine,
+        Some(engine) => Ok(engine),
         None => {
             let state_dir = browsers.state_dir.clone();
             tokio::task::spawn_blocking(move || super::engine::default(&state_dir))
                 .await
-                .expect("the engine check does not panic")?
+                .expect("the engine check does not panic")
         }
     };
-    if engine == "safari" {
+    // Record the gate even when no default engine is installed.
+    if let Ok("safari") = engine {
         let action = judged::Action::OpenSafari {
             url: url.map(|url| judged::url_as(browsers, url)),
             keeps_display_awake_even_on_battery: true,
@@ -1035,6 +1036,7 @@ async fn open(
     } else if let Some(url) = url {
         judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
     }
+    let engine = engine?;
     let (id, entry) = browsers
         .open(
             engine,
