@@ -2314,7 +2314,11 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     until_serving(&host, &serving);
     assert_eq!(update(&["update"]), (Some(4), json!("owner_only")));
     assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
+    // No login yet, as for a first --client-only install: the same.
+    fs::remove_file(state.join("config.json")).unwrap();
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
     drop(serving);
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
     assert_eq!(update(&["update"]), (Some(1), json!("local_build")));
 }
 

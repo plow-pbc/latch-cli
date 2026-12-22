@@ -663,33 +663,28 @@ fi
 # would start the host step 7 then finds running. A window open from that copy
 # runs its latch by path, which would be gone: it is quit first, and the new
 # copy's window opened in its place (step 9).
-# Removes copy $1 and what a run cut short left beside it ($2 on), saying
-# why when it stays; sets $removed once one goes.
-remove_copy() {
-  unrelated=""
-  for entry in "$@"; do
-    if unrelated_at "$entry"; then unrelated=$entry; fi
-  done
-  if [ -n "$left_running" ]; then
-    say "left $1 in place, since a host from another latch version may run from it; remove it once that host is stopped"
-  elif [ -n "$unrelated" ]; then
-    say "$unrelated is not latch's app, so nothing in $(dirname "$1") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
-  elif ! quit_windows "$1"; then
-    say "left $1 in place, since ${name%.app}'s window from it did not quit; quit it, then remove $1"
-  elif rm -rf "$@" 2>/dev/null; then
-    say "removed $1; $installed replaces it (relink any link to latch other than $dest)"
-    removed=1
-  else
-    say "could not remove $1; remove it, so only one $name is left"
-  fi
-}
 [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; } || other=""
 if [ -n "$other$legacy_shared$legacy_own" ]; then
   login_item=$("$link" login-item 2>/dev/null) || login_item=""
   removed=""
-  if [ -n "$other" ]; then remove_copy "$other" "$other.new" "$other.old"; fi
-  for copy in "$legacy_shared" "$legacy_own"; do
-    if [ -n "$copy" ]; then remove_copy "$copy"; fi
+  for copy in "$other" "$legacy_shared" "$legacy_own"; do
+    [ -n "$copy" ] || continue
+    unrelated=""
+    for entry in "$copy" "$copy.new" "$copy.old"; do
+      if unrelated_at "$entry"; then unrelated=$entry; fi
+    done
+    if [ -n "$left_running" ]; then
+      say "left $copy in place, since a host from another latch version may run from it; remove it once that host is stopped"
+    elif [ -n "$unrelated" ]; then
+      say "$unrelated is not latch's app, so nothing in $(dirname "$copy") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
+    elif ! quit_windows "$copy"; then
+      say "left $copy in place, since ${name%.app}'s window from it did not quit; quit it, then remove $copy"
+    elif rm -rf "$copy" "$copy.new" "$copy.old" 2>/dev/null; then
+      say "removed $copy; $installed replaces it (relink any link to latch other than $dest)"
+      removed=1
+    else
+      say "could not remove $copy; remove it, so only one $name is left"
+    fi
   done
   case "$removed/$login_item" in
     1/*'"login_item":"enabled"'*)
