@@ -170,10 +170,14 @@ nonisolated enum Fixtures {
     /// `setup --status`'s Google step with these accounts connected in Plow
     /// (the plugin off here).
     static let threeAccounts = ["alex@example.com", "alex.work@example.com", "family@example.com"]
-    static func googleConnected(_ accounts: [String], needsSignIn: [String] = []) -> String {
+    /// Google's step with these accounts in Plow, its connector off here
+    /// unless `on`.
+    static func googleConnected(_ accounts: [String], needsSignIn: [String] = [], on: Bool = false) -> String {
         func list(_ names: [String]) -> String { "[" + names.map { "\"\($0)\"" }.joined(separator: ",") + "]" }
         let again = needsSignIn.isEmpty ? "" : #","needs_sign_in":\#(list(needsSignIn))"#
-        return #"{"step":"google","state":"needed","reason":"Google is connected in Plow (\#(accounts.joined(separator: ", "))); the Google connector is off.","args":["plugins","enable","google"],"enabled":false,"ready":false,"accounts":\#(list(accounts))\#(again)}"#
+        let state = on ? #""state":"done","reason":"the Google connector is on.","args":null,"enabled":true"#
+            : #""state":"needed","reason":"Google is connected in Plow (\#(accounts.joined(separator: ", "))); the Google connector is off.","args":["plugins","enable","google"],"enabled":false"#
+        return #"{"step":"google",\#(state),"ready":false,"accounts":\#(list(accounts))\#(again)}"#
     }
 
     /// `status`, its host's keep-awake switch as latch says it (off, as
@@ -435,15 +439,19 @@ package enum SnapshotRunner {
             ("05-grant-google-wait-ended", .access, Fixtures.stopped, Progress(), {
                 await $0.checkGoogle(); $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: false)
             }),
-            ("05-grant-google-connected-turned-on", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
-            ("05-grant-google-three-accounts", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-connected-off", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-three-accounts", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle(); $0.google = .connected }),
             ("05-grant-google-adding-waiting", .access, Fixtures.stopped, Progress(), {
                 await $0.checkGoogle(); $0.google = .waiting; $0.stage(googleSignInLink: Fixtures.signInLink)
             }),
-            ("05-grant-google-adding-timed-out", .access, Fixtures.stopped, Progress(), {
-                await $0.checkGoogle(); $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: true)
+            ("05-grant-google-waiting-no-link", .access, Fixtures.stopped, Progress(), {
+                await $0.checkGoogle(); $0.google = .waiting
             }),
-            ("05-grant-google-some-need-sign-in", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-adding-timed-out", .access, Fixtures.stopped, Progress(), {
+                await $0.checkGoogle(); $0.google = .connected
+                $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: true)
+            }),
+            ("05-grant-google-some-need-sign-in", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle(); $0.google = .connected }),
             ("05-grant-google-all-need-sign-in", .access, Fixtures.stopped, Progress(), {
                 $0.googleAccounts = GoogleAccounts(accounts: Fixtures.threeAccounts, needsSignIn: Fixtures.threeAccounts); $0.google = .notConnected
             }),
@@ -451,6 +459,8 @@ package enum SnapshotRunner {
             ("05-grant-google-plow-unreachable", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-tools-missing", .access, Fixtures.stopped, Progress(), { $0.google = .failed(Onboarding.toolsMissing) }),
             ("05-grant-access-not-checked", .access, Fixtures.stopped, Progress(), { _ in }),
+            ("05-grant-access-messages-only", .access, Fixtures.stopped, Progress(), { $0.messages = .done }),
+            ("05-grant-access-already-granted", .access, Fixtures.stopped, Progress(), { $0.fullDiskAccess = "granted" }),
             ("05-grant-access-waiting", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access"); $0.waitingForAccess = true
             }),
@@ -1210,8 +1220,9 @@ package enum SnapshotRunner {
     private static let google: [String: String] = [
         "05-grant-google-not-connected": Fixtures.googleNotConnected,
         "05-grant-google-waiting": Fixtures.googleNotConnected,
+        "05-grant-google-waiting-no-link": Fixtures.googleNotConnected,
         "05-grant-google-wait-ended": Fixtures.googleNotConnected,
-        "05-grant-google-connected-turned-on": Fixtures.googleConnectedOff,
+        "05-grant-google-connected-off": Fixtures.googleConnectedOff,
         "05-grant-google-three-accounts": Fixtures.googleConnected(Fixtures.threeAccounts),
         "05-grant-google-adding-waiting": Fixtures.googleConnected(Fixtures.threeAccounts),
         "05-grant-google-adding-timed-out": Fixtures.googleConnected(Fixtures.threeAccounts),

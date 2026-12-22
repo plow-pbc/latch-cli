@@ -428,7 +428,9 @@ struct GrantAccessView: View {
                             Text(account)
                             Spacer(minLength: 0)
                             if flow.googleAccounts.needsSignIn(account) {
-                                Text("Needs sign-in").foregroundStyle(Brand.muted)
+                                // Some work: latch turns Google on without it, so it's reconnected in Plow.
+                                Text(flow.googleAccounts.reconnectsInPlow(account) ? GoogleAccounts.reconnect : "Needs sign-in")
+                                    .foregroundStyle(Brand.muted)
                             }
                         }
                         .font(.system(size: 13))
@@ -450,7 +452,7 @@ struct GrantAccessView: View {
             }
             HStack {
                 Spacer()
-                Button(googleAction) { flow.connectGoogle() }
+                Button(googleAction) { flow.google == .off ? flow.turnOnGoogle() : flow.connectGoogle() }
                     .buttonStyle(OutlineButtonStyle())
                     .disabled(!canSignIn)
             }
@@ -458,13 +460,14 @@ struct GrantAccessView: View {
     }
 
     private var canSignIn: Bool {
-        (flow.google == .notConnected || flow.google == .connected)
+        [.notConnected, .connected, .off].contains(flow.google)
     }
 
-    /// Connect Google, Add account, or, when no connected account works,
-    /// Sign in again; each runs the same sign-in.
+    /// Turn on for accounts already in Plow; else Connect Google, Add
+    /// account, or, when no connected account works, Sign in again, each
+    /// running the same sign-in.
     private var googleAction: String {
-        flow.googleAccounts.addsAccount ? "Add account" : flow.googleAccounts.noneWorks ? "Sign in again" : "Connect Google"
+        flow.google == .off ? "Turn on" : flow.googleAccounts.addsAccount ? "Add account" : flow.googleAccounts.noneWorks ? "Sign in again" : "Connect Google"
     }
 
     /// The accounts' own status: a sign-in under way says so on the card,
@@ -476,6 +479,7 @@ struct GrantAccessView: View {
         case .checking: "Checking…"
         case .connected: accounts
         case .notConnected: flow.googleAccounts.noneWorks ? "Needs sign-in" : "Not connected"
+        case .off: "Off on this Mac"
         case .waiting: working > 0 ? accounts : flow.googleAccounts.noneWorks ? "Needs sign-in" : "Not connected"
         case .unreachable: "Couldn't reach Plow"
         case .failed: "Couldn't check"
@@ -501,6 +505,12 @@ struct GrantAccessView: View {
             Text("Finish signing in with Google in your browser. This screen updates when you're done.")
                 .foregroundStyle(Brand.muted)
                 .fixedSize(horizontal: false, vertical: true)
+            // latch's newest link, once it has given one: the first may have expired unopened.
+            Button("Open sign-in again") { flow.openGoogleSignInAgain() }
+                .buttonStyle(.plain)
+                .foregroundStyle(Brand.muted)
+                .underline()
+                .disabled(!flow.canOpenGoogleSignInAgain)
         }
         .font(.system(size: 13))
         .padding(16)
@@ -520,10 +530,11 @@ struct GrantAccessView: View {
             if !flow.accessDone {
                 HStack(spacing: 12) {
                     PhosphorIcon(.lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
-                    Text("Full Disk Access required").font(Brand.font(13))
+                    Text(flow.accessGranted ? "Full Disk Access granted" : "Full Disk Access required").font(Brand.font(13))
                     Spacer(minLength: 0)
                     if !asked {
-                        Button("Grant access") { flow.requestAccess() }
+                        // Granted already: turning the connectors on needs no trip to System Settings.
+                        Button(flow.accessGranted ? "Turn on" : "Grant access") { flow.requestAccess() }
                             .buttonStyle(OutlineButtonStyle(filled: true))
                     }
                 }
@@ -540,9 +551,12 @@ struct GrantAccessView: View {
         flow.waitingForAccess || flow.messages.isNeeded || flow.contacts.isNeeded || flow.accessFailed
     }
 
+    /// Each connector by itself: agents read Messages with Contacts off.
     private var messagesStatus: String {
         if flow.accessDone { return "Enabled" }
         if flow.waitingForAccess { return "Waiting for access" }
+        if flow.messages == .done { return "Messages enabled" }
+        if flow.contacts == .done { return "Contacts enabled" }
         return "Not enabled"
     }
 

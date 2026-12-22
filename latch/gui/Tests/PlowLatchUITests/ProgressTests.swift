@@ -589,12 +589,17 @@ struct ClosingTests {
         #expect(unreachable.google == .unreachable)
         #expect(client.enabled.isEmpty)
 
-        // Connected in Plow, off here: on with no press.
+        // Connected in Plow, off here: looking leaves it off; Turn on,
+        // the owner's click, turns it on.
         client.google = Fixtures.googleConnectedOff
         let off = app.stage(.access)
         await off.checkGoogle()
-        #expect(off.google == .connected)
+        #expect(off.google == .off)
         #expect(off.googleAccounts.accounts == ["testuser@plow.test"])
+        #expect(client.enabled.isEmpty)
+        off.turnOnGoogle()
+        await off.googleTask?.value
+        #expect(off.google == .connected)
         #expect(client.enabled == ["google"])
 
         // Already on: nothing to run.
@@ -680,6 +685,9 @@ struct ClosingTests {
             let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
             let flow = app.stage(.access)
             await flow.checkGoogle()
+            #expect(flow.google == .off)
+            flow.turnOnGoogle()
+            await flow.googleTask?.value
             #expect(flow.google == shown)
             if case let .failed(why) = flow.google {
                 #expect(!why.contains("latch ") && !why.contains("http") && !why.contains("`"))

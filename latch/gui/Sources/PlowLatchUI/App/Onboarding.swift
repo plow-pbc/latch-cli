@@ -38,6 +38,9 @@ final class Onboarding {
         case waiting
         /// On here, with an account connected in Plow.
         case connected
+        /// An account connected in Plow, Google off here: on only by the
+        /// owner's Turn on.
+        case off
         /// Plow didn't answer, so nobody can say whether Google is connected.
         case unreachable
         /// Latch couldn't check or turn Google on: why, in the app's words.
@@ -438,8 +441,7 @@ final class Onboarding {
     // MARK: Connect Google
 
     /// What latch says of Google now: on arrival, on every return to the
-    /// app, and on Try again. An account connected in Plow turns Google on
-    /// here, with no press.
+    /// app, and on Try again. Looking never turns Google on.
     func checkGoogle() async {
         guard !lookingAtGoogle else { return }
         lookingAtGoogle = true
@@ -523,8 +525,7 @@ final class Onboarding {
     }
 
     /// One look: `setup --status` reads what Plow says without changing
-    /// anything; an account there and Google off here runs `plugins enable
-    /// google`. Nil when the screen went meanwhile.
+    /// anything. Nil when the screen went meanwhile.
     private func lookAtGoogle() async -> Google? {
         let setup: SetupStatus
         do {
@@ -542,14 +543,25 @@ final class Onboarding {
         if step.state == "done" { return .connected }
         // While latch waits for a sign-in, turning Google on is its to do.
         if google == .waiting { return .waiting }
-        guard !accounts.accounts.isEmpty else { return .notConnected }
-        // Turning Google on is this screen's alone: not once it was left.
-        guard !Task.isCancelled, self.step == .access else { return nil }
-        do {
-            googleAccounts = try await client.enable("google").map(GoogleAccounts.init) ?? accounts
-            return .connected
-        } catch {
-            return Task.isCancelled ? nil : Self.googleProblem(error)
+        // None working: signing in again turns it on, as for none connected.
+        return accounts.addsAccount ? .off : .notConnected
+    }
+
+    /// "Turn on": `plugins enable google` for the accounts already
+    /// connected in Plow; only ever on the owner's click.
+    func turnOnGoogle() {
+        google = .checking
+        googleTask?.cancel()
+        googleTask = Task {
+            do {
+                let enabled = try await client.enable("google")
+                guard !Task.isCancelled else { return }
+                googleAccounts = enabled.map(GoogleAccounts.init) ?? googleAccounts
+                google = .connected
+            } catch {
+                guard !Task.isCancelled else { return }
+                google = Self.googleProblem(error)
+            }
         }
     }
 
