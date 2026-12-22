@@ -37,11 +37,11 @@ final class TeamSheet {
     /// while it's still free, else none. None when they can't be read.
     func load(app: AppModel, again: Bool = false) async {
         // Nothing to pick or give while they're read again.
-        if again { lines = nil }
+        lines = nil
         do {
             let free = try await app.freeLines()
-            // As picked now: another read may have ended meanwhile.
-            line = again ? free.first { $0.uid == line }?.uid : free.first?.uid
+            // As picked now: another read may have shown the picker meanwhile.
+            line = again || line != nil || lines != nil ? free.first { $0.uid == line }?.uid : free.first?.uid
             lines = free
         } catch {
             (lines, line) = (nil, nil)
@@ -56,8 +56,10 @@ final class TeamSheet {
         guard ready else { return }
         working = true
         defer { working = false }
-        // The line picked may have gone while the check ran.
-        guard await app.teamNeeds() == nil, ready else { return }
+        // Only the line picked as it was asked for, which may have gone
+        // while the check ran.
+        let asked = picked?.uid
+        guard await app.teamNeeds() == nil, picked?.uid == asked else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)

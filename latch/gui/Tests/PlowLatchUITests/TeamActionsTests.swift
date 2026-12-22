@@ -271,44 +271,69 @@ final class TeamActionsTests {
     }
 
     // Lines read again, as each return to Plow does, hide the picker until
-    // they're in; one read that ends late, as the sheet checks, never swaps
-    // the line picked since for the one picked before.
-    @Test func linesReadAgainNeverSwapTheOnePicked() async throws {
+    // they're in; a read that ends late, the sheet's first or another, as
+    // the sheet checks, never swaps the line picked since for another.
+    @Test(arguments: [false, true]) func aLateReadNeverSwapsTheLinePicked(again: Bool) async throws {
         latch.lines[1] = AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true)
         let sheet = TeamSheet(team: Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), home: folder)
-        await sheet.load(app: app)
-        #expect(sheet.line == "ln_1")
-        let (begun, begin) = AsyncStream<Void>.makeStream(), (held, release) = AsyncStream<Void>.makeStream()
-        latch.reading = { begin.finish(); for await _ in held {} }
-        let late = Task { await sheet.load(app: app, again: true) }
-        for await _ in begun {}
+        if again {
+            await sheet.load(app: app)
+            #expect(sheet.line == "ln_1")
+        }
+        let begun = Gate(), release = Gate()
+        latch.reading = { await begun.open(); await release.wait() }
+        let late = Task { await sheet.load(app: app, again: again) }
+        await begun.wait()
         #expect(sheet.lines == nil && !sheet.ready)
         latch.reading = nil
         await sheet.load(app: app, again: true)
         sheet.line = "ln_3"
-        runner.checking = { release.finish(); await late.value }
+        runner.checking = { await release.open(); await late.value }
         await sheet.submit(app: app)
         #expect(sheet.error == nil && latch.said.count == 1 && latch.said[0].hasPrefix("new research ln_3 "))
     }
 
-    // Agent Teams, under the sheet, does the checking as it opens: one of
-    // the sheet's own, stopped as it closes, would read as a missing Claude.
-    @Test func openingTheSheetChecksNothingItself() async throws {
-        let checks = Mutex(0)
-        runner.checking = { checks.withLock { $0 += 1 } }
+    // The sheet's first read, ending while the lines are read again, keeps
+    // the line picked between them.
+    @Test func aLateFirstReadKeepsTheLinePickedAsAnotherRuns() async {
+        latch.lines[1] = AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true)
+        let sheet = TeamSheet(home: folder)
+        let begun = [Gate(), Gate()], release = [Gate(), Gate()]
+        latch.reading = { await begun[0].open(); await release[0].wait() }
+        let first = Task { await sheet.load(app: app) }
+        await begun[0].wait()
+        latch.reading = nil
+        await sheet.load(app: app, again: true)
+        sheet.line = "ln_3"
+        latch.reading = { await begun[1].open(); await release[1].wait() }
+        let another = Task { await sheet.load(app: app, again: true) }
+        await begun[1].wait()
+        release[0].open()
+        await first.value
+        #expect(sheet.line == "ln_3")
+        release[1].open()
+        await another.value
+        #expect(sheet.line == "ln_3")
+    }
+
+    // Agent Teams, under the sheet, does the checking as it opens: what it
+    // found still shows once the sheet has come and gone.
+    @Test func theSheetLeavesWhatsMissingAsAgentTeamsFoundIt() async {
+        let app = makeApp(still: false)
+        app.stage(teams: [], missing: .claudeSignIn)
+        runner.missing = .claude
         let flow = TeamSheet(home: folder)
         let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
                                backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(makeApp(still: false)))
+        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(app))
         // Its content put in, off every display again.
         window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
         window.orderFrontRegardless()
-        defer { window.close() }
         #expect(window.screen == nil)
         await waitUntil { flow.lines != nil }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(flow.lines != nil && checks.withLock { $0 } == 0)
+        window.close()
+        #expect(app.teamsMissing == .claudeSignIn)
     }
 
     // The checks are kitchen's: its tools and claude on its PATH, claude
