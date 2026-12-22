@@ -54,7 +54,10 @@ final class Onboarding {
     private(set) var advancing = false
     /// Verified, reading the status: Continue waits, so moving on can't
     /// cut the read short.
-    private(set) var readingStatus = false
+    var readingStatus: Bool { statusRead != nil }
+    /// The sign-in whose read that is: an earlier one, gone Back from,
+    /// finishing late can't end a newer one's wait.
+    private var statusRead: UUID?
     private var advanceTask: Task<Void, Never>?
     /// "Use another name": what the person typed.
     var loginName = ""
@@ -82,6 +85,10 @@ final class Onboarding {
     private(set) var googleCheck: Task<Void, Never>?
     /// One look at a time: a return to the app during a check adds none.
     private var lookingAtGoogle = false
+    /// Turn on under way, and how many have begun: a look that overlaps
+    /// one is older news than its answer, so it's dropped.
+    private var turningOnGoogle = false
+    private var googleTurnOns = 0
     // Contacts & Messages.
     var messages: Check = .unknown
     var contacts: Check = .unknown
@@ -339,9 +346,10 @@ final class Onboarding {
                         // Read before moving on: moving on ends this task,
                         // which would cut the read short and leave the
                         // status logged out.
-                        readingStatus = true
+                        let read = UUID()
+                        statusRead = read
                         await app.refreshStatus()
-                        readingStatus = false
+                        if statusRead == read { statusRead = nil }
                         if fresh && !Task.isCancelled { advanceAfterSignIn() }
                     case .expired:
                         if case let .waiting(code) = login { login = .expired(code) } else { login = .failed(.unreachable("This code expired.")) }
@@ -441,13 +449,14 @@ final class Onboarding {
     /// What latch says of Google now: on arrival, on every return to the
     /// app, and on Try again. Looking never turns Google on.
     func checkGoogle() async {
-        guard !lookingAtGoogle else { return }
+        // Turn on's own answer says what Google is.
+        guard !lookingAtGoogle, !turningOnGoogle else { return }
         lookingAtGoogle = true
         defer { lookingAtGoogle = false }
         // Waiting, or already on, the screen keeps saying so until latch answers.
         if google != .waiting, google != .connected { google = .checking }
         let before = googleAccounts.working
-        if let seen = await lookAtGoogle() { google = seen }
+        if let seen = await lookAtGoogle(turnOns: googleTurnOns) { google = seen }
         // A sign-in finished after the wait ended, adding an account or
         // signing one in again: its timeout no longer holds.
         if googleAccounts.working.contains(where: { !before.contains($0) }) { googleWaitEnded = nil }
@@ -524,14 +533,14 @@ final class Onboarding {
 
     /// One look: `setup --status` reads what Plow says without changing
     /// anything. Nil when the screen went meanwhile.
-    private func lookAtGoogle() async -> Google? {
+    private func lookAtGoogle(turnOns: Int) async -> Google? {
         let setup: SetupStatus
         do {
             setup = try await client.setupStatus()
         } catch {
-            return Task.isCancelled ? nil : Self.googleProblem(error)
+            return Task.isCancelled || googleTurnOns != turnOns ? nil : Self.googleProblem(error)
         }
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, googleTurnOns == turnOns else { return nil }
         guard setup.step("login")?.state == "done" else { return .failed(Self.notLoggedIn) }
         guard let step = setup.step("google") else { return .failed(Self.couldNotCheck) }
         // Logged in as the owner, Google's step lacks accounts only when
@@ -549,8 +558,12 @@ final class Onboarding {
     /// connected in Plow; only ever on the owner's click.
     func turnOnGoogle() {
         google = .checking
+        googleTurnOns += 1
+        let turnOn = googleTurnOns
+        turningOnGoogle = true
         googleTask?.cancel()
         googleTask = Task {
+            defer { if googleTurnOns == turnOn { turningOnGoogle = false } }
             do {
                 let enabled = try await client.enable("google")
                 guard !Task.isCancelled else { return }

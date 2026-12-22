@@ -288,9 +288,15 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
         await holds[call]?.wait()
     }
 
-    /// `status --local`, held while the test holds `status`.
+    /// The number of `status --local` reads.
+    private(set) var statusReads = 0
+    /// `status --local`, held while the test holds `status`, or
+    /// `status <n>` for the nth read alone.
     func localStatus() async throws -> LocalStatus {
+        statusReads += 1
+        let read = statusReads
         await held("status")
+        await held("status \(read)")
         try Task.checkCancellation()
         return try Fixtures.decode(status)
     }
@@ -656,6 +662,39 @@ struct ClosingTests {
         #expect(client.looked == 1)
     }
 
+    /// A check that overlaps Turn on is older news than its answer: one
+    /// still answering when Turn on finishes is dropped, and none starts
+    /// while Turn on runs.
+    @Test func aCheckOverlappingTurnOnLeavesItsAnswer() async {
+        let client = ScriptedClient { _ in GoogleEnabled(accounts: ["testuser@plow.test"]) }
+        client.google = Fixtures.googleConnectedOff
+        let look = Gate()
+        client.holds["look 1"] = look
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.access)
+        flow.google = .off
+        flow.recheckGoogle()
+        await waitUntil { client.looked == 1 }
+        flow.turnOnGoogle()
+        await flow.googleTask?.value
+        #expect(flow.google == .connected)
+        // latch's look, begun before Turn on, answers "off" late.
+        look.open()
+        await flow.googleCheck?.value
+        #expect(flow.google == .connected)
+
+        let enable = Gate()
+        client.holds["enable 2"] = enable
+        flow.google = .off
+        flow.turnOnGoogle()
+        await waitUntil { client.enabled.count == 2 }
+        await flow.checkGoogle()
+        #expect(client.looked == 1)
+        enable.open()
+        await flow.googleTask?.value
+        #expect(flow.google == .connected)
+    }
+
     @Test func comingBackChecksAGoogleAlreadyOn() async {
         let client = ScriptedClient { _ in nil }
         client.google = Fixtures.googleOn
@@ -816,6 +855,33 @@ struct ClosingTests {
         await waitUntil { flow.step == .privacy }
         #expect(app.status?.login != nil)
         #expect(app.statusError == nil)
+    }
+
+    /// Back during that read, then signing in again: the first read
+    /// finishing late doesn't let Continue past the second.
+    @Test func anEarlierSignInsLateReadDoesntEndANewOnesWait() async throws {
+        let code: LoginCode = try Fixtures.decode(Fixtures.code)
+        let client = ScriptedClient { _ in nil }
+        client.status = Fixtures.serving
+        client.loginEvents = [.code(code), .verified(name: "studio")]
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        let flow = app.stage(.login)
+        let first = Gate(), second = Gate()
+        let before = client.statusReads
+        client.holds["status \(before + 1)"] = first
+        client.holds["status \(before + 2)"] = second
+        flow.startLogin()
+        await waitUntil { client.statusReads == before + 1 }
+        flow.back()
+        flow.show(.login)
+        flow.startLogin()
+        await waitUntil { client.statusReads == before + 2 }
+        first.open()
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(flow.readingStatus)
+        #expect(!flow.primaryEnabled)
+        second.open()
+        await waitUntil { flow.step == .privacy }
     }
 
     @Test func aRelaunchWithNoArgumentsKeepsTheStateFolder() throws {

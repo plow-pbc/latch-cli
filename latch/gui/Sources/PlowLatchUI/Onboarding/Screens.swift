@@ -424,9 +424,13 @@ struct GrantAccessView: View {
                 VStack(spacing: 0) {
                     ForEach(flow.googleAccounts.accounts, id: \.self) { account in
                         HStack(spacing: 12) {
+                            // Off on this Mac: no check, the address muted, in the same place.
+                            let off = flow.google == .off && !flow.googleAccounts.needsSignIn(account)
                             PhosphorIcon(flow.googleAccounts.needsSignIn(account) ? .warningCircle : .check, size: 16)
                                 .foregroundStyle(flow.googleAccounts.needsSignIn(account) ? Brand.amber : Brand.volt)
-                            Text(account)
+                                .opacity(off ? 0 : 1)
+                                .accessibilityHidden(off)
+                            Text(account).foregroundStyle(off ? AnyShapeStyle(Brand.muted) : AnyShapeStyle(.primary))
                             Spacer(minLength: 0)
                             if flow.googleAccounts.needsSignIn(account) {
                                 // Some work: latch turns Google on without it, so it's reconnected in Plow.
@@ -455,6 +459,7 @@ struct GrantAccessView: View {
                 Spacer()
                 Button(googleAction) { flow.google == .off ? flow.turnOnGoogle() : flow.connectGoogle() }
                     .buttonStyle(OutlineButtonStyle())
+                    .accessibilityLabel(flow.google == .off ? "Turn on Google" : googleAction)
                     .disabled(!canSignIn)
             }
         }
@@ -537,6 +542,7 @@ struct GrantAccessView: View {
                         // Granted already: turning the connectors on needs no trip to System Settings.
                         Button(flow.accessGranted ? "Turn on" : "Grant access") { flow.requestAccess() }
                             .buttonStyle(OutlineButtonStyle(filled: true))
+                            .accessibilityLabel(flow.accessGranted ? "Turn on Messages and Contacts" : "Grant access")
                     }
                 }
                 .padding(.vertical, 10)
