@@ -747,9 +747,9 @@ struct StartView: View {
         if let blocked = app.status?.thisMachine.hosting.blocked {
             ErrorText(error: .failed(blocked)).foregroundStyle(Brand.clay).font(.callout)
         }
-        if let error = app.keepAwakeError {
-            ErrorText(error: error).foregroundStyle(Brand.clay).font(.callout)
-        }
+        // What the host makes of keep-awake: a failed save, settings it
+        // couldn't read, or macOS refusing, as Host Settings says it.
+        KeepAwakeSwitch.Said(willRun: true).foregroundStyle(Brand.muted).font(.callout)
         if flow.loginItemNeedsApproval {
             // macOS waiting for the person, not a failure.
             VStack(alignment: .leading, spacing: 10) {
