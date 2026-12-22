@@ -162,12 +162,23 @@ nonisolated struct Kitchen: Sendable {
         try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
     }
 
-    /// A script Terminal runs to give this Mac what `missing` is: Claude
-    /// Code's sign-in, or plow setup, which installs tmux and Claude Code,
-    /// on the PATH kitchen is given.
-    func terminalScript(for missing: Missing) throws -> URL {
-        let command = missing == .claudeSignIn ? "claude auth login" : "plow setup"
-        return try script(named: "plow-\(missing.rawValue)", "export PATH=\(Self.quote(Self.path()))\nexec \(command)")
+    /// A script Terminal runs to give this Mac only what a team lacks, on
+    /// the PATH kitchen is given: tmux from Homebrew (or where to get
+    /// Homebrew), Claude Code from its installer, then its sign-in.
+    func setupScript() throws -> URL {
+        try script(named: "plow-team-setup", """
+            export PATH=\(Self.quote(Self.path()))
+            if ! command -v tmux >/dev/null; then
+              if ! command -v brew >/dev/null; then
+                echo "Teams need tmux, which Homebrew installs. Install Homebrew from https://brew.sh, then press Set Up in Terminal in Plow again."
+                exit 1
+              fi
+              brew install tmux || exit
+            fi
+            command -v claude >/dev/null || curl -fsSL https://claude.ai/install.sh | bash || exit
+            claude auth status >/dev/null 2>&1 || claude auth login || exit
+            echo "Done. Switch back to Plow to make the team."
+            """)
     }
 
     private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }

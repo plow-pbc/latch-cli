@@ -223,8 +223,14 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty && !FileManager.default.fileExists(atPath: sheet.folder))
         // Where Terminal's scripts go, as the temporary folder is.
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        app.openFix(missing)
-        #expect(try terminal().hasSuffix(missing == .claudeSignIn ? "\nexec claude auth login\n" : "\nexec plow setup\n"))
+        app.openTeamSetup()
+        // Only what's missing, never plow's setup, which goes on to make an
+        // agent.
+        let script = try terminal()
+        for step in ["brew install tmux", "https://brew.sh", "curl -fsSL https://claude.ai/install.sh | bash", "claude auth login", "Switch back to Plow"] {
+            #expect(script.contains(step))
+        }
+        #expect(!script.contains("plow setup"))
         runner.missing = nil
         await sheet.check(app: app)
         await sheet.submit(app: app)

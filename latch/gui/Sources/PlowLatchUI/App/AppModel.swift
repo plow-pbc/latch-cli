@@ -970,12 +970,12 @@ final class AppModel {
     }
 
     /// Terminal, running what gives this Mac what a team lacks.
-    func openFix(_ missing: Kitchen.Missing) {
+    func openTeamSetup() {
         guard let kitchen else { return }
         do {
-            open(try kitchen.terminalScript(for: missing))
+            open(try kitchen.setupScript())
         } catch {
-            Self.teamsLog.error("Couldn't open Terminal for \(missing.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            Self.teamsLog.error("Couldn't open Terminal for team setup: \(error.localizedDescription, privacy: .public)")
         }
     }
 

@@ -82,8 +82,8 @@ private struct MissingNotice: View {
 
     private var said: String {
         switch missing {
-        case .tmux: "Teams need tmux, which this Mac doesn't have yet. Plow setup installs it."
-        case .claude: "Teams need Claude Code, which this Mac doesn't have yet. Plow setup installs it."
+        case .tmux: "Teams need tmux, which this Mac doesn't have yet."
+        case .claude: "Teams need Claude Code, which this Mac doesn't have yet."
         case .claudeSignIn: "Sign in to Claude Code so the team can start."
         }
     }
@@ -91,7 +91,7 @@ private struct MissingNotice: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(said)
-            Button(missing == .claudeSignIn ? "Sign In in Terminal" : "Set Up in Terminal") { app.openFix(missing) }
+            Button(missing == .claudeSignIn ? "Sign In in Terminal" : "Set Up in Terminal") { app.openTeamSetup() }
         }
     }
 }
