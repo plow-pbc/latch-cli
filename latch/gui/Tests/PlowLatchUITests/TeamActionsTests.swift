@@ -349,15 +349,12 @@ final class TeamActionsTests {
     @Test func claudesSignInRunsUntilItsDoneOrCancelled() async throws {
         let bin = "\(folder)/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-        func tool(_ name: String, _ body: String) throws {
-            try Data("#!/bin/sh\n\(body)\n".utf8).write(to: URL(filePath: "\(bin)/\(name)"))
-            chmod("\(bin)/\(name)", 0o755)
-        }
+        let claude = URL(filePath: "\(bin)/claude")
         // Its sign-in is Claude's own, which fails as it does, and Cancel
         // stops it.
-        try tool("claude", #"[ "$*" = "auth login" ] || exit 1"#)
+        try writeTool(claude, #"[ "$*" = "auth login" ] || exit 1"#)
         try await Kitchen.signIn(path: bin)
-        try tool("claude", "exit 1")
+        try writeTool(claude, "exit 1")
         await #expect(throws: LatchError.self) { try await Kitchen.signIn(path: bin) }
         // A sign-in that fails is said until it's tried again.
         let failing = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
@@ -367,7 +364,7 @@ final class TeamActionsTests {
         failing.signInToClaude()
         #expect(!failing.claudeSignInFailed)
         await waitUntil { failing.claudeSignIn == nil }
-        try tool("claude", "touch '\(bin)/waiting'; exec sleep 30")
+        try writeTool(claude, "touch '\(bin)/waiting'; exec sleep 30")
         let started = ContinuousClock.now
         let app = AppModel(client: latch, kitchen: Kitchen(run: { _ in Data() }, program: { URL(filePath: "/") }, signIn: { try await Kitchen.signIn(path: bin) }))
         app.signInToClaude()
@@ -387,6 +384,15 @@ final class TeamActionsTests {
         }
         let said = withLine ? "research has its line, but couldn't start." : "research couldn't start. Its folder is ready."
         #expect(error == .unreachable(said, detail: "No open."))
+    }
+
+    // Kitchen opened the team but can't list it: it may be running, so it
+    // isn't called failed, nor is it to be made again unlooked for.
+    @Test func aTeamOpenedButNotListedIsNotSaidToHaveFailed() async throws {
+        runner.failing = "ls"
+        let error = await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.contains { $0.arguments.first == "open" })
+        #expect(error == .unreachable("Plow couldn't find research in the team list. Check Agent Teams before trying again."))
     }
 
     // A folder that already has a team is given a line on its page, which

@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import PlowLatchUI
 
+/// A stand-in for a program: a shell script of `body`, at `file`.
+func writeTool(_ file: URL, _ body: String) throws {
+    try "#!/bin/sh\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+}
+
 /// What the real latch prints, read by the app's own client and models, on
 /// a fresh state folder that was never logged in: no Plow, no host. The
 /// latch is `LATCH_CONTRACT_LATCH`, else the debug build
@@ -47,17 +53,12 @@ final class ContractTests {
         defer { try? FileManager.default.removeItem(at: bin) }
         try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
         let environment = ["HOME": bin.path, "PATH": bin.path]
-        func tool(_ name: String, _ body: String) throws {
-            let file = bin.appending(path: name)
-            try "#!/bin/sh\n\(body)\n".write(to: file, atomically: true, encoding: .utf8)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
-        }
         #expect(try await client.teamsMissing(environment: environment) == .tools)
-        for name in ["kitchen", "plow", "tmux"] { try tool(name, "") }
+        for name in ["kitchen", "plow", "tmux"] { try writeTool(bin.appending(path: name), "") }
         #expect(try await client.teamsMissing(environment: environment) == .claude)
-        try tool("claude", "echo 99.0.0")
+        try writeTool(bin.appending(path: "claude"), "echo 99.0.0")
         #expect(try await client.teamsMissing(environment: environment) == .claudeSignIn)
-        try tool("claude", #"[ "$1" = --version ] && echo 99.0.0 || echo '{"loggedIn":true}'"#)
+        try writeTool(bin.appending(path: "claude"), #"[ "$1" = --version ] && echo 99.0.0 || echo '{"loggedIn":true}'"#)
         #expect(try await client.teamsMissing(environment: environment) == nil)
     }
 

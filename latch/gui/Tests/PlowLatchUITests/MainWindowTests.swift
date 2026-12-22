@@ -71,10 +71,9 @@ struct MainWindowTests {
         let controller = open(app)
         defer { controller.close() }
         await waitUntil { app.teamsError != nil && app.teamsMissing == .tools }
+        let before = state.withLock { $0.lists }
         let setup = Task { await app.setUp() }
-        await waitUntil { app.setup?.step == .kitchen }
-        // The page has seen that setup runs.
-        try await Task.sleep(for: .milliseconds(100))
+        await waitUntil { state.withLock { $0.lists > before } }
         state.withLock { $0.installed = true }
         client.installing.open()
         await setup.value

@@ -326,17 +326,15 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(UpdateResult.self, out)
     }
 
-    func cli(_ name: String) async throws { _ = try await clis(name, Kitchen.environment(Self.environment)) }
-
-    /// `latch clis check`: what a team lacks here.
-    func teamsMissing(environment: [String: String] = Kitchen.environment(Self.environment)) async throws -> Kitchen.Missing? {
-        struct Checked: Decodable { var missing: Kitchen.Missing? }
-        return try decode(Checked.self, try await clis("check", environment)).missing
+    /// Looks for it where the app's teams do.
+    func cli(_ name: String) async throws {
+        _ = try await run(["clis", name], environment: Kitchen.environment(Self.environment))
     }
 
-    /// Looks where the app's teams do, by `environment`'s PATH.
-    private func clis(_ name: String, _ environment: [String: String]) async throws -> Data {
-        try await LatchProcess(executable: executable, arguments: withState(["clis", name]), environment: environment).output()
+    /// `latch clis check`: what a team lacks here, by `environment`'s PATH.
+    func teamsMissing(environment: [String: String] = Kitchen.environment(Self.environment)) async throws -> Kitchen.Missing? {
+        struct Checked: Decodable { var missing: Kitchen.Missing? }
+        return try decode(Checked.self, try await run(["clis", "check"], environment: environment)).missing
     }
 
     func unseenUpdateFailure() async -> LatchError? {
@@ -374,8 +372,8 @@ nonisolated struct LiveLatchClient: LatchClient {
         return try decode(NewAgentAnswer.self, try await run(arguments)).agent
     }
 
-    private func run(_ arguments: [String], input: Data? = nil) async throws -> Data {
-        try await LatchProcess(executable: executable, arguments: withState(arguments), input: input, environment: Self.environment).output()
+    private func run(_ arguments: [String], input: Data? = nil, environment: [String: String] = Self.environment) async throws -> Data {
+        try await LatchProcess(executable: executable, arguments: withState(arguments), input: input, environment: environment).output()
     }
 
     /// The app's environment, less what would pick a target for latch: the

@@ -698,7 +698,7 @@ final class AppModel {
     /// What the main window says of setup: only its own install, which an app
     /// copied over an installed one can lack something of.
     var finishing: Setup? {
-        setup?.step == .app && (setup?.error != nil || status?.unfinishedInstall != nil) ? setup : nil
+        setup?.step == .app && status?.unfinishedInstall != nil ? setup : nil
     }
 
     /// Runs setup, or picks it up at the step that failed.
@@ -727,7 +727,8 @@ final class AppModel {
     /// whose installer puts in what is missing and keeps this app, the same
     /// build, and its window. One update at a time, with Install Update.
     private func finishInstalling() async throws {
-        await refreshStatus()
+        // Unread, it isn't known to be finished.
+        (status, statusError) = (try await client.localStatus(), nil)
         guard let tag = status?.unfinishedInstall?.tag, !installingUpdate else { return }
         installingUpdate = true
         defer { installingUpdate = false }
@@ -964,7 +965,7 @@ final class AppModel {
         }
         await refreshTeams()
         guard let team = teams?.first(where: { $0.cwd == folder }) else {
-            throw LatchError.unreachable("\(URL(filePath: folder).lastPathComponent) didn't start. Try again.")
+            throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
         }
         openInTerminal(team)
     }

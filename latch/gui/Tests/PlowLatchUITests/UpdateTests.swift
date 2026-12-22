@@ -29,8 +29,10 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
     private let finished = Mutex(false)
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
 
+    var statusError: LatchError?
     func localStatus() async throws -> LocalStatus {
-        try Fixtures.decode(finished.withLock { $0 } ? Fixtures.loggedOut : Fixtures.unfinished)
+        if let statusError { throw statusError }
+        return try Fixtures.decode(finished.withLock { $0 } ? Fixtures.loggedOut : Fixtures.unfinished)
     }
     func update(tag: String?) async throws -> UpdateResult {
         counted.withLock { $0.append("update \(tag ?? "")") }
@@ -125,6 +127,20 @@ struct UpdateTests {
         await app.setUp()
         #expect(app.setup == nil && app.teamsSetUp)
         #expect(client.calls.suffix(2) == ["claude", "claude"])
+    }
+
+    /// Whether the install is finished can't be read: setup stops there,
+    /// not taking it as done, and Try Again asks again. The main window,
+    /// which knows of nothing unfinished, stays usable.
+    @Test func setupWaitsForAStatusItCantRead() async {
+        let client = FinishingClient(), failed = LatchError.unreachable("No status.")
+        client.statusError = failed
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), preferences: nil)
+        await app.setUp()
+        #expect(app.loading == .init(step: .app, error: failed) && app.finishing == nil && client.calls.isEmpty)
+        client.statusError = nil
+        await app.setUp()
+        #expect(app.setup == nil && client.calls == ["update v0.1.0-1342", "kitchen", "plow", "tmux", "claude"])
     }
 
     /// The line changes with each phase and names no internal tool.
