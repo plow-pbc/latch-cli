@@ -10,6 +10,15 @@ enum TeamRow: Identifiable, Equatable {
     var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
     var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
     var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name } }
+
+    /// Where it runs, titled as its section of the list, in their order.
+    enum Place: String, CaseIterable {
+        case thisMac = "This Mac", cloud = "Cloud", other = "Other"
+    }
+
+    /// Other is an agent you run that leads no team here: Plow doesn't say
+    /// where it runs.
+    var place: Place { team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
 }
 
 /// What Agent Teams shows under its notices.
@@ -56,7 +65,7 @@ struct AgentsView: View {
                 switch AgentsPage(app) {
                 case let .rows(row):
                     HStack(spacing: 0) {
-                        RowList(rows: app.rows)
+                        RowList()
                             .frame(width: 240)
                         Divider()
                         switch row {
@@ -126,18 +135,21 @@ private struct Notice: View {
     }
 }
 
-/// Every row, by name, with an agent's number and a team's state; one
-/// picked shows beside it.
+/// Every row, in a section for where it runs, with an agent's number and
+/// the state of a team on this Mac; one picked shows beside it.
 private struct RowList: View {
-    var rows: [TeamRow]
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        List(rows, selection: selection) { row in
-            Row(row: row)
+        List(selection: selection) {
+            ForEach(app.teamSections, id: \.place) { place, rows in
+                Section(place.rawValue) {
+                    ForEach(rows) { Row(row: $0) }
+                }
+            }
         }
         .contextMenu(forSelectionType: TeamRow.ID.self) { ids in
-            if ids.count == 1, let agent = rows.first(where: { ids.contains($0.id) })?.agent {
+            if ids.count == 1, let agent = app.rows.first(where: { ids.contains($0.id) })?.agent {
                 AgentMenuItems(agent: agent)
             }
         }
@@ -194,7 +206,7 @@ private struct TeamSection: View {
                 case nil: EmptyView()
                 case .neverStarted?: Text("Its lead never started.")
                 case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Kitchen couldn't say whether its lead is running.")
+                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
                 }
             }
             HStack {
@@ -416,9 +428,11 @@ extension AgentsList.Agent {
     /// What it is: the lead of a team here, or who runs it, with a cloud
     /// agent's kind as Plow's catalog names it.
     func kindName(team: Team?, kinds: [String: String]?) -> String {
-        if team != nil { return "Your team" }
-        guard kind == "cloud" else { return "Your own agent" }
-        return ["Cloud agent", cloudKind.flatMap { kinds?[$0] }].compactMap { $0 }.joined(separator: " · ")
+        switch TeamRow.account(self, team).place {
+        case .thisMac: "Your team"
+        case .cloud: ["Cloud agent", cloudKind.flatMap { kinds?[$0] }].compactMap { $0 }.joined(separator: " · ")
+        case .other: "Your own agent"
+        }
     }
 
     /// The host is known to be offline, so its standing there can't be read.

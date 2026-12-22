@@ -789,6 +789,13 @@ package enum SnapshotRunner {
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
+                // grok-bot's team is on another Mac; kitchen can't say whether
+                // the picked team's lead is live.
+                ("15-teams-by-place", Fixtures.trio, { app in
+                    var unchecked = Fixtures.leadless
+                    unchecked.problem = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                    app.stage(teams: Fixtures.teams.prefix(2) + [unchecked]); app.selectedRow = unchecked.id
+                }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
                     app.teamFailure = TeamFailure(title: "Couldn't start research", error: .unreachable(
