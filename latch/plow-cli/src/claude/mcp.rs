@@ -269,8 +269,10 @@ impl<S: Source> Server<S> {
                 };
                 let message = match client.send(chat, body, &files, cursor).await {
                     Ok(message) => message,
-                    Err(err) if err.code == crate::failure::code::unseen_messages => {
-                        let newer = &err.details["newer"];
+                    Err(err) => {
+                        let Some(newer) = err.details.get("newer") else {
+                            return Err(err);
+                        };
                         if let Some(uid) = newer
                             .as_array()
                             .and_then(|rows| rows.last())
@@ -280,7 +282,6 @@ impl<S: Source> Server<S> {
                         }
                         return Ok(json!({"sent": false, "newer": newer}));
                     }
-                    Err(err) => return Err(err),
                 };
                 // A courtesy: the message is sent either way.
                 let _ = client.typing(chat, "stop").await;

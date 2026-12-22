@@ -712,7 +712,7 @@ pub(crate) async fn call<T: DeserializeOwned>(
         ),
         StatusCode::NOT_FOUND => failure(missing, format!("Plow found nothing there: {said}")),
         StatusCode::CONFLICT if response["sent"] == false && response["newer"].is_array() => {
-            failure(code::unseen_messages, "Newer messages arrived.".into())
+            failure(code::failed, "Newer messages arrived.".into())
                 .detail("newer", response["newer"].clone())
         }
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {

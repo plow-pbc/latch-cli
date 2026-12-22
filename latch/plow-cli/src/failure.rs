@@ -43,7 +43,6 @@ pub mod code {
         failed: 1,
         plow_unreachable: 1,
         repeat: 1,
-        unseen_messages: 1,
         claude_not_found: 1,
         needs_setup: 1,
         folder_in_use: 1,
