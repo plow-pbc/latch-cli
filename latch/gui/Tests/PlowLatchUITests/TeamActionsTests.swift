@@ -50,6 +50,8 @@ final class TeamActionsTests {
         var failing: String?
         /// What this Mac lacks for a team to start.
         var missing: Kitchen.Missing?
+        /// Run as the check runs.
+        var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
 
         func add(_ team: String) { state.withLock { $0.teams.append(team) } }
@@ -68,7 +70,7 @@ final class TeamActionsTests {
             }, program: {
                 if self.failing == "kitchen" { throw LatchError.unreachable("No kitchen.") }
                 return URL(filePath: "/opt/kitchen")
-            }, missing: { self.missing })
+            }, missing: { await self.checking?(); return self.missing })
         }
     }
 
@@ -252,6 +254,16 @@ final class TeamActionsTests {
         runner.missing = nil
         await app.setRunning(team, true)
         #expect(app.teamsMissing == nil && runner.runs.contains { $0.arguments.first == "open" })
+    }
+
+    // A line taken while the sheet checks, as a second return from
+    // Terminal can find it, stops Give It a Line; it never makes a new team.
+    @Test func aLineGoneDuringTheCheckStopsGiveLine() async throws {
+        let sheet = TeamSheet(team: Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), home: folder)
+        await sheet.load(app: app)
+        runner.checking = { await MainActor.run { sheet.line = nil } }
+        await sheet.submit(app: app)
+        #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
     // The checks are kitchen's: tmux and claude on its PATH, and Claude
