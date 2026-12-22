@@ -356,7 +356,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "status",
         runs_on: |_| RunsOn::Either,
-        output: "`account` (`owner_uid`, `display_name`), `login` (`kind`: device or agent), `this_machine` (its `name` and `key`, and `hosting`: `running`, `ready`, `configuring`, `managed`, `attached`, `state`, `pid`, `blocked`, `waiting` (what a starting host waits for, else null), `deny_exec` (`every_agent`, `agent_uids`) as the host runs or last ran, null if its saved flags are unreadable, and `keep_awake` (`enabled`, `held`, `reason`; see `settings set`), null if its saved settings are unreadable), `hosts` (the account's hosts as Plow lists them, this machine first: `name`, `key`, `self`, Plow's `online` and `last_seen_at`, and `plugins`, the ones it has on as `name` and `state` (enabled or needs_setup), asked of every host Plow lists online within 2 s in all; null when unknown, with `plugins_reason`: host_offline, host_unreachable, caller_denied, protocol_mismatch or the host's own code), `default_host` (where a command without --host goes; null with `default_host_reason`: unknown_host, no_host, host_required, no_default_host or not_logged_in), `saved_default_host` (the host `--host default` names, saved by `latch hosts default`; null when none is), `plugins`, `update`, `last_error`, `api_url`, `state_dir`, `version` (the whole `latch --version` line, for support), `version_summary` (its release and build number alone, e.g. `0.1.0 (1327)`, or `0.1.0` for a local build: the version to show) and `protocol`. Before login it asks no one: `login`, `account`, `hosts` and this machine's `name` and `key` are null. With --local, the same without `account`, `hosts` and `default_host*`, asking no one; with --host, that host's own `status --local` (owner devices only; a host on an older latch answers in that latch's shape); with --follow too, JSON lines: `hello`, then a `status` line, again each time it changes.",
+        output: "`account` (`owner_uid`, `display_name`), `login` (`kind`: device or agent), `this_machine` (its `name` and `key`, and `hosting`: `running`, `ready`, `configuring`, `managed`, `attached`, `state`, `pid`, `blocked`, `waiting` (what a starting host waits for, else null), `deny_exec` (`every_agent`, `agent_uids`) as the host runs or last ran, null if its saved flags are unreadable, and `keep_awake` (`enabled`, `held`, `reason`, `display_awake`, `display_held`; see `settings set`), null if its saved settings are unreadable), `hosts` (the account's hosts as Plow lists them, this machine first: `name`, `key`, `self`, Plow's `online` and `last_seen_at`, and `plugins`, the ones it has on as `name` and `state` (enabled or needs_setup), asked of every host Plow lists online within 2 s in all; null when unknown, with `plugins_reason`: host_offline, host_unreachable, caller_denied, protocol_mismatch or the host's own code), `default_host` (where a command without --host goes; null with `default_host_reason`: unknown_host, no_host, host_required, no_default_host or not_logged_in), `saved_default_host` (the host `--host default` names, saved by `latch hosts default`; null when none is), `plugins`, `update`, `last_error`, `api_url`, `state_dir`, `version` (the whole `latch --version` line, for support), `version_summary` (its release and build number alone, e.g. `0.1.0 (1327)`, or `0.1.0` for a local build: the version to show) and `protocol`. Before login it asks no one: `login`, `account`, `hosts` and this machine's `name` and `key` are null. With --local, the same without `account`, `hosts` and `default_host*`, asking no one; with --host, that host's own `status --local` (owner devices only; a host on an older latch answers in that latch's shape); with --follow too, JSON lines: `hello`, then a `status` line, again each time it changes.",
         effect: ReadOnly,
         owner_only: false,
         connector: None,
@@ -1437,7 +1437,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "settings.set",
         runs_on: |_| RunsOn::Local,
-        output: "`settings`, every setting as saved (`keep_awake`), and `next`: `latch status --local`, whose `this_machine.hosting.keep_awake` (`enabled`; `held`, null while the running host has not said; `reason` when not held: disabled, not_serving, on_battery, unsupported, refused or unknown) says what the host makes of it. Saved is all this says.",
+        output: "`settings`, every setting as saved (`keep_awake`, `display_awake`), and `next`: `latch status --local`, whose `this_machine.hosting.keep_awake` (`enabled`; `held`, null while the running host has not said; `reason` when not held: disabled, not_serving, on_battery, unsupported, refused or unknown) reports system sleep. `display_awake` is safari (default) or always. `display_held` reports the serving host’s own display assertion, excluding Safari sessions.",
         effect: Repeatable(
             "saves this machine's host setting, which a running host picks up without a restart",
         ),
@@ -1449,8 +1449,16 @@ const ENTRIES: &[Entry] = &[
                 &["settings", "set", "--keep-awake", "on"],
             ),
             ex(
-                "Let it sleep as usual",
+                "Release the AC power hold",
                 &["settings", "set", "--keep-awake", "off"],
+            ),
+            ex(
+                "Keep the display awake while serving, even on battery",
+                &["settings", "set", "--display-awake", "always"],
+            ),
+            ex(
+                "Keep the display awake during Safari sessions only",
+                &["settings", "set", "--display-awake", "safari"],
             ),
         ],
     },

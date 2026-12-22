@@ -416,8 +416,19 @@ async fn run(
         }
         Command::Plugins(args) => json(pretty, plugins::client::run(&state, args).await?),
         Command::Settings(cli::SettingsArgs {
-            command: cli::SettingsCommand::Set { keep_awake },
-        }) => json(pretty, settings::set(&state, keep_awake == cli::OnOff::On)?),
+            command:
+                cli::SettingsCommand::Set {
+                    keep_awake,
+                    display_awake,
+                },
+        }) => json(
+            pretty,
+            settings::set(
+                &state,
+                keep_awake.map(|v| v == cli::OnOff::On),
+                display_awake,
+            )?,
+        ),
         Command::Swarm(cli::SwarmCommand::Signin { company }) => {
             json(pretty, gate::swarm::sign_in(&state, &company).await?)
         }
