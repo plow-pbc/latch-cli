@@ -262,21 +262,26 @@ impl<S: Source> Server<S> {
                 };
                 let client = self.source.client().await?;
                 let chat = text("chat")?;
-                let cursor = self.inbox.last_read(chat);
-                let message = client
-                    .send(chat, body, &files, cursor.as_deref())
-                    .await
-                    .inspect_err(|failure| {
-                        if let Some(uid) = failure
-                            .details
-                            .get("messages")
-                            .and_then(Value::as_array)
-                            .and_then(|messages| messages.last())
-                            .and_then(|last| last["uid"].as_str())
+                let previous = self.inbox.last_read(chat);
+                let cursor = match args.get("read_through") {
+                    Some(_) => Some(text("read_through")?),
+                    None => previous.as_deref(),
+                };
+                let message = match client.send(chat, body, &files, cursor).await {
+                    Ok(message) => message,
+                    Err(err) if err.code == crate::failure::code::unseen_messages => {
+                        let newer = &err.details["newer"];
+                        if let Some(uid) = newer
+                            .as_array()
+                            .and_then(|rows| rows.last())
+                            .and_then(|m| m["uid"].as_str())
                         {
-                            self.inbox.presented(chat, cursor.as_deref(), uid);
+                            self.inbox.presented(chat, previous.as_deref(), uid);
                         }
-                    })?;
+                        return Ok(json!({"sent": false, "newer": newer}));
+                    }
+                    Err(err) => return Err(err),
+                };
                 // A courtesy: the message is sent either way.
                 let _ = client.typing(chat, "stop").await;
                 Ok(json!({"message": message}))
@@ -410,9 +415,10 @@ fn tools() -> Value {
         },
         {
             "name": "send_message",
-            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. On `unseen_messages`, Plow did not deliver the reply to the chat. Attached files may already have been uploaded. Read the returned messages and reconsider before replying. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
+            "description": "Send `text` and `files` to a chat as the agent, once. Call typing on the chat first, as its own step before any other work, never in the same message as this send. If sent is false, nothing was delivered but files may have uploaded. Read `newer` and reconsider. Retry at most once, then wait for another turn. After `outcome_unknown`, read the chat before sending again; `repeat` means Plow held a copy of the agent's last message. In a group, a message's status stays `sent` and never becomes `delivered`: groups get no delivery receipts, and that is not a failure.",
             "inputSchema": {"type": "object", "required": ["chat"], "properties": {
                 "chat": chat,
+                "read_through": {"type": "string", "description": "Newest message id read, never a reaction id. Defaults to the last message presented in this session. Read the chat first if unsure."},
                 "text": {"type": "string", "description": "Required unless `files` is given."},
                 "files": {"type": "array", "items": {"type": "string"}, "maxItems": 4, "description": "Paths of up to four local files to send with it: photos, videos, audio or documents."},
             }},
@@ -619,7 +625,7 @@ mod tests {
         stub.requests()
             .into_iter()
             .filter(|r| r.method == "POST" && r.path == path)
-            .map(|r| r.body["last_read_message_uid"].clone())
+            .map(|r| r.body["read_through"].clone())
             .collect()
     }
 
@@ -634,28 +640,20 @@ mod tests {
         stub.push(&first);
         assert!(agent.take().await.unwrap().contains("Hello"));
         let path = format!("/v1/chats/{CHAT}/messages");
-        let error = json!({"code":"unseen_messages","message":"Not sent",
-            "details":{"messages":[{"uid":"msg_change","body":"Wait"}]}});
-        stub.answer("POST", &path, 409, json!({"error":error}));
+        let refusal = json!({"sent":false,"newer":[{"uid":"msg_change","body":"Wait"}]});
+        stub.answer("POST", &path, 409, refusal.clone());
         let send = json!({"chat": CHAT, "text": "Answer"});
         let (answer, failed) = agent.tool("send_message", send.clone(), "toolu_1").await;
-        assert!(failed);
+        assert!(!failed, "{answer}");
         assert_eq!(sent_cursors(&stub), [first["uid"].clone()]);
-        assert_eq!(answer["error"]["messages"][0]["body"], "Wait");
+        assert_eq!(answer, refusal);
         let mut delivered = first.clone();
-        delivered["uid"] = json!("msg_revised");
+        delivered["body"] = json!("Answer");
         delivered["direction"] = json!("outbound");
-        delivered["body"] = json!("Revised");
         stub.answer("POST", &path, 201, delivered);
-        let (sent, failed) = agent
-            .tool(
-                "send_message",
-                json!({"chat":CHAT,"text":"Revised"}),
-                "toolu_2",
-            )
-            .await;
+        let (sent, failed) = agent.tool("send_message", send.clone(), "toolu_2").await;
         assert!(!failed, "{sent}");
-        assert_eq!(sent["message"]["body"], "Revised");
+        assert_eq!(sent["message"]["body"], "Answer");
         assert_eq!(sent_cursors(&stub)[1], "msg_change");
         stub.push(&stub.inbound("Still waiting"));
         let pending = agent.offered().await;
@@ -664,17 +662,15 @@ mod tests {
         agent
             .tool("read_chat", json!({"chat":CHAT}), "toolu_3")
             .await;
-        let (_, failed) = agent
-            .tool(
-                "read_chat",
-                json!({"chat":CHAT, "before":last["uid"]}),
-                "toolu_older",
-            )
-            .await;
+        let older = json!({"chat":CHAT, "before":last["uid"]});
+        let (_, failed) = agent.tool("read_chat", older, "toolu_older").await;
         assert!(!failed);
         agent.plugin(json!({"op":"ack","id":pending["id"]})).await;
         agent.tool("send_message", send, "toolu_4").await;
         assert_eq!(sent_cursors(&stub)[2], last["uid"]);
+        let explicit = json!({"chat":CHAT,"text":"Reply","read_through":first["uid"]});
+        agent.tool("send_message", explicit, "toolu_explicit").await;
+        assert_eq!(sent_cursors(&stub)[3], first["uid"]);
     }
 
     #[tokio::test]
@@ -777,6 +773,8 @@ mod tests {
         let send = json!({"chat": CHAT, "text": "Shall I book it?"});
         let (sent, _) = agent.tool("send_message", send, "toolu_1").await;
         let message = &sent["message"]["uid"];
+        let latest = stub.inbound("Hold on");
+        agent.tool("read_chat", json!({"chat":CHAT}), "read").await;
         let pat = json!({"type": "member", "role": "owner", "display_name": "Pat"});
         let cedar =
             json!({"type": "agent", "relationship": "peer", "line": {"display_name": "Cedar"}});
@@ -810,6 +808,9 @@ mod tests {
             );
             agent.plugin(json!({"op": "ack", "id": turn["id"]})).await;
         }
+        let reply = json!({"chat":CHAT, "text":"Okay"});
+        agent.tool("send_message", reply, "toolu_reply").await;
+        assert_eq!(sent_cursors(&stub)[1], latest["uid"]);
         let none = json!({"op": "next", "wait": 3});
         assert_eq!(agent.plugin(none).await.0["turn"], Value::Null);
     }

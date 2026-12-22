@@ -337,7 +337,7 @@ impl Client {
         chat: &str,
         text: &str,
         files: &[PathBuf],
-        last_read: Option<&str>,
+        read_through: Option<&str>,
     ) -> Result<Message, Failure> {
         #[derive(Deserialize)]
         struct Sent {
@@ -358,8 +358,8 @@ impl Client {
         let path = format!("/chats/{chat_uid}/messages");
         // Exactly as written: Plow's default reads `_a_` as italics.
         let mut body = json!({ "body": text, "format": "none", "attachment_uids": attachments });
-        if let Some(uid) = last_read {
-            body["last_read_message_uid"] = json!(uid);
+        if let Some(uid) = read_through {
+            body["read_through"] = json!(uid);
         }
         let request = self.request(Method::POST, &path).json(&body);
         let read = format!("plow chat read {chat}");
@@ -711,9 +711,9 @@ pub(crate) async fn call<T: DeserializeOwned>(
             format!("Plow has no such chat for this agent: {said}"),
         ),
         StatusCode::NOT_FOUND => failure(missing, format!("Plow found nothing there: {said}")),
-        StatusCode::CONFLICT if plow_code == Some("unseen_messages") => {
-            failure(code::unseen_messages, said)
-                .detail("messages", response["error"]["details"]["messages"].clone())
+        StatusCode::CONFLICT if response["sent"] == false && response["newer"].is_array() => {
+            failure(code::unseen_messages, "Newer messages arrived.".into())
+                .detail("newer", response["newer"].clone())
         }
         StatusCode::BAD_REQUEST | StatusCode::UNPROCESSABLE_ENTITY => {
             failure(code::usage, format!("Plow refused the request: {said}"))
