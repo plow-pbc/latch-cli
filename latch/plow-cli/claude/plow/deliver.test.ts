@@ -57,7 +57,7 @@ test('each turn is submitted once and acknowledged', async ($, on) => {
 
 test('a turn handed out again after a reload is acknowledged, not submitted twice', async ($, on) => {
   const clock = mock.clock(on)
-  on('state.get', () => ({ value: { value: { shape: 'last-1', value: 't-1' }, version: 1 } }))
+  on('state.get', () => ({ value: { value: { shape: 'last-2', value: 't-1' }, version: 1 } }))
   const seen = inbox(on, [{ id: 't-1', text: 'x' }])
   await start($, on)
   await clock.advance(1_000)
