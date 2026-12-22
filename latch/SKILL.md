@@ -352,11 +352,11 @@ fixes it.
   `details.installed` lists an engine that fits the task, you can open on it.
 - `session_ended`: the host restarted, and the session went with it. Never
   retry it: `open` a new session and carry on from the first page you need.
-- If Camoufox or Chrome shows a bot or block page ("Access denied") and
-  the owner authorized their signed-in Safari for this task, close the
-  session and retry the page once on the same Mac with `open --engine safari`.
-  Otherwise, or if still blocked, stop and tell the owner. Do not bypass
-  a CAPTCHA or repeat a submitted action.
+- For a bot or block page in Camoufox or Chrome, follow
+  `how-to-get-past-a-site-that-blocks-the-browser` if installed.
+  Otherwise, see the [browser guide](https://github.com/plow-pbc/latch-cli/blob/main/latch/BROWSER.md#for-agents).
+  Try Safari at most once and only if the owner authorized their signed-in
+  browser for this task. Do not bypass a CAPTCHA or repeat a submitted action.
   A challenge you can't do yourself is `handoff`'s; on a host with no
   screen (`no_screen`), stop and tell the owner what the page needs.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
