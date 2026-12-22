@@ -62,7 +62,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         var title: String { self == .intent ? "Cited Message" : rawValue.capitalized }
         var widths: (min: CGFloat, ideal: CGFloat, max: CGFloat) {
             switch self {
-            case .time: (95, 100, 130)
+            case .time: (130, 135, 160)
             case .host: (70, 100, 200)
             case .status: (140, 180, 400)
             case .request: (160, 260, 10_000)
@@ -131,6 +131,13 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         ])
         view = container
         follow()
+        // At midnight the times drawn as today's become yesterday's.
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.table.reloadData(forRowIndexes: IndexSet(self.rows.indices), columnIndexes: [self.table.column(withIdentifier: .init(Column.time.rawValue))])
+            }
+        }
     }
 
     /// The screen went: Quick Look's file with it.
@@ -248,7 +255,7 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
     private func text(of row: ActivityRow, _ column: Column) -> String {
         let record = row.record
         return switch column {
-        case .time: record.time.formatted(.dateTime.hour().minute().second())
+        case .time: Self.when(record.time)
         case .host: row.host.name
         case .status: record.status.title
         case .request: record.request ?? "—"
@@ -257,6 +264,18 @@ final class ActivityController: NSViewController, NSTableViewDataSource, NSTable
         case .intent: app.keptCalls[record.id]?.cited ?? ""
         case .caller: app.caller(of: record, on: row.host).who
         }
+    }
+
+    /// When a request was made, by the viewer's clock: "2:30:05 PM" today,
+    /// else with its day, "Yesterday 2:30 PM" or "Dec 19, 2:30 PM".
+    static func when(_ time: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        let style = Date.FormatStyle(locale: calendar.locale ?? .current, calendar: calendar, timeZone: calendar.timeZone)
+        let clock = style.hour().minute()
+        if calendar.isDate(time, inSameDayAs: now) { return time.formatted(clock.second()) }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(time, inSameDayAs: yesterday) {
+            return "Yesterday \(time.formatted(clock))"
+        }
+        return "\(time.formatted(style.month(.abbreviated).day())), \(time.formatted(clock))"
     }
 
     /// The status column as wide as its widest status: a status is never

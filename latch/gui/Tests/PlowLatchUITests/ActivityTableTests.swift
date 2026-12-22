@@ -160,6 +160,28 @@ struct ActivityTableTests {
         #expect(controller.rows.first?.record.id == HostLog.id(1999))
     }
 
+    /// The day shows on any but today's, by the viewer's clock: 05:30 UTC
+    /// is still the evening before in Los Angeles. Every time fits its column.
+    @Test func aTimeSaysItsDayUnlessToday() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.locale = Locale(identifier: "en_US")
+        calendar.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        let now = try Date("2026-12-22T20:00:00Z", strategy: .iso8601)
+        for (time, says) in [
+            ("2026-12-22T08:00:05Z", "12:00:05 AM"),
+            ("2026-12-22T05:30:00Z", "Yesterday 9:30 PM"),
+            ("2026-12-21T08:00:00Z", "Yesterday 12:00 AM"),
+            ("2026-12-21T07:59:00Z", "Dec 20, 11:59 PM"),
+            ("2026-12-19T22:30:00Z", "Dec 19, 2:30 PM"),
+        ] {
+            let shown = ActivityController.when(try Date(time, strategy: .iso8601), now: now, calendar: calendar)
+            // Foundation puts a narrow no-break space before AM and PM.
+            #expect(shown.replacingOccurrences(of: "\u{202F}", with: " ") == says)
+            let width = (shown as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize)]).width
+            #expect(width + 8 <= ActivityController.Column.time.widths.min, "\(says)")
+        }
+    }
+
     @Test func outcomeAgentAndSearchFilterTheRows() async throws {
         let client = HostLog(records: 600)
         let app = try app(client)
