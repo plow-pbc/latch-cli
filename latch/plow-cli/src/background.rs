@@ -230,11 +230,14 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
             denied.retain(|server| !mcp || *server != denial);
         }
     }
-    // A renderer chosen means Claude Code never asks which to try; the
+    // A renderer chosen means Claude Code never asks which to try, and the
+    // auto theme follows the terminal's light or dark background; the
     // person's choice, if the file has one, stands.
-    let tui = &mut kept["sous"]["claude"]["settings"]["tui"];
-    if tui.is_null() {
-        *tui = "default".into();
+    let settings = &mut kept["sous"]["claude"]["settings"];
+    for (key, value) in [("tui", "default"), ("theme", "auto")] {
+        if settings[key].is_null() {
+            settings[key] = value.into();
+        }
     }
     let path = folder.join(".kitchen.json");
     let text = serde_json::to_string_pretty(&kept).expect("JSON") + "\n";
@@ -501,7 +504,7 @@ mod tests {
                 "sous": {"claude": {
                     "model": "opus",
                     "pluginDirs": [plugin],
-                    "settings": {"env": env, "tui": "default"},
+                    "settings": {"env": env, "tui": "default", "theme": "auto"},
                 }},
                 "cooks": {
                     "claude": {"settings": {
@@ -513,14 +516,16 @@ mod tests {
                 },
             })
         );
-        // A renderer the person chose there stands.
+        // A renderer or theme the person chose there stands.
         let mut chosen = file;
         chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
+        chosen["sous"]["claude"]["settings"]["theme"] = json!("light");
         fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
         run(&folder, &tools, true, true).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
         assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
+        assert_eq!(file["sous"]["claude"]["settings"]["theme"], "light");
     }
 
     /// The `cooks` of `folder`'s `.kitchen.json` once plow has written it.
