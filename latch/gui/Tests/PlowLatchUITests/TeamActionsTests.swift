@@ -268,7 +268,7 @@ final class TeamActionsTests {
         do { try await app.giveLine(latch.lines[0], to: team) } catch { said = error as? LatchError }
         #expect(said == (fails ? .unreachable("research has its line, but couldn't restart to use it.", detail: "No open.") : nil))
         #expect(latch.said == ["new research ln_1 \(try kept(team.cwd))"])
-        let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
+        let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
         let ls = ToolRun(arguments: ["ls"])
         #expect(runner.runs == plowInstall + [ls] + restart.dropLast(fails ? 1 : 0) + [ls])
         #expect(opened.isEmpty == fails)

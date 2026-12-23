@@ -129,7 +129,11 @@ nonisolated struct Kitchen: Sendable {
     /// Starts a stopped team in the background, back with its saved
     /// conversations and queued work; it returns once the lead starts, not
     /// once it's ready, so a question Claude asks waits for Open in Terminal.
+    /// plow's refusal of its latch folders stops that; an older plow, or one gone since `missing` looked, doesn't.
     func start(_ team: Team) async throws {
+        do { _ = try await run(ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd])) } catch let error as LatchError {
+            if error.code == "failed" { throw error }
+        }
         _ = try await run(ToolRun(arguments: ["open", "--kitchen-id", team.id, "--resume", "--detach", "--no-wait"]))
     }
 

@@ -179,6 +179,7 @@ fn absent(ran: &Output) -> bool {
 /// matches is left alone; one that doesn't is replaced whole, so a session
 /// starting meanwhile never reads half of it.
 pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+    crate::background::check_latch(home)?;
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);
