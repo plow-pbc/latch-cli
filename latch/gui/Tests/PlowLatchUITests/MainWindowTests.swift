@@ -65,7 +65,7 @@ struct MainWindowTests {
         let kitchen = Kitchen(run: { _ in
             guard state.withLock({ $0.lists += 1; return $0.installed }) else { throw LatchError.unreachable("No kitchen.") }
             return Data(#"{"kitchens":[]}"#.utf8)
-        }, program: { URL(filePath: "/") }, missing: { state.withLock { $0.installed } ? nil : .tools })
+        }, program: { URL(filePath: "/") }, latch: (URL(filePath: "/"), URL(filePath: "/")), missing: { state.withLock { $0.installed } ? nil : .tools })
         let client = LiveClient(), app = try app(client, kitchen: kitchen)
         app.place = .account(.agents)
         let controller = open(app)

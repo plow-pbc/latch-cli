@@ -65,10 +65,10 @@ nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
     /// Where kitchen is, for Terminal to run it by.
     var program: @Sendable () throws -> URL
+    /// The app's own latch and state folder, for setup to use the app's login.
+    var latch: (program: URL, state: URL)
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
-    /// The app's own latch and state folder, for setup to use the app's login.
-    var latch: (program: URL, state: URL)?
     /// Where the leads' credentials are kept, by `plow setup` too: the app's
     /// own folder in Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
@@ -185,7 +185,7 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// The program `locate` finds, run in `environment`.
-    static let live = Kitchen(run: { run in
+    static func live(latch: (program: URL, state: URL)) -> Kitchen { Kitchen(run: { run in
         let program = try locate(run.program)
         do {
             return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment)).output()
@@ -194,7 +194,7 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") })
+    }, program: { try locate("kitchen") }, latch: latch) }
 
     /// A script for Terminal: `kitchen attach` for the team.
     func terminalScript(team: String) throws -> URL {
@@ -217,10 +217,10 @@ nonisolated struct Kitchen: Sendable {
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
-        let name = Self.quote((folder as NSString).lastPathComponent)
-        let own = latch.map { "export LATCH_STATE_DIR=\(Self.quote($0.state.path)) PATH=\(Self.quote($0.program.deletingLastPathComponent().path)):\"$PATH\"\n" } ?? ""
-        return try script(named: "plow-setup-\(UUID().uuidString)",
-                          "\(own)exec plow setup --folder=\(Self.quote(folder)) --name=\(name) \(line) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is")
+        return try script(named: "plow-setup-\(UUID().uuidString)", """
+        export LATCH_STATE_DIR=\(Self.quote(latch.state.path)) PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
+        exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        """)
     }
 
     private func attach(_ team: String) throws -> String {

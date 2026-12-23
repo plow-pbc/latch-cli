@@ -169,7 +169,7 @@ struct TeamSheetView: View {
                 Spacer()
                 Button("Close") { app.close(.team(flow)) }
                     .keyboardShortcut(.cancelAction)
-                Button("Open Terminal Again") { flow.openTerminal(app: app) }
+                Button("Run Setup Again") { flow.openTerminal(app: app) }
             }
         }
         .fixedSize(horizontal: false, vertical: true)

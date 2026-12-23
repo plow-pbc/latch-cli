@@ -24,7 +24,7 @@ final class TeamActionsTests {
         func agents(host: String?) async throws -> AgentsList {
             let made = said.contains { $0.hasPrefix("new ") } && !said.contains("removed a9")
             let uids = (made ? ["a9"] : []) + [other].compactMap { $0 }
-            return try Fixtures.decode(#"{"agents":[\#(uids.map { #"{"kind":"own","name":"\#($0)","uid":"\#($0)"}"# }.joined(separator: ","))]}"#)
+            return try Fixtures.decode(#"{"agents":[\#(uids.map { #"{"kind":"own","name":"\#($0)","standing":{"exec_blocked":\#(host != nil)},"uid":"\#($0)"}"# }.joined(separator: ","))]}"#)
         }
         /// Run as the lines are read.
         var reading: (@Sendable () async -> Void)?
@@ -75,7 +75,7 @@ final class TeamActionsTests {
             }, program: {
                 if self.failing == "kitchen" { throw LatchError.unreachable("No kitchen.") }
                 return URL(filePath: self.at)
-            }, missing: { await self.checking?(); return self.missing })
+            }, latch: (URL(filePath: "/"), URL(filePath: "/")), missing: { await self.checking?(); return self.missing })
         }
     }
 
@@ -171,8 +171,7 @@ final class TeamActionsTests {
         await sheet.load(app: app)
         (sheet.name, sheet.wantsLine) = (name, line != nil)
         await sheet.submit(app: app)
-        #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent))
-        #expect(latch.said.isEmpty && runner.runs.isEmpty)
+        #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
         let given = try await ran(["plow": #"printf '%s\0' "$(command -v latch)" "$LATCH_STATE_DIR" "$@""#, "latch": ""], in: "own latch")
         let asked: [String] = ["\(folder)/own latch/latch", "\(folder)/it's state", "setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
                                "--credentials-dir=\(folder)/credentials", "--yes", "--tools-as-is"]
@@ -190,6 +189,8 @@ final class TeamActionsTests {
         (sheet.parent, sheet.name, sheet.wantsLine) = ("\(folder)/link", "research", true)
         app.sheet = .team(sheet)
         app.stage(status: try Fixtures.decode(Fixtures.serving))
+        await app.refreshAgents()
+        #expect(try app.standings["studio"]?.get().isEmpty == true)
         await sheet.submit(app: app)
         let asked = try terminal()
         let closed = Task { await sheet.watchSetup(app: app) }
@@ -210,11 +211,11 @@ final class TeamActionsTests {
         latch.other = "a5"
         runner.lead.withLock { $0 = "starting" }
         await watch.value
-        #expect(app.sheet == nil && app.selectedRow == "t9" && app.agents?.map(\.uid) == ["a5"] && app.standings.keys.sorted() == ["studio"])
+        #expect(try app.sheet == nil && app.selectedRow == "t9" && app.agents?.map(\.uid) == ["a5"] && app.standings["studio"]?.get()["a5"]?.execBlocked == true)
     }
 
     // Terminal's script can't be written, as with no folder for it: said,
-    // until Open Terminal Again can.
+    // until Run Setup Again can.
     @Test func aTerminalThatCantOpenIsSaid() async throws {
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
