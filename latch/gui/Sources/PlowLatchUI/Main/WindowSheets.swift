@@ -54,7 +54,7 @@ enum Confirmation: Equatable {
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
         case let .closeTeam(team, agent):
             "The team stops running"
-                + (agent.map { $0.phone.map { " and gives up its iMessage number, \($0). Chats close" } ?? ", chats close" } ?? "")
+                + (agent.map { $0.phone.map { " and gives up its iMessage number, \(Self.unbroken($0)). Chats close" } ?? ", chats close" } ?? "")
                 + ", and teammates, tickets, and notes are deleted. \(Self.kept(team))"
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
@@ -67,6 +67,11 @@ enum Confirmation: Equatable {
     private static func kept(_ team: Team) -> String {
         let folder = Row.folder(team)
         return (folder as NSString).deletingLastPathComponent == "~/Plow/agents" ? "\(folder) remains." : "Work in its folder isn't lost."
+    }
+
+    /// `phone` with no-break spaces and hyphens, so it stays on one line.
+    private static func unbroken(_ phone: String) -> String {
+        phone.replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
     }
 
     var action: String {

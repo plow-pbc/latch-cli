@@ -488,7 +488,8 @@ final class TeamActionsTests {
     func closeSaysWhatGoes(folder: String, kept: String) throws {
         let team = Team(id: "t1", name: "research", cwd: "\(NSHomeDirectory())/\(folder)", running: true)
         var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
-        let phone = try #require(agent.phone)
+        // On one line: no-break spaces and hyphens.
+        let phone = try #require(agent.phone).replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
         #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and teammates, tickets, and notes are deleted. \(kept)")
         agent.line = nil
         #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and teammates, tickets, and notes are deleted. \(kept)")
