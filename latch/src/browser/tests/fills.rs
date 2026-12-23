@@ -1927,6 +1927,22 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     assert_eq!(filled["fields"][0]["field"], "number");
     assert_eq!(filled["fields"][0]["outcome"], "filled");
 
+    let dialog = open(&mut h, "card-dialog.html").await;
+    for label in ["Security code", "Account Password"] {
+        let target = find(&dialog, "textbox", label);
+        let (refused, _) = h
+            .gated_fill(json!({"item": card.item, "fields": [["code", [target]]]}))
+            .await;
+        assert_eq!(refused.unwrap_err().code, "bad_target");
+    }
+    for label in ["CVV", "CVC"] {
+        let target = find(&dialog, "textbox", label);
+        let (filled, _) = h
+            .gated_fill(json!({"item": card.item, "fields": [["code", [target]]]}))
+            .await;
+        assert_eq!(filled.unwrap()["fields"][0]["outcome"], "filled");
+    }
+
     // A suggestion that no longer comes out the same: a moved field, or a
     // changed item. Refused, with fresh suggestions, nothing released.
     h.call("open", json!({"url": format!("{local}/login.html")}))

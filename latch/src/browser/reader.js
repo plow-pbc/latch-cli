@@ -345,19 +345,28 @@
 
   const inputType = (el) => el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
 
+  const cardHint = (field) => {
+    if (field.name.startsWith('cc-')) return field.name;
+    if (/^card[ _-]?number$/i.test(field.name)) return 'cc-number';
+    if (/^(?:card[ _-]?)?expir(?:y|ation)(?:[ _-]?date)?$/i.test(field.name)) return 'cc-exp';
+    return '';
+  };
+
   // For a named, masked code, report the preceding number and up to
   // two expiry controls. The host interprets their hints, never values.
   const beforeCode = (el) => {
-    if (el.type !== 'password' || !el.form) return;
+    if (el.type !== 'password') return;
     const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
-    if (!code.test(el.name) && !code.test(name(el))) return;
-    const fields = owned(el.form);
+    if (/password/i.test(name(el)) || (!code.test(el.name) && !code.test(name(el)))) return;
+    const dialog = 'dialog, [role=dialog]';
+    const scope = el.form || el.closest(dialog);
+    if (!scope) return;
+    const fields = el.form ? owned(el.form) : [...scope.querySelectorAll(NATIVE)];
     return fields.slice(0, fields.indexOf(el)).filter((f) => f.localName !== 'button' && visible(f))
-      .slice(-3).reverse().map((f) => ({
-        autocomplete: f.getAttribute('autocomplete') || '',
-        named: f.name.startsWith('cc-') ? f.name : '',
-        type: inputType(f),
-      }));
+      .slice(-3).reverse().map((f) => {
+        if (!el.form && (f.form || f.closest(dialog) !== scope)) return {};
+        return { autocomplete: f.getAttribute('autocomplete') || '', named: cardHint(f), type: inputType(f) };
+      });
   };
 
   // What a fill needs to know of one element, from the page's own markup:

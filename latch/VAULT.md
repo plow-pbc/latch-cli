@@ -290,7 +290,9 @@ number and code only into a text, tel or number input whose token, if any,
 is theirs. A card code also goes into a password input marked `cc-csc`.
 For an explicit mapping without an autofill hint, the masked input must
 be named or labelled CVV, CVC or security code and follow a `cc-number`
-field in the same form, with only expiry fields between. Other fields
+field in the same form, with only expiry fields between. Formless fields
+must share a dialog. Names like `cardNumber` and `expiration` also identify
+the number and expiry when autofill hints are absent. Other fields
 are allowed unless the markup contradicts them. Hidden,
 `aria-hidden`, inert, disabled, read-only and covered elements are
 refused, a covered one naming what covers it. A value goes in with no
