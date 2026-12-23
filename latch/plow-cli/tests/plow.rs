@@ -282,11 +282,12 @@ fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::pro
         .unwrap()
 }
 
-// A team in ~/Plow/agents has that folder trusted in Claude Code, once, not
-// its own; Claude Code's other questions stay unanswered, and a config that
-// can't be changed is left alone. A team elsewhere has nothing trusted.
+// A new team meets Claude Code's first-run questions answered, as plow
+// setup's agent does, keeping what the person chose. Its folder can hold
+// someone else's files, so it's never trusted, wherever it is. A config
+// that can't be changed is left alone.
 #[test]
-fn a_new_team_trusts_only_the_folder_plow_keeps_teams_in() {
+fn a_new_team_has_claudes_first_run_answered() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
     std::fs::create_dir_all(&tests).unwrap();
     let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
@@ -296,20 +297,25 @@ fn a_new_team_trusts_only_the_folder_plow_keeps_teams_in() {
         let out = prepare_team(dir.path(), folder, more);
         assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     };
-    prepare("code/ada", &[]);
-    prepare("Plow/agents/ada", &["--check"]);
-    assert!(!config.exists());
-    prepare("Plow/agents/ada", &[]);
     let read = || std::fs::read_to_string(&config).unwrap();
-    let agents = dir.path().join("Plow/agents");
+    let parsed = || serde_json::from_str::<Value>(&read()).unwrap();
+    prepare("code/ada", &["--check"]);
+    assert!(!config.exists());
+    prepare("code/ada", &[]);
     assert_eq!(
-        serde_json::from_str::<Value>(&read()).unwrap(),
-        json!({"projects": {agents.to_str().unwrap(): {"hasTrustDialogAccepted": true}}})
+        parsed(),
+        json!({"hasCompletedOnboarding": true, "theme": "dark"})
     );
-    // Trusted already, it isn't written again.
-    let compact = serde_json::from_str::<Value>(&read()).unwrap().to_string();
+    std::fs::write(&config, r#"{"theme": "light"}"#).unwrap();
+    prepare("Plow/agents/ada", &[]);
+    assert_eq!(
+        parsed(),
+        json!({"hasCompletedOnboarding": true, "theme": "light"})
+    );
+    // Answered already, it isn't written again.
+    let compact = parsed().to_string();
     std::fs::write(&config, &compact).unwrap();
-    prepare("Plow/agents/bo", &[]);
+    prepare("Plow/agents/ada", &[]);
     assert_eq!(read(), compact);
     std::fs::write(&config, "{oops").unwrap();
     prepare("Plow/agents/cy", &[]);
