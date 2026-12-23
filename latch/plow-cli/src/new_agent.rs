@@ -397,7 +397,7 @@ fn claim(
         Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(err) => return Err(failed(folder, err)),
     }
-    let home = folder.join(".plow");
+    let home = crate::background::checked_team_home(folder)?;
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
     // Setup goes on only from what it keeps itself.
     let left = home.join("setup.json");
@@ -491,16 +491,17 @@ fn finish_create(folder: &Path, pending_file: &Path) -> Result<(), Failure> {
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
     let folders = Folders::of(&std::env::home_dir().unwrap_or_default());
+    let home = crate::background::checked_team_home(folder)?;
     if !check {
         // A team without a line has no credential, and nothing to receive.
-        let agent = credential(&folder.join(".plow/agent.env"))?;
+        let agent = credential(&home.join("agent.env"))?;
         if agent {
             seed(folder)?;
         }
         crate::background::write_kitchen_json(folder, agent)?;
         // Not worth failing for: Claude Code asks instead.
         let _ = crate::setup::claude_first_run_done(None);
-    } else if folder.join(".plow/setup.json").exists()
+    } else if home.join("setup.json").exists()
         || folders.pending_file(folder).is_ok_and(|file| file.exists())
     {
         return Err(fail(format!(
@@ -893,7 +894,9 @@ esac
 
     #[test]
     fn an_existing_folder_is_asked_about_and_its_credential_kept() {
-        let dir = tempfile::tempdir().unwrap();
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+        fs::create_dir_all(&tests).unwrap();
+        let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
         let env = dir.path().join("agents/robin/.plow/agent.env");
         fs::create_dir_all(env.parent().unwrap()).unwrap();
         fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();

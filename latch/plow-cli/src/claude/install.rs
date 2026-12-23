@@ -31,7 +31,7 @@ impl Scope {
 
 /// The plugin, a marketplace of one, as paths under the folder it is
 /// written to.
-const PLUGIN: [(&str, &str); 7] = [
+pub(crate) const PLUGIN: [(&str, &str); 7] = [
     (
         ".claude-plugin/marketplace.json",
         include_str!("../../claude/.claude-plugin/marketplace.json"),
@@ -179,6 +179,7 @@ fn absent(ran: &Output) -> bool {
 /// matches is left alone; one that doesn't is replaced whole, so a session
 /// starting meanwhile never reads half of it.
 pub(crate) fn write_plugin(home: &Path) -> Result<PathBuf, Failure> {
+    crate::background::check_latch(home)?;
     let plugin = home.join("claude").join("plugin");
     for (path, text) in PLUGIN {
         let path = plugin.join(path);

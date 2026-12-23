@@ -85,6 +85,54 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
     help.is_ok_and(|help| String::from_utf8_lossy(&help.stdout).contains("--no-wait"))
 }
 
+/// A team `folder`'s `.plow`, refused if it, or a latch folder in it, isn't
+/// plow's own, or if a link stands where plow keeps its plugin and records.
+pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
+    let home = folder.join(".plow");
+    not_a_link(&home)?;
+    check_latch(&home)?;
+    not_a_link(&home.join("claude/receive"))?;
+    for (file, _) in crate::claude::PLUGIN {
+        let file = home.join("claude/plugin").join(file);
+        for path in file.ancestors().take_while(|path| *path != home) {
+            not_a_link(path)?;
+        }
+    }
+    Ok(home)
+}
+
+/// Refuses `home`, a `PLOW_HOME`, if a latch folder a session of its uses is
+/// a link, or holds one: plow and latch make neither.
+pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
+    let cooks = home.join("cooks");
+    not_a_link(&cooks)?;
+    for latch in [home.join("latch"), cooks.join("latch")] {
+        not_a_link(&latch)?;
+        let cant_read = |e: std::io::Error| {
+            Failure::new(FAILED, format!("Can't read {}: {e}", latch.display()))
+        };
+        if !latch.try_exists().map_err(cant_read)? {
+            continue;
+        }
+        for entry in fs::read_dir(&latch).map_err(cant_read)? {
+            not_a_link(&entry.map_err(cant_read)?.path())?;
+        }
+    }
+    Ok(())
+}
+
+fn not_a_link(path: &Path) -> Result<(), Failure> {
+    if !path.is_symlink() {
+        return Ok(());
+    }
+    let folder = path.parent().unwrap_or(path).display();
+    let message = format!(
+        "{} is a link. Move the link out of {folder}, then try again.",
+        path.display()
+    );
+    Err(Failure::new(FAILED, message))
+}
+
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
 /// cooks' lack of it in case plow is installed for every folder.
 ///
@@ -95,9 +143,9 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 /// `latch` never acts as the owner. Without an `agent`, the sous is set up
 /// as the cooks are.
 pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failure> {
+    let home = checked_team_home(folder)?;
     // Whole, as the sous may start in another folder.
-    let home =
-        &std::path::absolute(folder.join(".plow")).map_err(|e| crate::cant_write(folder, e))?;
+    let home = &std::path::absolute(home).map_err(|e| crate::cant_write(folder, e))?;
     let pinned = |home: &Path| {
         let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch")});
         for name in PLOW_SESSION_ENV {

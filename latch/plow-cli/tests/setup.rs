@@ -841,6 +841,42 @@ fn another_name_or_line_is_refused_with_a_command_that_goes_on() {
     assert!(kept.starts_with(home.join("its store")) && kept.is_file());
 }
 
+// What setup writes in a team's folder stays there, though the folder may be
+// a checkout that holds links.
+#[test]
+fn a_link_where_plow_keeps_its_own_is_refused_before_anything_is_made() {
+    let mac = Mac::new(true);
+    let elsewhere = mac.home.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    for (i, link) in [
+        ".plow",
+        ".plow/latch",
+        ".plow/claude",
+        ".plow/claude/receive",
+        ".plow/claude/plugin",
+        ".plow/claude/plugin/plow/hooks",
+        ".plow/claude/plugin/plow/skills/latch",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let folder = mac.home.path().join(format!("code/team{i}"));
+        let link = folder.join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        symlink(&elsewhere, &link).unwrap();
+        for flags in ["--line=ln_1", "--no-line"] {
+            let out = mac.flagged(&folder, &format!("{flags} --yes --tools-as-is"));
+            let error = String::from_utf8_lossy(&out.stderr).into_owned();
+            let named = format!("{} is a link", link.display());
+            assert!(error.contains(&named), "{flags}: {error}");
+            let calls = mac.calls();
+            assert!(!calls.contains("agents new") && !calls.contains("kitchen open"));
+            assert!(!folder.join(".plow/setup.lock").exists(), "{link:?}");
+        }
+    }
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+}
+
 #[test]
 fn a_team_without_a_line_gets_no_agent() {
     let mac = Mac::new(true);
