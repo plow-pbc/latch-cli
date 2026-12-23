@@ -255,7 +255,7 @@ final class TeamActionsTests {
         #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
-        #expect(runner.runs.filter { $0.arguments != ["ls"] } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
+        #expect(runner.runs.filter { ![["ls"], ["--check"]].contains($0.arguments.suffix(1)) } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
                                 ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team)])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
@@ -431,6 +431,13 @@ final class TeamActionsTests {
         #expect(error == .unreachable(said, detail: "No open."))
     }
 
+    // It may be making an agent, which its folder's settings and link are for.
+    @Test func aTeamWithoutALineLeavesAnUnfinishedSetupAlone() async throws {
+        runner.failing = "--check"
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.isEmpty)
+    }
+
     // Kitchen opened the team but can't list it: it may be running, so it
     // isn't called failed, nor is it to be made again unlooked for.
     @Test func aTeamOpenedButNotListedIsNotSaidToHaveFailed() async throws {
@@ -470,25 +477,27 @@ final class TeamActionsTests {
     }
 
     // A team without a line never takes up a credential already in its
-    // folder: New Team says so, and nothing runs.
+    // folder: New Team says so, and nothing runs but plow's check.
     @Test func noLineInAFolderHoldingACredentialIsRefused() async throws {
         try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
         try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
-        #expect(runner.runs.isEmpty)
+        #expect(runner.runs.map(\.arguments.last) == ["--check"])
     }
 
     // A link into the app's store goes only once its credential is gone:
-    // one another login's agent still holds, unlisted here, stays; and a
-    // link that can't be removed stops the line before it's claimed.
-    @Test(arguments: [false, true]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool) async throws {
+    // one another login's agent still holds, unlisted here, stays, readable
+    // or not; and a link that can't be removed stops the line before it's
+    // claimed.
+    @Test(arguments: [(false, true), (false, false), (true, true)]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool, readable: Bool) async throws {
         let plow = "\(folder)/research/.plow", kept = "\(folder)/credentials/b7/agent.env"
         for dir in [plow, "\(folder)/credentials/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
         if !stuck { try Data("# plow-agent-uid: b7\n".utf8).write(to: URL(filePath: kept)) }
         try FileManager.default.createSymbolicLink(atPath: "\(plow)/agent.env", withDestinationPath: kept)
         try Data("*\n".utf8).write(to: URL(filePath: "\(plow)/.gitignore"))
         chmod(plow, stuck ? 0o500 : 0o700)
-        defer { chmod(plow, 0o700) }
+        chmod("\(folder)/credentials/b7", readable ? 0o700 : 0)
+        defer { chmod(plow, 0o700); chmod("\(folder)/credentials/b7", 0o700) }
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
         #expect(latch.said.isEmpty && (try? FileManager.default.destinationOfSymbolicLink(atPath: "\(plow)/agent.env")) == kept)
     }

@@ -18,8 +18,9 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::background::{self, Tools};
+use crate::cli::SetupArgs;
 use crate::failure::{BAD_SIGNATURE, FAILED, Failure, NEEDS_SETUP};
-use crate::new_agent::{self, Agent};
+use crate::new_agent::{self, Agent, Folders};
 use crate::progress::{self, dim, done, say};
 use crate::{logo, owner_login, paint, signature};
 
@@ -47,8 +48,8 @@ fn label(program: &str) -> &str {
 
 /// Setup, failing at a terminal with a line a person reads; the whole
 /// error goes to the log, and to stderr for a program.
-pub fn main() -> ExitCode {
-    let Err(failure) = run() else {
+pub fn main(asked: &SetupArgs) -> ExitCode {
+    let Err(failure) = run(asked) else {
         return ExitCode::SUCCESS;
     };
     progress::log(&failure.to_json());
@@ -59,11 +60,14 @@ pub fn main() -> ExitCode {
     ExitCode::from(failure.code.exit)
 }
 
-fn run() -> Result<(), Failure> {
+fn run(asked: &SetupArgs) -> Result<(), Failure> {
     let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
     progress::open_log(&home)?;
+    if let Some(dir) = &asked.latch_state_dir {
+        let _ = background::LATCH_STATE.set(dir.clone());
+    }
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::strong("Plow setup");
     say(&format!(
@@ -117,16 +121,18 @@ fn run() -> Result<(), Failure> {
             "\n  To run your agent, Plow needs to install:\n\n{}\n",
             missing.join("\n")
         ));
-        print!("  Install them now? [Y/n] ");
-        std::io::stdout().flush().ok();
-        // Enter itself, y or yes: not spaces with no Enter after them.
-        let mut answer = String::new();
-        let _ = std::io::stdin().read_line(&mut answer);
-        let yes = ["y", "yes"].contains(&answer.trim().to_lowercase().as_str());
-        if !yes && !matches!(answer.as_str(), "\n" | "\r\n") {
-            return Err(Failure::new(FAILED, "Nothing was installed.".into()).next(&again()));
+        if !asked.yes {
+            print!("  Install them now? [Y/n] ");
+            std::io::stdout().flush().ok();
+            // Enter itself, y or yes: not spaces with no Enter after them.
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            let yes = ["y", "yes"].contains(&answer.trim().to_lowercase().as_str());
+            if !yes && !matches!(answer.as_str(), "\n" | "\r\n") {
+                return Err(Failure::new(FAILED, "Nothing was installed.".into()).next(&again()));
+            }
+            say("");
         }
-        say("");
     }
     let mut unfinished = Vec::new();
     let claude = match claude {
@@ -134,7 +140,8 @@ fn run() -> Result<(), Failure> {
         None => install("claude", install_claude)?,
     };
     // Its own setup and login are left to plow's.
-    let latch = LATCH.ensure(latch, &mut unfinished, |latch, tag| {
+    let as_is = asked.tools_as_is;
+    let latch = LATCH.ensure(latch, as_is, &mut unfinished, |latch, tag| {
         latch.args([tag, "--non-interactive"]);
         Ok(())
     })?;
@@ -145,32 +152,43 @@ fn run() -> Result<(), Failure> {
     if kitchen.is_some() && tmux.is_none() {
         install("kitchen", || add_tmux().map(|()| true))?;
     }
-    let kitchen = KITCHEN.ensure(kitchen, &mut unfinished, |_, _| add_tmux())?;
+    let kitchen = KITCHEN.ensure(kitchen, as_is, &mut unfinished, |_, _| add_tmux())?;
     progress::heading("Claude");
     claude_signed_in(&claude)?;
-    progress::heading("Plow");
-    // Its questions go where its code to text does: stderr, at a terminal.
-    owner_login::sign_in(&latch, &mut std::io::stdin().lock(), &mut std::io::stderr())?;
-    progress::heading("Your agent");
-    let agent = new_agent::make(
-        &latch,
-        &home.join("Plow/agents"),
-        &mut std::io::stdin().lock(),
-        &mut std::io::stdout(),
-        &mut |agent, made, input| handoff(agent, made, &home, &kitchen, input),
-    )?;
+    let mut folders = Folders::of(&home);
+    if let Some(dir) = &asked.credentials_dir {
+        folders.store = dir.clone();
+    }
+    let created = &mut |folder: &Path| claude_first_run_done(Some(folder));
+    let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
+    let (folder, name, number) = if asked.no_line {
+        progress::heading("Your team");
+        let (folder, name) = new_agent::team(&latch, &folders, asked, input, out, created)?;
+        (folder, name, None)
+    } else {
+        progress::heading("Plow");
+        // Its questions go where its code to text does: stderr, at a terminal.
+        owner_login::sign_in(&latch, input, &mut std::io::stderr())?;
+        progress::heading("Your agent");
+        let ready = &mut |agent: &Agent, made: bool, input: &mut dyn BufRead| {
+            handoff(agent, made, &home, &kitchen, input, asked.yes)
+        };
+        let agent = new_agent::make(&latch, &folders, asked, input, out, created, ready)?;
+        (agent.folder, agent.name, Some(agent.number))
+    };
     let tools = Tools { kitchen, latch };
-    let name = &agent.name;
-    claude_first_run_done(Some(&agent.folder))?;
+    claude_first_run_done(None)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
-        background::run(&agent.folder, &tools)
+        // The host needs the Plow sign-in, skipped without a line.
+        let agent = number.is_some();
+        background::run(&folder, &tools, agent, agent && !as_is)
     })?;
     progress::log(&started.join("\n"));
-    let back = come_back(&agent, &home, &tools.kitchen);
+    let back = come_back(&folder, &home, &tools.kitchen);
     say(&format!("  Opening {name}…"));
     // Until the person leaves it.
     let mut attach = background::kitchen(&tools.kitchen);
-    attach.arg("attach").current_dir(&agent.folder);
+    attach.arg("attach").current_dir(&folder);
     // A program reading setup's stderr gets only its error line.
     if !std::io::stderr().is_terminal() {
         attach.stderr(progress::to_log());
@@ -192,23 +210,26 @@ fn run() -> Result<(), Failure> {
     done(&format!(
         "{name}'s kitchen is still running in the background."
     ));
-    let number = &agent.number;
-    say(&format!("  Text {name} at {number} anytime."));
+    if let Some(number) = number {
+        say(&format!("  Text {name} at {number} anytime."));
+    }
     say(&format!("  To drop back in: {back}"));
     Ok(())
 }
 
 /// What happens once the person presses Enter, and how to leave and come
-/// back; then Enter. `made` says whether the agent is new.
+/// back; then Enter, unless they said `yes` ahead. `made` says whether the
+/// agent is new.
 fn handoff(
     agent: &Agent,
     made: bool,
     home: &Path,
     kitchen: &Path,
     input: &mut dyn BufRead,
+    yes: bool,
 ) -> Result<(), Failure> {
     let (name, number) = (&agent.name, &agent.number);
-    let back = come_back(agent, home, kitchen);
+    let back = come_back(&agent.folder, home, kitchen);
     let first = match made {
         true => format!("• {name} gets {number} and sends you a quick hello."),
         false => format!("• {name} is already set up on {number}."),
@@ -247,6 +268,9 @@ fn handoff(
         "  {}\n",
         dim(&format!("╰{}╯", "─".repeat(width + 2)))
     ));
+    if yes {
+        return Ok(());
+    }
     print!("  Press Enter to launch {name}'s kitchen ");
     std::io::stdout().flush().ok();
     // Only Enter itself: not a word, nor spaces with no Enter after them.
@@ -262,19 +286,24 @@ fn handoff(
 
 /// How to open the agent again: kitchen by its path, which PATH may lack,
 /// and which after the `cd` a name could find in the agent's folder.
-fn come_back(agent: &Agent, home: &Path, kitchen: &Path) -> String {
-    let folder = tilde(&agent.folder, home);
+fn come_back(folder: &Path, home: &Path, kitchen: &Path) -> String {
+    let folder = tilde(folder, home);
     format!("cd {folder} && {} attach", tilde(kitchen, home))
 }
 
 /// `path` as a shell word, from `~` when what follows needs no quoting.
 fn tilde(path: &Path, home: &Path) -> String {
     let inside = path.strip_prefix(home).ok().and_then(Path::to_str);
-    let plain = |s: &str| s.chars().all(|c| c.is_alphanumeric() || "._/-".contains(c));
     match inside.filter(|inside| plain(inside)) {
         Some(inside) => format!("~/{inside}"),
         None => quoted(path),
     }
+}
+
+/// Whether a shell takes `word` as it is.
+fn plain(word: &str) -> bool {
+    word.chars()
+        .all(|c| c.is_alphanumeric() || "._/-".contains(c))
 }
 
 /// tmux, which kitchen runs the agent in, installed with Homebrew.
@@ -371,17 +400,21 @@ const KITCHEN: Releases = Releases {
 };
 
 impl Releases {
-    /// The program where it is, updated, else installed by its checked
+    /// The program where it is, updated unless `as_is`, else installed by its checked
     /// installer, given its arguments by `arguments` with the release's tag,
     /// which can stop the install.
     fn ensure(
         &self,
         found: Option<PathBuf>,
+        as_is: bool,
         unfinished: &mut Vec<String>,
         arguments: impl FnOnce(&mut Command, &str) -> Result<(), Failure>,
     ) -> Result<PathBuf, Failure> {
         if let Some(path) = found {
-            return self.update(path, unfinished);
+            return match as_is {
+                true => Ok(path),
+                false => self.update(path, unfinished),
+            };
         }
         let installer = || {
             let (dir, tag) = self.installer()?;
@@ -520,11 +553,52 @@ fn install(
     Ok(path)
 }
 
-/// This setup again, by the path of this plow, which PATH may lack.
-fn again() -> String {
-    std::env::current_exe().map_or("plow setup".into(), |plow| {
-        format!("{} setup", quoted(&plow))
-    })
+/// This setup again, flags included, by the path of this plow, which PATH
+/// may lack.
+pub(crate) fn again() -> String {
+    plow(
+        std::env::args_os()
+            .skip(1)
+            .map(|word| word.to_string_lossy().into()),
+    )
+}
+
+/// Setup for `folder`'s own agent, `name` on `number`, otherwise as `asked`.
+pub(crate) fn again_as(folder: &Path, name: &str, number: &str, asked: &SetupArgs) -> String {
+    let mut words = vec![
+        "setup".into(),
+        format!("--folder={}", folder.display()),
+        format!("--name={name}"),
+        format!("--line={number}"),
+    ];
+    let mut dir = |flag: &str, dir: &Option<PathBuf>| {
+        words.extend(dir.iter().map(|dir| format!("--{flag}={}", dir.display())));
+    };
+    dir("latch-state-dir", &asked.latch_state_dir);
+    dir("credentials-dir", &asked.credentials_dir);
+    words.extend(asked.yes.then(|| "--yes".into()));
+    words.extend(asked.tools_as_is.then(|| "--tools-as-is".into()));
+    plow(words)
+}
+
+/// This plow with `words`, for a shell. Given a login of its own, as by the
+/// app, it's with the latch found now, which a new shell's PATH may lack.
+fn plow(words: impl IntoIterator<Item = String>) -> String {
+    let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
+    let words = words.into_iter().map(|word| match plain(&word) {
+        true => word,
+        false => quoted(Path::new(&word)),
+    });
+    let latch = background::LATCH_STATE.get().and_then(|_| find("latch"));
+    let path = latch.map(|latch| {
+        let dir = latch.parent().expect("a file in a folder");
+        format!("PATH={}:\"$PATH\"", quoted(dir))
+    });
+    path.into_iter()
+        .chain([plow])
+        .chain(words)
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// `name` in a folder on PATH, else in ~/.local/bin, where the installers
@@ -616,12 +690,13 @@ fn claude_config(home: &Path) -> PathBuf {
 
 /// Claude Code's first-run questions, answered ahead for an agent's or
 /// team's session: onboarding is done, and the text style is Claude Code's
-/// default where none was chosen. `trusted`, if given, is trusted too.
-pub(crate) fn claude_first_run_done(trusted: Option<&Path>) -> Result<(), Failure> {
+/// default where none was chosen. `created`, a folder plow has just made in
+/// ~/Plow/agents, is trusted too; Claude Code asks about any other.
+pub(crate) fn claude_first_run_done(created: Option<&Path>) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
-    let real = trusted.map(Path::canonicalize).transpose();
+    let real = created.map(Path::canonicalize).transpose();
     let real = real.map_err(|e| {
-        Failure::new(FAILED, "Can't find the agent's folder.".into()).detail("cause", e.to_string())
+        Failure::new(FAILED, "Can't find the new folder.".into()).detail("cause", e.to_string())
     })?;
     answer_first_run(&claude_config(&home), real.as_deref())
 }

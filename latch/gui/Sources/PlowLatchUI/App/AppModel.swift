@@ -967,6 +967,7 @@ final class AppModel {
         if let line {
             try await giveAgent(on: line, in: folder, using: kitchen)
         } else {
+            try await kitchen.prepare(folder, check: true)
             try clearCredential(in: folder, store: kitchen.credentials)
             try await kitchen.prepare(folder)
         }
@@ -1080,7 +1081,8 @@ final class AppModel {
         guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
         guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
               URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/"),
-              !FileManager.default.fileExists(atPath: kept),
+              // Gone, not just unreadable now.
+              Darwin.access(kept, F_OK) == -1, errno == ENOENT,
               // unlink(2) removes only the link, never a folder.
               unlink(link) == 0 else {
             throw LatchError.unreachable("The credential path \(link) is already in use.")

@@ -31,7 +31,7 @@ impl Scope {
 
 /// The plugin, a marketplace of one, as paths under the folder it is
 /// written to.
-const PLUGIN: [(&str, &str); 7] = [
+pub(crate) const PLUGIN: [(&str, &str); 7] = [
     (
         ".claude-plugin/marketplace.json",
         include_str!("../../claude/.claude-plugin/marketplace.json"),

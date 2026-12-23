@@ -66,7 +66,9 @@ pub enum Command {
     /// Once you've named your agent and picked its number, setup shows what happens next and waits: press Enter there (anything else stops setup before your agent is made) and it makes the agent, starts it in the background and opens it in this terminal, in its folder. Close the tab or window whenever you like, or press Ctrl-b then d to step out: the agent keeps running, and `kitchen attach` in its folder opens it again.
     ///
     /// The agent runs under your macOS account, with its permissions. Its latch commands use its agent identity. Its session can also reach this Mac's latch host as you, through your local connection, where your device rule governs judged requests.
-    Setup,
+    ///
+    /// Each flag answers one of setup's questions ahead; it asks the rest.
+    Setup(SetupArgs),
     /// Say which Claude Code session receives each agent's chats, by its folder
     Status,
     /// Add plow to an agent tool
@@ -89,6 +91,38 @@ pub enum Command {
         #[arg(long)]
         team: bool,
     },
+}
+
+#[derive(Args, Debug, Default)]
+pub struct SetupArgs {
+    /// The agent's name, shown on its contact card and in every chat
+    #[arg(long, allow_hyphen_values = true, value_parser = clap::builder::NonEmptyStringValueParser::new())]
+    pub name: Option<String>,
+    /// The agent's folder, made if missing, instead of ~/Plow/agents/NAME; without --name, the agent is named after it. Setup doesn't ask before using one that exists, but leaves trusting it to Claude Code, and refuses one set up with another name or line than the flags give
+    #[arg(long, value_name = "DIR", value_parser = absolute)]
+    pub folder: Option<PathBuf>,
+    /// The agent's phone line: its uid or number, as `latch agents lines` lists them. If it's not free, setup lists the free ones and asks
+    #[arg(long, conflicts_with = "no_line")]
+    pub line: Option<String>,
+    /// A team without an agent: no phone line and no Plow sign-in, so latch's host isn't started. A folder that has an agent, or an unfinished one, is refused. The Plow app can give the team a line later
+    #[arg(long)]
+    pub no_line: bool,
+    /// Yes to installing what's missing, to using a folder that exists and to starting; not to trusting the folder
+    #[arg(long)]
+    pub yes: bool,
+    /// Don't update latch or kitchen, and don't start latch's host; what's missing is still installed
+    #[arg(long)]
+    pub tools_as_is: bool,
+    /// The state folder of the latch login to set up with, instead of latch's own default
+    #[arg(long, value_name = "PATH", hide = true, value_parser = absolute)]
+    pub latch_state_dir: Option<PathBuf>,
+    /// Where agents' credentials are kept, instead of ~/Library/Application Support/Plow/agents
+    #[arg(long, value_name = "PATH", hide = true, value_parser = absolute)]
+    pub credentials_dir: Option<PathBuf>,
+}
+
+fn absolute(path: &str) -> std::io::Result<PathBuf> {
+    std::path::absolute(path)
 }
 
 #[derive(Args, Debug)]
