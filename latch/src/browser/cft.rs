@@ -834,13 +834,8 @@ impl Cft {
         self.input("Input.dispatchKeyEvent", params)
     }
 
-    /// The frames of the active tab's tree in one session, depth first.
-    fn frame_tree(
-        &mut self,
-        session: &str,
-        owner_session: Option<&str>,
-        frames: &mut Vec<Frame>,
-    ) -> Result<(), Failure> {
+    /// Chrome's `Page.getFrameTree` answer for one session.
+    fn tree(&mut self, session: &str) -> Result<Value, Failure> {
         // A page held by a dialog does not answer for its frames until the
         // dialog is answered: one open already, or one opening meanwhile.
         let blocked = || {
@@ -854,19 +849,29 @@ impl Cft {
         }
         let here = [session.to_string()];
         let opened = |event: &Value| dialog_in(event, &here);
-        let tree = match self.session_call(
+        match self.session_call(
             "Page.getFrameTree",
             json!({}),
             session,
             self.by(COMMAND),
             opened,
         ) {
-            Ok(Reply::Answer(tree)) => tree,
-            Ok(Reply::Stopped) => return Err(blocked()),
-            Ok(Reply::Gone) => return Err(stale()),
-            Err(failure) if failure.code == "engine_error" => return Err(stale()),
-            Err(failure) => return Err(failure),
-        };
+            Ok(Reply::Answer(tree)) => Ok(tree),
+            Ok(Reply::Stopped) => Err(blocked()),
+            Ok(Reply::Gone) => Err(stale()),
+            Err(failure) if failure.code == "engine_error" => Err(stale()),
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// The frames of the active tab's tree in one session, depth first.
+    fn frame_tree(
+        &mut self,
+        session: &str,
+        owner_session: Option<&str>,
+        frames: &mut Vec<Frame>,
+    ) -> Result<(), Failure> {
+        let tree = self.tree(session)?;
         let mut stack = vec![(tree["frameTree"].clone(), true)];
         while let Some((node, root)) = stack.pop() {
             let frame = &node["frame"];
@@ -1149,37 +1154,19 @@ impl Driver for Cft {
         let mut tabs = Vec::new();
         for (tab, target, opener) in ids {
             let (mut url, title) = self.target_info(&target)?;
-            let watching = Instant::now();
-            while url.ends_with("?late") && watching.elapsed() < Duration::from_millis(150) {
-                url = self.target_info(&target)?.0;
-            }
-            if url.is_empty() {
-                let session = self.tab(&tab)?.session.clone();
-                let began = Instant::now();
-                let (mut trace, mut last) = (String::new(), String::new());
-                while began.elapsed() < Duration::from_millis(1500) {
-                    let by = self.by(COMMAND);
-                    let (info, _) = self.target_info(&target)?;
-                    let tree = self.cdp.call("Page.getFrameTree", json!({}), Some(&session), by);
-                    let tree = match tree {
-                        Ok(tree) => format!("{} {}", tree["frameTree"]["frame"]["url"], tree["frameTree"]["frame"]["loaderId"]),
-                        Err(failure) => failure.message,
-                    };
-                    let history = self.cdp.call("Page.getNavigationHistory", json!({}), Some(&session), by);
-                    let history = match history {
-                        Ok(history) => format!("{} of {:?}", history["currentIndex"], history["entries"].as_array().map(|all| all.iter().map(|e| e["url"].to_string()).collect::<Vec<_>>())),
-                        Err(failure) => failure.message,
-                    };
-                    let now = format!("info={info} tree={tree} history={history}");
-                    if now != last {
-                        trace += &format!(" || {}us {now}", began.elapsed().as_micros());
-                        last = now;
-                    }
-                }
-                url = format!("DIAG{trace}").replace(':', ";");
+            let active = tab == self.share.active;
+            // Chrome names no address for a tab while it puts a new page in
+            // it; the tab's main frame has that page's address already.
+            if active && url.is_empty() {
+                let session = self.active_state().session.clone();
+                let tree = self.tree(&session)?;
+                let frame = &tree["frameTree"]["frame"];
+                url = ["url", "urlFragment"]
+                    .map(|part| frame[part].as_str().unwrap_or_default())
+                    .concat();
             }
             tabs.push(Tab {
-                active: tab == self.share.active,
+                active,
                 tab,
                 url,
                 title,
@@ -1973,6 +1960,40 @@ mod tests {
         assert_eq!(order, ["main", "same", "inner", "cross", "cross-child"]);
         let orphan = vec![frame("main", None), frame("lost", Some("gone"))];
         assert_eq!(tree_order(orphan).len(), 2);
+    }
+
+    #[test]
+    fn a_tab_chrome_names_no_address_for_is_where_its_main_frame_is() {
+        use std::io::{BufRead, BufReader, Write};
+        let cdp::Pipes {
+            chrome_reads,
+            chrome_writes,
+            cdp,
+        } = cdp::pipes().unwrap();
+        // Chrome as a new page replaces the tab's last one.
+        std::thread::spawn(move || {
+            let mut out = std::fs::File::from(chrome_writes);
+            for call in BufReader::new(std::fs::File::from(chrome_reads)).split(0) {
+                let call: Value = serde_json::from_slice(&call.unwrap()).unwrap();
+                let result = match call["method"].as_str().unwrap() {
+                    "Target.getTargetInfo" => json!({"targetInfo": {"url": "", "title": ""}}),
+                    "Page.getFrameTree" => json!({"frameTree": {"frame":
+                        {"id": "T", "url": "https://shop.example/pay", "urlFragment": "#done"}}}),
+                    other => panic!("unexpected DevTools command {other}"),
+                };
+                write!(out, "{}\0", json!({"id": call["id"], "result": result})).unwrap();
+            }
+        });
+        let mut cft = Cft::new(None, cdp, Path::new(""));
+        cft.share.tabs.push(TabState {
+            id: "t1".into(),
+            target: "T".into(),
+            session: "S".into(),
+            opener: None,
+        });
+        cft.share.active = "t1".into();
+        let tabs = cft.tabs().unwrap();
+        assert_eq!(tabs[0].url, "https://shop.example/pay#done");
     }
 
     #[test]

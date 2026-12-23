@@ -36,7 +36,6 @@ conformance!(
     a_card_does_not_come_back_with_the_back_button,
     leaving_a_page_sends_it_no_event,
     a_slow_or_late_submit_still_sends_the_whole_card,
-    stress_reads_a_tab_as_it_commits,
     a_page_that_takes_the_blanking_off_gets_no_picture,
     a_click_says_what_the_page_marks_and_when_it_changed_nothing,
     a_button_is_named_by_the_text_a_person_sees,
@@ -920,40 +919,6 @@ async fn a_slow_or_late_submit_still_sends_the_whole_card(engine: &str) {
     }
     assert!(!h.saw_the_card(), "the card reached a result or the audit");
     h.call("close", json!({})).await.ok();
-}
-
-async fn stress_reads_a_tab_as_it_commits(engine: &str) {
-    let (mut h, card, local, _, _keep) = shop(engine).await;
-    let mut hit = Vec::new();
-    for (shape, filled) in [
-        ("late", true), ("late", false), ("late", true), ("late", false),
-        ("late", true), ("late", false), ("late", true), ("late", false),
-    ] {
-        h.call("open", json!({"url": format!("{local}/card-hosted.html?{shape}")})).await.unwrap();
-        let mut args = h.paying(&card, "Pay $10.00").await;
-        let press = args["press"].as_str().unwrap().to_string();
-        args.as_object_mut().unwrap().remove("press");
-        if filled {
-            h.gated_fill(args).await.0.unwrap();
-        }
-        h.click(&press).await.unwrap();
-        let began = std::time::Instant::now();
-        let mut reads = 0;
-        while began.elapsed().as_secs() < 5 {
-            reads += 1;
-            match h.call("wait", json!({"text": "payment:", "within": 0.001})).await {
-                Ok(_) => break,
-                Err(failure) if failure.code == "timeout" => {}
-                Err(failure) => {
-                    hit.push(format!("{shape} filled={filled} after {:?}: {} {}", began.elapsed(), failure.code, failure.message));
-                    break;
-                }
-            }
-        }
-        println!("{shape} filled={filled}: {reads} reads in {:?}", began.elapsed());
-    }
-    h.call("close", json!({})).await.ok();
-    assert!(hit.is_empty(), "{hit:#?}");
 }
 
 /// One click through a plan, as the agent presses a button: its trail step.
