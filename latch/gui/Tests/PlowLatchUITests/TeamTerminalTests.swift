@@ -72,14 +72,14 @@ final class TeamTerminalTests {
         app.stage(teams: [team, Team(id: "k2", name: "idle", cwd: "/s", running: false)])
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         app.selectedRow = "k1"
-        await waitUntil(within: .seconds(10)) { self.terminals(in: window.contentView).first.map { self.text($0).contains("attached") } == true }
+        await waitUntil { self.terminals(in: window.contentView).first.map { self.text($0).contains("attached") } == true }
         let shown = try #require(terminals(in: window.contentView).first)
         for row in app.rows where row.team?.id != "k1" {
             app.selectedRow = row.id
-            await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
+            await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
         }
         #expect(Set(app.rows.map(\.place)) == [.thisMac, .cloud, .other])
-        await waitUntil(within: .seconds(10)) { !shown.process.running }
+        await waitUntil { !shown.process.running }
     }
 
     // Kitchen calls a lead that just exited starting until it sees its
@@ -90,7 +90,7 @@ final class TeamTerminalTests {
         #expect(app.teams?.first?.state == "Running")
         var shown = ["Running"], done = false
         Task { await app.sessionEnded(team, every: .milliseconds(20)); done = true }
-        await waitUntil(within: .seconds(10)) {
+        await waitUntil {
             if let state = app.teams?.first?.state, state != shown.last { shown.append(state) }
             return done
         }
@@ -104,11 +104,11 @@ final class TeamTerminalTests {
         let app = try app(attach: #"echo x >> "\#(runs.path)"; [ "$(wc -l < "\#(runs.path)")" -gt 1 ] && { echo back; exec cat; }"#)
         let window = show(NSHostingView(rootView: TeamTerminal(team: team).environment(app)))
         let first = try #require(terminals(in: window.contentView).first)
-        await waitUntil(within: .seconds(10)) { !first.process.running }
+        await waitUntil { !first.process.running }
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
                                                 characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return window.performKeyEquivalent(with: key) }
-        await waitUntil(within: .seconds(10)) { self.terminals(in: window.contentView).first.map { self.text($0).contains("back") } == true }
+        await waitUntil { window.layoutIfNeeded(); return window.performKeyEquivalent(with: key) }
+        await waitUntil { self.terminals(in: window.contentView).first.map { self.text($0).contains("back") } == true }
         #expect(!window.performKeyEquivalent(with: key))
     }
 
@@ -138,12 +138,12 @@ final class TeamTerminalTests {
         let terminal = terminal("trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done")
         defer { terminal.stop() }
         let window = show(terminal)
-        await waitUntil(within: .seconds(10)) { self.text(terminal).contains("ready") }
+        await waitUntil { self.text(terminal).contains("ready") }
         // Past any resize of its first layout.
         try await Task.sleep(for: .milliseconds(300))
         let before = text(terminal).components(separatedBy: "resized").count
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-        await waitUntil(within: .seconds(10)) { self.text(terminal).components(separatedBy: "resized").count == before + 1 }
+        await waitUntil { self.text(terminal).components(separatedBy: "resized").count == before + 1 }
     }
 
     // A session can put text on the clipboard, as Claude's own copy does,
@@ -154,7 +154,7 @@ final class TeamTerminalTests {
         let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'"#)
         defer { terminal.stop() }
         _ = show(terminal)
-        await waitUntil(within: .seconds(10)) { self.pasteboard.string(forType: .string) == "copied" }
+        await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
         #expect(text(terminal).contains("got0."))
     }
 }
