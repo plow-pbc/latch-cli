@@ -74,12 +74,14 @@ extension AppModel {
         do { try run(setup) } catch { teamFailure = TeamFailure(title: "Couldn't start \(setup.name)", error: .from(error)) }
     }
 
-    /// Terminal, on the same from the top, once all that runs here has gone.
+    /// Terminal, on the same from the top, once all that runs here has gone,
+    /// unless its row was closed or it was run again meanwhile.
     func openInTerminal(_ setup: TeamSetup) async {
         do {
             let script = try setup.script()
             setup.state = .inTerminal
             await setup.terminal?.hungUp()
+            guard setups.contains(setup), setup.state == .inTerminal else { return try FileManager.default.removeItem(at: script) }
             open(script)
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open Terminal for \(setup.name).", error: .from(error))

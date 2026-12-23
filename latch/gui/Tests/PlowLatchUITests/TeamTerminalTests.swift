@@ -121,10 +121,11 @@ final class TeamTerminalTests {
 
     // tmux fits a session to the terminal last used: coming back to the
     // window counts as use, so a larger one attached elsewhere no longer
-    // cuts it off.
-    @Test func comingBackToTheWindowClaimsTheSessionsSize() async throws {
+    // cuts it off; so too when what attached is run by setup.
+    @Test(arguments: [false, true]) func comingBackToTheWindowClaimsTheSessionsSize(inSetup: Bool) async throws {
         // Told to start only once its first layout has sized it.
-        let terminal = terminal("read go; trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done")
+        let session = "read go; trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done"
+        let terminal = terminal(inSetup ? "(\(session)); true" : session)
         defer { terminal.stop() }
         let window = show(terminal)
         terminal.process.send(data: Array("go\n".utf8)[...])
@@ -283,6 +284,18 @@ final class TeamTerminalTests {
         #expect(app.setups.isEmpty && lines("setups").count == 1)
     }
 
+    // Closed, or run again, while Plow's own is still stopping, it doesn't
+    // open Terminal after all.
+    @Test(arguments: [false, true]) func openInTerminalCanBeCalledOff(byClosing: Bool) async throws {
+        let app = try await samson { Issue.record("opened \($0)") }, setup = try await create(app)
+        let opening = Task { await app.openInTerminal(setup) }
+        await waitUntil { setup.state == .inTerminal }
+        if byClosing { app.close(setup) } else { app.runAgain(setup) }
+        await opening.value
+        #expect(app.setups == (byClosing ? [] : [setup]) && setup.state == (byClosing ? .inTerminal : .here))
+        app.endSetups()
+    }
+
     // With Claude signed out, Start signs in and starts in the team's row.
     @Test func aSignedOutStartRunsInTheTeamsRow() async throws {
         try FileManager.default.createDirectory(at: runner.folder.appending(path: "Plow/agents/samson"), withIntermediateDirectories: true)
@@ -303,7 +316,7 @@ final class TeamTerminalTests {
     // is hung up on, as when a Terminal window closes. Closing the window
     // asks the same, and stays open.
     @Test func quittingAsksOnlyWhileASetupRuns() async throws {
-        let app = try await samson()
+        let latch = UpdatingClient(), app = try await samson(client: latch)
         var asked: [String] = [], quits = false
         app.askToQuit = { asked.append($0.messageText); return quits }
         #expect(app.mayQuit() && asked.isEmpty)
@@ -321,8 +334,12 @@ final class TeamTerminalTests {
         let closes = main.windowShouldClose(window)
         PlowLatchApp.model = before
         #expect(!closes && replies == [.terminateCancel] && asked.count == 2 && kill(-group, 0) == 0)
+        // The installer quits Plow with a signal, which asks nothing.
+        await app.installUpdate()
+        #expect(latch.calls.isEmpty && asked.count == 3)
         quits = true
-        #expect(app.mayQuit() && asked.count == 3)
+        await app.installUpdate()
+        #expect(latch.calls.first == "update" && app.mayQuit() && asked.count == 5)
         app.endSetups()
         await waitUntil { kill(-group, 0) != 0 }
         #expect(!FileManager.default.fileExists(atPath: setup.folder))

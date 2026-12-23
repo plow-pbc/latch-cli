@@ -659,9 +659,10 @@ final class AppModel {
     /// Installs the newest build with `latch update`, which checks its
     /// signatures first. The installer quits this window and opens it again
     /// on the new version; a window it didn't quit (one run from elsewhere)
-    /// says the update is installed.
+    /// says the update is installed. The installer's signal to quit asks
+    /// nothing, so what quitting would is asked first.
     func installUpdate() async {
-        guard !installingUpdate else { return }
+        guard !installingUpdate, mayQuit() else { return }
         installingUpdate = true
         installUpdateError = nil
         defer { installingUpdate = false }
@@ -1002,16 +1003,17 @@ final class AppModel {
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
     /// running now, however it was when asked, restarts to take it up, then
-    /// its row shows the lead; any other takes it up when it starts.
+    /// its row shows the lead; any other takes it up when it starts. A start
+    /// or stop of it already running is waited for.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
+        while !teamsBusy.insert(team.id).inserted { try await Task.sleep(for: .milliseconds(100)) }
+        defer { teamsBusy.remove(team.id) }
         await refreshTeams()
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
-        teamsBusy.insert(team.id)
         let restarted = await Self.result({ try await kitchen.stop(team); try await self.start(team, with: kitchen) })
         await refreshTeams()
-        teamsBusy.remove(team.id)
         if case let .failure(error)? = restarted {
             throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
         }

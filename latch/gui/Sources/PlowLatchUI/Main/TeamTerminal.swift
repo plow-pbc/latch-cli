@@ -104,10 +104,10 @@ final class ProcessTerminal: TerminalView {
 
     /// tmux sizes a session shown in several terminals for the one last used,
     /// cutting it off in a smaller one. Being told its size changed counts as
-    /// use, so coming back to this window fits the session to it again.
+    /// use, so coming back fits it again. tmux may be setup's child: all are told.
     @objc private func takeSize() {
         let pid = process.shellPid
-        if pid > 0 { kill(pid, SIGWINCH) }
+        if pid > 0 { kill(-pid, SIGWINCH) }
     }
 }
 

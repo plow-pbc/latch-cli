@@ -62,6 +62,8 @@ final class TeamActionsTests {
         let lead = Mutex("idle")
         /// Where kitchen and plow are.
         var at = ["kitchen": "/opt/kitchen", "plow": "/opt/plow"]
+        /// Run before each stop.
+        var stopping: (@Sendable () async -> Void)?
         /// Run as the check runs.
         var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
@@ -74,6 +76,7 @@ final class TeamActionsTests {
             Kitchen(run: { run in
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
                 if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(self.lead.withLock { $0 })"}]}"#.utf8) }
+                if run.arguments.first == "suspend" { await self.stopping?() }
                 return self.state.withLock { state in
                     state.runs.append(run)
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
@@ -285,6 +288,23 @@ final class TeamActionsTests {
         let ls = ToolRun(arguments: ["ls"])
         #expect(runner.runs == plowInstall + [ls] + restart.dropLast(fails ? 1 : 0) + [ls])
         #expect(opened.isEmpty && app.selectedRow == (fails ? nil : "t1"))
+    }
+
+    // A stop already running is over before a line restarts the team.
+    @Test func aLineWaitsForAStopThatsRunning() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true), begun = Gate(), release = Gate()
+        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(team.id, in: team.cwd, running: true)
+        runner.stopping = { await begun.open(); await release.wait() }
+        let stop = Task { await app.setRunning(team, false) }
+        await begun.wait()
+        let line = Task { try await app.giveLine(latch.lines[0], to: team) }
+        await waitUntil { self.runner.runs.contains(self.plowInstall[1]) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runner.runs == plowInstall)
+        release.open()
+        _ = try await (stop.value, line.value)
+        #expect(app.teamsBusy.isEmpty && runner.runs.filter { $0.arguments.first == "suspend" }.count == 2)
     }
 
     // A team kitchen doesn't list now isn't restarted, as the sheet saw it.
