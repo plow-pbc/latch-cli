@@ -881,6 +881,8 @@ final class AppModel {
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
+    /// Whether this Mac may have teams not listed here.
+    var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
@@ -1075,6 +1077,13 @@ final class AppModel {
             if agentsError != nil { return }
         }
         ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
+    }
+
+    /// Asks to remove `agent`: with a team on this Mac, as Close asks, so
+    /// the team never runs on without it.
+    func askRemove(_ agent: AgentsList.Agent) async {
+        guard let team = rows.first(where: { $0.agent?.uid == agent.uid })?.team else { return ask(.removeAgent(agent)) }
+        await askClose(team)
     }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
