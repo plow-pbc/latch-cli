@@ -65,6 +65,13 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
     progress::open_log(&home)?;
+    let whole = |dir: &PathBuf| {
+        std::path::absolute(dir)
+            .map_err(|e| Failure::new(FAILED, format!("{}: {e}", dir.display())))
+    };
+    if let Some(dir) = &asked.latch_state_dir {
+        let _ = background::LATCH_STATE.set(whole(dir)?);
+    }
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::strong("Plow setup");
     say(&format!(
@@ -152,7 +159,10 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     let kitchen = KITCHEN.ensure(kitchen, as_is, &mut unfinished, |_, _| add_tmux())?;
     progress::heading("Claude");
     claude_signed_in(&claude)?;
-    let folders = Folders::of(&home);
+    let mut folders = Folders::of(&home);
+    if let Some(dir) = &asked.credentials_dir {
+        folders.store = whole(dir)?;
+    }
     let created = &mut |folder: &Path| claude_first_run_done(Some(folder));
     let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
     let (folder, name, number) = if asked.no_line {

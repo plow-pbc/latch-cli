@@ -10,6 +10,7 @@ use std::fs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -230,6 +231,16 @@ pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     Ok("latch is running.".into())
 }
 
+/// The state folder of the owner's login latch uses, if setup is given one.
+pub(crate) static LATCH_STATE: OnceLock<PathBuf> = OnceLock::new();
+
+/// latch acting for the owner, on the login setup is given, if any.
+pub(crate) fn owners_latch(latch: &Path) -> Command {
+    let mut command = for_owner(latch);
+    command.envs(LATCH_STATE.get().map(|state| ("LATCH_STATE_DIR", state)));
+    command
+}
+
 /// `program` (latch, or one that runs it) acting for the owner: without the
 /// state folder or agent credential that an agent's session, or a kitchen
 /// inside one, carries.
@@ -249,6 +260,7 @@ pub(crate) fn for_owner(program: &Path) -> Command {
 pub(crate) fn host(latch: &Path) -> Command {
     let mut command = Command::new(latch);
     command.env_clear();
+    command.envs(LATCH_STATE.get().map(|state| ("LATCH_STATE_DIR", state)));
     // latch's own last: where its installer puts its app for a dev install,
     // and whether its host checks for releases.
     for name in [

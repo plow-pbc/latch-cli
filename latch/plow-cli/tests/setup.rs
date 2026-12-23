@@ -45,8 +45,9 @@ case "$1 $2" in
     printf 'PLOW_AGENT_TOKEN=secret
 # plow-agent-uid: u1
 ' > "$2"
+    echo "$name" > "$HOME/agent-name"
     echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
-  "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
+  "agents show") echo '{"agent":{"name":"'"$(cat "$HOME/agent-name")"'","line":{"number":"+15550000001"}}}' ;;
   "open --help") [ -e "$FAKES/old-kitchen" ] || echo '      --no-wait  With --detach, return once the sous starts' ;;
   "open --detach") [ "$3" != --no-wait ] && [ -e "$FAKES/first-run" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
@@ -810,6 +811,101 @@ fn an_unfinished_setup_in_the_folder_is_never_carried_on() {
         "{}",
         mac.calls()
     );
+}
+
+// What the flags name is what the person gets: a setup already in the folder,
+// finished or not, goes on only as the same name and line.
+#[test]
+fn another_name_or_line_than_the_folders_setup_is_refused() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin");
+    let refused = |finished: bool| {
+        for flags in [
+            "--name=Wren --line=ln_1 --yes",
+            "--name=Robin --line=ln_2 --yes",
+            "--no-line --yes",
+        ] {
+            let out = mac.flagged(&folder, flags);
+            let error = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(!out.status.success(), "{finished} {flags}: {error}");
+            assert!(
+                error.contains("Robin on +15550000001") || flags.contains("no-line"),
+                "{error}"
+            );
+            let calls = mac.calls();
+            assert!(
+                !calls.contains("agents new") && !calls.contains("kitchen open"),
+                "{calls}"
+            );
+        }
+    };
+    mac.write("killed", "");
+    let same = "--name=Robin --line=ln_1 --yes";
+    assert!(!mac.flagged(&folder, same).status.success());
+    refused(false);
+    std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
+    // The number is the same line as its uid.
+    said(&mac.flagged(&folder, "--name=Robin --line=+15550000001 --yes"));
+    mac.write("line-held", "");
+    refused(true);
+    said(&mac.flagged(&folder, same));
+}
+
+// A development build of the app has its own latch login and store. The
+// login is only latch's: kitchen and the agent aren't given it.
+#[test]
+fn setup_uses_the_latch_login_and_credentials_folder_it_is_given() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin");
+    let (state, store) = (
+        mac.home.path().join("dev state"),
+        mac.home.path().join("dev store"),
+    );
+    let mut setup = mac.command();
+    setup.env("LATCH_STATE_DIR", "/session");
+    setup.args(["--line=ln_1", "--yes"]);
+    for (flag, dir) in [
+        ("folder", &folder),
+        ("latch-state-dir", &state),
+        ("credentials-dir", &store),
+    ] {
+        setup.arg(format!("--{flag}={}", dir.display()));
+    }
+    said(&mac.answer(&mut setup, ""));
+    let calls = mac.calls();
+    let given = format!(" in {}", state.display());
+    for call in [
+        "latch status --local",
+        "latch agents lines",
+        "latch agents new",
+        "latch serve",
+    ] {
+        let mut calls = calls
+            .lines()
+            .filter(|line| line.starts_with(call))
+            .peekable();
+        assert!(
+            calls.peek().is_some() && calls.all(|line| line.contains(&given)),
+            "{call}"
+        );
+    }
+    let kitchen = calls.lines().filter(|line| line.starts_with("kitchen"));
+    assert!(
+        kitchen.clone().count() > 0 && !calls.contains("/session"),
+        "{calls}"
+    );
+    assert!(
+        !kitchen.into_iter().any(|line| line.contains(&given)),
+        "{calls}"
+    );
+    let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
+    assert!(kept.starts_with(&store) && kept.is_file(), "{kept:?}");
+
+    let mut help = Command::new(env!("CARGO_BIN_EXE_plow"));
+    let help = help.args(["setup", "--help"]).output().unwrap();
+    let help = String::from_utf8(help.stdout).unwrap();
+    assert!(help.contains("--folder"));
+    assert!(!help.contains("--credentials-dir") && !help.contains("--latch-state-dir"));
 }
 
 #[test]

@@ -370,6 +370,7 @@ fn describe(id: &str, command: &clap::Command) -> Action {
 fn inputs(command: &clap::Command) -> Vec<Input> {
     (command.get_arguments())
         .filter(|arg| !matches!(arg.get_action(), ArgAction::Help | ArgAction::Version))
+        .filter(|arg| !arg.is_hide_set())
         .map(|arg| {
             let takes_value = arg.get_action().takes_values();
             let value = takes_value.then(|| match arg.get_value_names() {

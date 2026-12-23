@@ -65,14 +65,17 @@ impl Folders {
 struct Pending {
     key: String,
     line: String,
+    number: String,
     name: String,
 }
 
 /// What `make` calls before anything texts the person.
 pub type Ready<'a> = dyn FnMut(&Agent, bool, &mut dyn BufRead) -> Result<(), Failure> + 'a;
 
-/// A free phone line: its uid, number and persona's name, if it has one.
+/// A phone line: its uid, number and persona's name, if it has one, and
+/// whether an agent can take it.
 struct Line {
+    free: bool,
     uid: String,
     number: String,
     persona: String,
@@ -98,15 +101,37 @@ pub fn make(
     // The number first, so its persona's name can be the agent's. With
     // none free, an agent already made here is still kept; a new one fails
     // when it needs a number.
-    let mut free = free_lines(latch)?;
+    let listed = lines(latch)?;
+    let mut number = None;
     let mut picked = match &asked.line {
         // Taken, it may be by the agent already here: asked about once a
         // new one needs it.
-        Some(line) => {
-            let at = (free.iter()).position(|free| free.uid == *line || free.number == *line);
-            at.map(|at| free.swap_remove(at))
+        Some(asked) => {
+            let mut lines = listed.into_iter();
+            let line = lines.find(|line| line.uid == *asked || line.number == *asked);
+            number = Some(
+                line.as_ref()
+                    .map_or(asked.clone(), |line| line.number.clone()),
+            );
+            line.filter(|line| line.free)
         }
-        None => pick_line(free, input, out)?,
+        None => pick_line(listed, input, out)?,
+    };
+    // Only the name and line asked for are gone on with.
+    let same = |folder: &Path, name: &str, on: &str| {
+        let named = asked
+            .name
+            .as_ref()
+            .is_none_or(|asked| asked.trim() == name.trim());
+        if named && number.as_ref().is_none_or(|number| number == on) {
+            return Ok(());
+        }
+        let message = format!(
+            "{} already has a setup, finished or not, for {name} on {on}. No agent was made",
+            folder.display()
+        );
+        let next = "run plow setup with that name and number, or with another folder";
+        Err(Failure::new(NEEDS_SETUP, message).next(next))
     };
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
@@ -125,16 +150,18 @@ pub fn make(
     let pending_file = folders.pending_file(&folder)?;
     clear_dead(&env, &folders.store)?;
     if credential(&env)? {
+        let agent = existing(latch, folder, &env)?;
+        same(&agent.folder, &agent.name, &agent.number)?;
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
-            finish_create(&folder, &pending_file)?;
+            finish_create(&agent.folder, &pending_file)?;
         }
-        let agent = existing(latch, folder, &env)?;
         ready(&agent, false, input)?;
         return Ok(agent);
     }
-    if !pending_file.exists() {
-        none_left_in(&folder, latch)?;
+    match pending(&pending_file) {
+        Some(saved) => same(&folder, &saved.name, &saved.number)?,
+        None => none_left_in(&folder, latch)?,
     }
     loop {
         let saved = pending(&pending_file);
@@ -144,7 +171,7 @@ pub fn make(
             None => {
                 if picked.is_none() && asked.line.is_some() {
                     writeln!(out, "That number can't take your agent now; pick another.").ok();
-                    picked = pick_line(free_lines(latch)?, input, out)?;
+                    picked = pick_line(lines(latch)?, input, out)?;
                 }
                 let line = picked.take().ok_or_else(|| {
                     fail("Plow has no free number for an agent right now; try again later")
@@ -155,12 +182,13 @@ pub fn make(
                 let picked = Agent {
                     folder: folder.clone(),
                     name: name.clone(),
-                    number,
+                    number: number.clone(),
                 };
                 ready(&picked, true, input)?;
                 Pending {
                     key: random(),
                     line,
+                    number,
                     name: name.clone(),
                 }
             }
@@ -248,7 +276,7 @@ pub fn make(
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
-                let check = format!("{} agents", crate::setup::quoted(latch));
+                let check = see_agents(latch);
                 let message = format!(
                     "The number an earlier setup of {} chose is gone, and that setup may have made your agent {}. Look for it with {check}; if it isn't there, delete {} and run plow setup again",
                     folder.display(),
@@ -260,7 +288,7 @@ pub fn make(
             "line_taken" | "line_restricted" | "no_such_line" => {
                 let _ = fs::remove_file(&pending_file);
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
-                picked = pick_line(free_lines(latch)?, input, out)?;
+                picked = pick_line(lines(latch)?, input, out)?;
             }
             "bad_name" => {
                 let _ = fs::remove_file(&pending_file);
@@ -419,12 +447,20 @@ fn none_left_in(folder: &Path, latch: &Path) -> Result<(), Failure> {
     if left.symlink_metadata().is_err() {
         return Ok(());
     }
-    let check = format!("{} agents", crate::setup::quoted(latch));
+    let check = see_agents(latch);
     let message = format!(
         "{} is from a setup that didn't finish, which may have made an agent and taken a number. Look for it with {check} and remove it if you don't want it. Then delete that file and run plow setup again",
         left.display()
     );
     Err(Failure::new(NEEDS_SETUP, message).next(&check))
+}
+
+/// The command that lists the agents of the login setup uses.
+fn see_agents(latch: &Path) -> String {
+    let state = crate::background::LATCH_STATE.get();
+    let state = state.map(|dir| format!("LATCH_STATE_DIR={} ", crate::setup::quoted(dir)));
+    let state = state.unwrap_or_default();
+    format!("{state}{} agents", crate::setup::quoted(latch))
 }
 
 /// Ends the create pending for `folder`, whose credential latch saved
@@ -503,13 +539,13 @@ fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure>
     })
 }
 
-/// The lines free for a new agent, as `latch agents lines` lists them.
-fn free_lines(latch: &Path) -> Result<Vec<Line>, Failure> {
+/// Plow's lines, as `latch agents lines` lists them.
+fn lines(latch: &Path) -> Result<Vec<Line>, Failure> {
     let listed = latch_json(latch, &["agents", "lines"])?;
     let lines = listed["lines"].as_array().into_iter().flatten();
-    let free = lines.filter(|line| line["available"] == true);
-    Ok(free
+    Ok(lines
         .map(|line| Line {
+            free: line["available"] == true,
             uid: text(line, "/uid"),
             number: text(line, "/number"),
             persona: text(line, "/name"),
@@ -525,6 +561,7 @@ fn pick_line(
     input: &mut impl BufRead,
     out: &mut impl Write,
 ) -> Result<Option<Line>, Failure> {
+    free.retain(|line| line.free);
     let Some(width) = free.iter().map(|line| line.persona.chars().count()).max() else {
         return Ok(None);
     };
@@ -582,7 +619,7 @@ pub(crate) fn ask(
 /// Runs latch and reads its JSON answer, or its error line as a failure
 /// with latch's code in `latch_code`.
 fn latch_json(latch: &Path, args: &[&str]) -> Result<Value, Failure> {
-    let output = crate::background::for_owner(latch)
+    let output = crate::background::owners_latch(latch)
         .args(args)
         .output()
         .map_err(|err| failed(latch, err))?;
@@ -740,7 +777,7 @@ esac
         let latch = fake_latch(dir.path());
         let picks: std::collections::HashSet<String> = (0..32)
             .map(|_| {
-                let free = free_lines(&latch).unwrap();
+                let free = lines(&latch).unwrap();
                 pick_line(free, &mut &b"\n"[..], &mut Vec::new())
                     .unwrap()
                     .unwrap()
@@ -928,9 +965,6 @@ esac
             said.contains("pick another") && !said.contains("+15550000002"),
             "{said}"
         );
-        // An agent already there keeps its line: nothing is asked again.
-        let (_, said) = run_asked(dir.path(), &asked("Cy", "ln_2"), "");
-        assert!(!said.contains("Enter option"), "{said}");
         let creates = creates(dir.path());
         assert_eq!(creates.len(), 3);
         assert!(
