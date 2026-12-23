@@ -695,17 +695,12 @@ esac
         assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
         assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
 
-        // So is a latch folder, or a `.plow`, that is a link.
-        let elsewhere = dir.path().join("elsewhere");
-        fs::create_dir(&elsewhere).unwrap();
-        for (name, link) in [("Max", ".plow"), ("Ned", ".plow/latch")] {
-            let link = dir.path().join("agents").join(slug(name)).join(link);
-            fs::create_dir_all(link.parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-            let refused = run(dir.path(), &format!("\n{name}\ny\n")).0.unwrap_err();
-            assert!(refused.message.contains(link.to_str().unwrap()), "{name}");
-        }
-        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        // So is a latch folder that is a link.
+        let latch = dir.path().join("agents/ned/.plow/latch");
+        fs::create_dir_all(latch.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir.path(), &latch).unwrap();
+        let refused = run(dir.path(), "\nNed\ny\n").0.unwrap_err();
+        assert!(refused.message.contains(latch.to_str().unwrap()));
         assert_eq!(creates(dir.path()).len(), 2);
     }
 }

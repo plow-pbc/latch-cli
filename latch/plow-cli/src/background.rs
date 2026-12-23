@@ -96,12 +96,12 @@ pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
 pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
     let cooks = home.join("cooks");
     not_a_link(&cooks)?;
-    let cant_read = |e: std::io::Error| {
-        Failure::new(FAILED, format!("Can't read {}.", home.display()))
-            .detail("cause", e.to_string())
-    };
     for latch in [home.join("latch"), cooks.join("latch")] {
         not_a_link(&latch)?;
+        let cant_read = |e: std::io::Error| {
+            Failure::new(FAILED, format!("Can't read {}.", latch.display()))
+                .detail("cause", e.to_string())
+        };
         let entries = match fs::read_dir(&latch) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,

@@ -31,6 +31,8 @@ struct TeamsTests {
         /// What `status` says of a running kitchen, its lead live unless
         /// changed; these runs aren't recorded.
         var status: @Sendable () throws -> String = { #"{"agents":[{"name":"sous","state":"idle"}]}"# }
+        /// Why plow's check of a team's folder fails, if it does.
+        var refusal: LatchError?
         var runs: [[String]] { ran.withLock { $0 } }
         let folder = ContractTests.latchDir.appending(path: "../.dev/tests/teams \(UUID().uuidString)").standardized
         var program: URL { folder.appending(path: "bin/kitchen") }
@@ -63,6 +65,7 @@ struct TeamsTests {
             Kitchen(run: { run in
                 if run.arguments == ["status", "--metadata", "--kitchen-id", "k2"] { return Data(try self.status().utf8) }
                 self.ran.withLock { $0.append(run.arguments) }
+                if run.program == "plow", let refusal = self.refusal { throw refusal }
                 guard run.arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
                 return Data(self.listed.utf8)
@@ -179,13 +182,23 @@ struct TeamsTests {
         #expect(busy.withLock { $0 } == [["k1"], ["k2"]])
         #expect(runner.runs == [
             ["ls"],
-            ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
+            ["check-latch", "/nowhere/zeta/.plow"], ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
             ["suspend", "--kitchen-id", "k2"], ["ls"],
         ])
         // Stopped, but not read again: no team shows running.
         runner.listing = { throw LatchError.unreachable("No kitchen.") }
         await app.setRunning(teams[2], false)
         #expect(!app.rows.contains { $0.team?.leadLive == true })
+    }
+
+    // Only plow's refusal of the folder stops a Start, not a missing or older plow.
+    @Test(arguments: ["failed", "usage", nil]) func aFolderPlowRefusesIsNotStarted(code: String?) async throws {
+        let runner = try Runner()
+        let app = await app(runner.kitchen)
+        runner.refusal = code.map { .failed(LatchFailure(code: $0, message: "A link.")) } ?? .unreachable("No plow.")
+        await app.setRunning(try #require(app.teams?.first), true)
+        #expect(runner.runs.contains { $0.first == "open" } == (code != "failed"))
+        #expect(app.teamFailure?.error.message == (code == "failed" ? "A link." : nil))
     }
 
     // Open in Terminal opens a script that runs the team's attach command
