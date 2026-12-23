@@ -696,11 +696,8 @@ esac
         assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
 
         // So is a latch folder that is a link.
-        let latch = dir.path().join("agents/ned/.plow/latch");
-        fs::create_dir_all(latch.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(dir.path(), &latch).unwrap();
-        let refused = run(dir.path(), "\nNed\ny\n").0.unwrap_err();
-        assert!(refused.message.contains(latch.to_str().unwrap()));
-        assert_eq!(creates(dir.path()).len(), 2);
+        std::os::unix::fs::symlink(dir.path(), home.join("latch")).unwrap();
+        let refused = run(dir.path(), "\nLee\ny\n").0.unwrap_err();
+        assert!(refused.message.contains("lee/.plow/latch is a link"));
     }
 }

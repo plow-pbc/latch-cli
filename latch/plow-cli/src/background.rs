@@ -99,15 +99,12 @@ pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
     for latch in [home.join("latch"), cooks.join("latch")] {
         not_a_link(&latch)?;
         let cant_read = |e: std::io::Error| {
-            Failure::new(FAILED, format!("Can't read {}.", latch.display()))
-                .detail("cause", e.to_string())
+            Failure::new(FAILED, format!("Can't read {}: {e}", latch.display()))
         };
-        let entries = match fs::read_dir(&latch) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(cant_read(e)),
-        };
-        for entry in entries {
+        if !latch.try_exists().map_err(cant_read)? {
+            continue;
+        }
+        for entry in fs::read_dir(&latch).map_err(cant_read)? {
             not_a_link(&entry.map_err(cant_read)?.path())?;
         }
     }

@@ -82,9 +82,13 @@ pub enum Command {
     /// FILE.minisig, with the release key it carries, as plow release TAG
     #[command(hide = true)]
     VerifySignature(VerifyArgs),
-    /// Internal: the plugin's check, before a session's first Bash command, that the latch folders in HOME, its PLOW_HOME, are plow's own
+    /// Internal: check that the latch folders in DIR, a PLOW_HOME, are plow's own: the plugin's check before a session's first Bash command. With --team, DIR is a team's folder, whose .plow can't be a link either: the Mac app's check before Start
     #[command(hide = true)]
-    CheckLatch { home: PathBuf },
+    CheckLatch {
+        dir: PathBuf,
+        #[arg(long)]
+        team: bool,
+    },
 }
 
 #[derive(Args, Debug)]

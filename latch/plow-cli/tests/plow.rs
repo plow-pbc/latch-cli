@@ -265,29 +265,26 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     assert!(!out.status.success() && said, "{out:?}");
 }
 
-/// A team's latch folders are plow's own: a link at one, on the way to one
-/// or right inside one is refused before anything is written, and left as
-/// it is. What latch itself keeps there stays in use.
+/// A link at a team's latch folder, on the way to it or right inside it is
+/// refused before anything is written, and left as it is.
 #[test]
 fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
     let dir = test_dir();
     let elsewhere = dir.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let links = [
-        ".plow",
-        ".plow/latch",
-        ".plow/latch/config.json",
-        ".plow/cooks",
-        ".plow/cooks/latch",
-        ".plow/cooks/latch/config.json",
-    ];
-    for (i, link) in links.iter().enumerate() {
+    let links =
+        ".plow .plow/latch .plow/latch/key .plow/cooks .plow/cooks/latch .plow/cooks/latch/key";
+    for (i, link) in links.split(' ').enumerate() {
         let team = dir.path().join(format!("team{i}"));
         let link = team.join(link);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
-        for more in [&["--check"][..], &[]] {
-            let out = prepare_team(dir.path(), team.to_str().unwrap(), more);
+        let folder = team.to_str().unwrap();
+        for out in [
+            prepare_team(dir.path(), folder, &["--check"]),
+            prepare_team(dir.path(), folder, &[]),
+            plow(&["check-latch", "--team", folder]),
+        ] {
             let said = String::from_utf8_lossy(&out.stderr).contains(link.to_str().unwrap());
             assert!(!out.status.success() && said, "{link:?} {out:?}");
         }
@@ -300,6 +297,10 @@ fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
     std::fs::write(home.join("latch/config.json"), "{}").unwrap();
     std::fs::create_dir_all(home.join("cooks")).unwrap();
     assert!(prepare_team(dir.path(), "made", &[]).status.success());
+    // An unfinished setup there doesn't stop the team starting.
+    std::fs::write(home.join("setup.json"), "{}").unwrap();
+    let made = home.parent().unwrap().to_str().unwrap();
+    assert!(plow(&["check-latch", "--team", made]).status.success());
     // One that can't be read is named.
     std::fs::write(home.join("cooks/latch"), "").unwrap();
     let out = prepare_team(dir.path(), "made", &["--check"]);

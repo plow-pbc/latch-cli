@@ -182,7 +182,7 @@ struct TeamsTests {
         #expect(busy.withLock { $0 } == [["k1"], ["k2"]])
         #expect(runner.runs == [
             ["ls"],
-            ["check-latch", "/nowhere/zeta/.plow"], ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
+            ["check-latch", "--team", "/nowhere/zeta"], ["open", "--kitchen-id", "k1", "--resume", "--detach", "--no-wait"], ["ls"],
             ["suspend", "--kitchen-id", "k2"], ["ls"],
         ])
         // Stopped, but not read again: no team shows running.
@@ -191,11 +191,11 @@ struct TeamsTests {
         #expect(!app.rows.contains { $0.team?.leadLive == true })
     }
 
-    // Only plow's refusal of the folder stops a Start, not a missing or older plow.
+    // Only plow's refusal of the folder stops a Start, not an older plow, or one gone since the app checked its tools.
     @Test(arguments: ["failed", "usage", nil]) func aFolderPlowRefusesIsNotStarted(code: String?) async throws {
         let runner = try Runner()
         let app = await app(runner.kitchen)
-        runner.refusal = code.map { .failed(LatchFailure(code: $0, message: "A link.")) } ?? .unreachable("No plow.")
+        runner.refusal = code.map { .failed(LatchFailure(code: $0, message: "A link.")) } ?? .unreachable("plow is gone.")
         await app.setRunning(try #require(app.teams?.first), true)
         #expect(runner.runs.contains { $0.first == "open" } == (code != "failed"))
         #expect(app.teamFailure?.error.message == (code == "failed" ? "A link." : nil))
