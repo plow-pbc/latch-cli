@@ -1928,11 +1928,13 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     assert_eq!(filled["fields"][0]["outcome"], "filled");
 
     let dialog = open(&mut h, "card-dialog.html").await;
-    let password = find(&dialog, "textbox", "Security code");
-    let (refused, _) = h
-        .gated_fill(json!({"item": card.item, "fields": [["code", [password]]]}))
-        .await;
-    assert_eq!(refused.unwrap_err().code, "bad_target");
+    for label in ["Security code", "Account Password"] {
+        let target = find(&dialog, "textbox", label);
+        let (refused, _) = h
+            .gated_fill(json!({"item": card.item, "fields": [["code", [target]]]}))
+            .await;
+        assert_eq!(refused.unwrap_err().code, "bad_target");
+    }
     for label in ["CVV", "CVC"] {
         let target = find(&dialog, "textbox", label);
         let (filled, _) = h

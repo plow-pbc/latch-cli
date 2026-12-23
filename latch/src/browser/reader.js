@@ -357,7 +357,7 @@
   const beforeCode = (el) => {
     if (el.type !== 'password') return;
     const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
-    if (!code.test(el.name) && !code.test(name(el))) return;
+    if (/password/i.test(name(el)) || (!code.test(el.name) && !code.test(name(el)))) return;
     const dialog = 'dialog, [role=dialog]';
     const scope = el.form || el.closest(dialog);
     if (!scope) return;
