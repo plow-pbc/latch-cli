@@ -490,9 +490,9 @@ final class TeamActionsTests {
         var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
         // On one line: no-break spaces and hyphens.
         let phone = try #require(agent.phone).replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
-        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and teammates, tickets, and notes are deleted. \(kept)")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
         agent.line = nil
-        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and teammates, tickets, and notes are deleted. \(kept)")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
         #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and teammates, tickets, and notes are deleted. \(kept)")
     }
 

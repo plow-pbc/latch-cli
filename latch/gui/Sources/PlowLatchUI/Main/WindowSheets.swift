@@ -55,7 +55,7 @@ enum Confirmation: Equatable {
         case let .closeTeam(team, agent):
             "The team stops running"
                 + (agent.map { $0.phone.map { " and gives up its iMessage number, \(Self.unbroken($0)). Chats close" } ?? ", chats close" } ?? "")
-                + ", and teammates, tickets, and notes are deleted. \(Self.kept(team))"
+                + ", and \(agent == nil ? "" : "its agent, ")teammates, tickets, and notes are deleted. \(Self.kept(team))"
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
