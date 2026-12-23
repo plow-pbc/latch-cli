@@ -944,7 +944,7 @@ final class AppModel {
         do {
             open(try kitchen.terminalScript(team: team.id))
         } catch {
-            teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
+            teamFailure = TeamFailure(title: "Couldn't open Terminal for \(team.name).", error: .from(error))
         }
     }
 

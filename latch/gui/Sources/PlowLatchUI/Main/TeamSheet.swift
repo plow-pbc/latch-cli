@@ -90,7 +90,7 @@ final class TeamSheet {
             error = nil
         } catch {
             let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
-            self.error = .unreachable("Couldn't open \(name) in Terminal.", detail: cause.details ?? cause.message)
+            self.error = .unreachable("Couldn't open Terminal for \(name).", detail: cause.details ?? cause.message)
         }
     }
 
@@ -155,7 +155,7 @@ struct TeamSheetView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("You're almost set").font(.title2.weight(.semibold))
             ForEach(["\(name) lives in \((folder as NSString).abbreviatingWithTildeInPath).",
-                     "Finish setting up \(name) in Terminal. If Claude asks a question, check the selected answer before pressing Return.",
+                     "Finish setup in Terminal. If Claude asks a question, check what's selected before pressing Return.",
                      "Close the Terminal window when you're done. \(name) stays running."], id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary).accessibilityHidden(true)

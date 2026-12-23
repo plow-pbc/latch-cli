@@ -844,7 +844,7 @@ package enum SnapshotRunner {
             }
             // New Team while Terminal sets the team up, and with Terminal
             // not opened.
-            let unopened = LatchError.unreachable("Couldn't open samson in Terminal.", detail: "The disk is full.")
+            let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
             for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
             where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let sheet = TeamSheet(home: NSHomeDirectory())

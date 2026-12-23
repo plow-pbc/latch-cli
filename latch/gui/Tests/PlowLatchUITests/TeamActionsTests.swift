@@ -225,7 +225,7 @@ final class TeamActionsTests {
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
         await sheet.submit(app: app)
-        guard case .unreachable("Couldn't open research in Terminal.", _)? = sheet.error else { Issue.record("\(String(describing: sheet.error))"); return }
+        guard case .unreachable("Couldn't open Terminal for research.", _)? = sheet.error else { Issue.record("\(String(describing: sheet.error))"); return }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         sheet.openTerminal(app: app)
         #expect(sheet.error == nil && opened.count == 1)
