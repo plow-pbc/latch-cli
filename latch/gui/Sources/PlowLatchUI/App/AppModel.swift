@@ -920,12 +920,11 @@ final class AppModel {
         }
     }
 
-    /// Starts `team`, unless plow refuses its folder: in the background or, with
-    /// Claude signed out, in Terminal, which signs in first; whether it's Terminal.
+    /// Starts `team` in the background or, with Claude signed out, in
+    /// Terminal, which signs in first; whether it's Terminal.
     private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
-        try await kitchen.check(team)
         let inTerminal = lastCheck == .claudeSignIn
-        if inTerminal { open(try kitchen.terminalScript(team: team.id, signingIn: true)) } else { try await kitchen.start(team) }
+        if inTerminal { open(try kitchen.terminalScript(team, signingIn: true)) } else { try await kitchen.start(team) }
         return inTerminal
     }
 
@@ -944,7 +943,7 @@ final class AppModel {
     func openInTerminal(_ team: Team) {
         guard let kitchen else { return }
         do {
-            open(try kitchen.terminalScript(team: team.id))
+            open(try kitchen.terminalScript(team))
         } catch {
             teamFailure = TeamFailure(title: "Couldn't open Terminal for \(team.name).", error: .from(error))
         }

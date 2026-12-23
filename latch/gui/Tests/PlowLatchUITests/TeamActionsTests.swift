@@ -227,9 +227,13 @@ final class TeamActionsTests {
     }
 
     // With Claude signed out, which the page doesn't say, Start and a line's
-    // restart open Terminal on Claude's own sign-in, then the team; a
-    // sign-in left undone starts nothing.
-    @Test(arguments: [false, true], [false, true]) func aSignedOutTeamStartsInTerminal(givenALine: Bool, signsIn: Bool) async throws {
+    // restart open Terminal on Claude's own sign-in, then the team. A sign-in
+    // left undone starts nothing, nor does plow's refusal, said there, of a
+    // folder that changed meanwhile; an older plow, or none, stops nothing.
+    @Test(arguments: [false, true], [("exit 1", "exit 0", "exit 1"), ("exit 0", "exit 0", nil), ("exit 0", "echo '{}' >&2; exit 2", nil), ("exit 0", nil, nil),
+                                     ("cd ~/research; mkdir -p .plow; mv .plow moved; ln -s moved .plow",
+                                      #"[ ! -L "$3/.plow" ] || { echo '{"error":{"code":"failed","message":"A link."}}' >&2; exit 1; }"#, "exit 1: A link.")])
+    func aSignedOutTeamStartsInTerminal(givenALine: Bool, then: (claude: String, plow: String?, refusal: String?)) async throws {
         let team = Team(id: "t'1", name: "research", cwd: "\(folder)/research", running: givenALine)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         runner.add(team.id, in: team.cwd, running: givenALine)
@@ -247,9 +251,12 @@ final class TeamActionsTests {
         #expect(!runner.runs.contains { $0.arguments.first == "open" })
         let calls = "\(folder)/calls"
         let log = #"echo "${0##*/} $*" >> '\#(calls)'"#
-        _ = try? await ran(["claude": "\(log); \(signsIn ? "exit 0" : "exit 1")", "kitchen": log], in: "bin")
-        let started = "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach --kitchen-id=t'1\n"
-        #expect(try String(contentsOfFile: calls, encoding: .utf8) == "claude auth login\n" + (signsIn ? started : ""))
+        var programs = ["claude": "\(log); \(then.claude)", "kitchen": log], said: String?
+        programs["plow"] = then.plow.map { "\(log); \($0)" }
+        do { _ = try await ran(programs, in: "bin") } catch { said = LatchError.from(error).details }
+        let checked = then.claude == "exit 1" || then.plow == nil ? "" : "plow check-latch --team \(team.cwd)\n"
+        let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach --kitchen-id=t'1\n" : ""
+        #expect(try said == then.refusal && String(contentsOfFile: calls, encoding: .utf8) == "claude auth login\n" + checked + started)
         // Signed in since, Start is kitchen's own.
         runner.missing = nil
         await app.setRunning(team, true)

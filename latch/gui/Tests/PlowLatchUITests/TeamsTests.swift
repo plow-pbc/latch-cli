@@ -192,17 +192,12 @@ struct TeamsTests {
     }
 
     // Only plow's refusal of the folder stops a Start, not an older plow, or one gone since the app checked its tools.
-    // Nor does Terminal open, with Claude signed out.
-    @Test(arguments: ["failed", "usage", nil], [nil, Kitchen.Missing.claudeSignIn]) func aFolderPlowRefusesIsNotStarted(code: String?, missing: Kitchen.Missing?) async throws {
+    @Test(arguments: ["failed", "usage", nil]) func aFolderPlowRefusesIsNotStarted(code: String?) async throws {
         let runner = try Runner()
-        var kitchen = runner.kitchen, opened = 0
-        kitchen.missing = { missing }
-        let app = await app(kitchen)
-        app.open = { _ in opened += 1 }
+        let app = await app(runner.kitchen)
         runner.refusal = code.map { .failed(LatchFailure(code: $0, message: "A link.")) } ?? .unreachable("plow is gone.")
         await app.setRunning(try #require(app.teams?.first), true)
-        #expect(runner.runs.contains { $0.first == "open" } == (code != "failed" && missing == nil))
-        #expect(opened == (code != "failed" && missing != nil ? 1 : 0))
+        #expect(runner.runs.contains { $0.first == "open" } == (code != "failed"))
         #expect(app.teamFailure?.error.message == (code == "failed" ? "A link." : nil))
     }
 

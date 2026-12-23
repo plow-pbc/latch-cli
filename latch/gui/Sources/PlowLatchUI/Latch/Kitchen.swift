@@ -126,17 +126,14 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
-    /// Fails if plow refuses the team's latch folders; an older plow, or one gone since `missing` looked, doesn't.
-    func check(_ team: Team) async throws {
-        do { _ = try await run(ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd])) } catch let error as LatchError {
-            if error.code == "failed" { throw error }
-        }
-    }
-
     /// Starts a stopped team in the background, back with its saved
     /// conversations and queued work; it returns once the lead starts, not
     /// once it's ready, so a question Claude asks waits for Open in Terminal.
+    /// plow's refusal of its latch folders stops that; an older plow, or one gone since `missing` looked, doesn't.
     func start(_ team: Team) async throws {
+        do { _ = try await run(ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd])) } catch let error as LatchError {
+            if error.code == "failed" { throw error }
+        }
         _ = try await run(ToolRun(arguments: ["open", "--kitchen-id", team.id, "--resume", "--detach", "--no-wait"]))
     }
 
@@ -204,20 +201,24 @@ nonisolated struct Kitchen: Sendable {
     }, program: { try locate("kitchen") }, latch: latch) }
 
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
-    /// after Claude's own sign-in, then the team's start, as `start` does it.
-    func terminalScript(team: String, signingIn: Bool = false) throws -> URL {
-        let kitchen = Self.quote(try program().path), id = "--kitchen-id=\(Self.quote(team))"
-        let first = signingIn ? "claude auth login &&\n\(kitchen) open \(id) --resume --detach --no-wait >/dev/null &&\n" : ""
-        return try script(named: signingIn ? "\(team)-sign-in" : team, "\(first)exec \(kitchen) attach \(id)")
+    /// after Claude's own sign-in, then what `start` does, plow's check of the
+    /// folder included: it may have changed during the sign-in.
+    func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
+        let kitchen = Self.quote(try program().path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        return try script(!signingIn ? attach : """
+        claude auth login || exit
+        said=$(plow check-latch --team \(Self.quote(team.cwd)) 2>&1 >/dev/null)
+        [ $? = 1 ] && [ "$said" ] && { printf '%s' "$said" | /usr/bin/plutil -extract error.message raw - || printf '%s\\n' "$said"; exit 1; } >&2
+        \(kitchen) open \(id) --resume --detach --no-wait >/dev/null && \(attach)
+        """)
     }
 
     /// A script for Terminal: `plow setup` for a new team in `folder`, named
-    /// after it, its lead on the line with uid `line`, or on none. Named
-    /// apart, so one that waits on Terminal isn't removed by another.
+    /// after it, its lead on the line with uid `line`, or on none.
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
-        return try script(named: "plow-setup-\(UUID().uuidString)", """
+        return try script("""
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
         exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
         """)
@@ -225,9 +226,9 @@ nonisolated struct Kitchen: Sendable {
 
     /// `body` as a script Terminal runs on opening it, with the folders
     /// installers use first on PATH, since Terminal's may lack them. It
-    /// removes itself once started.
-    private func script(named name: String, _ body: String) throws -> URL {
-        let file = scripts.appending(path: "\(name).command")
+    /// removes itself once started, and no other that waits on Terminal.
+    private func script(_ body: String) throws -> URL {
+        let file = scripts.appending(path: "plow-\(UUID().uuidString).command")
         try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
