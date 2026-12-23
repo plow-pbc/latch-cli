@@ -15,6 +15,8 @@ nonisolated struct TerminalCommand: Equatable, Sendable {
 final class ProcessTerminal: TerminalView {
     private(set) var process: LocalProcess!
     var ended: () -> Void = {}
+    /// Called once it has gone from its window, and not to show elsewhere.
+    var left: (() -> Void)?
     /// Where text the program copies goes.
     var pasteboard = NSPasteboard.general
     private var keys: Any?
@@ -35,7 +37,7 @@ final class ProcessTerminal: TerminalView {
         // tmux won't attach from what it takes for one of its own panes.
         var environment = command.environment.filter { $0.key != "TMUX" }
         environment.merge(["TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": environment["LANG"] ?? "en_US.UTF-8"]) { $1 }
-        process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" })
+        process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" }, currentDirectory: environment["HOME"])
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -58,6 +60,23 @@ final class ProcessTerminal: TerminalView {
         process.terminate()
     }
 
+    /// Hangs up on everything it runs, as closing a Terminal window does.
+    func hangUp() {
+        ended = {}
+        let group = process.shellPid
+        // 0 would be the app's own group.
+        if group > 0 { kill(-group, SIGHUP) }
+    }
+
+    /// `hangUp`, returning once all of it has gone, made to after 5 seconds.
+    func hungUp() async {
+        let group = process.shellPid
+        hangUp()
+        guard group > 0 else { return }
+        for _ in 0..<100 where kill(-group, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        if kill(-group, 0) == 0 { kill(-group, SIGKILL) }
+    }
+
     /// Only a click gives it the keyboard: neither its window opening nor
     /// Tab may leave the next key going to a live agent.
     override var canBecomeKeyView: Bool { false }
@@ -67,7 +86,10 @@ final class ProcessTerminal: TerminalView {
         keys.map(NSEvent.removeMonitor)
         keys = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        guard let window else { return }
+        guard let window else {
+            Task { if self.window == nil { left?() } }
+            return
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(takeSize), name: NSWindow.didBecomeKeyNotification, object: window)
         // Shift-Return is a new line, as Claude reads Escape then Return.
         // SwiftTerm sends a plain Return, and its `keyDown` isn't open to
@@ -148,11 +170,16 @@ struct TeamTerminal: View {
     var body: some View {
         switch Result(catching: { try kitchen.attach(team) }) {
         case let .success(command):
-            TerminalScreen(command: command) {
-                ended = true
-                Task { await app.sessionEnded(team) }
+            Group {
+                if let held = app.attached[team.id] {
+                    HeldTerminal(terminal: held).onAppear {
+                        held.ended = over
+                        if !held.process.running { over() }
+                    }
+                } else {
+                    TerminalScreen(command: command, ended: over).id(attempt)
+                }
             }
-            .id(attempt)
             .padding(6)
             .background(Color(nsColor: ProcessTerminal.background))
             .accessibilityLabel("\(team.name)'s terminal")
@@ -160,7 +187,10 @@ struct TeamTerminal: View {
                 if ended {
                     VStack(spacing: 10) {
                         Text("Disconnected from \(team.name)").font(.headline)
-                        Button("Reconnect") { (ended, attempt) = (false, attempt + 1) }
+                        Button("Reconnect") {
+                            app.attached[team.id] = nil
+                            (ended, attempt) = (false, attempt + 1)
+                        }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.defaultAction)
                     }
@@ -171,5 +201,10 @@ struct TeamTerminal: View {
             }
         case let .failure(error): ErrorText(error: .from(error)).padding().frame(maxHeight: .infinity)
         }
+    }
+
+    private func over() {
+        ended = true
+        Task { await app.sessionEnded(team) }
     }
 }

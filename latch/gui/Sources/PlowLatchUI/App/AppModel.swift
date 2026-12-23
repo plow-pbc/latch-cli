@@ -855,10 +855,12 @@ final class AppModel {
     var selectedRow: String?
 
     /// The one picked, while it's listed (a team picked, in its agent's
-    /// row); else the first.
+    /// row; a setup's, in its team's); else the first.
     var shownRow: TeamRow? {
         let rows = rows
-        return selectedRow.flatMap { id in rows.first { $0.id == id || $0.team?.id == id } } ?? rows.first
+        return selectedRow.flatMap { id in
+            rows.first { $0.id == id || $0.team?.id == id } ?? team(in: id).flatMap { team in rows.first { $0.team?.id == team.id } }
+        } ?? rows.first
     }
 
     /// Agent Teams' rows, in its sections' order.
@@ -866,7 +868,8 @@ final class AppModel {
 
     /// Agent Teams' sections, a place each, none empty: the account's
     /// agents in Plow's order, each with the team on this Mac whose lead it
-    /// is (of several, the lowest kitchen id), then the other teams, by name.
+    /// is (of several, the lowest kitchen id), then those being set up that
+    /// kitchen doesn't list yet, then the other teams, by name.
     var teamSections: [(place: TeamRow.Place, rows: [TeamRow])] {
         let teams = teams ?? []
         let agentRows = (agents ?? []).map { agent in
@@ -874,9 +877,19 @@ final class AppModel {
         }
         let joined = Set(agentRows.compactMap(\.team?.id))
         let alone = teams.filter { !joined.contains($0.id) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        let byPlace = Dictionary(grouping: agentRows + alone.map(TeamRow.local), by: \.place)
+        let byPlace = Dictionary(grouping: agentRows + setups.filter { team(in: $0.folder) == nil }.map(TeamRow.setup) + alone.map(TeamRow.local), by: \.place)
         return TeamRow.Place.allCases.compactMap { place in byPlace[place].map { (place, $0) } }
     }
+
+    /// The teams being set up here, or started with Claude signed out, until
+    /// each is live or its row is closed.
+    var setups: [TeamSetup] = []
+    /// The terminals setups left to their teams, by team id.
+    var attached: [String: ProcessTerminal] = [:]
+    /// Asks whether to quit; a test answers it.
+    var askToQuit: (NSAlert) -> Bool = { $0.runModal() == .alertFirstButtonReturn }
+    /// Quits, asking first if need be; a test records it.
+    var quit: () -> Void = { NSApp.terminate(nil) }
 
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
@@ -900,6 +913,7 @@ final class AppModel {
                 listed[i].lead = teams?.first { $0.id == listed[i].id }?.lead ?? .starting
             }
             (teams, teamsError) = (listed, nil)
+            handOver()
         // What kitchen said before may no longer hold, as after a stop.
         case let .failure(error)?: (teams, teamsError) = (nil, error)
         }
@@ -934,16 +948,15 @@ final class AppModel {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
             guard running else { return try await kitchen.stop(team) }
             // What's missing shows in the page's bar instead.
-            if await self.teamNeeds() == nil { _ = try await self.start(team, with: kitchen) }
+            if await self.teamNeeds() == nil { try await self.start(team, with: kitchen) }
         }
     }
 
-    /// Starts `team` in the background or, with Claude signed out, in
-    /// Terminal, which signs in first; whether it's Terminal.
-    private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
-        let inTerminal = lastCheck == .claudeSignIn
-        if inTerminal { open(try kitchen.terminalScript(team, signingIn: true)) } else { try await kitchen.start(team) }
-        return inTerminal
+    /// Starts `team` in the background or, with Claude signed out, in its
+    /// row's terminal, which signs in first.
+    private func start(_ team: Team, with kitchen: Kitchen) async throws {
+        guard lastCheck == .claudeSignIn else { return try await kitchen.start(team) }
+        try setUp(team.cwd, starting: team) { try kitchen.terminalScript(team, signingIn: true) }
     }
 
     /// Runs a start, stop or close of `team`, one at a time, saying why it
@@ -989,20 +1002,20 @@ final class AppModel {
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
     /// running now, however it was when asked, restarts to take it up, then
-    /// Terminal shows the lead; any other takes it up when it starts.
+    /// its row shows the lead; any other takes it up when it starts.
     func giveLine(_ line: AgentLine, to team: Team) async throws {
         guard let kitchen else { return }
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
         await refreshTeams()
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
-        let restarted = await Self.result({ try await kitchen.stop(team); return try await self.start(team, with: kitchen) })
+        teamsBusy.insert(team.id)
+        let restarted = await Self.result({ try await kitchen.stop(team); try await self.start(team, with: kitchen) })
         await refreshTeams()
-        switch restarted {
-        case let .failure(error)?:
+        teamsBusy.remove(team.id)
+        if case let .failure(error)? = restarted {
             throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
-        case .success(true)?: break
-        default: openInTerminal(team)
         }
+        selectedRow = team.id
     }
 
     /// Where New Team and Give It a Line say what went wrong, for Console.
@@ -1106,6 +1119,7 @@ final class AppModel {
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
     /// removes its lead's agent, if it has one, freeing its line.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
+        if let setup = setup(for: team) { close(setup) }
         await changeTeam(team, "close") { kitchen in
             try await kitchen.close(team)
             if let agent { await removeAgent(agent) }
