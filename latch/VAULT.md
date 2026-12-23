@@ -271,7 +271,7 @@ its form, a lone field marked `username`, cards by their `cc-*` tokens,
 identities by theirs. A login suggestion uses the form's single usable
 submit button. With several, or without a form, latch suggests a button
 only if exactly one usable submit in the same group has the accessible
-name “Log in”, “Login”, “Sign in”, “Continue” or “Next”, ignoring case
+name “Log in”, “Login” or “Sign in”, ignoring case
 and surrounding whitespace. Otherwise the agent supplies `--press`.
 Cards and identities have no suggested button.
 A form with a masked card security code gets no login suggestion, even

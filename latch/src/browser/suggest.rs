@@ -598,7 +598,7 @@ fn press_of(controls: &[Control], group: &str) -> Option<String> {
     submits.retain(|c| {
         matches!(
             c.name.trim().to_ascii_lowercase().as_str(),
-            "log in" | "login" | "sign in" | "continue" | "next"
+            "log in" | "login" | "sign in"
         )
     });
     match submits.as_slice() {
@@ -899,8 +899,12 @@ mod tests {
         for c in &mut controls {
             c.form = None;
         }
+        for name in ["Continue", "Next"] {
+            controls[1].name = name.into();
+            assert_eq!(suggest(&login(), "o1", &controls[..2])[0].press, None);
+        }
         controls[1].name = "Log in with verification code".into();
-        for name in [" Log In ", "LOGIN", "Sign in", "Continue", "Next"] {
+        for name in [" Log In ", "LOGIN", "Sign in"] {
             controls[2].name = name.into();
             assert_eq!(
                 suggest(&login(), "o1", &controls)[0].press.as_deref(),
