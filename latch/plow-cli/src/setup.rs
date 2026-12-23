@@ -176,7 +176,9 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     let tools = Tools { kitchen, latch };
     claude_first_run_done(None)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
-        background::run(&folder, &tools, number.is_some(), !as_is)
+        // The host needs the Plow sign-in, skipped without a line.
+        let agent = number.is_some();
+        background::run(&folder, &tools, agent, agent && !as_is)
     })?;
     progress::log(&started.join("\n"));
     let back = come_back(&folder, &home, &tools.kitchen);

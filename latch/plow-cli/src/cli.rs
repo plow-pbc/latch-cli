@@ -97,7 +97,7 @@ pub struct SetupArgs {
     /// The agent's phone line: its uid or number, as `latch agents lines` lists them. If it's not free, setup lists the free ones and asks; an agent already in the folder keeps its own
     #[arg(long, conflicts_with = "no_line")]
     pub line: Option<String>,
-    /// A team without an agent: no phone line and no Plow sign-in. A folder that has an agent, or an unfinished one, is refused
+    /// A team without an agent: no phone line and no Plow sign-in, so latch's host isn't started. A folder that has an agent, or an unfinished one, is refused
     #[arg(long)]
     pub no_line: bool,
     /// Yes to installing what's missing, to using a folder that exists and to starting; not to trusting the folder

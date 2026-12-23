@@ -776,6 +776,10 @@ fn a_team_without_a_line_gets_no_agent_and_never_replaces_one() {
             assert!(!calls.contains(call), "{call}: {calls}");
         }
     }
+    // Nor without --tools-as-is: latch's host needs the Plow sign-in that a
+    // team without a line skips.
+    said(&mac.flagged(&["--folder", path, "--no-line", "--yes"]));
+    assert!(!mac.calls().contains("latch serve"), "{}", mac.calls());
     assert!(folder.join(".plow/agent.env").symlink_metadata().is_err());
     let real = folder.canonicalize().unwrap();
     let trusted = &mac.claude_config()["projects"][real.to_str().unwrap()];
