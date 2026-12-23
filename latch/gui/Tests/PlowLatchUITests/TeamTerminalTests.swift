@@ -155,10 +155,10 @@ final class TeamTerminalTests {
         let real = ["plow", "kitchen", "claude", "codex", "latch", "tmux"].filter { name in ["/usr/bin", "/bin"].contains { FileManager.default.fileExists(atPath: "\($0)/\(name)") } }
         try #require(real.isEmpty, "It would run this Mac's own programs.")
         try writeTool(tools.appending(path: "claude"), #"echo Paste code; read code; [ "$code" = good ] || { echo Bad code; exit 1; }"#)
-        // The sleep outlasts a hang-up.
+        // What it leaves behind outlasts a hang-up by a second.
         try writeTool(tools.appending(path: "plow"), #"""
             [ $1 = setup ] || exit 0
-            echo "$*" >> "$HOME/setups"; (trap '' HUP; exec sleep 1) & claude || exit
+            echo "$*" >> "$HOME/setups"; (trap '' HUP; while kill -0 $$; do sleep 0.1; done; sleep 1) 2>/dev/null & claude || exit
             mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach; echo Left
             """#)
         try writeTool(tools.appending(path: "kitchen"), #"case $1 in open) touch "$HOME/started";; attach) echo $$ >> "$HOME/attached"; echo session; while [ -e "$HOME/started" ]; do read -t 1 line && break; done;; esac"#)
@@ -284,11 +284,9 @@ final class TeamTerminalTests {
         #expect(app.setups.isEmpty && lines("setups").count == 1)
     }
 
-    // Closed, or run again, while Plow's own is still stopping, it doesn't
-    // open Terminal after all.
+    // Closed, or run again, while Plow's own stops, it doesn't open Terminal.
     @Test(arguments: [false, true]) func openInTerminalCanBeCalledOff(byClosing: Bool) async throws {
         let app = try await samson { Issue.record("opened \($0)") }, setup = try await create(app)
-        // Runs until it waits for Plow's own to go.
         let opening = Task.immediate { await app.openInTerminal(setup) }
         #expect(setup.state == .inTerminal)
         if byClosing { app.close(setup) } else { app.runAgain(setup) }
