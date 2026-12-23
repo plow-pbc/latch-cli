@@ -220,6 +220,12 @@ impl Mac {
         serde_json::from_slice(&config).unwrap()
     }
 
+    /// Where setup keeps the creates it hasn't finished.
+    fn unfinished(&self) -> std::path::PathBuf {
+        let private = self.home.path().join("Library/Application Support/Plow");
+        private.join("unfinished-setups")
+    }
+
     fn calls(&self) -> String {
         std::fs::read_to_string(self.home.path().join("calls")).unwrap_or_default()
     }
@@ -597,8 +603,8 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
 }
 
-// Someone else's files may be in it, a copied .plow included, so Claude
-// Code asks about it itself; the yes to using it is not one to trusting it.
+// Claude Code asks about it itself: the yes to using it is not one to
+// trusting it.
 #[test]
 fn a_folder_that_was_there_before_setup_is_not_trusted() {
     let mac = Mac::new(true);
@@ -624,8 +630,7 @@ fn anything_but_enter_at_the_handoff_makes_nothing() {
         for call in ["agents new", "kitchen open", "attach"] {
             assert!(!calls.contains(call), "{handoff:?} {call}: {calls}");
         }
-        let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
-        assert!(!pending.exists(), "{handoff:?}");
+        assert!(!mac.unfinished().exists(), "{handoff:?}");
     }
 }
 
@@ -642,8 +647,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
         assert!(!calls.contains(call), "{call}: {calls}");
     }
 
-    let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
-    assert!(!pending.exists(), "no create is pending either");
+    assert!(!mac.unfinished().exists(), "no create is pending either");
 
     // Then the number, yes to its folder, and Enter; a kitchen that waits
     // for Claude's first-run screens can't start it.
@@ -738,6 +742,13 @@ fn the_same_command_again_makes_no_second_agent() {
     mac.write("killed", "");
     assert!(!setup().status.success());
     let first = key().unwrap();
+    // Until it's done, the folder isn't ready for another agent.
+    let mut check = Command::new(env!("CARGO_BIN_EXE_plow"));
+    check.args(["install", "claude", "--files-only", "--check"]);
+    check.arg("--new-agent-folder").arg(&folder);
+    let check = check.env("HOME", mac.home.path()).output().unwrap();
+    let refused = String::from_utf8_lossy(&check.stderr).contains("hasn't finished");
+    assert!(refused, "{check:?}");
     std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
     // Then the agent is made, but its team can't start.
     mac.write("first-run", "");
@@ -766,6 +777,39 @@ fn the_same_command_again_makes_no_second_agent() {
     std::fs::remove_file(mac.fakes.path().join("line-held")).unwrap();
     said(&setup());
     assert_ne!(key().unwrap(), first);
+}
+
+// Setup keeps what it hasn't finished in Plow's own folder. One found in the
+// team's folder, as an older plow left it, may have made an agent already:
+// setup says so and makes none, with a line or without.
+#[test]
+fn an_unfinished_setup_in_the_folder_is_never_carried_on() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin");
+    let left = folder.join(".plow/setup.json");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    let saved = r#"{"key":"0123456789abcdef0123456789abcdef","line":"ln_9","name":"Wren"}"#;
+    std::fs::write(&left, saved).unwrap();
+    for flags in ["--line=ln_1 --yes", "--no-line --yes"] {
+        let out = mac.flagged(&folder, flags);
+        let calls = mac.calls();
+        assert!(
+            !calls.contains("agents new") && !calls.contains("kitchen open"),
+            "{calls}"
+        );
+        let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        let message = line["error"]["message"].as_str().unwrap();
+        assert!(message.contains(left.to_str().unwrap()) && message.contains("may have made"));
+        assert_eq!(std::fs::read_to_string(&left).unwrap(), saved);
+    }
+    // Once the person has looked and deleted it, setup makes the agent.
+    std::fs::remove_file(&left).unwrap();
+    said(&mac.flagged(&folder, "--line=ln_1 --yes"));
+    assert!(
+        mac.calls().contains("--name=robin --line ln_1"),
+        "{}",
+        mac.calls()
+    );
 }
 
 #[test]
@@ -801,9 +845,11 @@ fn a_team_without_a_line_gets_no_agent_and_never_replaces_one() {
         );
         assert!(!mac.calls().contains("kitchen open"), "{}", mac.calls());
     };
-    std::fs::write(folder.join(".plow/setup.json"), "{}").unwrap();
+    mac.write("killed", "");
+    assert!(!mac.flagged(&folder, "--line=ln_1 --yes").status.success());
     refused();
-    std::fs::remove_file(folder.join(".plow/setup.json")).unwrap();
+    std::fs::remove_dir_all(mac.unfinished()).unwrap();
+    std::fs::remove_file(folder.join(".plow/agent.env")).unwrap();
     std::fs::write(folder.join(".plow/agent.env"), "# plow-agent-uid: u1\n").unwrap();
     refused();
 }

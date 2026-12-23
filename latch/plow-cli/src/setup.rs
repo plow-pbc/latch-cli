@@ -152,15 +152,12 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     let kitchen = KITCHEN.ensure(kitchen, as_is, &mut unfinished, |_, _| add_tmux())?;
     progress::heading("Claude");
     claude_signed_in(&claude)?;
-    let folders = Folders {
-        root: home.join("Plow/agents"),
-        store: home.join("Library/Application Support/Plow/agents"),
-    };
+    let folders = Folders::of(&home);
     let created = &mut |folder: &Path| claude_first_run_done(Some(folder));
     let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
     let (folder, name, number) = if asked.no_line {
         progress::heading("Your team");
-        let (folder, name) = new_agent::team(&folders, asked, input, out, created)?;
+        let (folder, name) = new_agent::team(&latch, &folders, asked, input, out, created)?;
         (folder, name, None)
     } else {
         progress::heading("Plow");
@@ -655,8 +652,7 @@ fn claude_config(home: &Path) -> PathBuf {
 /// Claude Code's first-run questions, answered ahead for an agent's or
 /// team's session: onboarding is done, and the text style is Claude Code's
 /// default where none was chosen. `created`, a folder plow has just made in
-/// ~/Plow/agents, is trusted too. Any other folder can hold someone else's
-/// files, a copied `.plow` among them, so Claude Code asks about it.
+/// ~/Plow/agents, is trusted too; Claude Code asks about any other.
 pub(crate) fn claude_first_run_done(created: Option<&Path>) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
     let real = created.map(Path::canonicalize).transpose();

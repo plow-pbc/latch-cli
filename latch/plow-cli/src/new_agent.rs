@@ -14,9 +14,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::cli::SetupArgs;
-use crate::failure::{FAILED, Failure, code::outcome_unknown as OUTCOME_UNKNOWN};
+use crate::failure::{FAILED, Failure, NEEDS_SETUP, code::outcome_unknown as OUTCOME_UNKNOWN};
 
 /// An agent with its folder ready.
 #[derive(Debug)]
@@ -33,6 +34,28 @@ pub struct Folders {
     /// Their credentials, shared with the Mac app: a folder a host's workers
     /// can't read, each in a folder of its own.
     pub store: PathBuf,
+    /// The creates not known to have finished, a file for each agent's folder.
+    pub unfinished: PathBuf,
+}
+
+impl Folders {
+    pub fn of(home: &Path) -> Folders {
+        let private = home.join("Library/Application Support/Plow");
+        Folders {
+            root: home.join("Plow/agents"),
+            store: private.join("agents"),
+            unfinished: private.join("unfinished-setups"),
+        }
+    }
+
+    /// Where the create for the agent in `folder` is kept until it finishes,
+    /// by the folder's real path.
+    fn pending_file(&self, folder: &Path) -> Result<PathBuf, Failure> {
+        let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
+        let hash = Sha256::digest(real.as_os_str().as_encoded_bytes());
+        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+        Ok(self.unfinished.join(format!("{hash}.json")))
+    }
 }
 
 /// A create sent but not known to have finished, kept until the credential
@@ -98,20 +121,23 @@ pub fn make(
     let (name, folder) = choose(&folders.root, asked, "agent", &default, input, out)?;
     let home = folder.join(".plow");
     let env = home.join("agent.env");
-    let pending_file = home.join("setup.json");
     let _lock = claim(&folders.root, &folder, created)?;
+    let pending_file = folders.pending_file(&folder)?;
     clear_dead(&env, &folders.store)?;
     if credential(&env)? {
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
-            finish_create(&folder)?;
+            finish_create(&folder, &pending_file)?;
         }
         let agent = existing(latch, folder, &env)?;
         ready(&agent, false, input)?;
         return Ok(agent);
     }
+    if !pending_file.exists() {
+        none_left_in(&folder, latch)?;
+    }
     loop {
-        let saved = pending(&folder);
+        let saved = pending(&pending_file);
         let resumed = saved.is_some();
         let pending = match saved {
             Some(pending) => pending,
@@ -141,7 +167,9 @@ pub fn make(
         };
         if !resumed {
             let json = serde_json::to_vec(&pending).expect("serializes");
-            crate::replace_file(&pending_file, &json).map_err(|err| failed(&pending_file, err))?;
+            fs::create_dir_all(&folders.unfinished)
+                .and_then(|()| crate::replace_file(&pending_file, &json))
+                .map_err(|err| failed(&pending_file, err))?;
         }
         // The link first, so a credential saved as setup stops is found. One
         // there by now leads nowhere: a refused create's. Each try has a new
@@ -154,7 +182,9 @@ pub fn make(
         fs::File::open(&pending_file)
             .and_then(|file| file.sync_all())
             .map_err(|err| failed(&pending_file, err))?;
-        crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
+        for dir in [&folders.unfinished, &home] {
+            crate::sync_dirs(dir).map_err(|err| failed(dir, err))?;
+        }
         let greeting = format!(
             "Hey! I'm {}, your new agent. You can text me here anytime.",
             pending.name
@@ -185,7 +215,7 @@ pub fn make(
             });
         let failure = match made {
             Ok(made) => {
-                finish_create(&folder)?;
+                finish_create(&folder, &pending_file)?;
                 let agent = Agent {
                     folder,
                     name: text(&made, "/agent/name"),
@@ -251,6 +281,7 @@ pub fn make(
 /// ready, as `make` does for an agent's; one that has an agent, or an
 /// unfinished one, is refused.
 pub fn team(
+    latch: &Path,
     folders: &Folders,
     asked: &SetupArgs,
     input: &mut impl BufRead,
@@ -259,10 +290,9 @@ pub fn team(
 ) -> Result<(PathBuf, String), Failure> {
     let (name, folder) = choose(&folders.root, asked, "team", "Team", input, out)?;
     let _lock = claim(&folders.root, &folder, created)?;
-    let home = folder.join(".plow");
-    let env = home.join("agent.env");
-    let unfinished = home.join("setup.json").exists();
-    let taken = unfinished || {
+    none_left_in(&folder, latch)?;
+    let env = folder.join(".plow/agent.env");
+    let taken = folders.pending_file(&folder)?.exists() || {
         clear_dead(&env, &folders.store)?;
         credential(&env)?
     };
@@ -321,8 +351,7 @@ fn choose(
 
 /// Makes `folder` if it's missing, with its `.plow`, and holds it for this
 /// setup until the lock returned is dropped, so none replaces another's
-/// pending create. `created` is told of one made in `root`, plow's own; one
-/// made elsewhere can be inside someone else's checkout.
+/// pending create. `created` is told of one made in `root`, plow's own.
 fn claim(
     root: &Path,
     folder: &Path,
@@ -382,17 +411,32 @@ fn uid(env: &Path) -> Result<String, Failure> {
     Ok(uid.trim().to_string())
 }
 
-/// Ends the create pending in `folder`, whose credential latch saved
+/// Stops at a create an older plow left unfinished in `folder` itself: it may
+/// have made an agent, and only the person can say. Setup goes on only from
+/// what it keeps itself.
+fn none_left_in(folder: &Path, latch: &Path) -> Result<(), Failure> {
+    let left = folder.join(".plow/setup.json");
+    if left.symlink_metadata().is_err() {
+        return Ok(());
+    }
+    let check = format!("{} agents", crate::setup::quoted(latch));
+    let message = format!(
+        "{} is from a setup that didn't finish, which may have made an agent and taken a number. Look for it with {check} and remove it if you don't want it. Then delete that file and run plow setup again",
+        left.display()
+    );
+    Err(Failure::new(NEEDS_SETUP, message).next(&check))
+}
+
+/// Ends the create pending for `folder`, whose credential latch saved
 /// (`seed`). The credential's entry and its record are on disk before the
 /// pending create, the key that recovers them, goes.
-fn finish_create(folder: &Path) -> Result<(), Failure> {
+fn finish_create(folder: &Path, pending_file: &Path) -> Result<(), Failure> {
     seed(folder)?;
-    let home = folder.join(".plow");
-    let env = home.join("agent.env");
+    let env = folder.join(".plow/agent.env");
     env.canonicalize()
         .and_then(|kept| crate::sync_dirs(kept.parent().expect("a file in a folder")))
         .map_err(|err| failed(&env, err))?;
-    let _ = fs::remove_file(home.join("setup.json"));
+    let _ = fs::remove_file(pending_file);
     Ok(())
 }
 
@@ -406,6 +450,7 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
+    let folders = Folders::of(&std::env::home_dir().unwrap_or_default());
     if !check {
         // A team without a line has no credential, and nothing to receive.
         let agent = credential(&folder.join(".plow/agent.env"))?;
@@ -415,7 +460,9 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
         crate::background::write_kitchen_json(folder, agent)?;
         // Not worth failing for: Claude Code asks instead.
         let _ = crate::setup::claude_first_run_done(None);
-    } else if folder.join(".plow").join("setup.json").exists() {
+    } else if folder.join(".plow/setup.json").exists()
+        || folders.pending_file(folder).is_ok_and(|file| file.exists())
+    {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",
             folder.display()
@@ -510,8 +557,8 @@ fn slug(name: &str) -> String {
     words.collect::<Vec<_>>().join("-")
 }
 
-fn pending(folder: &Path) -> Option<Pending> {
-    serde_json::from_slice(&fs::read(folder.join(".plow/setup.json")).ok()?).ok()
+fn pending(file: &Path) -> Option<Pending> {
+    serde_json::from_slice(&fs::read(file).ok()?).ok()
 }
 
 fn random() -> String {
@@ -622,7 +669,13 @@ esac
         Folders {
             root: dir.join("agents"),
             store: dir.join("store"),
+            unfinished: dir.join("unfinished"),
         }
+    }
+
+    /// The creates setup has yet to finish.
+    fn unfinished(dir: &Path) -> usize {
+        fs::read_dir(dir.join("unfinished")).map_or(0, |files| files.count())
     }
 
     fn run(dir: &Path, answers: &str) -> (Result<Agent, Failure>, String) {
@@ -682,7 +735,7 @@ esac
             ),
             "{create}"
         );
-        assert!(!made.folder.join(".plow/setup.json").exists());
+        assert_eq!(unfinished(dir.path()), 0);
         // The preselected number, taken by Enter, isn't always the same.
         let latch = fake_latch(dir.path());
         let picks: std::collections::HashSet<String> = (0..32)
@@ -813,18 +866,14 @@ esac
         assert_eq!(made.name, "Robin");
         assert_eq!(creates(dir.path()).len(), 1, "only Sam's");
 
-        // A link where the pending create goes is replaced; one where the
-        // lock goes is refused. Either way its target is untouched.
+        // A link where the lock goes is refused, its target untouched.
         let outside = dir.path().join("outside");
-        fs::write(&outside, "not json").unwrap();
-        for (name, file, succeeds) in [("Tom", "setup.json", true), ("Ann", "setup.lock", false)] {
-            let home = dir.path().join("agents").join(slug(name)).join(".plow");
-            fs::create_dir_all(&home).unwrap();
-            std::os::unix::fs::symlink(&outside, home.join(file)).unwrap();
-            let (made, _) = run(dir.path(), &format!("\n{name}\ny\n"));
-            assert_eq!(made.is_ok(), succeeds, "{file}");
-            assert_eq!(fs::read_to_string(&outside).unwrap(), "not json");
-        }
+        fs::write(&outside, "theirs").unwrap();
+        let home = dir.path().join("agents/ann/.plow");
+        fs::create_dir_all(&home).unwrap();
+        std::os::unix::fs::symlink(&outside, home.join("setup.lock")).unwrap();
+        assert!(run(dir.path(), "\nAnn\ny\n").0.is_err());
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "theirs");
         assert_eq!(
             fs::read_to_string(&env).unwrap(),
             "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
@@ -835,7 +884,7 @@ esac
         fs::create_dir_all(&home).unwrap();
         std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
         assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
-        assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
+        assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
     }
 
     #[test]
@@ -852,7 +901,7 @@ esac
         fs::create_dir_all(kept.parent().unwrap()).unwrap();
         fs::write(&kept, "PLOW_AGENT_TOKEN=t\n# plow-agent-uid: u1\n").unwrap();
         assert_eq!(run(dir.path(), "\nRobin\ny\n").0.unwrap().name, "Robin");
-        assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 1);
+        assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
     }
 
     #[test]
