@@ -51,14 +51,12 @@ struct Line {
 /// `ready` has the agent, whether it is new, and the input: after each
 /// number the person picks and before latch makes the agent with it, so
 /// nothing texts them until it returns; otherwise before the agent is
-/// returned. `created` has the folder as soon as this makes it, and never
-/// one that was already there.
+/// returned.
 pub fn make(
     latch: &Path,
     root: &Path,
     input: &mut impl BufRead,
     out: &mut impl Write,
-    created: &mut dyn FnMut(&Path) -> Result<(), Failure>,
     ready: &mut Ready,
 ) -> Result<Agent, Failure> {
     // The number first, so its persona's name can be the agent's. With
@@ -95,13 +93,6 @@ pub fn make(
     let home = folder.join(".plow");
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
-    fs::create_dir_all(root).map_err(|err| failed(root, err))?;
-    // Whether it's new is what making it says, not an earlier look.
-    match fs::create_dir(&folder) {
-        Ok(()) => created(&folder)?,
-        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(failed(&folder, err)),
-    }
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
     // One setup per folder at a time, so none replaces another's pending
     // create; held until this one returns.
@@ -288,7 +279,7 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 /// as setup writes them, and its first session there delivers (`seed`);
 /// for a folder with no credential, the `.kitchen.json` alone. Either has
 /// Claude Code's first-run questions answered as setup does, but for trust
-/// in the folder, which was there before plow.
+/// in the folder, which can hold someone else's files.
 /// With `check`, before the agent is made, it writes nothing, and fails
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
@@ -506,7 +497,6 @@ esac
             &dir.join("agents"),
             &mut answers.as_bytes(),
             &mut out,
-            &mut |_| Ok(()),
             &mut |_, _, _| Ok(()),
         );
         (made, String::from_utf8(out).unwrap())
@@ -643,7 +633,6 @@ esac
             &dir.path().join("agents"),
             &mut &b"\nrobin\ny\n"[..],
             &mut Vec::new(),
-            &mut |_| Ok(()),
             &mut |_, made, _| {
                 handed.push(made);
                 Ok(())

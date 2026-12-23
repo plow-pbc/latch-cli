@@ -157,12 +157,11 @@ fn run() -> Result<(), Failure> {
         &home.join("Plow/agents"),
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
-        &mut |folder| claude_first_run_done(Some(folder)),
         &mut |agent, made, input| handoff(agent, made, &home, &kitchen, input),
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
-    claude_first_run_done(None)?;
+    claude_first_run_done(Some(&agent.folder))?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
     })?;
@@ -617,14 +616,12 @@ fn claude_config(home: &Path) -> PathBuf {
 
 /// Claude Code's first-run questions, answered ahead for an agent's or
 /// team's session: onboarding is done, and the text style is Claude Code's
-/// default where none was chosen. `created`, a folder plow has just made in
-/// ~/Plow/agents, is trusted too. Any other folder can hold someone else's
-/// files, a copied `.plow` among them, so Claude Code asks about it.
-pub(crate) fn claude_first_run_done(created: Option<&Path>) -> Result<(), Failure> {
+/// default where none was chosen. `trusted`, if given, is trusted too.
+pub(crate) fn claude_first_run_done(trusted: Option<&Path>) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
-    let real = created.map(Path::canonicalize).transpose();
+    let real = trusted.map(Path::canonicalize).transpose();
     let real = real.map_err(|e| {
-        Failure::new(FAILED, "Can't find the new folder.".into()).detail("cause", e.to_string())
+        Failure::new(FAILED, "Can't find the agent's folder.".into()).detail("cause", e.to_string())
     })?;
     answer_first_run(&claude_config(&home), real.as_deref())
 }

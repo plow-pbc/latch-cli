@@ -283,9 +283,9 @@ fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::pro
 }
 
 // A new team meets Claude Code's first-run questions answered, as plow
-// setup's agent does, keeping what the person chose. Its folder was there
-// before plow, so it's never trusted, wherever it is. A config that can't
-// be changed is left alone.
+// setup's agent does, keeping what the person chose. Its folder can hold
+// someone else's files, so it's never trusted, wherever it is. A config
+// that can't be changed is left alone.
 #[test]
 fn a_new_team_has_claudes_first_run_answered() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
