@@ -277,8 +277,9 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 /// For an agent just made in `folder` other than by setup, its credential
 /// in the folder's `.plow`: the folder's `.kitchen.json` and plow's plugin,
 /// as setup writes them, and its first session there delivers (`seed`);
-/// for a folder with no credential, the `.kitchen.json` alone. ~/Plow/agents,
-/// if the folder is in it, is trusted in Claude Code.
+/// for a folder with no credential, the `.kitchen.json` alone. Either has
+/// Claude Code's first-run questions answered as setup does, but for trust
+/// in the folder, which can hold someone else's files.
 /// With `check`, before the agent is made, it writes nothing, and fails
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
@@ -290,8 +291,8 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
             seed(folder)?;
         }
         crate::background::write_kitchen_json(folder, agent)?;
-        // Not worth failing for: Claude Code asks about the folder instead.
-        let _ = crate::setup::trust_agents_folder(folder);
+        // Not worth failing for: Claude Code asks instead.
+        let _ = crate::setup::claude_first_run_done(None);
     } else if folder.join(".plow").join("setup.json").exists() {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",
