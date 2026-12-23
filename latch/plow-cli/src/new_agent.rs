@@ -5,8 +5,7 @@
 //! agent's line greets them, and its credential lands in the app's private
 //! folder, which the agent's `ROOT/<slug>/.plow/agent.env` links to. Safe to
 //! rerun: an unfinished create is replayed with its key, and an agent's
-//! credential is never overwritten. A latch stopped mid-create leaves its
-//! temporary file, which the person moves aside before the replay.
+//! credential is never overwritten.
 
 use std::fs;
 use std::io::{BufRead, Write};
@@ -17,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::cli::SetupArgs;
-use crate::failure::{FAILED, Failure, NEEDS_SETUP, code::outcome_unknown as OUTCOME_UNKNOWN};
+use crate::failure::{FAILED, Failure, code::outcome_unknown as OUTCOME_UNKNOWN};
 
 /// An agent with its folder ready.
 #[derive(Debug)]
@@ -32,7 +31,7 @@ pub struct Folders {
     /// The agents' own folders, unless one is named.
     pub root: PathBuf,
     /// Their credentials, shared with the Mac app: a folder a host's workers
-    /// can't read, each in one named by its create's key.
+    /// can't read, each in a folder of its own.
     pub store: PathBuf,
 }
 
@@ -133,9 +132,8 @@ pub fn make(
                     number,
                 };
                 ready(&picked, true, input)?;
-                let key = format!("{:032x}", rand::random::<u128>());
                 Pending {
-                    key,
+                    key: random(),
                     line,
                     name: name.clone(),
                 }
@@ -146,8 +144,9 @@ pub fn make(
             crate::replace_file(&pending_file, &json).map_err(|err| failed(&pending_file, err))?;
         }
         // The link first, so a credential saved as setup stops is found. One
-        // there by now leads nowhere: a refused create's.
-        let kept = folders.store.join(&pending.key).join("agent.env");
+        // there by now leads nowhere: a refused create's. Each try has a new
+        // folder: a latch stopped mid-create leaves its own file in the last.
+        let kept = folders.store.join(random()).join("agent.env");
         let _ = fs::remove_file(&env);
         std::os::unix::fs::symlink(&kept, &env).map_err(|err| failed(&env, err))?;
         // On disk before Plow is asked, a resumed run's too: the key is how a
@@ -242,16 +241,6 @@ pub fn make(
                 return Err(
                     Failure::new(OUTCOME_UNKNOWN, message.into()).next(&crate::setup::again())
                 );
-            }
-            // With no credential there, what latch found is its own temporary
-            // file, left by a latch stopped mid-create.
-            "credential_file_exists" if !kept.exists() => {
-                let message = format!(
-                    "An earlier setup of {} was interrupted. Once no plow setup and no `latch agents new` for it is running, move aside {} and run plow setup again with the same name, within 24 hours of that setup",
-                    folder.display(),
-                    kept.with_file_name(".agent.env.latch-new").display()
-                );
-                return Err(Failure::new(NEEDS_SETUP, message));
             }
             _ => return Err(failure),
         }
@@ -522,11 +511,11 @@ fn slug(name: &str) -> String {
 }
 
 fn pending(folder: &Path) -> Option<Pending> {
-    let saved = fs::read(folder.join(".plow/setup.json")).ok()?;
-    let pending: Pending = serde_json::from_slice(&saved).ok()?;
-    // The key names a folder: only one setup makes, never a path.
-    let ours = !pending.key.is_empty() && pending.key.bytes().all(|b| b.is_ascii_hexdigit());
-    ours.then_some(pending)
+    serde_json::from_slice(&fs::read(folder.join(".plow/setup.json")).ok()?).ok()
+}
+
+fn random() -> String {
+    format!("{:032x}", rand::random::<u128>())
 }
 
 /// One line of the person's answer, trimmed; their input ending stops setup.
@@ -764,10 +753,6 @@ esac
         let (busy, _) = run(dir.path(), "\nrobin\ny\n");
         assert!(busy.unwrap_err().message.contains("another plow setup"));
         drop(lock);
-        // An interrupted latch's temporary file is the person's to move aside.
-        fs::write(dir.path().join("fail"), "credential_file_exists 2").unwrap();
-        let (stuck, _) = run(dir.path(), "\nrobin\ny\n");
-        assert!(stuck.unwrap_err().message.contains(".agent.env.latch-new"));
         // A line gone from the list keeps the key: the agent may exist.
         fs::write(dir.path().join("fail"), "no_such_line 2").unwrap();
         let (gone, _) = run(dir.path(), "\nrobin\ny\n");
@@ -803,8 +788,13 @@ esac
             .collect();
         assert_eq!(records, [r#"{"cursors":{}}"#]);
         let creates = creates(dir.path());
-        assert_eq!(creates.len(), 4);
-        assert!(creates.iter().all(|create| *create == creates[0]));
+        assert_eq!(creates.len(), 3);
+        let asked = |create: &str| create.split("--name=").nth(1).unwrap().to_string();
+        assert!(
+            creates
+                .iter()
+                .all(|create| asked(create) == asked(&creates[0]))
+        );
     }
 
     #[test]
@@ -863,16 +853,6 @@ esac
         fs::write(&kept, "PLOW_AGENT_TOKEN=t\n# plow-agent-uid: u1\n").unwrap();
         assert_eq!(run(dir.path(), "\nRobin\ny\n").0.unwrap().name, "Robin");
         assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 1);
-
-        // Its agent removed, credential and all, the folder takes a new one,
-        // and a saved create whose key is a path is not one setup made.
-        fs::remove_file(&kept).unwrap();
-        let planted = r#"{"key": "../../planted", "line": "ln_1", "name": "Robin"}"#;
-        fs::write(home.join("setup.json"), planted).unwrap();
-        run(dir.path(), "\nRobin\ny\n").0.unwrap();
-        let replaced = fs::read_link(&env).unwrap();
-        assert!(replaced.is_file() && replaced != kept);
-        assert!(!replaced.to_str().unwrap().contains("planted"));
     }
 
     #[test]

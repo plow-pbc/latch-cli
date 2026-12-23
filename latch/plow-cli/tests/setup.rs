@@ -11,7 +11,9 @@ use sha2::Digest;
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`, or
 /// that it updated nothing; it fails while `$FAKES/update-fails` exists),
 /// and signs Claude in, unless `$FAKES/no-login` exists; its requests
-/// fail while `ANTHROPIC_API_KEY` is set. As latch it is signed in to Plow, has one free number, Elm's, and makes agents
+/// fail while `ANTHROPIC_API_KEY` is set. While `$FAKES/killed` exists its
+/// latch stops as it makes an agent, its temporary file left behind; while
+/// `$FAKES/line-held` does, no number is free. As latch it is signed in to Plow, has one free number, Elm's, and makes agents
 /// whose greeting is sent; as latch or kitchen it starts and attaches, noting
 /// the folder, failing to while `$FAKES/no-tty` exists. As kitchen it can
 /// start without waiting for the sous, unless `$FAKES/old-kitchen` exists;
@@ -32,11 +34,14 @@ case "$1 $2" in
     [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
   "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
-  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","name":"Elm","available":true}]}' ;;
+  "agents lines") [ -e "$FAKES/line-held" ] && free=false || free=true
+    echo '{"lines":[{"uid":"ln_1","number":"+15550000001","name":"Elm","available":'$free'}]}' ;;
   "agents new")
     for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
     while [ "$1" != --credential-file ]; do shift; done
     mkdir -p "${2%/*}"
+    if [ -e "${2%/*}/.agent.env.latch-new" ]; then echo '{"error":{"code":"credential_file_exists"}}' >&2; exit 2; fi
+    if [ -e "$FAKES/killed" ]; then : > "${2%/*}/.agent.env.latch-new"; exit 1; fi
     printf 'PLOW_AGENT_TOKEN=secret
 # plow-agent-uid: u1
 ' > "$2"
@@ -204,7 +209,8 @@ impl Mac {
     /// Setup given `folder` and `flags`, and nothing to read an answer from.
     fn flagged(&self, folder: &Path, flags: &str) -> Output {
         let mut setup = self.command();
-        setup.arg("--folder").arg(folder).args(flags.split(' '));
+        setup.arg(format!("--folder={}", folder.display()));
+        setup.args(flags.split(' '));
         self.answer(&mut setup, "")
     }
 
@@ -671,9 +677,9 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
 fn flags_answer_every_question_setup_asks() {
     let mac = Mac::new(true);
     let folder = mac.home.path().join("code/robin hood");
-    let flags = "--name Robin --line ln_1 --yes --tools-as-is";
+    let flags = "--name=-Robin --line=ln_1 --yes --tools-as-is";
     let first = said(&mac.flagged(&folder, flags));
-    assert!(first.contains("Text Robin at +15550000001"), "{first}");
+    assert!(first.contains("Text -Robin at +15550000001"), "{first}");
     for asked in [
         "Install them now?",
         "Enter option",
@@ -683,7 +689,7 @@ fn flags_answer_every_question_setup_asks() {
         assert!(!first.contains(asked), "{asked}: {first}");
     }
     let calls = mac.calls();
-    assert!(calls.contains("--name=Robin --line ln_1"), "{calls}");
+    assert!(calls.contains("--name=-Robin --line ln_1"), "{calls}");
     assert!(calls.contains("attached in "), "{calls}");
     assert!(!calls.contains("latch serve"), "{calls}");
     // Its credential is out of the folder, which only links to it, and out
@@ -709,8 +715,57 @@ fn flags_answer_every_question_setup_asks() {
     let out = mac.flagged(&folder, flags);
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
     let next = line["error"]["next"].as_str().unwrap();
-    let again = format!("setup --folder '{}' {flags}", folder.display());
+    let folder = folder.display();
+    let again =
+        format!("setup '--folder={folder}' '--name=-Robin' '--line=ln_1' --yes --tools-as-is");
     assert!(next.ends_with(&again), "{line}");
+}
+
+// Rerun, the app's command goes on from wherever it stopped: one agent, on
+// the one line it was given, which by then the agent itself holds.
+#[test]
+fn the_same_command_again_makes_no_second_agent() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("Plow/agents/robin");
+    let setup = || mac.flagged(&folder, "--name=Robin --line=ln_1 --yes --tools-as-is");
+    let key = || {
+        let calls = mac.calls();
+        let create = calls.lines().find(|call| call.contains("agents new"));
+        let key = create.and_then(|create| create.split("--idempotency-key ").nth(1));
+        key.map(|key| key.split(' ').next().unwrap().to_string())
+    };
+    // Terminal closed as latch makes the agent: asked again with its key.
+    mac.write("killed", "");
+    assert!(!setup().status.success());
+    let first = key().unwrap();
+    std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
+    // Then the agent is made, but its team can't start.
+    mac.write("first-run", "");
+    mac.write("old-kitchen", "");
+    assert!(!setup().status.success());
+    assert_eq!(key().unwrap(), first);
+    std::fs::remove_file(mac.fakes.path().join("first-run")).unwrap();
+    mac.write("line-held", "");
+    said(&setup());
+    assert_eq!(key(), None, "{}", mac.calls());
+
+    // The app's Remove Agent finds the credential by the uid it names, one
+    // folder down in its store, and deletes both; the same command then
+    // makes a new agent.
+    let store = mac
+        .home
+        .path()
+        .join("Library/Application Support/Plow/agents");
+    let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
+    assert_eq!(kept.parent().unwrap().parent().unwrap(), store);
+    assert_eq!(kept.file_name().unwrap(), "agent.env");
+    let named = std::fs::read_to_string(&kept).unwrap();
+    assert!(named.contains("# plow-agent-uid: u1"), "{named}");
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::remove_dir(kept.parent().unwrap()).unwrap();
+    std::fs::remove_file(mac.fakes.path().join("line-held")).unwrap();
+    said(&setup());
+    assert_ne!(key().unwrap(), first);
 }
 
 #[test]
