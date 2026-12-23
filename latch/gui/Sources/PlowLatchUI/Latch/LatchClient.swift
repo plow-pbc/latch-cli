@@ -112,8 +112,8 @@ nonisolated protocol LatchClient: Sendable {
     func agentLines() async throws -> [AgentLine]
     /// `latch agents new --own`: an agent you run, on `line`, its
     /// credential written to `credentialFile`; `greeting` is its first text
-    /// to its owner.
-    func newOwnAgent(name: String, line: String, greeting: String?, credentialFile: String) async throws -> AgentsList.Agent
+    /// to its owner. Asked again with the same `key`, it's the same agent.
+    func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent
 }
 
 extension LatchClient {
@@ -368,8 +368,8 @@ nonisolated struct LiveLatchClient: LatchClient {
         try decode(AgentLines.self, try await run(["agents", "lines"])).lines
     }
 
-    func newOwnAgent(name: String, line: String, greeting: String?, credentialFile: String) async throws -> AgentsList.Agent {
-        let arguments = ["agents", "new", "--own", "--name", name, "--line", line, "--credential-file", credentialFile]
+    func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
+        let arguments = ["agents", "new", "--own", "--name", name, "--line", line, "--credential-file", credentialFile, "--idempotency-key", key]
             + (greeting.map { ["--greeting", $0] } ?? [])
         return try decode(NewAgentAnswer.self, try await run(arguments)).agent
     }

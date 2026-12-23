@@ -16,10 +16,10 @@ final class TeamActionsTests {
         private let calls = Mutex<[String]>([])
         var said: [String] { calls.withLock { $0 } }
         var refusesRemoval = false
-        /// The account has no phone number or Apple ID to greet.
-        var noTextHandle = false
-        /// The greeting each agent was made with.
-        private(set) var greetings: [String?] = []
+        /// The codes its first tries to make an agent fail with, in turn.
+        var refusals: [String] = []
+        /// The greeting and key of each try.
+        private(set) var asks: [(greeting: String?, key: String)] = []
         /// Another agent in the account, made outside the app.
         var other: String?
         var lines = [AgentLine(uid: "ln_1", number: "+15550000005", name: "Maple", available: true),
@@ -34,9 +34,9 @@ final class TeamActionsTests {
         var reading: (@Sendable () async -> Void)?
         func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
         /// Its credential file names the agent, as latch's does.
-        func newOwnAgent(name: String, line: String, greeting: String?, credentialFile: String) async throws -> AgentsList.Agent {
-            if noTextHandle, greeting != nil { throw LatchError.failed(LatchFailure(code: "no_text_handle", message: "leave out --greeting")) }
-            greetings.append(greeting)
+        func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
+            asks.append((greeting, key))
+            if !refusals.isEmpty { throw LatchError.failed(LatchFailure(code: refusals.removeFirst(), message: "")) }
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
             try FileManager.default.createDirectory(atPath: (credentialFile as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try "PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: a9\n".write(toFile: credentialFile, atomically: true, encoding: .utf8)
@@ -97,6 +97,7 @@ final class TeamActionsTests {
         kitchen.credentials = URL(filePath: "\(folder)/credentials")
         let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: still)
         app.open = { [unowned self] in opened.append($0) }
+        app.agentRetryDelay = .zero
         return app
     }
 
@@ -123,10 +124,17 @@ final class TeamActionsTests {
     }
 
     // Its agent is made with its credential in the folder, and plow makes
-    // the folder ready, before kitchen opens the team.
-    @Test func aNewTeamWithALineGetsItsAgentBeforeItOpens() async throws {
+    // the folder ready, before kitchen opens the team. The agent greets its
+    // owner, unless the account has nowhere to text one; an answer lost or
+    // still coming is asked for again, by the same key.
+    @Test(arguments: [[], ["no_text_handle"], ["outcome_unknown", "create_in_flight"]])
+    func aNewTeamWithALineGetsItsAgentBeforeItOpens(refusals: [String]) async throws {
+        latch.refusals = refusals
         let team = "\(folder)/research"
         try await app.newTeam(in: team, line: latch.lines[0])
+        let hello = "Hey! I'm research, your new agent. You can text me here anytime."
+        #expect(latch.asks.map(\.greeting) == refusals.map { _ in hello } + [refusals == ["no_text_handle"] ? nil : hello])
+        #expect(Set(latch.asks.map(\.key)).count == 1)
         #expect(latch.said == ["new research ln_1 \(try kept(team))"])
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
         // The credential's folder is ignored by git, as the folder may be a
@@ -140,17 +148,11 @@ final class TeamActionsTests {
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
 
-    // The agent's line greets the owner, as plow setup's does; an account
-    // with nowhere to text one still gets its agent.
-    @Test(arguments: [false, true], [false, true]) func anAgentGreetsItsOwner(newTeam: Bool, noTextHandle: Bool) async throws {
-        latch.noTextHandle = noTextHandle
-        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false)
-        if newTeam { try await app.newTeam(in: team.cwd, line: latch.lines[0]) } else {
-            try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
-            try await app.giveLine(latch.lines[0], to: team)
-        }
-        #expect(latch.greetings == [noTextHandle ? nil : "Hey! I'm research, your new agent. You can text me here anytime."])
-        #expect(latch.said == ["new research ln_1 \(try kept(team.cwd))"])
+    // Asked again only so often: then New Team says it failed.
+    @Test func anAnswerThatNeverComesIsSaid() async throws {
+        latch.refusals = Array(repeating: "outcome_unknown", count: 20)
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: self.latch.lines[0]) }
+        #expect(latch.asks.count == 7 && latch.said.isEmpty)
     }
 
     // latch is given the greeting only when there is one.
@@ -162,9 +164,9 @@ final class TeamActionsTests {
             echo '{"agent":{"kind":"own","name":"ada","uid":"a9"}}'
             """)
         let client = LiveLatchClient(executable: script, stateDir: folder)
-        _ = try await client.newOwnAgent(name: "ada", line: "ln_1", greeting: greeting, credentialFile: "/c")
+        _ = try await client.newOwnAgent(name: "ada", line: "ln_1", greeting: greeting, key: "k1", credentialFile: "/c")
         let argv = try String(contentsOfFile: "\(folder)/argv", encoding: .utf8).split(separator: "\n").map(String.init)
-        #expect(argv.dropFirst(2) == ["agents", "new", "--own", "--name", "ada", "--line", "ln_1", "--credential-file", "/c"]
+        #expect(argv.dropFirst(2) == ["agents", "new", "--own", "--name", "ada", "--line", "ln_1", "--credential-file", "/c", "--idempotency-key", "k1"]
             + (greeting.map { ["--greeting", $0] } ?? []))
     }
 
@@ -211,6 +213,7 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         try await app.giveLine(latch.lines[0], to: team)
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["ls"])] && opened.isEmpty)
+        #expect(latch.asks.map(\.greeting) == ["Hey! I'm research, your new agent. You can text me here anytime."])
     }
 
     // New Team and Give It a Line open tall enough to show their form,
