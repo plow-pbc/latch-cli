@@ -15,9 +15,9 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
-            // Logged out, here or in Terminal: the next account's agents
-            // aren't this one's.
-            if oldValue?.login != nil, status?.login == nil {
+            // Logged out, here or in Terminal, or in as another login:
+            // the agents were the last login's.
+            if let was = Self.login(oldValue), Self.login(status) != was {
                 agents = nil
                 agentsReadAt = nil
                 standings = [:]
@@ -1162,11 +1162,20 @@ final class AppModel {
     /// When `latch agents` last answered.
     private var agentsReadAt: Date?
 
+    /// This Mac's login, told apart by its key; nil logged out.
+    private static func login(_ status: LocalStatus?) -> String? {
+        status?.login == nil ? nil : status?.thisMachine.key ?? ""
+    }
+
     /// Reads the account's agents, without their standing on each host;
-    /// false when cancelled.
+    /// false when cancelled, or when the login changed meanwhile, so the
+    /// answer was the last login's.
     @discardableResult
     func refreshAgentList() async -> Bool {
-        switch await Self.result({ try await self.client.agents(host: nil).agents }) {
+        let login = Self.login(status)
+        let read = await Self.result({ try await self.client.agents(host: nil).agents })
+        guard Self.login(status) == login else { return false }
+        switch read {
         case nil: return false
         case let .success(listed)?:
             agents = listed

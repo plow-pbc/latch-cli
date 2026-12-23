@@ -244,7 +244,14 @@ final class AccountClient: LatchClient, @unchecked Sendable {
     func auditFollow(host: String?, after: String?, last: Int?) -> AsyncThrowingStream<AuditLine, Error> { AsyncThrowingStream { _ in } }
     func perform(_ args: [String]) async throws {}
     func stop() async throws {}
-    func agents(host: String?) async throws -> AgentsList { try Fixtures.decode(Fixtures.agents) }
+    /// `latch agents`, held while the test holds it.
+    var agentsHold: Gate?
+    private(set) var agentsAsked = 0
+    func agents(host: String?) async throws -> AgentsList {
+        agentsAsked += 1
+        await agentsHold?.wait()
+        return try Fixtures.decode(Fixtures.agents)
+    }
     func logout() async throws -> LogoutResult {
         loggedOut = true
         if let logoutAnswer { return try Fixtures.decode(logoutAnswer) }
@@ -284,6 +291,33 @@ struct AccountTests {
         app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
         #expect(app.agents != nil)
         app.statusChanged(try Fixtures.decode(Fixtures.loggedOut))
+        #expect(app.agents == nil)
+    }
+
+    /// Logged in anew as another login, with no logout seen between: the
+    /// agents were the last login's.
+    @Test func anotherLoginForgetsTheAgents() throws {
+        let app = AppModel(client: AccountClient(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.stage(status: try Fixtures.decode(Fixtures.serving))
+        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
+        app.statusChanged(try Fixtures.decode(Fixtures.serving))
+        #expect(app.agents != nil)
+        app.statusChanged(try Fixtures.decode(Fixtures.serving.replacingOccurrences(of: #""key":"6b55a78f""#, with: #""key":"0cdaf3c7""#)))
+        #expect(app.agents == nil)
+    }
+
+    /// A `latch agents` read that a logout overtook keeps nothing.
+    @Test func anAgentsReadTheLogoutOvertookIsDropped() async throws {
+        let client = AccountClient()
+        let hold = Gate()
+        client.agentsHold = hold
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.stage(status: try Fixtures.decode(Fixtures.serving))
+        let read = Task { await app.refreshAgentList() }
+        await waitUntil { client.agentsAsked == 1 }
+        app.statusChanged(try Fixtures.decode(Fixtures.loggedOut))
+        hold.open()
+        #expect(await read.value == false)
         #expect(app.agents == nil)
     }
 
