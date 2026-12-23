@@ -112,7 +112,8 @@ nonisolated protocol LatchClient: Sendable {
     func agentLines() async throws -> [AgentLine]
     /// `latch agents new --own`: an agent you run, on `line`, its
     /// credential written to `credentialFile`; `greeting` is its first text
-    /// to its owner. Asked again with the same `key`, it's the same agent.
+    /// to its owner. With `key`, latch asks
+    /// again itself when Plow's answer is lost or slow.
     func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent
 }
 

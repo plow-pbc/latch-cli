@@ -1040,9 +1040,6 @@ final class AppModel {
         }
     }
 
-    /// How long to wait before asking again for an agent's lost answer.
-    var agentRetryDelay: Duration = .seconds(10)
-
     /// A new agent of yours on `line`, named after the folder, with its
     /// credential in the folder's `.plow`, and the folder made ready for the
     /// team's lead to speak as it (`Kitchen.prepare`).
@@ -1066,21 +1063,12 @@ final class AppModel {
         let key = UUID().uuidString
         let kept = kitchen.credentials.appending(path: "\(key)/agent.env").path
         // As plow setup's agent greets: Plow texts it to the owner from the line.
-        var greeting: String? = "Hey! I'm \(name), your new agent. You can text me here anytime."
-        // Plow answers once its texts are sent, which can outlast latch's
-        // wait: asked again with the same key, it gives the agent it made.
-        var retries = 6
-        while true {
-            do {
-                _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: greeting, key: key, credentialFile: kept)
-                break
-            } catch let error as LatchError where error.code == "no_text_handle" && greeting != nil {
-                // Nowhere to text the owner, and no agent made: made without it.
-                greeting = nil
-            } catch let error as LatchError where ["outcome_unknown", "create_in_flight"].contains(error.code) && retries > 0 {
-                retries -= 1
-                try await Task.sleep(for: agentRetryDelay)
-            }
+        let greeting = "Hey! I'm \(name), your new agent. You can text me here anytime."
+        do {
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: greeting, key: key, credentialFile: kept)
+        } catch let error as LatchError where error.code == "no_text_handle" {
+            // Nowhere to text the owner, and no agent made: made without it.
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: nil, key: key, credentialFile: kept)
         }
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
