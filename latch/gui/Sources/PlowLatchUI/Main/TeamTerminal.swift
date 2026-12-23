@@ -159,8 +159,7 @@ struct TeamTerminal: View {
             .overlay {
                 if ended {
                     VStack(spacing: 10) {
-                        Text("\(team.name)'s session closed here").font(.headline)
-                        Text("If the team is still running, it keeps working.").foregroundStyle(.secondary)
+                        Text("Disconnected from \(team.name)").font(.headline)
                         Button("Reconnect") { (ended, attempt) = (false, attempt + 1) }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.defaultAction)

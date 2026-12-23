@@ -86,7 +86,7 @@ final class TeamTerminalTests {
         #expect(app.shownRow?.team?.lead == .exited)
     }
 
-    // After a detach it says the session closed, and Reconnect, its default
+    // After a detach it says it's disconnected, and Reconnect, its default
     // button, attaches again.
     @Test func reconnectAttachesAgainAfterADetach() async throws {
         let app = try await app(attach: #"cd "\#(runner.folder.path)"; mkdir ran 2>/dev/null || { echo back; exec cat; }"#)
