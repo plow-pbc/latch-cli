@@ -1373,7 +1373,9 @@ pub struct NewAgentArgs {
     /// Names this create, so repeating it (same key, same request, its line
     /// still listed) within 24 hours, before the agent's credential is used,
     /// gives the same agent (an own agent with a fresh credential) and sends
-    /// no second greeting. Retry with a free credential path: once no create
+    /// no second greeting. With --own, latch repeats it by itself for about
+    /// two minutes while Plow's answer is lost or not ready. Retry with a free
+    /// credential path: once no create
     /// is running, move aside the temporary file an interrupted create left
     /// beside it (`.agent.env.latch-new` beside `agent.env`)
     #[arg(long, value_name = "KEY")]
