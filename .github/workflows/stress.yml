@@ -9,8 +9,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        load: [0, 6]
-        copy: [1, 2]
+        variant: [old, fixed]
+        test: [stress_reads, a_slow_or_late]
+        copy: [1, 2, 3]
+        exclude:
+          - { variant: old, test: a_slow_or_late }
+          - { variant: old, copy: 3 }
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -33,9 +37,25 @@ jobs:
       - run: sudo apt-get install -y -q bubblewrap
       - run: sh browser-engines.sh --state-dir ../.dev/cft-state chrome
         working-directory: latch
-      - run: for _ in $(seq ${{ matrix.load }}); do (yes > /dev/null &); done
+      - name: The variant, watching the address without a pause
+        run: |
+          git fetch -q --depth=1 origin main
+          [ ${{ matrix.variant }} = fixed ] || git show origin/main:latch/src/browser/cft.rs > latch/src/browser/cft.rs
+          [ ${{ matrix.test }} = a_slow_or_late ] || python3 - <<'PY'
+          import re
+          p = "latch/src/browser/cft.rs"
+          s = open(p).read()
+          s, n = re.subn(r"let \((?:mut )?url, title\) = self\.target_info\(&target\)\?;", '''let (mut url, title) = self.target_info(&target)?;
+              let watching = Instant::now();
+              while url.ends_with("?late") && watching.elapsed() < Duration::from_millis(150) {
+                  url = self.target_info(&target)?.0;
+              }''', s)
+          assert n == 1
+          open(p, "w").write(s)
+          PY
+      - run: for _ in $(seq 6); do (yes > /dev/null &); done
       - run: >
           cargo nextest run --locked --features fake-gog,linux-browser-tests,systemd-tests --profile ci
-          --no-fail-fast --success-output immediate --stress-count 2
-          -E 'test(/cards::cft::stress_reads/)'
+          --no-fail-fast --success-output immediate --stress-count ${{ matrix.test == 'stress_reads' && 3 || 12 }}
+          -E 'test(/cards::cft::${{ matrix.test }}/)'
         working-directory: latch
