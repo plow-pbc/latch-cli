@@ -84,9 +84,9 @@ final class TeamSheet {
     /// Terminal on the new team's setup, which can be run again, as after it
     /// failed or was quit: it picks up where it stopped.
     func openTerminal(app: AppModel) {
-        guard let settingUp else { return }
+        guard let settingUp, let kitchen = app.kitchen else { return }
         do {
-            try app.setUpTeam(in: settingUp.folder, line: settingUp.line)
+            app.open(try kitchen.setupScript(folder: settingUp.folder, line: settingUp.line))
             error = nil
         } catch {
             let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
@@ -101,8 +101,8 @@ final class TeamSheet {
         while (try? await Task.sleep(for: wait)) != nil {
             await app.refreshTeams()
             guard let team = app.team(in: settingUp.folder), team.leadLive else { continue }
-            // Its agent is setup's doing, so not listed yet.
-            await app.refreshAgentList()
+            // Its agent is setup's doing, so not listed yet, here or on a host.
+            await app.refreshAgents()
             app.selectedRow = team.id
             return app.close(.team(self))
         }

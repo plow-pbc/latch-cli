@@ -923,8 +923,9 @@ final class AppModel {
     /// Starts `team` in the background or, with Claude signed out, in
     /// Terminal, which signs in first; whether it's Terminal.
     private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
-        if claudeSignedOut { open(try kitchen.signInScript(team: team.id)) } else { try await kitchen.start(team) }
-        return claudeSignedOut
+        let inTerminal = lastCheck == .claudeSignIn
+        if inTerminal { open(try kitchen.signInScript(team: team.id)) } else { try await kitchen.start(team) }
+        return inTerminal
     }
 
     /// Runs a start, stop or close of `team`, one at a time, saying why it
@@ -951,7 +952,7 @@ final class AppModel {
     /// For snapshots: as `kitchen ls` said.
     func stage(teams: [Team], missing: Kitchen.Missing? = nil) {
         self.teams = teams
-        teamsMissing = missing
+        lastCheck = missing
     }
 
     /// The lines a new agent of yours can take.
@@ -966,13 +967,6 @@ final class AppModel {
         }
         guard let folder = file(folder) else { return nil }
         return teams?.first { file($0.cwd) == folder }
-    }
-
-    /// Terminal, setting up a new team in `folder`, its lead on the line with
-    /// uid `line`, or on none.
-    func setUpTeam(in folder: String, line: String?) throws {
-        guard let kitchen else { return }
-        open(try kitchen.setupScript(folder: folder, line: line))
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
@@ -996,11 +990,11 @@ final class AppModel {
     /// Where New Team and Give It a Line say what went wrong, for Console.
     static let teamsLog = Logger(subsystem: "co.plow.latch", category: "teams")
 
-    /// What this Mac lacks for a team to start, as last checked: Agent Teams
-    /// says so and dims Start.
-    private(set) var teamsMissing: Kitchen.Missing?
-    /// Claude was signed out at that check, which stops no team: `start`.
-    private var claudeSignedOut = false
+    /// What the last check found this Mac lacks for teams.
+    private var lastCheck: Kitchen.Missing?
+    /// What of that stops a team, as a signed-out Claude doesn't (`start`):
+    /// Agent Teams says so and dims Start.
+    var teamsMissing: Kitchen.Missing? { lastCheck == .claudeSignIn ? nil : lastCheck }
 
     /// What this Mac lacks for a team to start, if anything, checked again. A
     /// check that fails counts as not set up; one that's cancelled changes
@@ -1008,10 +1002,8 @@ final class AppModel {
     func teamNeeds() async -> Kitchen.Missing? {
         guard let kitchen, let found = await Self.result({ try await kitchen.missing() }) else { return teamsMissing }
         switch found {
-        case let .success(missing):
-            claudeSignedOut = missing == .claudeSignIn
-            teamsMissing = claudeSignedOut ? nil : missing
-        case .failure: teamsMissing = .tools
+        case let .success(missing): lastCheck = missing
+        case .failure: lastCheck = .tools
         }
         if let teamsMissing {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
@@ -1036,8 +1028,9 @@ final class AppModel {
             try Data("*\n".utf8).write(to: URL(filePath: "\(home)/.gitignore"), options: .withoutOverwriting)
         } catch CocoaError.fileWriteFileExists {}
         let name = URL(filePath: folder).lastPathComponent
-        // Kept in the app's private folder, which a host's workers can't
-        // read; the team's folder links to it, where kitchen and plow look.
+        // Kept in the app's private folder, which a release host's workers
+        // can't read (a dev build's sits under the checkout's .dev); the
+        // team's folder links to it, where kitchen and plow look.
         let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
         _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
         // Listed whatever follows, so it can be found and removed.

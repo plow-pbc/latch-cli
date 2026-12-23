@@ -53,12 +53,10 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     }
 }
 
-/// One run of a program teams need (kitchen, plow): its arguments and the
-/// folder it runs in.
+/// One run of a program teams need (kitchen, plow).
 nonisolated struct ToolRun: Equatable, Sendable {
     var program = "kitchen"
     var arguments: [String]
-    var folder: String? = nil
 }
 
 /// Everything the app asks of kitchen and plow for teams, through `run`:
@@ -69,8 +67,8 @@ nonisolated struct Kitchen: Sendable {
     var program: @Sendable () throws -> URL
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
-    /// The app's own latch, which setup uses over another install's.
-    var latch: URL?
+    /// The app's own latch and state folder, for setup to use the app's login.
+    var latch: (program: URL, state: URL)?
     /// Where the leads' credentials are kept, by `plow setup` too: the app's
     /// own folder in Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
@@ -190,8 +188,7 @@ nonisolated struct Kitchen: Sendable {
     static let live = Kitchen(run: { run in
         let program = try locate(run.program)
         do {
-            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment),
-                                          directory: run.folder.map { URL(filePath: $0) }).output()
+            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment)).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's and plow's errors are a line of text on stderr, which
             // the process gives as the detail; the notice's title says what failed.
@@ -207,10 +204,9 @@ nonisolated struct Kitchen: Sendable {
     /// A script for Terminal: Claude's own sign-in, then the team started
     /// and shown, as `start` and `terminalScript` do.
     func signInScript(team: String) throws -> URL {
-        let kitchen = Self.quote(try program().path)
-        return try script(named: "\(team)-sign-in", """
+        try script(named: "\(team)-sign-in", """
         claude auth login &&
-        \(kitchen) open --kitchen-id=\(Self.quote(team)) --resume --detach --no-wait >/dev/null &&
+        \(Self.quote(try program().path)) open --kitchen-id=\(Self.quote(team)) --resume --detach --no-wait >/dev/null &&
         exec \(try attach(team))
         """)
     }
@@ -222,9 +218,9 @@ nonisolated struct Kitchen: Sendable {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         let name = Self.quote((folder as NSString).lastPathComponent)
-        let first = latch.map { "PATH=\(Self.quote($0.deletingLastPathComponent().path)):\"$PATH\"\n" } ?? ""
+        let own = latch.map { "export LATCH_STATE_DIR=\(Self.quote($0.state.path)) PATH=\(Self.quote($0.program.deletingLastPathComponent().path)):\"$PATH\"\n" } ?? ""
         return try script(named: "plow-setup-\(UUID().uuidString)",
-                          "\(first)exec plow setup --folder=\(Self.quote(folder)) --name=\(name) \(line) --yes --tools-as-is")
+                          "\(own)exec plow setup --folder=\(Self.quote(folder)) --name=\(name) \(line) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is")
     }
 
     private func attach(_ team: String) throws -> String {

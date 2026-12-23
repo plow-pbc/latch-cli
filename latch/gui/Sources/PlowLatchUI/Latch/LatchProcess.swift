@@ -74,10 +74,9 @@ nonisolated final class LatchProcess: @unchecked Sendable {
     private let input: Data?
     private let exit = Mutex<(status: Int32?, waiting: [CheckedContinuation<Int32, Never>])>((nil, []))
 
-    nonisolated init(executable: URL, arguments: [String], input: Data? = nil, environment: [String: String]? = nil, directory: URL? = nil) {
+    nonisolated init(executable: URL, arguments: [String], input: Data? = nil, environment: [String: String]? = nil) {
         process.executableURL = executable
         process.arguments = arguments
-        process.currentDirectoryURL = directory
         if let environment { process.environment = environment }
         self.input = input
         process.standardInput = stdin
