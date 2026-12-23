@@ -190,9 +190,7 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
 // plow, and a latch of its own with no login.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
-    std::fs::create_dir_all(&tests).unwrap();
-    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+    let dir = test_dir();
     let home = dir.path().join("team/.plow");
     std::fs::create_dir_all(&home).unwrap();
     let env = "PLOW_AGENT_TOKEN=t\nPLOW_API_BASE=https://plow.example\n# plow-agent-uid: agt_1\n";
@@ -272,7 +270,7 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
 /// it is. What latch itself keeps there stays in use.
 #[test]
 fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_dir();
     let elsewhere = dir.path().join("elsewhere");
     std::fs::create_dir_all(elsewhere.join("latch")).unwrap();
     std::fs::write(elsewhere.join("latch/config.json"), "{}").unwrap();
@@ -319,7 +317,7 @@ fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
 /// may itself be a link.
 #[test]
 fn a_plow_home_with_a_linked_latch_folder_is_refused() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_dir();
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let linked = dir.path().join("linked");
@@ -351,6 +349,13 @@ fn a_plow_home_with_a_linked_latch_folder_is_refused() {
     }
 }
 
+/// A throwaway folder in the repo's gitignored `.dev/`.
+fn test_dir() -> tempfile::TempDir {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap()
+}
+
 /// plow prepares the team in `folder` of `home`.
 fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_plow"))
@@ -372,9 +377,7 @@ fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::pro
 // that can't be changed is left alone.
 #[test]
 fn a_new_team_has_claudes_first_run_answered() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
-    std::fs::create_dir_all(&tests).unwrap();
-    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+    let dir = test_dir();
     let config = dir.path().join(".claude.json");
     let prepare = |folder: &str, more: &[&str]| {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
