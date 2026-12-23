@@ -169,6 +169,14 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     crate::replace_file(&path, text.as_bytes()).map_err(|e| crate::cant_write(&path, e))
 }
 
+/// Whether setup made `folder`'s team without an agent, by the mark that
+/// leaves in its `.kitchen.json`.
+pub(crate) fn without_agent(folder: &Path) -> Result<bool, Failure> {
+    let kept = kept_settings(folder)?;
+    let env = &kept["sous"]["claude"]["settings"]["env"];
+    Ok(!env["PLOW_SETUP_ADDED"].is_null())
+}
+
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
 /// none; any other file is refused, never replaced.
 fn kept_settings(folder: &Path) -> Result<Value, Failure> {

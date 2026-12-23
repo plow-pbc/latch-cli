@@ -8,7 +8,6 @@
 //! cannot finish stops setup with one line, the log that holds the rest, and
 //! the command that fixes it.
 
-use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -66,12 +65,8 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     paint::set_color(color);
     let home = std::env::home_dir().expect("a home folder");
     progress::open_log(&home)?;
-    let whole = |dir: &PathBuf| {
-        std::path::absolute(dir)
-            .map_err(|e| Failure::new(FAILED, format!("{}: {e}", dir.display())))
-    };
     if let Some(dir) = &asked.latch_state_dir {
-        let _ = background::LATCH_STATE.set(whole(dir)?);
+        let _ = background::LATCH_STATE.set(dir.clone());
     }
     say(&format!("{}\n", logo::lines(&logo::finished()).join("\n")));
     let title = paint::strong("Plow setup");
@@ -162,7 +157,7 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     claude_signed_in(&claude)?;
     let mut folders = Folders::of(&home);
     if let Some(dir) = &asked.credentials_dir {
-        folders.store = whole(dir)?;
+        folders.store = dir.clone();
     }
     let created = &mut |folder: &Path| claude_first_run_done(Some(folder));
     let (input, out) = (&mut std::io::stdin().lock(), &mut std::io::stdout());
@@ -299,7 +294,7 @@ fn come_back(folder: &Path, home: &Path, kitchen: &Path) -> String {
 /// `path` as a shell word, from `~` when what follows needs no quoting.
 fn tilde(path: &Path, home: &Path) -> String {
     let inside = path.strip_prefix(home).ok().and_then(Path::to_str);
-    match inside.filter(|inside| inside.is_empty() || plain(inside)) {
+    match inside.filter(|inside| plain(inside)) {
         Some(inside) => format!("~/{inside}"),
         None => quoted(path),
     }
@@ -307,8 +302,8 @@ fn tilde(path: &Path, home: &Path) -> String {
 
 /// Whether a shell takes `word` as it is.
 fn plain(word: &str) -> bool {
-    let mut chars = word.chars();
-    !word.is_empty() && chars.all(|c| c.is_alphanumeric() || "._/-".contains(c))
+    word.chars()
+        .all(|c| c.is_alphanumeric() || "._/-".contains(c))
 }
 
 /// tmux, which kitchen runs the agent in, installed with Homebrew.
@@ -561,31 +556,26 @@ fn install(
 /// This setup again, flags included, by the path of this plow, which PATH
 /// may lack.
 pub(crate) fn again() -> String {
-    plow(std::env::args_os().skip(1))
+    plow(
+        std::env::args_os()
+            .skip(1)
+            .map(|word| word.to_string_lossy().into()),
+    )
 }
 
 /// Setup for `folder`'s own agent, `name` on `number`, otherwise as `asked`.
 pub(crate) fn again_as(folder: &Path, name: &str, number: &str, asked: &SetupArgs) -> String {
-    let flag = |flag: &str, value: &Path| {
-        let mut word = OsString::from(format!("--{flag}="));
-        word.push(value);
-        word
-    };
     let mut words = vec![
         "setup".into(),
-        flag("folder", folder),
-        flag("name", Path::new(name)),
-        flag("line", Path::new(number)),
+        format!("--folder={}", folder.display()),
+        format!("--name={name}"),
+        format!("--line={number}"),
     ];
-    let dirs = [
-        ("latch-state-dir", &asked.latch_state_dir),
-        ("credentials-dir", &asked.credentials_dir),
-    ];
-    for (name, dir) in dirs {
-        // Whole, as it may be run in another folder.
-        let dir = (dir.iter()).map(|dir| std::path::absolute(dir).unwrap_or(dir.clone()));
-        words.extend(dir.map(|dir| flag(name, &dir)));
-    }
+    let mut dir = |flag: &str, dir: &Option<PathBuf>| {
+        words.extend(dir.iter().map(|dir| format!("--{flag}={}", dir.display())));
+    };
+    dir("latch-state-dir", &asked.latch_state_dir);
+    dir("credentials-dir", &asked.credentials_dir);
     words.extend(asked.yes.then(|| "--yes".into()));
     words.extend(asked.tools_as_is.then(|| "--tools-as-is".into()));
     plow(words)
@@ -593,11 +583,11 @@ pub(crate) fn again_as(folder: &Path, name: &str, number: &str, asked: &SetupArg
 
 /// This plow with `words`, for a shell. Given a login of its own, as by the
 /// app, it's with the latch found now, which a new shell's PATH may lack.
-fn plow(words: impl IntoIterator<Item = OsString>) -> String {
+fn plow(words: impl IntoIterator<Item = String>) -> String {
     let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
-    let words = words.into_iter().map(|word| match word.to_str() {
-        Some(word) if plain(word) => word.into(),
-        _ => quoted(Path::new(&word)),
+    let words = words.into_iter().map(|word| match plain(&word) {
+        true => word,
+        false => quoted(Path::new(&word)),
     });
     let latch = background::LATCH_STATE.get().and_then(|_| find("latch"));
     let path = latch.map(|latch| {

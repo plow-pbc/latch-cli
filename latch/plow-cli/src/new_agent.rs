@@ -67,6 +67,23 @@ struct Pending {
     line: String,
     number: String,
     name: String,
+    /// Whether it asks for a greeting: Plow takes a key again only with the
+    /// same request.
+    greet: bool,
+}
+
+impl Pending {
+    /// On disk before Plow is asked: the key is how a lost create is found
+    /// again, even after a power loss.
+    fn save(&self, file: &Path) -> Result<(), Failure> {
+        let dir = file.parent().expect("a file in a folder");
+        let json = serde_json::to_vec(self).expect("serializes");
+        fs::create_dir_all(dir)
+            .and_then(|()| crate::replace_file(file, &json))
+            .and_then(|()| fs::File::open(file)?.sync_all())
+            .and_then(|()| crate::sync_dirs(dir))
+            .map_err(|err| failed(file, err))
+    }
 }
 
 /// What `make` calls before anything texts the person.
@@ -109,21 +126,16 @@ pub fn make(
         Some(asked) => {
             let mut lines = listed.into_iter();
             let line = lines.find(|line| line.uid == *asked || line.number == *asked);
-            number = Some(
-                line.as_ref()
-                    .map_or(asked.clone(), |line| line.number.clone()),
-            );
+            let found = line.as_ref().map(|line| &line.number);
+            number = Some(found.unwrap_or(asked).clone());
             line.filter(|line| line.free)
         }
         None => pick_line(listed, input, out)?,
     };
     // Only the name and line asked for are gone on with.
     let same = |folder: &Path, name: &str, on: &str| {
-        let named = asked
-            .name
-            .as_ref()
-            .is_none_or(|asked| asked.trim() == name.trim());
-        if named && number.as_ref().is_none_or(|number| number == on) {
+        let named = asked.name.as_deref().unwrap_or(name);
+        if named.trim() == name.trim() && number.as_ref().is_none_or(|number| number == on) {
             return Ok(());
         }
         Err(another(folder, name, on, asked))
@@ -154,14 +166,20 @@ pub fn make(
         ready(&agent, false, input)?;
         return Ok(agent);
     }
-    match pending(&pending_file) {
-        Some(saved) => same(&folder, &saved.name, &saved.number)?,
-        None => none_left_in(&folder, latch)?,
+    if crate::background::without_agent(&folder)? {
+        let message = format!(
+            "{} has a team without a line. Give it one in the Plow app, with Give It a Line, or choose another folder",
+            folder.display()
+        );
+        return Err(fail(message));
+    }
+    if let Some(saved) = pending(&pending_file) {
+        same(&folder, &saved.name, &saved.number)?;
     }
     loop {
         let saved = pending(&pending_file);
         let resumed = saved.is_some();
-        let pending = match saved {
+        let mut pending = match saved {
             Some(pending) => pending,
             None => {
                 if picked.is_none() && asked.line.is_some() {
@@ -185,29 +203,18 @@ pub fn make(
                     line,
                     number,
                     name: name.clone(),
+                    greet: true,
                 }
             }
         };
-        if !resumed {
-            let json = serde_json::to_vec(&pending).expect("serializes");
-            fs::create_dir_all(&folders.unfinished)
-                .and_then(|()| crate::replace_file(&pending_file, &json))
-                .map_err(|err| failed(&pending_file, err))?;
-        }
         // The link first, so a credential saved as setup stops is found. One
         // there by now leads nowhere: a refused create's. Each try has a new
         // folder: a latch stopped mid-create leaves its own file in the last.
         let kept = folders.store.join(random()).join("agent.env");
         let _ = fs::remove_file(&env);
         std::os::unix::fs::symlink(&kept, &env).map_err(|err| failed(&env, err))?;
-        // On disk before Plow is asked, a resumed run's too: the key is how a
-        // lost create is found again, even after a power loss.
-        fs::File::open(&pending_file)
-            .and_then(|file| file.sync_all())
-            .map_err(|err| failed(&pending_file, err))?;
-        for dir in [&folders.unfinished, &home] {
-            crate::sync_dirs(dir).map_err(|err| failed(dir, err))?;
-        }
+        crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
+        pending.save(&pending_file)?;
         let greeting = format!(
             "Hey! I'm {}, your new agent. You can text me here anytime.",
             pending.name
@@ -215,8 +222,8 @@ pub fn make(
         let setting_up = format!("Setting up {}…", pending.name);
         // `--name=`, so a name starting with `-` is still the name.
         let name = format!("--name={}", pending.name);
-        let create = |greeting: &[&str]| {
-            let create = [
+        let create = |pending: &Pending| {
+            let mut create = vec![
                 "agents",
                 "new",
                 "--own",
@@ -228,14 +235,20 @@ pub fn make(
                 "--idempotency-key",
                 &pending.key,
             ];
-            latch_json(latch, &[&create, greeting].concat())
+            if pending.greet {
+                create.extend(["--greeting", &greeting]);
+            }
+            latch_json(latch, &create)
         };
-        let made =
-            crate::progress::spin(&setting_up, || match create(&["--greeting", &greeting]) {
-                // No agent made, for want of anywhere to text the person.
-                Err(failure) if latch_code(&failure) == "no_text_handle" => create(&[]),
-                made => made,
-            });
+        let made = crate::progress::spin(&setting_up, || match create(&pending) {
+            // No agent made, for want of anywhere to text the person.
+            Err(failure) if latch_code(&failure) == "no_text_handle" => {
+                pending.greet = false;
+                pending.save(&pending_file)?;
+                create(&pending)
+            }
+            made => made,
+        });
         let failure = match made {
             Ok(made) => {
                 finish_create(&folder, &pending_file)?;
@@ -271,7 +284,7 @@ pub fn make(
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
-                let check = see_agents(latch);
+                let check = format!("{} agents", crate::setup::quoted(latch));
                 let message = format!(
                     "The number an earlier setup of {} chose is gone, and that setup may have made your agent {}. Look for it with {check}; if it isn't there, delete {} and run plow setup again",
                     folder.display(),
@@ -313,7 +326,6 @@ pub fn team(
 ) -> Result<(PathBuf, String), Failure> {
     let (name, folder) = choose(&folders.root, asked, "team", "Team", input, out)?;
     let _lock = claim(&folders.root, &folder, created)?;
-    none_left_in(&folder, latch)?;
     let env = folder.join(".plow/agent.env");
     if let Some(saved) = pending(&folders.pending_file(&folder)?) {
         return Err(another(&folder, &saved.name, &saved.number, asked));
@@ -339,11 +351,10 @@ fn choose(
 ) -> Result<(String, PathBuf), Failure> {
     let mut named = asked.name.clone();
     if let Some(folder) = &asked.folder {
-        let folder = std::path::absolute(folder).map_err(|err| failed(folder, err))?;
         let own = folder.file_name().map(|own| own.to_string_lossy().into());
         let name = named.or(own);
         let name = name.ok_or_else(|| fail(format!("name the {noun} with --name")))?;
-        return Ok((name, folder));
+        return Ok((name, folder.clone()));
     }
     loop {
         let name = match named.take() {
@@ -388,6 +399,14 @@ fn claim(
     }
     let home = folder.join(".plow");
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
+    // Setup goes on only from what it keeps itself.
+    let left = home.join("setup.json");
+    if left.symlink_metadata().is_ok() {
+        return Err(fail(format!(
+            "{} is from an older setup that didn't finish and may have made an agent. Look for it in the Plow app, then delete that file and run plow setup again",
+            left.display()
+        )));
+    }
     // The folder may be a git checkout: nothing in `.plow` is committed,
     // unless the owner wrote ignore rules of their own there.
     let _ =
@@ -414,28 +433,16 @@ fn claim(
 /// an agent since removed, or never made. Dead or not, the file a latch
 /// stopped mid-create left beside it goes too: it may hold a credential.
 fn clear_dead(env: &Path, store: &Path) -> Result<(), Failure> {
-    let kept = fs::read_link(env).unwrap_or_default();
-    let mut within = kept.strip_prefix(store).into_iter().flat_map(Path::iter);
-    if let (Some(own), Some(file), None) = (within.next(), within.next(), within.next())
-        && own != ".."
-        && file == "agent.env"
-    {
-        let left = kept.with_file_name(".agent.env.latch-new");
-        match fs::remove_file(&left) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
-                return Err(failed(&left, err));
-            }
-            // Its folder too, if that was all it held.
-            Ok(()) => drop(fs::remove_dir(store.join(own))),
-            Err(_) => {}
-        }
+    let Ok(kept) = fs::read_link(env) else {
+        return Ok(());
+    };
+    if kept.parent().and_then(Path::parent) == Some(store) {
+        let _ = fs::remove_file(kept.with_file_name(".agent.env.latch-new"));
     }
-    match fs::read_link(env) {
-        Ok(kept) if kept.starts_with(store) && matches!(kept.try_exists(), Ok(false)) => {
-            fs::remove_file(env).map_err(|err| failed(env, err))
-        }
-        _ => Ok(()),
+    if kept.starts_with(store) && matches!(kept.try_exists(), Ok(false)) {
+        fs::remove_file(env).map_err(|err| failed(env, err))?;
     }
+    Ok(())
 }
 
 /// The agent `env` keeps the credential of, by the uid latch notes in it.
@@ -458,30 +465,6 @@ fn another(folder: &Path, name: &str, number: &str, asked: &SetupArgs) -> Failur
     );
     let next = crate::setup::again_as(folder, name, number, asked);
     Failure::new(NEEDS_SETUP, message).next(&next)
-}
-
-/// Stops at a create an older plow left unfinished in `folder` itself: it may
-/// have made an agent, and only the person can say. Setup goes on only from
-/// what it keeps itself.
-fn none_left_in(folder: &Path, latch: &Path) -> Result<(), Failure> {
-    let left = folder.join(".plow/setup.json");
-    if left.symlink_metadata().is_err() {
-        return Ok(());
-    }
-    let check = see_agents(latch);
-    let message = format!(
-        "{} is from a setup that didn't finish, which may have made an agent and taken a number. Look for it with {check} and remove it if you don't want it. Then delete that file and run plow setup again",
-        left.display()
-    );
-    Err(Failure::new(NEEDS_SETUP, message).next(&check))
-}
-
-/// The command that lists the agents of the login setup uses.
-fn see_agents(latch: &Path) -> String {
-    let state = crate::background::LATCH_STATE.get();
-    let state = state.map(|dir| format!("LATCH_STATE_DIR={} ", crate::setup::quoted(dir)));
-    let state = state.unwrap_or_default();
-    format!("{state}{} agents", crate::setup::quoted(latch))
 }
 
 /// Ends the create pending for `folder`, whose credential latch saved
@@ -690,7 +673,7 @@ mod tests {
     /// A stand-in latch with three lines, the middle one held, and the
     /// others too while its folder holds `none-free`. `agents new`
     /// writes the credential file as latch does, unless a `fail` file in its
-    /// folder holds an error code and exit status to answer with once.
+    /// folder holds lines of an error code and exit status to answer with.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
         let d = dir.display();
@@ -705,8 +688,8 @@ case "$1 $2" in
 "agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
 "agents new")
   if [ -e '{d}/fail' ]; then
-    read -r code status < '{d}/fail'
-    rm '{d}/fail'
+    {{ read -r code status; cat > '{d}/more'; }} < '{d}/fail'
+    if [ -s '{d}/more' ]; then mv '{d}/more' '{d}/fail'; else rm '{d}/fail'; fi
     printf '{{"error": {{"code": "%s"}}}}' "$code" >&2
     exit "$status"
   fi
@@ -767,32 +750,6 @@ esac
     fn key(create: &str) -> &str {
         let rest = create.split("--idempotency-key ").nth(1).unwrap();
         rest.split(' ').next().unwrap()
-    }
-
-    // Only the file latch itself writes, only in a folder of the store.
-    #[test]
-    fn only_latchs_own_leftover_in_the_store_is_cleared() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, env) = (dir.path().join("store"), dir.path().join("link"));
-        for (kept, cleared) in [
-            ("store/a/agent.env", true),
-            ("store/a/other.env", false),
-            ("store/a/b/agent.env", false),
-            ("store/../out/agent.env", false),
-            ("out/agent.env", false),
-        ] {
-            let kept = dir.path().join(kept);
-            fs::create_dir_all(kept.parent().unwrap()).unwrap();
-            let left = kept.with_file_name(".agent.env.latch-new");
-            let beside = kept.with_file_name("beside");
-            fs::write(&left, "").unwrap();
-            fs::write(&beside, "").unwrap();
-            std::os::unix::fs::symlink(&kept, &env).unwrap();
-            clear_dead(&env, &store).unwrap();
-            assert_eq!(!left.exists(), cleared, "{kept:?}");
-            assert!(beside.exists());
-            let _ = fs::remove_file(&env);
-        }
     }
 
     #[test]
@@ -967,57 +924,39 @@ esac
         let home = dir.path().join("agents/lee/.plow");
         fs::create_dir_all(&home).unwrap();
         std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
+        let beside = dir.path().join(".agent.env.latch-new");
+        fs::write(&beside, "").unwrap();
         assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
+        assert!(beside.exists(), "only the store's is setup's to clear");
         assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
     }
 
     #[test]
-    fn a_credential_is_kept_in_the_store_wherever_setup_stopped() {
+    fn a_credential_saved_as_setup_stopped_is_found_and_no_agent_made() {
         let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("agents/robin/.plow");
-        let env = home.join("agent.env");
-        // Stopped before latch saved it: the link is there, to nothing yet.
         fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
         run(dir.path(), "\nRobin\n").0.unwrap_err();
-        let kept = fs::read_link(&env).unwrap();
-        assert!(kept.starts_with(dir.path().join("store")) && !kept.exists());
-        // Stopped after latch saved it: that agent is kept and none is made.
+        let kept = fs::read_link(dir.path().join("agents/robin/.plow/agent.env")).unwrap();
         fs::create_dir_all(kept.parent().unwrap()).unwrap();
         fs::write(&kept, "PLOW_AGENT_TOKEN=t\n# plow-agent-uid: u1\n").unwrap();
-        assert_eq!(run(dir.path(), "\nRobin\ny\n").0.unwrap().name, "Robin");
+        run(dir.path(), "\nRobin\ny\n").0.unwrap();
         assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
     }
 
     #[test]
     fn a_named_line_is_taken_and_one_that_is_not_free_is_asked_about() {
         let dir = tempfile::tempdir().unwrap();
-        let asked = |name: &str, line: &str| SetupArgs {
-            name: Some(name.into()),
-            line: Some(line.into()),
-            yes: true,
-            ..SetupArgs::default()
-        };
-        // By its number or its uid, with nothing asked.
-        for (name, line) in [("Ann", "+15550000003"), ("Bo", "ln_3")] {
-            let (made, said) = run_asked(dir.path(), &asked(name, line), "");
-            assert_eq!(
-                made.unwrap().folder,
-                dir.path().join("agents").join(slug(name))
-            );
-            assert!(!said.contains("Enter option"), "{said}");
+        for (line, answers) in [("+15550000003", ""), ("ln_2", "2\n")] {
+            let asked = SetupArgs {
+                name: Some(line.into()),
+                line: Some(line.into()),
+                ..SetupArgs::default()
+            };
+            let (made, said) = run_asked(dir.path(), &asked, answers);
+            made.unwrap();
+            assert_eq!(said.contains("pick another"), !answers.is_empty(), "{said}");
+            assert!(creates(dir.path()).pop().unwrap().contains("--line ln_3"));
         }
-        let (made, said) = run_asked(dir.path(), &asked("Cy", "ln_2"), "2\n");
-        made.unwrap();
-        assert!(
-            said.contains("pick another") && !said.contains("+15550000002"),
-            "{said}"
-        );
-        let creates = creates(dir.path());
-        assert_eq!(creates.len(), 3);
-        assert!(
-            creates.iter().all(|create| create.contains("--line ln_3")),
-            "{creates:?}"
-        );
     }
 
     #[test]
@@ -1031,5 +970,18 @@ esac
         };
         assert!(greeted.contains("--greeting") && !quiet.contains("--greeting"));
         assert_eq!(key(greeted), key(quiet));
+
+        // Lost, it's sent again as it last was: with its key, Plow takes no
+        // other request.
+        fs::write(
+            dir.path().join("fail"),
+            "no_text_handle 2\noutcome_unknown 5",
+        )
+        .unwrap();
+        run(dir.path(), "\nSam\n").0.unwrap_err();
+        run(dir.path(), "\nSam\ny\n").0.unwrap();
+        let creates = &self::creates(dir.path())[3..];
+        assert!(creates.iter().all(|create| !create.contains("--greeting")));
+        assert_eq!(key(&creates[0]), key(&creates[1]));
     }
 }

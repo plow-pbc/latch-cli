@@ -92,12 +92,12 @@ pub struct SetupArgs {
     #[arg(long, allow_hyphen_values = true, value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub name: Option<String>,
     /// The agent's folder, made if missing, instead of ~/Plow/agents/NAME; without --name, the agent is named after it. Setup doesn't ask before using one that exists, but leaves trusting it to Claude Code, and refuses one set up with another name or line than the flags give
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, value_name = "DIR", value_parser = absolute)]
     pub folder: Option<PathBuf>,
     /// The agent's phone line: its uid or number, as `latch agents lines` lists them. If it's not free, setup lists the free ones and asks
     #[arg(long, conflicts_with = "no_line")]
     pub line: Option<String>,
-    /// A team without an agent: no phone line and no Plow sign-in, so latch's host isn't started. A folder that has an agent, or an unfinished one, is refused
+    /// A team without an agent: no phone line and no Plow sign-in, so latch's host isn't started. A folder that has an agent, or an unfinished one, is refused. The Plow app can give the team a line later
     #[arg(long)]
     pub no_line: bool,
     /// Yes to installing what's missing, to using a folder that exists and to starting; not to trusting the folder
@@ -107,11 +107,15 @@ pub struct SetupArgs {
     #[arg(long)]
     pub tools_as_is: bool,
     /// The state folder of the latch login to set up with, instead of latch's own default
-    #[arg(long, value_name = "PATH", hide = true)]
+    #[arg(long, value_name = "PATH", hide = true, value_parser = absolute)]
     pub latch_state_dir: Option<PathBuf>,
     /// Where agents' credentials are kept, instead of ~/Library/Application Support/Plow/agents
-    #[arg(long, value_name = "PATH", hide = true)]
+    #[arg(long, value_name = "PATH", hide = true, value_parser = absolute)]
     pub credentials_dir: Option<PathBuf>,
+}
+
+fn absolute(path: &str) -> std::io::Result<PathBuf> {
+    std::path::absolute(path)
 }
 
 #[derive(Args, Debug)]
