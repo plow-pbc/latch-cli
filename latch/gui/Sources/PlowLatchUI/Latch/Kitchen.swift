@@ -67,6 +67,8 @@ nonisolated struct Kitchen: Sendable {
     var program: @Sendable (String) throws -> URL
     /// The app's own latch and state folder, for setup to use the app's login.
     var latch: (program: URL, state: URL)
+    /// The app's, which Terminal's scripts look for programs and settings in.
+    var environment = Kitchen.environment(ProcessInfo.processInfo.environment)
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
     /// Where the leads' credentials are kept, by `plow setup` too: the app's
@@ -162,9 +164,9 @@ nonisolated struct Kitchen: Sendable {
         .joined(separator: ":")
 
     /// `installed`, then `environment`'s PATH (a LaunchServices launch has a
-    /// minimal one).
+    /// minimal one), less what depends on the folder it's read in.
     private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        "\(installed):\(environment["PATH"] ?? "")"
+        ([installed] + (environment["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)).joined(separator: ":")
     }
 
     /// The program (kitchen, plow) found first on `path`.
@@ -176,13 +178,13 @@ nonisolated struct Kitchen: Sendable {
         return found
     }
 
-    /// The app's environment for kitchen and plow: `path`, and none of the
-    /// Plow credentials, latch state folder or kitchen it may have been
-    /// started inside, as `plow setup` runs them.
+    /// The Plow credentials, latch and kitchen a program may be started inside.
+    private static let session = ["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "LATCH_HOST", "LATCH_PLOW_CHAT", "KITCHEN_INSTANCE"]
+
+    /// The app's environment for kitchen and plow: `path`, and none of
+    /// `session`, as `plow setup` runs them.
     static func environment(_ inherited: [String: String]) -> [String: String] {
-        var environment = inherited.filter { key, _ in
-            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
-        }
+        var environment = inherited.filter { !session.contains($0.key) }
         environment["PATH"] = path(inherited)
         return environment
     }
@@ -199,14 +201,13 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate($0) }, latch: latch) }
 
-    /// The app's plow, for a script; if it has none, any that Terminal finds.
-    private var plow: String { Self.quote((try? program("plow").path) ?? "plow") }
-
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
     func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
         let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        // With no plow, the shell's `:`, which passes any folder.
+        let plow = (try? program("plow")).map { Self.quote($0.path) } ?? ":"
         return try script(!signingIn ? attach : """
         claude auth login || exit
         said=$(\(plow) check-latch --team \(Self.quote(team.cwd)) 2>&1 >/dev/null)
@@ -222,15 +223,18 @@ nonisolated struct Kitchen: Sendable {
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         return try script("""
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
-        exec \(plow) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
         """)
     }
 
-    /// `body` as a script Terminal runs on opening it, installers' folders
-    /// first on PATH, as Terminal's may lack them. Started, it removes only itself.
+    /// `body` as a script Terminal runs on opening it, with what the app has,
+    /// whatever a shell profile sets, of what decides which programs, logins
+    /// and teams are found. Started, it removes only itself.
     private func script(_ body: String) throws -> URL {
+        let shared = ["HOME", "CLAUDE_CONFIG_DIR", "KITCHEN_HOME", "KITCHEN_RUNTIME_DIR"]
+        let given = (shared + ["PATH"]).compactMap { name in environment[name].map { "\(name)=\(Self.quote($0))" } }.joined(separator: " ")
         let file = scripts.appending(path: "plow-\(UUID().uuidString).command")
-        try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
+        try Data("#!/bin/sh\nrm -f \"$0\"\nunset \((Self.session + shared).joined(separator: " "))\nexport \(given):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }

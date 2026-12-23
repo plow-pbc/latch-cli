@@ -210,6 +210,7 @@ struct TeamsTests {
         app.openInTerminal(try #require(app.teams?.last))
         let script = try #require(opened.first)
         #expect(script.path.contains("/.dev/tests/teams "))
+        #expect(try String(contentsOf: script, encoding: .utf8).contains(" PATH='\(Kitchen.environment(ProcessInfo.processInfo.environment)["PATH"]!)':\"$PATH\"\n"))
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()
         #expect(String(decoding: ran, as: UTF8.self) == "kitchen attach --kitchen-id=k2\n")
         #expect(!FileManager.default.fileExists(atPath: script.path))
@@ -231,10 +232,10 @@ struct TeamsTests {
     // kitchen runs without the Plow credentials or the latch and kitchen
     // the app may have been started inside.
     @Test func kitchenRunsWithoutInheritedSessionCredentials() {
-        let inherited = ["HOME": "/Users/me", "PATH": "/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
-                         "PLOW_API_URL": "u", "PLOW_HOME": "/h", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k"]
+        let inherited = ["HOME": "/Users/me", "PATH": "bin::/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
+                         "PLOW_API_URL": "u", "PLOW_HOME": "/h", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k", "LATCH_HOST": "h", "LATCH_PLOW_CHAT": "c"]
         let given = Kitchen.environment(inherited)
         #expect(Set(given.keys) == ["HOME", "PATH"])
-        #expect(given["PATH"]?.hasSuffix(":/bin") == true)
+        #expect(given["PATH"]?.hasPrefix("\(NSHomeDirectory())/.local/bin:") == true && given["PATH"]?.hasSuffix("/usr/local/bin:/bin") == true)
     }
 }
