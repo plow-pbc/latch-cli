@@ -327,18 +327,9 @@ impl Cft {
         for session in tabs {
             // A tab a dialog holds answers for none of its frames until the
             // dialog is answered; it is left out, not waited on.
-            if self.held_by_dialog(&session) || dialogs.contains(&session.as_str()) {
-                continue;
-            }
-            let here = [session.clone()];
-            let opened = |event: &Value| dialog_in(event, &here);
-            if let Ok(Reply::Answer(tree)) = self.session_call(
-                "Page.getFrameTree",
-                json!({}),
-                &session,
-                self.by(COMMAND),
-                opened,
-            ) && holds_frame(&tree["frameTree"], frame)
+            if !dialogs.contains(&session.as_str())
+                && let Ok(tree) = self.tree(&session)
+                && holds_frame(&tree["frameTree"], frame)
             {
                 return Ok(true);
             }

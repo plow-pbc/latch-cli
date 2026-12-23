@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use super::driver::{Driver, Event, Frame};
+use super::driver::{Driver, Event, Frame, Tab};
 
 mod fill;
 mod look;
@@ -489,7 +489,7 @@ impl<D: Driver> Core<D> {
                 self.tab(action, tab.as_deref(), url.as_deref(), &mut audit)
             }
             Call::Dialog { accept, text } => self.dialog(accept, text.as_deref(), &mut audit),
-            Call::Tabs => self.driver.tabs().map(|tabs| json!({"tabs": tabs})),
+            Call::Tabs => self.tabs().map(|tabs| json!({"tabs": tabs})),
             Call::Front => self.driver.front().map(|()| json!({"front": true})),
             Call::Forget => {
                 self.snapshots.clear();
@@ -597,7 +597,7 @@ impl<D: Driver> Core<D> {
             .driver
             .run(&main, &format!("__latch.text({PREVIEW_CHARS})"))?;
         result.insert("text".into(), text["text"].clone());
-        result.insert("tabs".into(), json!(self.driver.tabs()?));
+        result.insert("tabs".into(), json!(self.tabs()?));
         let events = self.settle()?;
         if !events.is_empty() {
             result.insert("events".into(), json!(events));
@@ -1224,7 +1224,7 @@ impl<D: Driver> Core<D> {
             }
         }
         let mut result = self.page(audit)?;
-        result.insert("tabs".into(), json!(self.driver.tabs()?));
+        result.insert("tabs".into(), json!(self.tabs()?));
         if !self.driver.dialog_open() {
             self.read(None)?.into_json(&mut result);
         }
@@ -1253,6 +1253,19 @@ impl<D: Driver> Core<D> {
         let page = self.page(audit)?;
         result.extend(page);
         Ok(Value::Object(result))
+    }
+
+    /// The session's tabs as an agent sees them: one off the web is listed
+    /// with no address and no title, which can repeat the address.
+    fn tabs(&mut self) -> Result<Vec<Tab>, Failure> {
+        let mut tabs = self.driver.tabs()?;
+        for tab in &mut tabs {
+            if !super::egress::shown(&tab.url) {
+                tab.url.clear();
+                tab.title.clear();
+            }
+        }
+        Ok(tabs)
     }
 
     /// The active tab's id, URL and title, and the audit's origin and path.
@@ -1812,6 +1825,26 @@ mod tests {
             );
             assert!(failure.message.contains(scheme), "{}", failure.message);
             assert_eq!(core.driver.url, "about:blank");
+        }
+    }
+
+    #[test]
+    fn the_tab_list_shows_only_web_addresses() {
+        let mut core = Core::new(Bare::default());
+        for (url, listed) in [
+            (
+                "https://shop.example/pay",
+                ("https://shop.example/pay", "Cart"),
+            ),
+            ("blob:https://shop.example/0f6e", ("", "")),
+        ] {
+            core.driver.url = url.into();
+            let tab = &core.call(Call::Tabs, None).ok().unwrap().result["tabs"][0];
+            assert_eq!(
+                (tab["url"].as_str().unwrap(), tab["title"].as_str().unwrap()),
+                listed
+            );
+            assert_eq!(core.driver.url, url);
         }
     }
 
