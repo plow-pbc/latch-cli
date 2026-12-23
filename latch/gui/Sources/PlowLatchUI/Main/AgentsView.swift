@@ -78,8 +78,7 @@ struct AgentsView: View {
                         Divider()
                         switch row {
                         case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
-                        case let .local(team):
-                            WithTerminal(team: team) { Form { TeamSection(team: team) }.formStyle(.grouped) }.id(row.id)
+                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).modifier(WithTerminal(team: team)).id(row.id)
                         }
                     }
                 case .listing:
@@ -204,26 +203,23 @@ struct Row: View {
 
 /// A row's details and, for a team on this Mac with a session to show, its
 /// terminal, a tab away.
-private struct WithTerminal<Details: View>: View {
+private struct WithTerminal: ViewModifier {
     var team: Team?
-    @ViewBuilder var details: Details
     @State private var showsTerminal = true
+    @Environment(AppModel.self) private var app
 
-    var body: some View {
-        if let team, team.leadLive, team.attachCommand != nil {
+    func body(content: Content) -> some View {
+        if let team, team.leadLive, team.attachCommand != nil, let kitchen = app.kitchen {
             VStack(spacing: 0) {
                 Picker("Show", selection: $showsTerminal) {
                     Text("Terminal").tag(true)
                     Text("Details").tag(false)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .fixedSize()
-                .padding(8)
-                if showsTerminal { TeamTerminal(team: team) } else { details }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+                if showsTerminal { TeamTerminal(team: team, kitchen: kitchen).id(team.id) } else { content }
             }
         } else {
-            details
+            content
         }
     }
 }
@@ -353,25 +349,24 @@ struct AgentDetail: View {
             .padding(.horizontal, 24)
             .padding(.top, 20)
             .padding(.bottom, 4)
-            WithTerminal(team: team) {
-                Form {
-                    Section {
-                        if let phone = agent.phone {
-                            LabeledContent("Phone") { Text(phone).monospacedDigit().textSelection(.enabled) }
-                        }
-                        if let created = agent.created {
-                            LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .omitted))
-                        }
+            Form {
+                Section {
+                    if let phone = agent.phone {
+                        LabeledContent("Phone") { Text(phone).monospacedDigit().textSelection(.enabled) }
                     }
-                    if let team { TeamSection(team: team) }
-                    Section("On your hosts") {
-                        ForEach(app.hosts) { host in
-                            AgentHostRow(agent: agent, host: host)
-                        }
+                    if let created = agent.created {
+                        LabeledContent("Created", value: created.formatted(date: .abbreviated, time: .omitted))
                     }
                 }
-                .formStyle(.grouped)
+                if let team { TeamSection(team: team) }
+                Section("On your hosts") {
+                    ForEach(app.hosts) { host in
+                        AgentHostRow(agent: agent, host: host)
+                    }
+                }
             }
+            .formStyle(.grouped)
+            .modifier(WithTerminal(team: team))
         }
     }
 }

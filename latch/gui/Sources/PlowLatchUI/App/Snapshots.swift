@@ -354,13 +354,9 @@ nonisolated enum Fixtures {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data(#"""
             #!/bin/sh
-            printf '\033[1;35m✻\033[0m \033[1mWelcome to Claude Code\033[0m\r\n\r\n'
-            printf '\033[90m>\033[0m Add a dark mode toggle to the settings page\r\n\r\n'
-            printf '\033[32m●\033[0m \033[1mUpdate\033[0m(src/settings.tsx)\r\n'
-            printf '  \033[31m- <Toggle label="Sound" />\033[0m\r\n  \033[32m+ <Toggle label="Sound" />\033[0m\r\n  \033[32m+ <Toggle label="Dark mode" />\033[0m\r\n\r\n'
-            printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '
-            exec cat
-
+            printf '\033[1;35m✻\033[0m \033[1mWelcome to Claude Code\033[0m\r\n\r\n\033[90m>\033[0m Add a dark mode toggle to the settings page\r\n\r\n'
+            printf '\033[32m●\033[0m \033[1mUpdate\033[0m(src/settings.tsx)\r\n  \033[32m+ <Toggle label="Dark mode" />\033[0m\r\n\r\n'
+            printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '; exec cat
             """#.utf8).write(to: program)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
         return Kitchen(run: { _ in throw LatchError.unreachable("") }, program: { program })
@@ -772,15 +768,16 @@ package enum SnapshotRunner {
         // Agents: three agents, sidecar offline, a cloud one picked and your
         // own; a removal that failed; none yet; and the ⋯ menu, drawn from
         // its items (an open menu isn't part of any window to draw).
-        let scripts = FileManager.default.temporaryDirectory.appending(path: "plow-snapshots-\(UUID().uuidString)")
+        let scripts = URL(filePath: #filePath).appending(path: "../../../../../../.dev/tests/snapshots-\(UUID().uuidString)").standardized
         defer { try? FileManager.default.removeItem(at: scripts) }
         let attachable = try Fixtures.attachable(in: scripts)
         for dark in [false, true] {
             let sidecarOffline = Fixtures.studioHosts.replacingOccurrences(
                 of: #""self":false,"online":true,"last_seen_at":"2026-10-22T22:06:33.384336Z""#,
                 with: #""self":false,"online":false,"last_seen_at":null"#)
-            func app(_ agents: String, kitchen: Kitchen? = nil) async throws -> AppModel {
-                let app = AppModel(client: FakeLatchClient(), kitchen: kitchen, still: true)
+            func app(_ agents: String) async throws -> AppModel {
+                let app = AppModel(client: FakeLatchClient(), kitchen: attachable, still: true)
+                app.stage(teams: [])
                 app.stage(status: try Fixtures.decode(Fixtures.serving))
                 app.stage(account: try Fixtures.decode(sidecarOffline))
                 app.stage(agents: try Fixtures.decode(agents), standings: [
@@ -808,9 +805,6 @@ package enum SnapshotRunner {
                 ("15-teams-list", Fixtures.trio, { $0.stage(teams: Fixtures.teams) }),
                 ("15-teams-agent-with-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "e1f0d2c3b4a5968778695a4b3c2d1e0f"
-                }),
-                ("15-teams-terminal", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams); app.selectedRow = "a9b26a9500cb2138"
                 }),
                 ("15-teams-stopped-team-picked", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams); app.selectedRow = "03eb48c3c0faff01"
@@ -847,7 +841,7 @@ package enum SnapshotRunner {
                 }),
             ]
             for (name, agents, stage) in screens where wanted(output.appending(path: "\(name)-\(mode).png")) {
-                let app = try await app(agents, kitchen: name.hasPrefix("15-teams") ? attachable : nil)
+                let app = try await app(agents)
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
@@ -1351,9 +1345,7 @@ class Offscreen: NSWindow {
 final class StillWindow: Offscreen {
     /// A terminal draws only once its window comes into sight, which this
     /// one, on no display, otherwise never does.
-    var inSight = false {
-        didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
-    }
+    var inSight = false { didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) } }
     override var occlusionState: NSWindow.OcclusionState { inSight ? .visible : [] }
 
     override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {

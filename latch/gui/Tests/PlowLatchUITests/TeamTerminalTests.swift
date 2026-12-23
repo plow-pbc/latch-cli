@@ -6,21 +6,20 @@ import Testing
 @testable import PlowLatchUI
 
 /// The terminal in Agent Teams, on stand-in programs in windows off every
-/// display. Nothing here reaches the person's clipboard: copies go to a
-/// pasteboard of the test's own.
+/// display, copying to a pasteboard of the test's own, never the person's.
 @MainActor
 final class TeamTerminalTests {
-    private let folder = ContractTests.latchDir.appending(path: "../.dev/tests/terminal-\(UUID().uuidString.prefix(8))").standardized
+    private let runner: TeamsTests.Runner
     private let pasteboard = NSPasteboard.withUniqueName()
-    private let team = Team(id: "k1", name: "scout", cwd: "/s", running: true, attachCommand: "kitchen attach --kitchen-id='k1'", agentUID: "u1")
     private var windows: [NSWindow] = []
 
-    init() throws { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+    init() throws { runner = try TeamsTests.Runner() }
 
     isolated deinit {
         windows.forEach { $0.close() }
         pasteboard.releaseGlobally()
-        try? FileManager.default.removeItem(at: folder)
+        // A view may outlive the test, and its runner with it.
+        try? FileManager.default.removeItem(at: runner.folder)
     }
 
     private func show(_ view: NSView) -> NSWindow {
@@ -47,62 +46,51 @@ final class TeamTerminalTests {
         return (view as? ProcessTerminal).map { [$0] } ?? view.subviews.flatMap(terminals)
     }
 
-    /// An app whose kitchen is `attach`, a script, with `status` its lead's states in turn.
-    private func app(attach: String = "echo attached; exec cat", states: [String] = ["idle"]) throws -> AppModel {
-        let program = folder.appending(path: "kitchen"), left = Mutex(states)
-        try "#!/bin/sh\n\(attach)\n".write(to: program, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-        let kitchen = Kitchen(run: { run in
-            guard run.arguments == ["ls"] else {
-                let state = left.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] }
-                return Data(#"{"agents":[{"name":"sous","state":"\#(state)"}]}"#.utf8)
-            }
-            return Data(#"{"kitchens":[{"attach_command":"a","cwd":"/s","id":"k1","name":"scout","running":true}]}"#.utf8)
-        }, program: { program })
-        return AppModel(client: TeamsTests.Agents(), kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+    /// Agent Teams, on a kitchen whose `attach` is a script.
+    private func app(attach: String = "echo $2; exec cat") async throws -> AppModel {
+        try writeTool(runner.program, attach)
+        let app = AppModel(client: TeamsTests.Agents(), kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        await app.enter(.account(.agents))
+        return app
     }
 
     // A team on this Mac shows its session; a cloud agent, one of your own
-    // that leads no team here, and a stopped team show none, and leaving a
-    // row ends its attach.
-    @Test func onlyALiveTeamOnThisMacHasATerminal() async throws {
-        let app = try app()
-        app.place = .account(.agents)
-        await app.refreshAgentList()
-        app.stage(teams: [team, Team(id: "k2", name: "idle", cwd: "/s", running: false)])
+    // that leads no team here, and a stopped team show none. The keys go to
+    // the team shown: another taking its row ends its attach and shows its own.
+    @Test func eachLiveTeamOnThisMacHasItsOwnTerminal() async throws {
+        let app = try await app()
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
-        app.selectedRow = "k1"
-        await waitUntil { self.terminals(in: window.contentView).first.map { self.text($0).contains("attached") } == true }
-        let shown = try #require(terminals(in: window.contentView).first)
-        for row in app.rows where row.team?.id != "k1" {
+        func shows(_ id: String) -> Bool { terminals(in: window.contentView).first.map { text($0).contains("--kitchen-id=\(id)") } == true }
+        await waitUntil { shows("k2") }
+        let first = try #require(terminals(in: window.contentView).first)
+        app.stage(teams: try #require(app.teams) + [Team(id: "k0", name: "scout", cwd: "/s", running: true, attachCommand: "a", agentUID: "u3")])
+        await waitUntil { shows("k0") && !first.process.running }
+        #expect(Set(app.rows.map(\.place)) == [.thisMac, .cloud, .other])
+        for row in app.rows where row.team?.running != true {
             app.selectedRow = row.id
             await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
         }
-        #expect(Set(app.rows.map(\.place)) == [.thisMac, .cloud, .other])
-        await waitUntil { !shown.process.running }
     }
 
     // Kitchen calls a lead that just exited starting until it sees its
-    // program gone: the row never says so.
+    // program gone: the row never says so, even as another team's start is
+    // watched.
     @Test func aLeadThatExitedIsNeverShownStarting() async throws {
-        let app = try app(states: ["idle", "starting", "starting", "exited"])
+        let app = try await app(), team = try #require(app.shownRow?.team), state = Mutex("starting")
+        runner.status = { #"{"agents":[{"name":"sous","state":"\#(state.withLock { $0 })"}]}"# }
+        let ended = Task { await app.sessionEnded(team, every: .milliseconds(100)) }
         await app.refreshTeams()
-        #expect(app.teams?.first?.state == "Running")
-        var shown = ["Running"], done = false
-        Task { await app.sessionEnded(team, every: .milliseconds(20)); done = true }
-        await waitUntil {
-            if let state = app.teams?.first?.state, state != shown.last { shown.append(state) }
-            return done
-        }
-        #expect(shown == ["Running", "Not running"] && app.teams?.first?.lead == .exited)
+        #expect(app.shownRow?.team?.state == "Running")
+        state.withLock { $0 = "exited" }
+        await ended.value
+        #expect(app.shownRow?.team?.lead == .exited)
     }
 
     // After a detach it says the session closed, and Reconnect, its default
     // button, attaches again.
     @Test func reconnectAttachesAgainAfterADetach() async throws {
-        let runs = folder.appending(path: "runs")
-        let app = try app(attach: #"echo x >> "\#(runs.path)"; [ "$(wc -l < "\#(runs.path)")" -gt 1 ] && { echo back; exec cat; }"#)
-        let window = show(NSHostingView(rootView: TeamTerminal(team: team).environment(app)))
+        let app = try await app(attach: #"cd "\#(runner.folder.path)"; mkdir ran 2>/dev/null || { echo back; exec cat; }"#)
+        let window = show(NSHostingView(rootView: TeamTerminal(team: try #require(app.shownRow?.team), kitchen: runner.kitchen).environment(app)))
         let first = try #require(terminals(in: window.contentView).first)
         await waitUntil { !first.process.running }
         let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
@@ -135,15 +123,15 @@ final class TeamTerminalTests {
     // window counts as use, so a larger one attached elsewhere no longer
     // cuts it off.
     @Test func comingBackToTheWindowClaimsTheSessionsSize() async throws {
-        let terminal = terminal("trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done")
+        // Told to start only once its first layout has sized it.
+        let terminal = terminal("read go; trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done")
         defer { terminal.stop() }
         let window = show(terminal)
+        terminal.process.send(data: Array("go\n".utf8)[...])
         await waitUntil { self.text(terminal).contains("ready") }
-        // Past any resize of its first layout.
-        try await Task.sleep(for: .milliseconds(300))
-        let before = text(terminal).components(separatedBy: "resized").count
+        #expect(!text(terminal).contains("resized"))
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-        await waitUntil { self.text(terminal).components(separatedBy: "resized").count == before + 1 }
+        await waitUntil { self.text(terminal).contains("resized") }
     }
 
     // A session can put text on the clipboard, as Claude's own copy does,

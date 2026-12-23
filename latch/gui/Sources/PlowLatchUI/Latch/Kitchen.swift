@@ -108,7 +108,7 @@ nonisolated struct Kitchen: Sendable {
 
     /// What `kitchen status` says of the lead (kitchen's `sous`) of a team
     /// whose supervisor is running.
-    private func lead(of team: Team) async throws -> Team.Lead {
+    func lead(of team: Team) async throws -> Team.Lead {
         do {
             let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
             guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }

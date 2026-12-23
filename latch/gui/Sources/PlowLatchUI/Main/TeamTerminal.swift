@@ -32,12 +32,9 @@ final class ProcessTerminal: TerminalView {
         nativeForegroundColor = NSColor(srgbRed: 0.90, green: 0.90, blue: 0.90, alpha: 1)
         caretColor = .systemBlue
         installColors(Self.palette)
-        var environment = command.environment
-        environment["TERM"] = "xterm-256color"
-        environment["COLORTERM"] = "truecolor"
-        environment["LANG"] = environment["LANG"] ?? "en_US.UTF-8"
         // tmux won't attach from what it takes for one of its own panes.
-        environment["TMUX"] = nil
+        var environment = command.environment.filter { $0.key != "TMUX" }
+        environment.merge(["TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": environment["LANG"] ?? "en_US.UTF-8"]) { $1 }
         process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" })
     }
 
@@ -129,7 +126,6 @@ extension ProcessTerminal: @preconcurrency LocalProcessDelegate {
     }
 }
 
-/// `ProcessTerminal` in SwiftUI.
 private struct TerminalScreen: NSViewRepresentable {
     let command: TerminalCommand
     var ended: () -> Void
@@ -144,13 +140,14 @@ private struct TerminalScreen: NSViewRepresentable {
 /// Reconnect attaches again while there's a session to show.
 struct TeamTerminal: View {
     let team: Team
+    let kitchen: Kitchen
     @Environment(AppModel.self) private var app
     @State private var attempt = 0
     @State private var ended = false
 
     var body: some View {
-        switch Result(catching: { try app.kitchen?.attach(team) }) {
-        case let .success(command?):
+        switch Result(catching: { try kitchen.attach(team) }) {
+        case let .success(command):
             TerminalScreen(command: command) {
                 ended = true
                 Task { await app.sessionEnded(team) }
@@ -173,7 +170,6 @@ struct TeamTerminal: View {
                     .environment(\.colorScheme, .dark)
                 }
             }
-        case .success(nil): Color.clear
         case let .failure(error): ErrorText(error: .from(error)).padding().frame(maxHeight: .infinity)
         }
     }
