@@ -81,7 +81,7 @@ nonisolated struct Kitchen: Sendable {
         case tools
         case claude
         /// Claude Code is there, but not signed in: a team starts in
-        /// Terminal, once it is (`signInScript`).
+        /// Terminal, once it is (`terminalScript`).
         case claudeSignIn = "claude_sign_in"
     }
 
@@ -126,14 +126,17 @@ nonisolated struct Kitchen: Sendable {
         }
     }
 
-    /// Starts a stopped team in the background, back with its saved
-    /// conversations and queued work; it returns once the lead starts, not
-    /// once it's ready, so a question Claude asks waits for Open in Terminal.
-    /// plow's refusal of its latch folders stops that; an older plow, or one gone since `missing` looked, doesn't.
-    func start(_ team: Team) async throws {
+    /// Fails if plow refuses the team's latch folders; an older plow, or one gone since `missing` looked, doesn't.
+    func check(_ team: Team) async throws {
         do { _ = try await run(ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd])) } catch let error as LatchError {
             if error.code == "failed" { throw error }
         }
+    }
+
+    /// Starts a stopped team in the background, back with its saved
+    /// conversations and queued work; it returns once the lead starts, not
+    /// once it's ready, so a question Claude asks waits for Open in Terminal.
+    func start(_ team: Team) async throws {
         _ = try await run(ToolRun(arguments: ["open", "--kitchen-id", team.id, "--resume", "--detach", "--no-wait"]))
     }
 
@@ -200,19 +203,12 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate("kitchen") }, latch: latch) }
 
-    /// A script for Terminal: `kitchen attach` for the team.
-    func terminalScript(team: String) throws -> URL {
-        try script(named: team, "exec \(try attach(team))")
-    }
-
-    /// A script for Terminal: Claude's own sign-in, then the team started
-    /// and shown, as `start` and `terminalScript` do.
-    func signInScript(team: String) throws -> URL {
-        try script(named: "\(team)-sign-in", """
-        claude auth login &&
-        \(Self.quote(try program().path)) open --kitchen-id=\(Self.quote(team)) --resume --detach --no-wait >/dev/null &&
-        exec \(try attach(team))
-        """)
+    /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
+    /// after Claude's own sign-in, then the team's start, as `start` does it.
+    func terminalScript(team: String, signingIn: Bool = false) throws -> URL {
+        let kitchen = Self.quote(try program().path), id = "--kitchen-id=\(Self.quote(team))"
+        let first = signingIn ? "claude auth login &&\n\(kitchen) open \(id) --resume --detach --no-wait >/dev/null &&\n" : ""
+        return try script(named: signingIn ? "\(team)-sign-in" : team, "\(first)exec \(kitchen) attach \(id)")
     }
 
     /// A script for Terminal: `plow setup` for a new team in `folder`, named
@@ -225,10 +221,6 @@ nonisolated struct Kitchen: Sendable {
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
         exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
         """)
-    }
-
-    private func attach(_ team: String) throws -> String {
-        "\(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))"
     }
 
     /// `body` as a script Terminal runs on opening it, with the folders

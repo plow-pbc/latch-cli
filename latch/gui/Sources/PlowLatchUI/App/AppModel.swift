@@ -920,11 +920,12 @@ final class AppModel {
         }
     }
 
-    /// Starts `team` in the background or, with Claude signed out, in
-    /// Terminal, which signs in first; whether it's Terminal.
+    /// Starts `team`, unless plow refuses its folder: in the background or, with
+    /// Claude signed out, in Terminal, which signs in first; whether it's Terminal.
     private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
+        try await kitchen.check(team)
         let inTerminal = lastCheck == .claudeSignIn
-        if inTerminal { open(try kitchen.signInScript(team: team.id)) } else { try await kitchen.start(team) }
+        if inTerminal { open(try kitchen.terminalScript(team: team.id, signingIn: true)) } else { try await kitchen.start(team) }
         return inTerminal
     }
 
