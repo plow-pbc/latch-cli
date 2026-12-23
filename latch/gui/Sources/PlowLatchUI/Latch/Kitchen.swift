@@ -71,8 +71,8 @@ nonisolated struct Kitchen: Sendable {
     var scripts = FileManager.default.temporaryDirectory
     /// The app's own latch, which setup uses over another install's.
     var latch: URL?
-    /// Where the leads' credentials are kept: the app's own folder in
-    /// Application Support, out of a host's workers' reach.
+    /// Where the leads' credentials are kept, by `plow setup` too: the app's
+    /// own folder in Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
     var missing: @Sendable () async throws -> Missing? = { nil }
