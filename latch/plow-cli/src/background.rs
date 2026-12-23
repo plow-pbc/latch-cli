@@ -529,32 +529,32 @@ mod tests {
         kept_settings(folder).unwrap()["cooks"].take()
     }
 
+    /// Codex cooks get plow's variables, with a line or without; a rerun on
+    /// a team whose file has only the person's own Codex settings adds them,
+    /// and keeps theirs.
     #[test]
-    fn codex_cooks_of_a_team_without_a_line_get_the_claude_cooks_env() {
-        let (_dir, folder, _) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
-        let cooks = written_cooks(&folder, false);
-        let state = folder.join(".plow/cooks/latch");
-        assert_eq!(cooks["codex"]["env"]["LATCH_STATE_DIR"], json!(state));
-        assert_eq!(cooks["codex"]["env"], cooks["claude"]["settings"]["env"]);
-    }
-
-    /// A team whose file has only the person's own Codex settings gets
-    /// plow's on a rerun, and keeps theirs.
-    #[test]
-    fn a_rerun_gives_codex_cooks_the_env_and_keeps_the_persons_codex_settings() {
+    fn a_first_run_or_a_rerun_gives_codex_cooks_the_env_and_keeps_the_persons_settings() {
         for agent in [true, false] {
             let (_dir, folder, _) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
-            let mut team = json!({"cooks": written_cooks(&folder, agent)});
-            let theirs = json!({"config": {"model_verbosity": "low"},
-                "mcpServers": {"docs": {"url": "https://docs.example/mcp"}},
-                "env": {"LOG_LEVEL": "debug"}});
-            team["cooks"]["codex"] = theirs.clone();
-            fs::write(folder.join(".kitchen.json"), team.to_string()).unwrap();
+            let home = folder.join(".plow/cooks");
+            let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch"),
+                "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""});
+            let mut cooks = written_cooks(&folder, agent);
+            assert_eq!(cooks["codex"], json!({"env": env}), "line: {agent}");
 
-            let cooks = written_cooks(&folder, agent);
-            let mut want = theirs;
-            merge(&mut want["env"], cooks["claude"]["settings"]["env"].clone());
-            assert_eq!(cooks["codex"], want);
+            let config = json!({"model_verbosity": "low"});
+            let servers = json!({"docs": {"url": "https://docs.example/mcp"}});
+            cooks["codex"] =
+                json!({"config": config, "mcpServers": servers, "env": {"LOG_LEVEL": "debug"}});
+            let team = json!({"cooks": cooks});
+            fs::write(folder.join(".kitchen.json"), team.to_string()).unwrap();
+            env["LOG_LEVEL"] = json!("debug");
+            let want = json!({"config": config, "mcpServers": servers, "env": env});
+            assert_eq!(
+                written_cooks(&folder, agent)["codex"],
+                want,
+                "line: {agent}"
+            );
         }
     }
 
