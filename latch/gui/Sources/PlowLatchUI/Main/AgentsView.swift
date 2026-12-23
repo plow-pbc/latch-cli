@@ -217,8 +217,8 @@ private struct WithTerminal: ViewModifier {
         } else if let team, team.leadLive, team.attachCommand != nil, !app.teamsBusy.contains(team.id), let kitchen = app.kitchen {
             VStack(spacing: 0) {
                 Picker("Show", selection: $showsTerminal) {
-                    Text("Terminal").tag(true)
                     Text("Details").tag(false)
+                    Text("Terminal").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
                 if showsTerminal { TeamTerminal(team: team, kitchen: kitchen).id(team.id) } else { content }
