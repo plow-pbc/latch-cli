@@ -53,10 +53,9 @@ enum Confirmation: Equatable {
             "\(agent.phone ?? "Its line") is freed, its credential stops working at once and its chats are closed."
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
         case let .closeTeam(_, agent):
-            (agent.map {
-                "You'll give up its iMessage number,\($0.phone.map { " \($0)," } ?? "") so texting it no longer reaches \($0.name). "
-                    + "The team stops running, chats close, and teammates, tickets, and notes are deleted."
-            } ?? "The team stops running, and its teammates, tickets, and notes are deleted.") + " Work in its folder isn't lost."
+            "The team stops running"
+                + (agent.map { $0.phone.map { " and gives up its iMessage number, \($0). Chats close" } ?? ", chats close" } ?? "")
+                + ", and teammates, tickets, and notes are deleted. Work in its folder isn't lost."
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
