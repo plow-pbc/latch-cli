@@ -386,7 +386,7 @@
       autocomplete: el.getAttribute('autocomplete') || '',
       before_code: beforeCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
-      submit: !!form && isSubmit(el),
+      submit: isSubmit(el),
       clickable: r === 'button' || r === 'link',
       role: r,
       name: name(el),

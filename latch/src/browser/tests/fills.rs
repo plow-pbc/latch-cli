@@ -632,6 +632,17 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
 
+    // Only the password login navigates. All three buttons lack a form.
+    h.call(
+        "open",
+        json!({"url": format!("{local}/formless-login.html")}),
+    )
+    .await
+    .unwrap();
+    let (signed_in, _) = h.login(&login.item).await;
+    assert_eq!(signed_in.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("Next page"));
+
     // Refused, with nothing written: a lookalike site, and a sandboxed frame.
     // The login doesn't fit the lookalike, so latch suggests nothing there;
     // the agent's own mapping is refused.
