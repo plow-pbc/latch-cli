@@ -33,12 +33,11 @@ final class TeamSetup: Identifiable {
     /// What quitting asks while `setups` run.
     fileprivate static func question(_ setups: [TeamSetup]) -> (title: String, detail: String) {
         if setups.count > 1 {
-            return ("Quit Plow while teams are being set up or starting?",
-                    "Quitting stops any setup or start in progress. To pick up setup again, use New Team with the same name and phone line. For an existing team, press Start later.")
+            return ("Quit Plow while teams are being set up or starting?", "Quitting stops any setup or start in progress.")
         }
         let name = setups[0].name
         return setups[0].team == nil
-            ? ("Quit Plow while \(name) is being set up?", "Quitting stops the setup. To pick it up again, use New Team with the same name and phone line.")
+            ? ("Quit Plow while \(name) is being set up?", "Quitting stops the setup.")
             : ("Quit Plow while \(name) is starting?", "Quitting stops \(name) from starting. You can press Start on the team later.")
     }
 }
