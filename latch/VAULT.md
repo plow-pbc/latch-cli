@@ -265,12 +265,15 @@ the page asks for from its standard hints only (`password`,
 `fill.suggestions`, latch's mappings, each with an id, the map, the press
 button, the evidence for each element and each target frame's site; and
 `fill.alternatives`, the forms' other buttons and links, unclassified.
-Suggestions come only from `autocomplete` tokens, input types and forms:
+Field mappings come from `autocomplete` tokens, input types and forms:
 a login's password field and the single text or email field before it in
 its form, a lone field marked `username`, cards by their `cc-*` tokens,
-identities by theirs; the press button is the form's single submit button
-(a card's or an identity's suggestion has none: the agent presses the
-page's button itself).
+identities by theirs. A login suggestion uses the form's single usable
+submit button. With several, or without a form, latch suggests a button
+only if exactly one usable submit in the same group has the accessible
+name “Log in”, “Login” or “Sign in”, ignoring case
+and surrounding whitespace. Otherwise the agent supplies `--press`.
+Cards and identities have no suggested button.
 A form with a masked card security code gets no login suggestion, even
 when it also asks for a username.
 None is made on a registration form (`new-password`, or two password

@@ -15,8 +15,8 @@
 //!   text or email field before it; a lone `username` field; a password
 //!   field alone), a card across the page, an identity per form. None on a
 //!   registration-like form, none for `otp`, none where the map would be
-//!   ambiguous or incomplete. The press button is the form's single
-//!   submit button, or none; a card's and an identity's have none, the
+//!   ambiguous or incomplete. A login uses its form's single
+//!   submit button or a unique sign-in name; a card's and an identity's have none, the
 //!   page's button being the agent's own click.
 //! - **Checks:** what the page's own markup contradicts is refused; a weak
 //!   mismatch is let through and flagged.
@@ -218,7 +218,7 @@ pub struct Control {
     missing_password: bool,
     /// Its form, within its frame; none outside a form.
     pub form: Option<String>,
-    /// A button that submits its form.
+    /// A submit control, including a button outside a form.
     pub submit: bool,
     /// A button or link, for the page's alternatives.
     pub clickable: bool,
@@ -428,7 +428,7 @@ pub fn suggest(item: &Meta, snapshot: &str, controls: &[Control]) -> Vec<Suggest
                         controls,
                         fields,
                         evidence,
-                        press_of(controls, &[group]),
+                        press_of(controls, &group),
                     ));
                 }
             }
@@ -583,16 +583,24 @@ fn token_map(
     (!map.is_empty()).then_some((map, evidence))
 }
 
-/// The single submit button of the one form the fields are in; none for
-/// several forms, a formless page, or a form with none or several.
-fn press_of(controls: &[Control], forms: &[String]) -> Option<String> {
-    let [form] = forms else {
-        return None;
-    };
-    let submits: Vec<&Control> = controls
+/// Outside a form even an unrelated button defaults to type=submit.
+/// Require a unique sign-in name there and when a form has several submits.
+fn press_of(controls: &[Control], group: &str) -> Option<String> {
+    let mut submits: Vec<_> = controls
         .iter()
-        .filter(|c| c.submit && c.unusable.is_none() && c.form.as_deref() == Some(form))
+        .filter(|c| c.submit && c.unusable.is_none() && c.group() == group)
         .collect();
+    if let [one] = submits.as_slice()
+        && one.form.is_some()
+    {
+        return Some(one.reference.clone());
+    }
+    submits.retain(|c| {
+        matches!(
+            c.name.trim().to_ascii_lowercase().as_str(),
+            "log in" | "login" | "sign in"
+        )
+    });
     match submits.as_slice() {
         [one] => Some(one.reference.clone()),
         _ => None,
@@ -883,6 +891,28 @@ mod tests {
             role: "button".into(),
             ..Control::default()
         }
+    }
+
+    #[test]
+    fn formless_login_requires_one_exact_submit_name() {
+        let mut controls = [input("e1", "password", ""), submit("e2"), submit("e3")];
+        for c in &mut controls {
+            c.form = None;
+        }
+        for name in ["Continue", "Next"] {
+            controls[1].name = name.into();
+            assert_eq!(suggest(&login(), "o1", &controls[..2])[0].press, None);
+        }
+        controls[1].name = "Log in with verification code".into();
+        for name in [" Log In ", "LOGIN", "Sign in"] {
+            controls[2].name = name.into();
+            assert_eq!(
+                suggest(&login(), "o1", &controls)[0].press.as_deref(),
+                Some("e3")
+            );
+        }
+        controls[1].name = "Sign in".into();
+        assert_eq!(suggest(&login(), "o1", &controls)[0].press, None);
     }
 
     fn in_form(mut control: Control, form: &str) -> Control {
