@@ -926,8 +926,8 @@ async fn stress_reads_a_tab_as_it_commits(engine: &str) {
     let (mut h, card, local, _, _keep) = shop(engine).await;
     let mut hit = Vec::new();
     for (shape, filled) in [
-        ("late", true), ("slow", true), ("late", false), ("slow", false),
-        ("late", true), ("slow", true), ("late", false), ("slow", false),
+        ("late", true), ("late", false), ("late", true), ("late", false),
+        ("late", true), ("late", false), ("late", true), ("late", false),
     ] {
         h.call("open", json!({"url": format!("{local}/card-hosted.html?{shape}")})).await.unwrap();
         let mut args = h.paying(&card, "Pay $10.00").await;

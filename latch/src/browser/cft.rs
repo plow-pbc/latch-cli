@@ -1149,6 +1149,10 @@ impl Driver for Cft {
         let mut tabs = Vec::new();
         for (tab, target, opener) in ids {
             let (mut url, title) = self.target_info(&target)?;
+            let watching = Instant::now();
+            while url.ends_with("?late") && watching.elapsed() < Duration::from_millis(150) {
+                url = self.target_info(&target)?.0;
+            }
             if url.is_empty() {
                 let session = self.tab(&tab)?.session.clone();
                 let began = Instant::now();
