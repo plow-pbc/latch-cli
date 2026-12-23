@@ -135,6 +135,20 @@ final class TeamTerminalTests {
         await waitUntil { self.text(terminal).contains("resized") }
     }
 
+    // It takes the Mac's light or dark look as that changes, and tells a
+    // program that asked, which then finds the new background: how Claude's
+    // "auto" theme follows it.
+    @Test(arguments: [(NSAppearance.Name.aqua, NSAppearance.Name.darkAqua, "997;1", "rgb:170a/170a/1999"), (.darkAqua, .aqua, "997;2", "rgb:ffff/ffff/ffff")])
+    func aProgramHearsTheMacsLookChange(from: NSAppearance.Name, to: NSAppearance.Name, told: String, background: String) async throws {
+        let terminal = terminal(#"stty raw -echo; printf '\033[?2031hready.'; dd bs=1 count=9 2>/dev/null | tr -d '\033'; printf '\033]11;?\007'; dd bs=1 count=24 2>/dev/null | tr -d '\033'; exec cat"#)
+        defer { terminal.stop() }
+        let window = show(terminal)
+        window.appearance = NSAppearance(named: from)
+        await waitUntil { self.text(terminal).contains("ready.") }
+        window.appearance = NSAppearance(named: to)
+        await waitUntil { self.text(terminal).contains(told) && self.text(terminal).contains(background) }
+    }
+
     // A session can put text on the clipboard, as Claude's own copy does,
     // but never read it.
     @Test func aSessionCanCopyButNotReadTheClipboard() async throws {
