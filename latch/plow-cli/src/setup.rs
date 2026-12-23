@@ -8,6 +8,7 @@
 //! cannot finish stops setup with one line, the log that holds the rest, and
 //! the command that fixes it.
 
+use std::ffi::OsString;
 use std::io::{BufRead, IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -560,8 +561,33 @@ fn install(
 /// This setup again, flags included, by the path of this plow, which PATH
 /// may lack.
 pub(crate) fn again() -> String {
+    plow(std::env::args_os().skip(1))
+}
+
+/// Setup for `folder`'s own agent, `name` on `number`, otherwise as `asked`.
+pub(crate) fn again_as(folder: &Path, name: &str, number: &str, asked: &SetupArgs) -> String {
+    let flag = |flag: &str, value: &Path| {
+        let mut word = OsString::from(format!("--{flag}="));
+        word.push(value);
+        word
+    };
+    let mut words = vec![
+        "setup".into(),
+        flag("folder", folder),
+        flag("name", Path::new(name)),
+        flag("line", Path::new(number)),
+    ];
+    words.extend((asked.latch_state_dir.iter()).map(|dir| flag("latch-state-dir", dir)));
+    words.extend((asked.credentials_dir.iter()).map(|dir| flag("credentials-dir", dir)));
+    words.extend(asked.yes.then(|| "--yes".into()));
+    words.extend(asked.tools_as_is.then(|| "--tools-as-is".into()));
+    plow(words)
+}
+
+/// This plow with `words`, for a shell.
+fn plow(words: impl IntoIterator<Item = OsString>) -> String {
     let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
-    let words = std::env::args_os().skip(1).map(|word| match word.to_str() {
+    let words = words.into_iter().map(|word| match word.to_str() {
         Some(word) if plain(word) => word.into(),
         _ => quoted(Path::new(&word)),
     });

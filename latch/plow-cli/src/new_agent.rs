@@ -126,12 +126,7 @@ pub fn make(
         if named && number.as_ref().is_none_or(|number| number == on) {
             return Ok(());
         }
-        let message = format!(
-            "{} already has a setup, finished or not, for {name} on {on}. No agent was made",
-            folder.display()
-        );
-        let next = "run plow setup with that name and number, or with another folder";
-        Err(Failure::new(NEEDS_SETUP, message).next(next))
+        Err(another(folder, name, on, asked))
     };
     let persona = picked.as_ref().map(|line| line.persona.clone());
     let default = persona.filter(|name| !name.is_empty());
@@ -320,16 +315,13 @@ pub fn team(
     let _lock = claim(&folders.root, &folder, created)?;
     none_left_in(&folder, latch)?;
     let env = folder.join(".plow/agent.env");
-    let taken = folders.pending_file(&folder)?.exists() || {
-        clear_dead(&env, &folders.store)?;
-        credential(&env)?
-    };
-    if taken {
-        let message = format!(
-            "{} already has an agent, or one that setup hasn't finished making; a team without a line needs another folder",
-            folder.display()
-        );
-        return Err(fail(message));
+    if let Some(saved) = pending(&folders.pending_file(&folder)?) {
+        return Err(another(&folder, &saved.name, &saved.number, asked));
+    }
+    clear_dead(&env, &folders.store)?;
+    if credential(&env)? {
+        let agent = existing(latch, folder, &env)?;
+        return Err(another(&agent.folder, &agent.name, &agent.number, asked));
     }
     Ok((folder, name))
 }
@@ -437,6 +429,18 @@ fn uid(env: &Path) -> Result<String, Failure> {
         .find_map(|line| line.strip_prefix("# plow-agent-uid: "));
     let uid = uid.ok_or_else(|| fail(format!("{} names no agent", env.display())))?;
     Ok(uid.trim().to_string())
+}
+
+/// What stops a setup for another name or line than `folder`'s own, `name`
+/// on `number`: the way on is the command that goes on with that one, which
+/// works though its line is no longer free.
+fn another(folder: &Path, name: &str, number: &str, asked: &SetupArgs) -> Failure {
+    let message = format!(
+        "{} already has a setup, finished or not, for {name} on {number}. No agent was made. To go on with that one, run the command below; for a new one, choose another folder",
+        folder.display()
+    );
+    let next = crate::setup::again_as(folder, name, number, asked);
+    Failure::new(NEEDS_SETUP, message).next(&next)
 }
 
 /// Stops at a create an older plow left unfinished in `folder` itself: it may

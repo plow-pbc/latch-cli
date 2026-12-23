@@ -819,6 +819,19 @@ fn an_unfinished_setup_in_the_folder_is_never_carried_on() {
 fn another_name_or_line_than_the_folders_setup_is_refused() {
     let mac = Mac::new(true);
     let folder = mac.home.path().join("code/robin");
+    // The way on it gives works as it is: here for the line its own agent
+    // may hold, which the app no longer lists as free.
+    let way_on = || {
+        let out = mac.flagged(&folder, "--name=Wren --line=ln_1 --yes --tools-as-is");
+        let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+        let next = line["error"]["next"].as_str().unwrap().to_string();
+        let mut shell = Command::new("/bin/sh");
+        for (name, value) in mac.command().get_envs() {
+            shell.env(name, value.unwrap_or_default());
+        }
+        said(&mac.answer(shell.args(["-c", &next]), ""));
+        assert!(!mac.calls().contains("latch serve"), "{next}");
+    };
     let refused = |finished: bool| {
         for flags in [
             "--name=Wren --line=ln_1 --yes",
@@ -828,10 +841,7 @@ fn another_name_or_line_than_the_folders_setup_is_refused() {
             let out = mac.flagged(&folder, flags);
             let error = String::from_utf8_lossy(&out.stderr).into_owned();
             assert!(!out.status.success(), "{finished} {flags}: {error}");
-            assert!(
-                error.contains("Robin on +15550000001") || flags.contains("no-line"),
-                "{error}"
-            );
+            assert!(error.contains("Robin on +15550000001"), "{error}");
             let calls = mac.calls();
             assert!(
                 !calls.contains("agents new") && !calls.contains("kitchen open"),
@@ -842,12 +852,18 @@ fn another_name_or_line_than_the_folders_setup_is_refused() {
     mac.write("killed", "");
     let same = "--name=Robin --line=ln_1 --yes";
     assert!(!mac.flagged(&folder, same).status.success());
+    mac.write("line-held", "");
     refused(false);
     std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
-    // The number is the same line as its uid.
-    said(&mac.flagged(&folder, "--name=Robin --line=+15550000001 --yes"));
-    mac.write("line-held", "");
+    way_on();
+    assert!(
+        mac.calls().contains("--name=Robin --line ln_1"),
+        "{}",
+        mac.calls()
+    );
     refused(true);
+    way_on();
+    assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
     said(&mac.flagged(&folder, same));
 }
 
@@ -905,7 +921,7 @@ fn setup_uses_the_latch_login_and_credentials_folder_it_is_given() {
 }
 
 #[test]
-fn a_team_without_a_line_gets_no_agent_and_never_replaces_one() {
+fn a_team_without_a_line_gets_no_agent() {
     let mac = Mac::new(true);
     let folder = mac.home.path().join("Plow/agents/ada");
     let said = said(&mac.flagged(&folder, "--no-line --yes"));
@@ -926,24 +942,6 @@ fn a_team_without_a_line_gets_no_agent_and_never_replaces_one() {
     std::fs::write(mac.home.path().join(".claude.json"), config.to_string()).unwrap();
     assert!(mac.flagged(&folder, "--no-line --yes").status.success());
     assert_eq!(mac.claude_config(), config);
-
-    // An agent there, or one an earlier setup is still making, isn't dropped.
-    let refused = || {
-        let out = mac.flagged(&folder, "--no-line --yes");
-        let error = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(
-            !out.status.success() && error.contains("an agent"),
-            "{error}"
-        );
-        assert!(!mac.calls().contains("kitchen open"), "{}", mac.calls());
-    };
-    mac.write("killed", "");
-    assert!(!mac.flagged(&folder, "--line=ln_1 --yes").status.success());
-    refused();
-    std::fs::remove_dir_all(mac.unfinished()).unwrap();
-    std::fs::remove_file(folder.join(".plow/agent.env")).unwrap();
-    std::fs::write(folder.join(".plow/agent.env"), "# plow-agent-uid: u1\n").unwrap();
-    refused();
 }
 
 #[test]
