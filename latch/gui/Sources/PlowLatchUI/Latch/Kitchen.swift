@@ -218,8 +218,8 @@ nonisolated struct Kitchen: Sendable {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         return try script(named: "plow-setup-\(UUID().uuidString)", """
-        export LATCH_STATE_DIR=\(Self.quote(latch.state.path)) PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
-        exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
+        exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
         """)
     }
 

@@ -89,7 +89,7 @@ final class TeamActionsTests {
         var kitchen = runner.kitchen
         kitchen.scripts = URL(filePath: folder)
         kitchen.latch = (URL(filePath: "\(folder)/own latch/latch"), URL(filePath: "\(folder)/it's state"))
-        kitchen.credentials = URL(filePath: "\(folder)/credentials")
+        kitchen.credentials = URL(filePath: "\(folder)/its $(id) \"store\"")
         let app = AppModel(client: latch, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: still)
         app.open = { [unowned self] in opened.append($0) }
         return app
@@ -107,7 +107,7 @@ final class TeamActionsTests {
     /// make: in the app's own folder.
     private func kept(_ team: String) throws -> String {
         let kept = try FileManager.default.destinationOfSymbolicLink(atPath: "\(team)/.plow/agent.env")
-        #expect(kept.hasPrefix("\(folder)/credentials/") && kept.hasSuffix("/agent.env"))
+        #expect(kept.hasPrefix("\(folder)/its $(id) \"store\"/") && kept.hasSuffix("/agent.env"))
         return kept
     }
 
@@ -172,9 +172,9 @@ final class TeamActionsTests {
         (sheet.name, sheet.wantsLine) = (name, line != nil)
         await sheet.submit(app: app)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
-        let given = try await ran(["plow": #"printf '%s\0' "$(command -v latch)" "$LATCH_STATE_DIR" "$@""#, "latch": ""], in: "own latch")
-        let asked: [String] = ["\(folder)/own latch/latch", "\(folder)/it's state", "setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
-                               "--credentials-dir=\(folder)/credentials", "--yes", "--tools-as-is"]
+        let given = try await ran(["plow": #"printf '%s\0' "$(command -v latch)" "$@""#, "latch": ""], in: "own latch")
+        let asked: [String] = ["\(folder)/own latch/latch", "setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
+                               "--latch-state-dir=\(folder)/it's state", "--credentials-dir=\(folder)/its $(id) \"store\"", "--yes", "--tools-as-is"]
         #expect(given == asked.map { "\($0)\0" }.joined())
     }
 
@@ -500,8 +500,8 @@ final class TeamActionsTests {
     // one another login's agent still holds, unlisted here, stays; and a
     // link that can't be removed stops the line before it's claimed.
     @Test(arguments: [false, true]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool) async throws {
-        let plow = "\(folder)/research/.plow", kept = "\(folder)/credentials/b7/agent.env"
-        for dir in [plow, "\(folder)/credentials/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+        let plow = "\(folder)/research/.plow", kept = "\(folder)/its $(id) \"store\"/b7/agent.env"
+        for dir in [plow, "\(folder)/its $(id) \"store\"/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
         if !stuck { try Data("# plow-agent-uid: b7\n".utf8).write(to: URL(filePath: kept)) }
         try FileManager.default.createSymbolicLink(atPath: "\(plow)/agent.env", withDestinationPath: kept)
         try Data("*\n".utf8).write(to: URL(filePath: "\(plow)/.gitignore"))
