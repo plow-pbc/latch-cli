@@ -1148,7 +1148,32 @@ impl Driver for Cft {
             .collect();
         let mut tabs = Vec::new();
         for (tab, target, opener) in ids {
-            let (url, title) = self.target_info(&target)?;
+            let (mut url, title) = self.target_info(&target)?;
+            if url.is_empty() {
+                let session = self.tab(&tab)?.session.clone();
+                let began = Instant::now();
+                let (mut trace, mut last) = (String::new(), String::new());
+                while began.elapsed() < Duration::from_millis(1500) {
+                    let by = self.by(COMMAND);
+                    let (info, _) = self.target_info(&target)?;
+                    let tree = self.cdp.call("Page.getFrameTree", json!({}), Some(&session), by);
+                    let tree = match tree {
+                        Ok(tree) => format!("{} {}", tree["frameTree"]["frame"]["url"], tree["frameTree"]["frame"]["loaderId"]),
+                        Err(failure) => failure.message,
+                    };
+                    let history = self.cdp.call("Page.getNavigationHistory", json!({}), Some(&session), by);
+                    let history = match history {
+                        Ok(history) => format!("{} of {:?}", history["currentIndex"], history["entries"].as_array().map(|all| all.iter().map(|e| e["url"].to_string()).collect::<Vec<_>>())),
+                        Err(failure) => failure.message,
+                    };
+                    let now = format!("info={info} tree={tree} history={history}");
+                    if now != last {
+                        trace += &format!(" || {}us {now}", began.elapsed().as_micros());
+                        last = now;
+                    }
+                }
+                url = format!("DIAG{trace}").replace(':', ";");
+            }
             tabs.push(Tab {
                 active: tab == self.share.active,
                 tab,
