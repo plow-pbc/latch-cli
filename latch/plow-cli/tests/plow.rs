@@ -265,16 +265,19 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     assert!(!out.status.success() && said, "{out:?}");
 }
 
-/// A link at a team's latch folder, on the way to it or right inside it is
+/// A link at a team's latch folder or where plow writes, on the way there or
+/// right inside, or to a credential for its cooks, is
 /// refused before anything is written, and left as it is.
 #[test]
 fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
     let dir = test_dir();
     let elsewhere = dir.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    let links =
-        ".plow .plow/latch .plow/latch/key .plow/cooks .plow/cooks/latch .plow/cooks/latch/key";
-    for (i, link) in links.split(' ').enumerate() {
+    let links = ".plow .plow/latch .plow/latch/key .plow/cooks .plow/cooks/latch \
+        .plow/cooks/latch/key .plow/cooks/agent.env .plow/files .plow/files/any.png .plow/claude \
+        .plow/claude/receive .plow/claude/receive/any.lock .plow/claude/plugin \
+        .plow/claude/plugin/plow/hooks .plow/claude/plugin/plow/skills/latch";
+    for (i, link) in links.split_whitespace().enumerate() {
         let team = dir.path().join(format!("team{i}"));
         let link = team.join(link);
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();

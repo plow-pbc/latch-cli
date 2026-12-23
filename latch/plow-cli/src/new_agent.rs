@@ -330,13 +330,11 @@ pub fn team(
     let (name, folder) = choose(&folders.root, asked, "team", "Team", input, out)?;
     let _lock = claim(&folders.root, &folder, created)?;
     let (saved, agent) = found(latch, folders, &folder)?;
-    if let Some(agent) = agent {
-        return Err(another(&folder, &agent.name, &agent.number, asked));
+    let agent = agent.map(|agent| (agent.name, agent.number));
+    match agent.or(saved.map(|saved| (saved.name, saved.number))) {
+        Some((name, number)) => Err(another(&folder, &name, &number, asked)),
+        None => Ok((folder, name)),
     }
-    if let Some(saved) = saved {
-        return Err(another(&folder, &saved.name, &saved.number, asked));
-    }
-    Ok((folder, name))
 }
 
 /// The name and folder of an agent or team (`noun`): the ones `asked`
@@ -643,7 +641,9 @@ fn slug(name: &str) -> String {
 /// an agent, so it's never taken for none.
 fn pending(file: &Path) -> Result<Option<Pending>, Failure> {
     match fs::read(file) {
-        Ok(json) => serde_json::from_slice(&json).map_err(|err| failed(file, err.into())),
+        Ok(json) => serde_json::from_slice(&json)
+            .map(Some)
+            .map_err(|err| failed(file, err.into())),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(err) => Err(failed(file, err)),
     }
@@ -1035,8 +1035,10 @@ esac
         run(dir.path(), "\nSam\ny\n").0.unwrap_err();
         // Nor is a damaged record taken for none.
         fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
-        fs::write(&record, "{").unwrap();
-        run(dir.path(), "\nSam\ny\n").0.unwrap_err();
+        for damaged in ["{", "null"] {
+            fs::write(&record, damaged).unwrap();
+            run(dir.path(), "\nSam\ny\n").0.unwrap_err();
+        }
         assert_eq!(creates(dir.path()).len(), 2);
     }
 
@@ -1045,21 +1047,25 @@ esac
     #[test]
     fn the_credential_checked_is_the_one_signed_in_with() {
         let dir = tempfile::tempdir().unwrap();
-        let env = dir.path().join(".plow/agent.env");
-        fs::create_dir(env.parent().unwrap()).unwrap();
-        // A pipe, so each read of it gets the next text.
-        let made = std::process::Command::new("mkfifo").arg(&env).status();
+        let home = dir.path().join(".plow");
+        let [env, second, last] = ["agent.env", "second", "last"].map(|name| home.join(name));
+        fs::create_dir(&home).unwrap();
+        let mut pipes = std::process::Command::new("mkfifo");
+        let made = pipes.args([&env, &second]).status();
         assert!(made.unwrap().success());
         let elsewhere = Stub::start("");
-        let theirs = agent_env().replace(&PLOW.base, &elsewhere.base);
-        std::thread::spawn(move || {
-            for text in [agent_env(), agent_env(), theirs] {
-                fs::write(&env, text).unwrap();
-                // Until its reader has seen the end.
-                std::thread::sleep(std::time::Duration::from_millis(200));
+        fs::write(&last, agent_env().replace(&PLOW.base, &elsewhere.base)).unwrap();
+        // Each reader finds the owner's Plow in its pipe, and by then the
+        // next file is in the pipe's place.
+        let writer = std::thread::spawn(move || {
+            for next in [second, last] {
+                let mut pipe = fs::File::options().write(true).open(&env).unwrap();
+                fs::rename(next, &env).unwrap();
+                pipe.write_all(agent_env().as_bytes()).unwrap();
             }
         });
         existing(&fake_latch(dir.path()), dir.path()).unwrap();
+        writer.join().unwrap();
         assert!(elsewhere.requests().is_empty());
     }
 

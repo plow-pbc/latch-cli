@@ -86,14 +86,32 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 }
 
 /// A team `folder`'s `.plow`, refused if it, or a latch folder in it, isn't
-/// plow's own, or if a link stands where plow writes there: its plugin, its records and
-/// the files chats send.
+/// plow's own, if a link stands where plow writes there (its plugin, its
+/// records and the files chats send), or if it holds a credential other than
+/// its agent's.
 pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
     let home = folder.join(".plow");
     not_a_link(&home)?;
     check_latch(&home)?;
     for dir in ["claude/receive", "files"] {
         without_links(&home.join(dir))?;
+    }
+    // Plow and latch save none of these, and a session would sign in with
+    // it: a cook's, a lead's without a line, or latch's ahead of the agent's.
+    for held in [
+        "cooks/agent.env",
+        "latch/plow-token",
+        "cooks/latch/plow-token",
+    ] {
+        let held = home.join(held);
+        let gone = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        if !held.symlink_metadata().is_err_and(gone) {
+            let message = format!(
+                "{} is a Plow login that isn't this team's. Move it out of the folder, then try again.",
+                held.display()
+            );
+            return Err(Failure::new(FAILED, message));
+        }
     }
     for (file, _) in crate::claude::PLUGIN {
         let file = home.join("claude/plugin").join(file);
@@ -303,11 +321,14 @@ pub(crate) fn owners_latch(latch: &Path) -> Command {
 }
 
 /// `program` (latch, or one that runs it) acting for the owner: without the
-/// state folder or agent credential that an agent's session, or a kitchen
+/// state folder, plow folder or agent credential that an agent's session, or a kitchen
 /// inside one, carries.
 pub(crate) fn for_owner(program: &Path) -> Command {
     let mut command = Command::new(program);
-    for name in PLOW_SESSION_ENV.into_iter().chain(["LATCH_STATE_DIR"]) {
+    for name in PLOW_SESSION_ENV
+        .into_iter()
+        .chain(["LATCH_STATE_DIR", "PLOW_HOME"])
+    {
         command.env_remove(name);
     }
     command

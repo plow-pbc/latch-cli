@@ -24,7 +24,7 @@ mod support;
 /// start that waits times out. A call
 /// whose environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_HOME:+ home $PLOW_HOME}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*)
@@ -820,7 +820,10 @@ fn another_name_or_line_is_refused_with_a_command_that_goes_on() {
             shell.env(name, value.unwrap_or_default());
         }
         shell.args(["-c", &way_on]).current_dir("/");
-        said(&mac.answer(shell.env("LATCH_STATE_DIR", "/session"), ""));
+        shell
+            .env("LATCH_STATE_DIR", "/session")
+            .env("PLOW_HOME", "/session");
+        said(&mac.answer(&mut shell, ""));
         let calls = mac.calls();
         assert_eq!(calls.contains("agents new"), !finished, "{calls}");
         for call in ["status --local", "agents lines", "agents new", "serve"] {
@@ -868,43 +871,57 @@ fn a_credential_that_is_not_the_shown_agents_starts_nothing() {
     refused();
 }
 
-// What setup writes in a team's folder stays there, though the folder may be
-// a checkout that holds links.
+// The app's Start is refused with setup: what else is refused, plow's own
+// tests list.
 #[test]
-fn a_link_where_plow_keeps_its_own_is_refused_before_anything_is_made() {
+fn a_team_takes_a_credential_only_from_its_agent() {
     let mac = Mac::new(true);
     let elsewhere = mac.home.path().join("elsewhere");
     std::fs::create_dir(&elsewhere).unwrap();
-    for (i, link) in [
-        ".plow",
-        ".plow/latch",
-        ".plow/claude",
-        ".plow/claude/receive",
-        ".plow/claude/receive/any.lock",
-        ".plow/files",
-        ".plow/files/any.png",
-        ".plow/claude/plugin",
-        ".plow/claude/plugin/plow/hooks",
-        ".plow/claude/plugin/plow/skills/latch",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let folder = mac.home.path().join(format!("code/team{i}"));
-        let link = folder.join(link);
-        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
-        symlink(&elsewhere, &link).unwrap();
-        for flags in ["--line=ln_1", "--no-line"] {
-            let out = mac.flagged(&folder, &format!("{flags} --yes --tools-as-is"));
+    for flags in ["--line=ln_1", "--no-line"] {
+        let folder = mac.home.path().join("code").join(flags);
+        let home = folder.join(".plow");
+        let setup = || mac.flagged(&folder, &format!("{flags} --yes --tools-as-is"));
+        let start = || {
+            let mut check = Command::new(env!("CARGO_BIN_EXE_plow"));
+            check.args(["check-latch", "--team"]).arg(&folder);
+            check.output().unwrap()
+        };
+        let refused = |out: Output, path: &Path| {
             let error = String::from_utf8_lossy(&out.stderr).into_owned();
-            let named = format!("{} is a link", link.display());
-            assert!(error.contains(&named), "{flags}: {error}");
-            let calls = mac.calls();
-            assert!(!calls.contains("agents new") && !calls.contains("kitchen open"));
-            assert!(!folder.join(".plow/setup.lock").exists(), "{link:?}");
+            let named = !out.status.success() && error.contains(path.to_str().unwrap());
+            assert!(named, "{flags}: {error}");
+        };
+        // A folder with a link where plow writes gets nothing made in it.
+        std::fs::create_dir_all(&home).unwrap();
+        symlink(&elsewhere, home.join("files")).unwrap();
+        refused(setup(), &home.join("files"));
+        assert!(!mac.calls().contains("agents new") && !home.join("setup.lock").exists());
+        std::fs::remove_file(home.join("files")).unwrap();
+
+        // Set up, and with what its sessions' latch keeps, it starts.
+        said(&setup());
+        for latch in ["latch", "cooks/latch"] {
+            std::fs::create_dir_all(home.join(latch)).unwrap();
+            for file in ["latch.json", "key", "config.json", "plow-url"] {
+                std::fs::write(home.join(latch).join(file), "{}").unwrap();
+            }
+        }
+        said(&setup());
+        assert!(start().status.success());
+        for held in [
+            "cooks/agent.env",
+            "latch/plow-token",
+            "cooks/latch/plow-token",
+        ] {
+            let held = home.join(held);
+            std::fs::write(&held, "PLOW_AGENT_TOKEN=theirs").unwrap();
+            refused(start(), &held);
+            refused(setup(), &held);
+            assert!(!mac.calls().contains("kitchen open"));
+            std::fs::remove_file(&held).unwrap();
         }
     }
-    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
 }
 
 #[test]
