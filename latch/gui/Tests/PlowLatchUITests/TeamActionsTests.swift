@@ -559,6 +559,22 @@ final class TeamActionsTests {
         #expect(app.sheet == .confirm(.closeTeam(team, agent: agent)))
     }
 
+    // Close says what goes: the number its agent answers on, if it has an
+    // agent, and what the team holds. It says a folder stays only where New
+    // Team makes them; elsewhere Kitchen may have made it, and may remove it.
+    @Test(arguments: [("Plow/agents/research", "~/Plow/agents/research remains."), ("code/research", "Work in its folder isn't lost."),
+                      ("Plow/agents/scout/research", "Work in its folder isn't lost.")])
+    func closeSaysWhatGoes(folder: String, kept: String) throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(NSHomeDirectory())/\(folder)", running: true)
+        var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
+        // On one line: no-break spaces and hyphens.
+        let phone = try #require(agent.phone).replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
+        agent.line = nil
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
+        #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and teammates, tickets, and notes are deleted. \(kept)")
+    }
+
     @Test func removeAsksToCloseOnlyForATeamsLead() async throws {
         latch.other = "b2"
         try await teamWithALine()

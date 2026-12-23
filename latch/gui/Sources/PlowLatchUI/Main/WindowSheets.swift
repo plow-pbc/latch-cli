@@ -52,12 +52,26 @@ enum Confirmation: Equatable {
         case let .removeAgent(agent):
             "\(agent.phone ?? "Its line") is freed, its credential stops working at once and its chats are closed."
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
-        case let .closeTeam(_, agent):
-            "Its teammates, tickets and notes are deleted; its folder and wiki stay."
-                + (agent.map { " \($0.name) is removed from your account. Its chats close, its credential stops working and its line is freed." } ?? "")
+        case let .closeTeam(team, agent):
+            "The team stops running"
+                + (agent.map { $0.phone.map { " and gives up its iMessage number, \(Self.unbroken($0)). Chats close" } ?? ", chats close" } ?? "")
+                + ", and \(agent == nil ? "" : "its agent, ")teammates, tickets, and notes are deleted. \(Self.kept(team))"
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
+    }
+
+    /// What closing `team` leaves. Kitchen may remove a folder it made as a
+    /// worktree, so only one where New Team and `plow setup` make theirs is
+    /// said to stay.
+    private static func kept(_ team: Team) -> String {
+        let folder = Row.folder(team)
+        return (folder as NSString).deletingLastPathComponent == "~/Plow/agents" ? "\(folder) remains." : "Work in its folder isn't lost."
+    }
+
+    /// `phone` with no-break spaces and hyphens, so it stays on one line.
+    private static func unbroken(_ phone: String) -> String {
+        phone.replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
     }
 
     var action: String {
