@@ -69,7 +69,7 @@ struct TeamsTests {
                 guard run.arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
                 return Data(self.listed.utf8)
-            }, program: { self.program }, latch: (URL(filePath: "/"), URL(filePath: "/")), scripts: folder)
+            }, program: { _ in self.program }, latch: (URL(filePath: "/"), URL(filePath: "/")), scripts: folder)
         }
     }
 
@@ -223,7 +223,7 @@ struct TeamsTests {
         let pending = AppModel(client: none, kitchen: try Runner().kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         await pending.refreshAgentList()
         #expect(AgentsPage(pending) == .listing)
-        let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { URL(filePath: "/") }, latch: (URL(filePath: "/"), URL(filePath: "/")))
+        let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { _ in URL(filePath: "/") }, latch: (URL(filePath: "/"), URL(filePath: "/")))
         #expect(await AgentsPage(app(failing, client: Agents(result: .failure(.unreachable("No latch."))))) == .failed)
         #expect(await AgentsPage(app(failing, client: none)) == .failed)
     }

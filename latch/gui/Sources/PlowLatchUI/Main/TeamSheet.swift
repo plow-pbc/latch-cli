@@ -16,8 +16,7 @@ final class TeamSheet {
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// The new team Terminal is setting up, as it was asked for: its folder
-    /// and its line's uid.
+    /// The new team Terminal is setting up: the folder and line's uid asked for.
     var settingUp: (folder: String, line: String?)?
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {

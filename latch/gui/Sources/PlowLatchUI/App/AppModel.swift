@@ -1019,7 +1019,7 @@ final class AppModel {
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
         try clearCredential(in: folder, store: kitchen.credentials)
-        _ = try kitchen.program()
+        _ = try kitchen.program("kitchen")
         try await kitchen.prepare(folder, check: true)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be a git checkout: nothing in `.plow` is committed,

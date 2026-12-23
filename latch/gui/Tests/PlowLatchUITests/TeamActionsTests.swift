@@ -53,8 +53,8 @@ final class TeamActionsTests {
         var missing: Kitchen.Missing?
         /// What `status` says of each lead.
         let lead = Mutex("idle")
-        /// Where kitchen is.
-        var at = "/opt/kitchen"
+        /// Where kitchen and plow are.
+        var at = ["kitchen": "/opt/kitchen", "plow": "/opt/plow"]
         /// Run as the check runs.
         var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
@@ -72,9 +72,9 @@ final class TeamActionsTests {
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
                     return Data("{}".utf8)
                 }
-            }, program: {
-                if self.failing == "kitchen" { throw LatchError.unreachable("No kitchen.") }
-                return URL(filePath: self.at)
+            }, program: { name in
+                guard self.failing != name, let at = self.at[name] else { throw LatchError.unreachable("No \(name).") }
+                return URL(filePath: at)
             }, latch: (URL(filePath: "/"), URL(filePath: "/")), missing: { await self.checking?(); return self.missing })
         }
     }
@@ -112,11 +112,11 @@ final class TeamActionsTests {
     }
 
     /// Runs the script Terminal was given as Terminal would, with stand-ins
-    /// for `programs` (each a shell script) in place of this Mac's: what they print.
-    private func ran(_ programs: [String: String], in bin: String) async throws -> String {
-        for (name, script) in programs {
-            try FileManager.default.createDirectory(atPath: "\(folder)/\(bin)", withIntermediateDirectories: true)
-            try writeTool(URL(filePath: "\(folder)/\(bin)/\(name)"), script)
+    /// for `programs` (shell scripts, by path in `folder`) in place of this Mac's: what they print.
+    private func ran(_ programs: [String: String]) async throws -> String {
+        for (path, script) in programs {
+            try FileManager.default.createDirectory(atPath: ("\(folder)/\(path)" as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try writeTool(URL(filePath: "\(folder)/\(path)"), script)
         }
         let script = try #require(opened.last)
         var lines = try terminal().components(separatedBy: "\n")
@@ -162,17 +162,18 @@ final class TeamActionsTests {
     }
 
     // New Team is `plow setup` in Terminal, given the folder, name and line
-    // as they are, whatever a shell would make of them, by the plow found
-    // with the app's own latch and login. The app makes nothing itself.
+    // as they are, whatever a shell would make of them, by the app's plow,
+    // not one first on PATH, with its own latch and login. It makes nothing itself.
     @Test(arguments: [#"it's $HOME "x" `id` \\"#, "--yes; exit 1", "two  spaces\nand *", "日本"], ["ln_1", nil])
     func newTeamRunsSetupInTerminal(name: String, line: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        runner.at["plow"] = "\(folder)/app's/plow"
         let sheet = TeamSheet(home: "\(folder)/a $(id) 'home'")
         await sheet.load(app: app)
         (sheet.name, sheet.wantsLine) = (name, line != nil)
         await sheet.submit(app: app)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
-        let given = try await ran(["plow": #"printf '%s\0' "$(command -v latch)" "$@""#, "latch": ""], in: "own latch")
+        let given = try await ran(["app's/plow": #"printf '%s\0' "$(command -v latch)" "$@""#, "own latch/latch": "", "own latch/plow": "echo another"])
         let asked: [String] = ["\(folder)/own latch/latch", "setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
                                "--latch-state-dir=\(folder)/it's state", "--credentials-dir=\(folder)/its $(id) \"store\"", "--yes", "--tools-as-is"]
         #expect(given == asked.map { "\($0)\0" }.joined())
@@ -228,8 +229,9 @@ final class TeamActionsTests {
 
     // With Claude signed out, which the page doesn't say, Start and a line's
     // restart open Terminal on Claude's own sign-in, then the team. A sign-in
-    // left undone starts nothing, nor does plow's refusal, said there, of a
-    // folder that changed meanwhile; an older plow, or none, stops nothing.
+    // left undone starts nothing, nor does a refusal, said there, by the app's
+    // plow, not one first on PATH, of a folder that changed meanwhile; an
+    // older plow, or none (never found, or gone since), stops nothing.
     @Test(arguments: [false, true], [("exit 1", "exit 0", "exit 1"), ("exit 0", "exit 0", nil), ("exit 0", "echo '{}' >&2; exit 2", nil), ("exit 0", nil, nil),
                                      ("cd ~/research; mkdir -p .plow; mv .plow moved; ln -s moved .plow",
                                       #"[ ! -L "$3/.plow" ] || { echo '{"error":{"code":"failed","message":"A link."}}' >&2; exit 1; }"#, "exit 1: A link.")])
@@ -238,7 +240,7 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         runner.add(team.id, in: team.cwd, running: givenALine)
         runner.missing = .claudeSignIn
-        runner.at = "\(folder)/bin/kitchen"
+        runner.at = ["kitchen": "\(folder)/bin/kitchen", "plow": then.plow == nil && givenALine ? nil : "\(folder)/app's/plow"].compactMapValues { $0 }
         if givenALine {
             let sheet = TeamSheet(team: team)
             await sheet.load(app: app)
@@ -251,9 +253,9 @@ final class TeamActionsTests {
         #expect(!runner.runs.contains { $0.arguments.first == "open" })
         let calls = "\(folder)/calls"
         let log = #"echo "${0##*/} $*" >> '\#(calls)'"#
-        var programs = ["claude": "\(log); \(then.claude)", "kitchen": log], said: String?
-        programs["plow"] = then.plow.map { "\(log); \($0)" }
-        do { _ = try await ran(programs, in: "bin") } catch { said = LatchError.from(error).details }
+        var programs = ["bin/claude": "\(log); \(then.claude)", "bin/kitchen": log], said: String?
+        if let plow = then.plow { programs.merge(["app's/plow": "\(log); \(plow)", "bin/plow": "\(log) by another"]) { $1 } }
+        do { _ = try await ran(programs) } catch { said = LatchError.from(error).details }
         let checked = then.claude == "exit 1" || then.plow == nil ? "" : "plow check-latch --team \(team.cwd)\n"
         let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach --kitchen-id=t'1\n" : ""
         #expect(try said == then.refusal && String(contentsOfFile: calls, encoding: .utf8) == "claude auth login\n" + checked + started)

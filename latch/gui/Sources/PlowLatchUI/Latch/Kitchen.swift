@@ -63,8 +63,8 @@ nonisolated struct ToolRun: Equatable, Sendable {
 /// each program's stdout, or its error as a `LatchError`.
 nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
-    /// Where kitchen is, for Terminal to run it by.
-    var program: @Sendable () throws -> URL
+    /// Where kitchen or plow is, for Terminal to run the one the app does.
+    var program: @Sendable (String) throws -> URL
     /// The app's own latch and state folder, for setup to use the app's login.
     var latch: (program: URL, state: URL)
     /// Where Terminal's scripts are written.
@@ -80,8 +80,7 @@ nonisolated struct Kitchen: Sendable {
         /// kitchen, plow or tmux.
         case tools
         case claude
-        /// Claude Code is there, but not signed in: a team starts in
-        /// Terminal, once it is (`terminalScript`).
+        /// Claude Code isn't signed in: Terminal does that, then starts the team.
         case claudeSignIn = "claude_sign_in"
     }
 
@@ -198,16 +197,19 @@ nonisolated struct Kitchen: Sendable {
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, latch: latch) }
+    }, program: { try locate($0) }, latch: latch) }
+
+    /// The app's plow, for a script; if it has none, any that Terminal finds.
+    private var plow: String { Self.quote((try? program("plow").path) ?? "plow") }
 
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
     func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
-        let kitchen = Self.quote(try program().path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
         return try script(!signingIn ? attach : """
         claude auth login || exit
-        said=$(plow check-latch --team \(Self.quote(team.cwd)) 2>&1 >/dev/null)
+        said=$(\(plow) check-latch --team \(Self.quote(team.cwd)) 2>&1 >/dev/null)
         [ $? = 1 ] && [ "$said" ] && { printf '%s' "$said" | /usr/bin/plutil -extract error.message raw - || printf '%s\\n' "$said"; exit 1; } >&2
         \(kitchen) open \(id) --resume --detach --no-wait >/dev/null && \(attach)
         """)
@@ -220,13 +222,12 @@ nonisolated struct Kitchen: Sendable {
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         return try script("""
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
-        exec plow setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        exec \(plow) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
         """)
     }
 
-    /// `body` as a script Terminal runs on opening it, with the folders
-    /// installers use first on PATH, since Terminal's may lack them. It
-    /// removes itself once started, and no other that waits on Terminal.
+    /// `body` as a script Terminal runs on opening it, installers' folders
+    /// first on PATH, as Terminal's may lack them. Started, it removes only itself.
     private func script(_ body: String) throws -> URL {
         let file = scripts.appending(path: "plow-\(UUID().uuidString).command")
         try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)

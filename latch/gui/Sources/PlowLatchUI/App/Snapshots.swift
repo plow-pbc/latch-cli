@@ -824,8 +824,7 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, and with no line free; and a line
-            // for a running team.
+            // New Team with a line picked, or none free; a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
             let sheets: [(String, TeamSheet, [AgentLine])] = [
@@ -842,8 +841,7 @@ package enum SnapshotRunner {
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team while Terminal sets the team up, and with Terminal
-            // not opened.
+            // New Team while Terminal sets the team up, or couldn't open.
             let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
             for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
             where wanted(output.appending(path: "\(name)-\(mode).png")) {
