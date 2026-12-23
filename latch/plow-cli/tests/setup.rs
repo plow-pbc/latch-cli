@@ -740,6 +740,18 @@ fn flags_answer_every_question_setup_asks() {
     let trusted = &mac.claude_config()["projects"][real.to_str().unwrap()];
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
     assert!(mac.calls().contains("--name=wren"), "{}", mac.calls());
+    // Setup made it once; what the person then says of it stands.
+    let mut config = mac.claude_config();
+    config["projects"][real.to_str().unwrap()]["hasTrustDialogAccepted"] = false.into();
+    std::fs::write(mac.home.path().join(".claude.json"), config.to_string()).unwrap();
+    said(&mac.flagged(&[
+        "--folder",
+        wren.to_str().unwrap(),
+        "--line",
+        "ln_1",
+        "--yes",
+    ]));
+    assert_eq!(mac.claude_config(), config);
 }
 
 #[test]
