@@ -54,13 +54,13 @@ struct AgentsView: View {
             // The page's own buttons, above it: the window's toolbar is the
             // same on every page.
             HStack {
-                if let missing = app.teamsMissing {
-                    if missing != .claudeSignIn, app.setup != nil, app.setup?.error == nil {
+                if app.teamsMissing != nil {
+                    if app.setup != nil, app.setup?.error == nil {
                         ProgressView().controlSize(.small).accessibilityHidden(true)
                     } else {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
                     }
-                    MissingNotice(missing: missing)
+                    MissingNotice()
                 }
                 Spacer()
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }

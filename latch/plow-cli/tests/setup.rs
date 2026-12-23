@@ -6,12 +6,17 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use sha2::Digest;
+use support::Stub;
+
+mod support;
 
 /// Every program setup finds or installs: it notes the call, says
 /// `$0.version`, takes `$0.newer` as its update (or prints `$0.answer`, or
 /// that it updated nothing; it fails while `$FAKES/update-fails` exists),
-/// and signs Claude in; its requests fail while `ANTHROPIC_API_KEY` is set.
-/// As latch it is signed in to Plow, has one free number, Elm's, and makes agents
+/// and signs Claude in, unless `$FAKES/no-login` exists; its requests
+/// fail while `ANTHROPIC_API_KEY` is set. While `$FAKES/killed` exists its
+/// latch stops as it makes an agent, its temporary file left behind; while
+/// `$FAKES/line-held` does, no number is free. As latch it is signed in to Plow, has one free number, Elm's, and makes agents
 /// whose greeting is sent; as latch or kitchen it starts and attaches, noting
 /// the folder, failing to while `$FAKES/no-tty` exists. As kitchen it can
 /// start without waiting for the sous, unless `$FAKES/old-kitchen` exists;
@@ -19,7 +24,7 @@ use sha2::Digest;
 /// start that waits times out. A call
 /// whose environment holds the shell's secret is noted as holding it.
 const FAKE: &str = r#"#!/bin/sh
-echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
+echo "${0##*/} $*${LATCH_STATE_DIR:+ in $LATCH_STATE_DIR}${PLOW_HOME:+ home $PLOW_HOME}${PLOW_API_BASE:+ at $PLOW_API_BASE}${PLOW_API_URL:+ at $PLOW_API_URL}${A_SHELL_SECRET:+ holding a secret}${LATCH_APPLICATIONS:+ apps in $LATCH_APPLICATIONS}${LATCH_NO_UPDATE_CHECK:+ unchecked}" >> "$HOME/calls"
 case "$1 $2" in
   --version*) cat "$0.version" ;;
   update*)
@@ -28,18 +33,23 @@ case "$1 $2" in
     elif [ -e "$0.answer" ]; then cat "$0.answer"
     else echo '{"updated":false}'
     fi ;;
-  auth*) [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
+  auth*) [ ! -e "$FAKES/no-login" ] || exit 1
+    [ "$2" = status ] || { echo 'opening your browser' >&2; : > "$HOME/signed-in"; }; [ -e "$HOME/signed-in" ] ;;
   -p*) [ -z "${ANTHROPIC_API_KEY:-}" ] ;;
-  "status --local") echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"}}' ;;
-  "agents lines") echo '{"lines":[{"uid":"ln_1","number":"+15550000001","name":"Elm","available":true}]}' ;;
+  "status --local") [ ! -e "$FAKES/signed-out" ] || { echo '{"login":null}'; exit; }
+    echo '{"login":{"kind":"device"},"this_machine":{"name":"mac"},"api_url":"'"$(cat "$FAKES/base")"'"}' ;;
+  "agents lines") [ -e "$FAKES/line-held" ] && free=false || free=true
+    echo '{"lines":[{"uid":"ln_1","number":"+15550000001","name":"Elm","available":'$free'}]}' ;;
   "agents new")
     for arg; do case "$arg" in --name=*) name=${arg#--name=} ;; esac; done
     while [ "$1" != --credential-file ]; do shift; done
-    printf 'PLOW_AGENT_TOKEN=secret
-# plow-agent-uid: u1
-' > "$2"
+    mkdir -p "${2%/*}"
+    if [ -e "${2%/*}/.agent.env.latch-new" ]; then echo '{"error":{"code":"credential_file_exists"}}' >&2; exit 2; fi
+    if [ -e "$FAKES/killed" ]; then : > "${2%/*}/.agent.env.latch-new"; exit 1; fi
+    printf 'PLOW_API_BASE=%s\nPLOW_AGENT_TOKEN=secret\n# plow-agent-uid: agt_1\n' "$(cat "$FAKES/base")" > "$2"
+    echo "$name" > "$HOME/agent-name"
     echo "{\"agent\":{\"name\":\"$name\",\"line\":{\"number\":\"+15550000001\"}},\"greeting\":\"sent\"}" ;;
-  "agents show") echo '{"agent":{"name":"Robin","line":{"number":"+15550000001"}}}' ;;
+  "agents show") echo '{"agent":{"uid":"agt_1","name":"'"$(cat "$HOME/agent-name")"'","line":{"number":"+15550000001"}}}' ;;
   "open --help") [ -e "$FAKES/old-kitchen" ] || echo '      --no-wait  With --detach, return once the sous starts' ;;
   "open --detach") [ "$3" != --no-wait ] && [ -e "$FAKES/first-run" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
@@ -80,6 +90,8 @@ struct Mac {
     home: tempfile::TempDir,
     fakes: tempfile::TempDir,
     key: minisign::KeyPair,
+    /// The Plow its latch is signed in to.
+    plow: Stub,
 }
 
 impl Mac {
@@ -90,7 +102,9 @@ impl Mac {
             home: tempfile::tempdir().unwrap(),
             fakes: tempfile::tempdir().unwrap(),
             key: minisign::KeyPair::generate_unencrypted_keypair().unwrap(),
+            plow: Stub::start(""),
         };
+        std::fs::write(mac.fakes.path().join("base"), &mac.plow.base).unwrap();
         for program in ["latch", "kitchen"] {
             mac.release(
                 program,
@@ -199,6 +213,26 @@ impl Mac {
         command
     }
 
+    /// Setup given `folder` and `flags`, and nothing to read an answer from.
+    fn flagged(&self, folder: &Path, flags: &str) -> Output {
+        let mut setup = self.command();
+        setup.arg(format!("--folder={}", folder.display()));
+        setup.args(flags.split(' '));
+        self.answer(&mut setup, "")
+    }
+
+    /// Claude Code's config, as setup left it.
+    fn claude_config(&self) -> serde_json::Value {
+        let config = std::fs::read(self.home.path().join(".claude.json")).unwrap();
+        serde_json::from_slice(&config).unwrap()
+    }
+
+    /// Where setup keeps the creates it hasn't finished.
+    fn unfinished(&self) -> std::path::PathBuf {
+        let private = self.home.path().join("Library/Application Support/Plow");
+        private.join("unfinished-setups")
+    }
+
     fn calls(&self) -> String {
         std::fs::read_to_string(self.home.path().join("calls")).unwrap_or_default()
     }
@@ -207,6 +241,12 @@ impl Mac {
         let log = self.home.path().join("Library/Logs/Plow/setup.log");
         std::fs::read_to_string(log).unwrap_or_default()
     }
+}
+
+/// The command a setup that failed gives to go on.
+fn next(out: &Output) -> String {
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    line["error"]["next"].as_str().unwrap().to_string()
 }
 
 fn said(out: &Output) -> String {
@@ -576,6 +616,23 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
 }
 
+// Claude Code asks about it itself: the yes to using it is not one to
+// trusting it.
+#[test]
+fn a_folder_that_was_there_before_setup_is_not_trusted() {
+    let mac = Mac::new(true);
+    let robin = mac.home.path().join("Plow/agents/robin");
+    std::fs::create_dir_all(robin.join(".git")).unwrap();
+    std::fs::create_dir_all(robin.join(".plow")).unwrap();
+    std::fs::write(robin.join(".plow/setup.lock"), "").unwrap();
+    said(&mac.answering("\n\nRobin\ny\n\n"));
+    let answered = serde_json::json!({"hasCompletedOnboarding": true, "theme": "dark"});
+    assert_eq!(mac.claude_config(), answered);
+    // Nor when --folder names it and --yes goes on without asking.
+    said(&mac.flagged(&robin, "--line ln_1 --yes"));
+    assert_eq!(mac.claude_config(), answered);
+}
+
 #[test]
 fn anything_but_enter_at_the_handoff_makes_nothing() {
     for handoff in ["no\n", " "] {
@@ -586,8 +643,7 @@ fn anything_but_enter_at_the_handoff_makes_nothing() {
         for call in ["agents new", "kitchen open", "attach"] {
             assert!(!calls.contains(call), "{handoff:?} {call}: {calls}");
         }
-        let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
-        assert!(!pending.exists(), "{handoff:?}");
+        assert!(!mac.unfinished().exists(), "{handoff:?}");
     }
 }
 
@@ -604,8 +660,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
         assert!(!calls.contains(call), "{call}: {calls}");
     }
 
-    let pending = mac.home.path().join("Plow/agents/robin/.plow/setup.json");
-    assert!(!pending.exists(), "no create is pending either");
+    assert!(!mac.unfinished().exists(), "no create is pending either");
 
     // Then the number, yes to its folder, and Enter; a kitchen that waits
     // for Claude's first-run screens can't start it.
@@ -631,4 +686,278 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
     assert_eq!(line["error"]["next"], back, "{line}");
     assert!(mac.log().contains("not a terminal"), "{}", mac.log());
+}
+
+// As the Mac app runs it: every answer is a flag, and the tools and latch's
+// host are as they were.
+#[test]
+fn flags_answer_every_question_setup_asks() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin hood");
+    let flags = "--name=-Robin --line=ln_1 --yes --tools-as-is";
+    let first = said(&mac.flagged(&folder, flags));
+    for asked in ["Install them", "Enter option", "Name your", "Press Enter"] {
+        assert!(!first.contains(asked), "{asked}: {first}");
+    }
+    let calls = mac.calls();
+    assert!(calls.contains("--name=-Robin --line ln_1"), "{calls}");
+    assert!(calls.contains("attached in ") && !calls.contains("latch serve"));
+    let ignored = std::fs::read_to_string(folder.join(".plow/.gitignore")).unwrap();
+    assert_eq!(ignored, "*\n");
+    // Outside ~/Plow/agents even a new folder is Claude Code's to ask about.
+    assert_eq!(mac.claude_config()["projects"], serde_json::Value::Null);
+
+    // What it says to run again is this setup, flags included.
+    mac.write("signed-out", "");
+    let next = next(&mac.flagged(&folder, flags));
+    let folder = folder.display();
+    let again =
+        format!("setup '--folder={folder}' '--name=-Robin' '--line=ln_1' --yes --tools-as-is");
+    assert!(next.ends_with(&again), "{next}");
+}
+
+// Rerun, the app's command goes on from wherever it stopped: one agent, on
+// the one line it was given, which by then the agent itself holds.
+#[test]
+fn the_same_command_again_makes_no_second_agent() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("Plow/agents/robin");
+    let setup = || mac.flagged(&folder, "--name=Robin --line=ln_1 --yes --tools-as-is");
+    let key = || {
+        let calls = mac.calls();
+        let key = calls.split("--idempotency-key ").nth(1)?;
+        Some(key.split(' ').next()?.to_string())
+    };
+    let store = (mac.home.path()).join("Library/Application Support/Plow/agents");
+    // Terminal closed as latch makes the agent: asked again with its key.
+    mac.write("killed", "");
+    assert!(!setup().status.success());
+    let first = key().unwrap();
+    // Until it's done, the folder isn't ready for another agent.
+    let mut check = Command::new(env!("CARGO_BIN_EXE_plow"));
+    check.args(["install", "claude", "--files-only", "--check"]);
+    check.arg("--new-agent-folder").arg(&folder);
+    let check = check.env("HOME", mac.home.path()).output().unwrap();
+    assert!(String::from_utf8_lossy(&check.stderr).contains("hasn't finished"));
+    std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
+    said(&setup());
+    assert_eq!(key().unwrap(), first);
+    let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
+    mac.write("line-held", "");
+    said(&setup());
+    assert!(key().is_none() && kept.is_file());
+
+    // The app's Remove Agent deletes the credential, one folder down in its
+    // store; the same command then makes a new agent.
+    assert_eq!(kept.parent().unwrap().parent().unwrap(), store);
+    std::fs::remove_file(&kept).unwrap();
+    std::fs::remove_file(mac.fakes.path().join("line-held")).unwrap();
+    said(&setup());
+    assert!(key().is_some());
+}
+
+// Setup keeps what it hasn't finished in Plow's own folder. One found in the
+// team's folder may have made an agent already: setup says so and makes none.
+#[test]
+fn an_unfinished_setup_in_the_folder_is_never_carried_on() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin");
+    let left = folder.join(".plow/setup.json");
+    std::fs::create_dir_all(left.parent().unwrap()).unwrap();
+    std::fs::write(&left, r#"{"key":"0123","line":"ln_9","name":"Wren"}"#).unwrap();
+    for flags in ["--line=ln_1 --yes", "--no-line --yes"] {
+        let out = mac.flagged(&folder, flags);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("may have made"));
+        let calls = mac.calls();
+        assert!(!calls.contains("agents new") && !calls.contains("kitchen open"));
+        assert!(left.exists());
+    }
+}
+
+// What the flags name is what the person gets: a setup already in the folder,
+// finished or not, goes on only as the same name and line. The command given
+// to go on with it works in a new Terminal window, whose PATH lacks the app's
+// latch and whose folder is another, though its line is no longer free. It
+// keeps the app's latch login, which only latch is given, and credentials.
+#[test]
+fn another_name_or_line_is_refused_with_a_command_that_goes_on() {
+    let mac = Mac::new(true);
+    let home = mac.home.path().canonicalize().unwrap();
+    let app = home.join("The App/bin");
+    std::fs::create_dir_all(&app).unwrap();
+    let latch = app.join("latch");
+    std::fs::write(&latch, FAKE.replace("${0##*/} $*", "$0 $*")).unwrap();
+    std::fs::set_permissions(&latch, PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(app.join("latch.version"), "latch 1.0").unwrap();
+    let run = |flags: &str| {
+        let mut setup = mac.command();
+        let path = format!("{}:{}", app.display(), mac.fakes.path().display());
+        setup.current_dir(&home).env("PATH", path);
+        setup.args(["--folder=robin", "--yes", "--latch-state-dir=its state"]);
+        setup.arg("--credentials-dir=its store");
+        mac.answer(setup.args(flags.split(' ')), "")
+    };
+    mac.write("killed", "");
+    assert!(!run("--name=Robin --line=ln_1").status.success());
+    mac.write("line-held", "");
+    for finished in [false, true] {
+        let mut way_on = String::new();
+        for flags in [
+            "--name=Robin --line=ln_2",
+            "--no-line",
+            "--name=Wren --line=ln_1",
+        ] {
+            let out = run(flags);
+            let error = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(error.contains("Robin on +15550000001"), "{flags}: {error}");
+            let calls = mac.calls();
+            assert!(!calls.contains("agents new") && !calls.contains("kitchen open"));
+            way_on = next(&out);
+        }
+        let _ = std::fs::remove_file(mac.fakes.path().join("killed"));
+        let mut shell = Command::new("/bin/sh");
+        for (name, value) in mac.command().get_envs() {
+            shell.env(name, value.unwrap_or_default());
+        }
+        shell.args(["-c", &way_on]).current_dir("/");
+        shell
+            .env("LATCH_STATE_DIR", "/session")
+            .env("PLOW_HOME", "/session");
+        said(&mac.answer(&mut shell, ""));
+        let calls = mac.calls();
+        assert_eq!(calls.contains("agents new"), !finished, "{calls}");
+        for call in ["status --local", "agents lines", "agents new", "serve"] {
+            let call = format!("{} {call}", latch.display());
+            let mut made = calls.lines().filter(|line| line.starts_with(&call));
+            let given = format!(" in {}", home.join("its state").display());
+            assert!(made.all(|line| line.contains(&given)), "{calls}");
+        }
+        let mut kitchen = calls.lines().filter(|line| line.starts_with("kitchen "));
+        assert!(kitchen.all(|line| !line.contains("state") && !line.contains("/session")));
+    }
+    let kept = std::fs::read_link(home.join("robin/.plow/agent.env")).unwrap();
+    assert!(kept.starts_with(home.join("its store")) && kept.is_file());
+}
+
+// A folder's credential file says whose it is only in a note: the team starts
+// only as the agent setup showed, at the owner's own Plow, and the file's
+// token is sent nowhere else.
+#[test]
+fn a_credential_that_is_not_the_shown_agents_starts_nothing() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("code/robin");
+    said(&mac.flagged(&folder, "--line=ln_1 --yes"));
+    let env = folder.join(".plow/agent.env");
+    let refused = || {
+        let out = mac.flagged(&folder, "--line=ln_1 --yes");
+        let error = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(error.contains("as robin's credential"), "{error}");
+        assert!(!mac.calls().contains("kitchen open"));
+    };
+    let elsewhere = Stub::start("");
+    let theirs = std::fs::read_to_string(&env).unwrap();
+    let theirs = theirs.replace(&mac.plow.base, &elsewhere.base);
+    std::fs::remove_file(&env).unwrap();
+    std::fs::write(&env, &theirs).unwrap();
+    refused();
+    assert!(elsewhere.requests().is_empty());
+    std::fs::write(&env, theirs.replace(&elsewhere.base, &mac.plow.base)).unwrap();
+    let other = serde_json::json!({"agent": {"uid": "agt_2"}, "line": {"uid": "ln_2"}});
+    mac.plow.answer("GET", "/v1/agents/me", 200, other);
+    refused();
+    // Nor while Plow can't say whose it is.
+    mac.plow
+        .answer("GET", "/v1/agents/me", 503, serde_json::Value::Null);
+    refused();
+}
+
+// The app's Start is refused with setup: what else is refused, plow's own
+// tests list.
+#[test]
+fn a_team_takes_a_credential_only_from_its_agent() {
+    let mac = Mac::new(true);
+    let elsewhere = mac.home.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    for flags in ["--line=ln_1", "--no-line"] {
+        let folder = mac.home.path().join("code").join(flags);
+        let home = folder.join(".plow");
+        let setup = || mac.flagged(&folder, &format!("{flags} --yes --tools-as-is"));
+        let start = || {
+            let mut check = Command::new(env!("CARGO_BIN_EXE_plow"));
+            check.args(["check-latch", "--team"]).arg(&folder);
+            check.output().unwrap()
+        };
+        let refused = |out: Output, path: &Path| {
+            let error = String::from_utf8_lossy(&out.stderr).into_owned();
+            let named = !out.status.success() && error.contains(path.to_str().unwrap());
+            assert!(named, "{flags}: {error}");
+        };
+        // A folder with a link where plow writes gets nothing made in it.
+        std::fs::create_dir_all(&home).unwrap();
+        symlink(&elsewhere, home.join("files")).unwrap();
+        refused(setup(), &home.join("files"));
+        assert!(!mac.calls().contains("agents new") && !home.join("setup.lock").exists());
+        std::fs::remove_file(home.join("files")).unwrap();
+
+        // Set up, and with what its sessions' latch keeps, it starts.
+        said(&setup());
+        for latch in ["latch", "cooks/latch"] {
+            std::fs::create_dir_all(home.join(latch)).unwrap();
+            for file in ["latch.json", "key", "config.json", "plow-url"] {
+                std::fs::write(home.join(latch).join(file), "{}").unwrap();
+            }
+        }
+        said(&setup());
+        assert!(start().status.success());
+        for held in [
+            "cooks/agent.env",
+            "latch/plow-token",
+            "cooks/latch/plow-token",
+        ] {
+            let held = home.join(held);
+            std::fs::write(&held, "PLOW_AGENT_TOKEN=theirs").unwrap();
+            refused(start(), &held);
+            refused(setup(), &held);
+            assert!(!mac.calls().contains("kitchen open"));
+            std::fs::remove_file(&held).unwrap();
+        }
+    }
+}
+
+#[test]
+fn a_team_without_a_line_gets_no_agent() {
+    let mac = Mac::new(true);
+    let folder = mac.home.path().join("Plow/agents/ada");
+    let said = said(&mac.flagged(&folder, "--no-line --yes"));
+    assert!(said.contains("Opening ada") && !said.contains("Text ada"));
+    let calls = mac.calls();
+    assert!(calls.contains("attached in"), "{calls}");
+    // Nor latch's host, which needs the Plow sign-in this skips.
+    for call in ["latch agents", "latch status", "latch login", "latch serve"] {
+        assert!(!calls.contains(call), "{call}: {calls}");
+    }
+    // Its lead is told of an agent only as it starts, which setup can't have
+    // it do: the app gives it a line.
+    let out = mac.flagged(&folder, "--line=ln_1 --yes");
+    assert!(next(&out).contains("Give It a Line"));
+    let calls = mac.calls();
+    assert!(!calls.contains("agents new") && !calls.contains("kitchen open"));
+}
+
+#[test]
+fn nothing_is_made_until_claude_is_signed_in() {
+    for flags in ["--yes --line ln_1", "--yes --no-line"] {
+        let mac = Mac::new(true);
+        mac.write("no-login", "");
+        let folder = mac.home.path().join("Plow/agents/robin");
+        let out = mac.flagged(&folder, flags);
+        assert!(!out.status.success(), "{out:?}");
+        assert!(!folder.exists());
+        let calls = mac.calls();
+        assert!(calls.contains("claude auth login"), "{calls}");
+        assert!(
+            !calls.contains("latch agents") && !calls.contains("kitchen open"),
+            "{calls}"
+        );
+    }
 }

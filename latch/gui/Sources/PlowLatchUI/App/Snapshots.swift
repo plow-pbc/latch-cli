@@ -96,7 +96,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("a still") }
     func removeAgent(_ uid: String) async throws {}
     func agentLines() async throws -> [AgentLine] { [] }
-    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+    func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
         throw LatchError.unreachable("not here")
     }
 }
@@ -359,7 +359,7 @@ nonisolated enum Fixtures {
             printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '; exec cat
             """#.utf8).write(to: program)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-        return Kitchen(run: { _ in throw LatchError.unreachable("") }, program: { program })
+        return Kitchen(run: { _ in throw LatchError.unreachable("") }, program: { _ in program }, latch: (program, folder))
     }
     /// As a New Team leaves it when Claude Code or tmux is missing.
     static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
@@ -813,10 +813,6 @@ package enum SnapshotRunner {
                     app.stage(teams: Fixtures.teams, missing: .claude)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
-                ("15-teams-claude-signed-out", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
                 }),
@@ -845,31 +841,31 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, with no line free, and with
-            // Claude Code signed out; and a line for a running team.
+            // New Team with a line picked, or none free; a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
-            let sheets: [(String, TeamSheet, [AgentLine], Kitchen.Missing?)] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar], nil),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), [], nil),
-                ("15-teams-new-claude-signed-out", TeamSheet(home: "/Users/morgan"), [maple, cedar], .claudeSignIn),
-                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar], nil),
+            let sheets: [(String, TeamSheet, [AgentLine])] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
-            for (name, sheet, lines, missing) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(Fixtures.trio)
-                app.stage(teams: [], missing: missing)
+                app.stage(teams: [])
                 sheet.name = sheet.team == nil ? "research" : ""
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team once Create is clicked, and once the team is made.
-            for (name, made) in [("15-teams-new-setting-up", false), ("15-teams-new-almost-set", true)]
+            // New Team while Terminal sets the team up, or couldn't open.
+            let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
+            for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
             where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let sheet = TeamSheet(home: NSHomeDirectory())
-                (sheet.name, sheet.working, sheet.made) = ("samson", !made, made ? Fixtures.starting(.starting) : nil)
-                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 260), dark: dark,
+                sheet.settingUp = ("\(sheet.parent)/samson", nil)
+                sheet.error = error
+                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 280), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")

@@ -190,9 +190,7 @@ fn install_files_only_writes_the_plugin_and_runs_no_claude() {
 // plow, and a latch of its own with no login.
 #[test]
 fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_session() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
-    std::fs::create_dir_all(&tests).unwrap();
-    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+    let dir = test_dir();
     let home = dir.path().join("team/.plow");
     std::fs::create_dir_all(&home).unwrap();
     let env = "PLOW_AGENT_TOKEN=t\nPLOW_API_BASE=https://plow.example\n# plow-agent-uid: agt_1\n";
@@ -267,6 +265,92 @@ fn install_files_only_for_a_new_agents_folder_keeps_its_record_for_the_first_ses
     assert!(!out.status.success() && said, "{out:?}");
 }
 
+/// A link at a team's latch folder or where plow writes, on the way there or
+/// right inside, or to a credential for its cooks, is
+/// refused before anything is written, and left as it is.
+#[test]
+fn a_team_folder_uses_only_the_latch_folders_made_for_it() {
+    let dir = test_dir();
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir(&elsewhere).unwrap();
+    let links = ".plow .plow/latch .plow/latch/key .plow/cooks .plow/cooks/latch \
+        .plow/cooks/latch/key .plow/cooks/agent.env .plow/files .plow/files/any.png .plow/claude \
+        .plow/claude/receive .plow/claude/receive/any.lock .plow/claude/plugin \
+        .plow/claude/plugin/plow/hooks .plow/claude/plugin/plow/skills/latch";
+    for (i, link) in links.split_whitespace().enumerate() {
+        let team = dir.path().join(format!("team{i}"));
+        let link = team.join(link);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let folder = team.to_str().unwrap();
+        for out in [
+            prepare_team(dir.path(), folder, &["--check"]),
+            prepare_team(dir.path(), folder, &[]),
+            plow(&["check-latch", "--team", folder]),
+        ] {
+            let said = String::from_utf8_lossy(&out.stderr).contains(link.to_str().unwrap());
+            assert!(!out.status.success() && said, "{link:?} {out:?}");
+        }
+        assert!(link.is_symlink() && !team.join(".kitchen.json").exists());
+    }
+    assert_eq!(std::fs::read_dir(&elsewhere).unwrap().count(), 0);
+
+    let home = dir.path().join("made/.plow");
+    std::fs::create_dir_all(home.join("latch/plugins")).unwrap();
+    std::fs::write(home.join("latch/config.json"), "{}").unwrap();
+    std::fs::create_dir_all(home.join("cooks")).unwrap();
+    assert!(prepare_team(dir.path(), "made", &[]).status.success());
+    // An unfinished setup there doesn't stop the team starting.
+    std::fs::write(home.join("setup.json"), "{}").unwrap();
+    let made = home.parent().unwrap().to_str().unwrap();
+    assert!(plow(&["check-latch", "--team", made]).status.success());
+    // One that can't be read is named.
+    std::fs::write(home.join("cooks/latch"), "").unwrap();
+    let out = prepare_team(dir.path(), "made", &["--check"]);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("made/.plow/cooks/latch"));
+}
+
+/// So are the ones under the PLOW_HOME a session starts plow with, which
+/// may itself be a link.
+#[test]
+fn a_plow_home_with_a_linked_latch_folder_is_refused() {
+    let home = test_dir();
+    let linked = home.path().join("linked");
+    std::os::unix::fs::symlink(home.path(), &linked).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_plow"))
+            .args(args)
+            .env("PLOW_HOME", &linked)
+            .env("PLOW_CHAT_SOURCE", format!("dir:{}", linked.display()))
+            .env("PLOW_RECEIVE", "off")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap()
+    };
+    let commands = [
+        &["install", "claude", "--files-only"][..],
+        &["mcp", "claude"],
+        &["check-latch", linked.to_str().unwrap()],
+    ];
+    for args in commands {
+        assert!(run(args).status.success(), "{args:?}");
+    }
+    // One can turn into a link after the folder was set up.
+    std::os::unix::fs::symlink("gone", home.path().join("latch")).unwrap();
+    for args in commands {
+        let out = run(args);
+        let said = String::from_utf8_lossy(&out.stderr).contains("linked/latch is a link");
+        assert!(!out.status.success() && said, "{out:?}");
+    }
+}
+
+/// A throwaway folder in the repo's gitignored `.dev/`.
+fn test_dir() -> tempfile::TempDir {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+    std::fs::create_dir_all(&tests).unwrap();
+    tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap()
+}
+
 /// plow prepares the team in `folder` of `home`.
 fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_plow"))
@@ -282,34 +366,38 @@ fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::pro
         .unwrap()
 }
 
-// A team in ~/Plow/agents has that folder trusted in Claude Code, once, not
-// its own; Claude Code's other questions stay unanswered, and a config that
-// can't be changed is left alone. A team elsewhere has nothing trusted.
+// A new team meets Claude Code's first-run questions answered, as plow
+// setup's agent does, keeping what the person chose. Its folder can hold
+// someone else's files, so it's never trusted, wherever it is. A config
+// that can't be changed is left alone.
 #[test]
-fn a_new_team_trusts_only_the_folder_plow_keeps_teams_in() {
-    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
-    std::fs::create_dir_all(&tests).unwrap();
-    let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
+fn a_new_team_has_claudes_first_run_answered() {
+    let dir = test_dir();
     let config = dir.path().join(".claude.json");
     let prepare = |folder: &str, more: &[&str]| {
         std::fs::create_dir_all(dir.path().join(folder)).unwrap();
         let out = prepare_team(dir.path(), folder, more);
         assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     };
-    prepare("code/ada", &[]);
-    prepare("Plow/agents/ada", &["--check"]);
-    assert!(!config.exists());
-    prepare("Plow/agents/ada", &[]);
     let read = || std::fs::read_to_string(&config).unwrap();
-    let agents = dir.path().join("Plow/agents");
+    let parsed = || serde_json::from_str::<Value>(&read()).unwrap();
+    prepare("code/ada", &["--check"]);
+    assert!(!config.exists());
+    prepare("code/ada", &[]);
     assert_eq!(
-        serde_json::from_str::<Value>(&read()).unwrap(),
-        json!({"projects": {agents.to_str().unwrap(): {"hasTrustDialogAccepted": true}}})
+        parsed(),
+        json!({"hasCompletedOnboarding": true, "theme": "dark"})
     );
-    // Trusted already, it isn't written again.
-    let compact = serde_json::from_str::<Value>(&read()).unwrap().to_string();
+    std::fs::write(&config, r#"{"theme": "light"}"#).unwrap();
+    prepare("Plow/agents/ada", &[]);
+    assert_eq!(
+        parsed(),
+        json!({"hasCompletedOnboarding": true, "theme": "light"})
+    );
+    // Answered already, it isn't written again.
+    let compact = parsed().to_string();
     std::fs::write(&config, &compact).unwrap();
-    prepare("Plow/agents/bo", &[]);
+    prepare("Plow/agents/ada", &[]);
     assert_eq!(read(), compact);
     std::fs::write(&config, "{oops").unwrap();
     prepare("Plow/agents/cy", &[]);

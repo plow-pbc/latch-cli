@@ -48,7 +48,7 @@ pub fn run() -> ExitCode {
         Command::Chat(command) => tokio::runtime::Runtime::new()
             .expect("the runtime starts")
             .block_on(chat::run(command, cli.pretty)),
-        Command::Setup => return setup::main(),
+        Command::Setup(args) => return setup::main(&args),
         Command::Status => claude::receiving().map(|receiving| {
             let status = serde_json::json!({"version": cli::version(), "receiving": receiving});
             output::print_json(&status, cli.pretty)
@@ -66,6 +66,8 @@ pub fn run() -> ExitCode {
         }
         Command::Mcp(Server::Claude) => claude::serve(),
         Command::VerifySignature(args) => signature::run(&args, cli.pretty),
+        Command::CheckLatch { dir, team: true } => background::checked_team_home(&dir).map(drop),
+        Command::CheckLatch { dir, .. } => background::check_latch(&dir),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
