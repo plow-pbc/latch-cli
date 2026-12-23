@@ -288,8 +288,9 @@ final class TeamTerminalTests {
     // open Terminal after all.
     @Test(arguments: [false, true]) func openInTerminalCanBeCalledOff(byClosing: Bool) async throws {
         let app = try await samson { Issue.record("opened \($0)") }, setup = try await create(app)
-        let opening = Task { await app.openInTerminal(setup) }
-        await waitUntil { setup.state == .inTerminal }
+        // Runs until it waits for Plow's own to go.
+        let opening = Task.immediate { await app.openInTerminal(setup) }
+        #expect(setup.state == .inTerminal)
         if byClosing { app.close(setup) } else { app.runAgain(setup) }
         await opening.value
         #expect(app.setups == (byClosing ? [] : [setup]) && setup.state == (byClosing ? .inTerminal : .here))
