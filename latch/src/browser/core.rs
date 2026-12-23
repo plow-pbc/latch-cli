@@ -367,11 +367,20 @@ impl<D: Driver> Core<D> {
     }
 
     /// The driver's `settle`, its time counted in the call's `settle_ms`.
+    /// A new tab off the web is told of with no address, as `tabs` lists it.
     fn settle(&mut self) -> Result<Vec<Event>, Failure> {
         let settling = Instant::now();
         let events = self.driver.settle();
         self.settled = Some(self.settled.unwrap_or_default() + settling.elapsed());
-        events
+        let mut events = events?;
+        for event in &mut events {
+            if let Event::NewTab { url, .. } = event
+                && !super::egress::shown(url)
+            {
+                url.clear();
+            }
+        }
+        Ok(events)
     }
 
     /// Bounds the call about to run (`Driver::limit`). A reading stops
@@ -1654,6 +1663,7 @@ mod tests {
         url: String,
         typed: Option<Value>,
         secret: bool,
+        events: Vec<Event>,
     }
 
     impl Driver for Bare {
@@ -1764,7 +1774,7 @@ mod tests {
             unreachable!()
         }
         fn settle(&mut self) -> Result<Vec<Event>, Failure> {
-            unreachable!()
+            Ok(std::mem::take(&mut self.events))
         }
         fn answer_dialog(&mut self, _: bool, _: Option<&str>) -> Result<(), Failure> {
             unreachable!()
@@ -1845,6 +1855,28 @@ mod tests {
                 listed
             );
             assert_eq!(core.driver.url, url);
+        }
+    }
+
+    #[test]
+    fn every_new_tab_is_told_of_but_only_with_a_web_address() {
+        let opened = |url: &str| Event::NewTab {
+            tab: "t2".into(),
+            url: url.into(),
+            opener: Some("t1".into()),
+        };
+        for (url, told) in [
+            ("https://shop.example/pay", "https://shop.example/pay"),
+            ("blob:https://shop.example/0f6e", ""),
+            // Still loading: no address yet, or a blank page.
+            ("", ""),
+            ("about:blank", "about:blank"),
+        ] {
+            let mut core = Core::new(Bare {
+                events: vec![opened(url)],
+                ..Bare::default()
+            });
+            assert_eq!(core.settle().unwrap(), [opened(told)], "{url}");
         }
     }
 
