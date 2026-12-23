@@ -2812,7 +2812,7 @@ impl LivePlow {
             }
             ("POST", "/v1/agents") if kind == "device" => {
                 let sent: Value = serde_json::from_slice(&request.body).unwrap();
-                state.last_create = Some(sent.clone());
+                let last = state.last_create.replace(sent.clone());
                 // Plow's refusals of the owner, a line or a key, by the name
                 // asked for: the lines listed don't change.
                 let refused = |code| (409, json!({"detail": {"code": code, "message": "No."}}));
@@ -2820,6 +2820,8 @@ impl LivePlow {
                 match sent["line_uid"].as_str().unwrap() {
                     _ if sent["name"] == "Nohandle" && greeted => refused("TEXT_HANDLE_REQUIRED"),
                     _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
+                    // Its create repeated exactly is answered; the first is still greeting.
+                    _ if sent["name"] == "Slow" && last.as_ref() != Some(&sent) => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     _ if sent["name"] == "Used" => refused("IDEMPOTENCY_KEY_USED"),
                     _ if sent["name"] == "Mismatch" => (422, json!({"detail": {"code": "IDEMPOTENCY_KEY_MISMATCH"}})),
@@ -5120,8 +5122,21 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         );
         assert!(!taken.exists());
     }
-    // A lost answer is sent once, never resent, and for a keyed create the
-    // way on is the same create again; an unknown kind or line is refused
+    // An own agent's keyed create is asked for again, alone, until Plow
+    // answers it: the lines are read once.
+    let slow = dir.path().join("slow.env");
+    let asked = plow.seen().len();
+    let file = slow.to_str().unwrap();
+    let args = ["agents", "new", "--own", "--credential-file", file];
+    let named = ["--name", "Slow", "--line", "ln_free", "--greeting", "Hi"];
+    let (code, made, _) = run(&[&args[..], &named, &["--idempotency-key", "k4"]].concat());
+    assert_eq!(code, Some(0), "{made}");
+    assert!(slow.exists());
+    let seen = plow.seen()[asked..].to_vec();
+    let count = |start: &str| seen.iter().filter(|(l, _)| l.starts_with(start)).count();
+    assert_eq!((count("GET /v1/lines"), count("POST /v1/agents ")), (1, 2));
+    // A cloud agent's lost answer is sent once, never resent, and for a keyed
+    // create the way on is the same create again; an unknown kind or line is refused
     // before anything is sent.
     for (kind, line, key, exit, code, sent, next) in [
         (

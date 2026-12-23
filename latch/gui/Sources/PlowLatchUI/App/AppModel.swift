@@ -1051,8 +1051,16 @@ final class AppModel {
         // Kept in the app's private folder, which a release host's workers
         // can't read (a dev build's sits under the checkout's .dev); the
         // team's folder links to it, where kitchen and plow look.
-        let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
-        _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        let key = UUID().uuidString
+        let kept = kitchen.credentials.appending(path: "\(key)/agent.env").path
+        // As plow setup's agent greets: Plow texts it to the owner from the line.
+        let greeting = "Hey! I'm \(name), your new agent. You can text me here anytime."
+        do {
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: greeting, key: key, credentialFile: kept)
+        } catch let error as LatchError where error.code == "no_text_handle" {
+            // Nowhere to text the owner, and no agent made: made without it.
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: nil, key: key, credentialFile: kept)
+        }
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
         do {
