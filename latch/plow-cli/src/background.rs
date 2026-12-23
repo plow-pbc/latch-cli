@@ -86,12 +86,15 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 }
 
 /// A team `folder`'s `.plow`, refused if it, or a latch folder in it, isn't
-/// plow's own, or if a link stands where plow keeps its plugin and records.
+/// plow's own, or if a link stands where plow writes there: its plugin, its records and
+/// the files chats send.
 pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
     let home = folder.join(".plow");
     not_a_link(&home)?;
     check_latch(&home)?;
-    not_a_link(&home.join("claude/receive"))?;
+    for dir in ["claude/receive", "files"] {
+        without_links(&home.join(dir))?;
+    }
     for (file, _) in crate::claude::PLUGIN {
         let file = home.join("claude/plugin").join(file);
         for path in file.ancestors().take_while(|path| *path != home) {
@@ -106,15 +109,17 @@ pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
 pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
     let cooks = home.join("cooks");
     not_a_link(&cooks)?;
-    for latch in [home.join("latch"), cooks.join("latch")] {
-        not_a_link(&latch)?;
-        let cant_read = |e: std::io::Error| {
-            Failure::new(FAILED, format!("Can't read {}: {e}", latch.display()))
-        };
-        if !latch.try_exists().map_err(cant_read)? {
-            continue;
-        }
-        for entry in fs::read_dir(&latch).map_err(cant_read)? {
+    without_links(&home.join("latch"))?;
+    without_links(&cooks.join("latch"))
+}
+
+/// Refuses `dir` if it's a link, or holds one.
+fn without_links(dir: &Path) -> Result<(), Failure> {
+    not_a_link(dir)?;
+    let cant_read =
+        |e: std::io::Error| Failure::new(FAILED, format!("Can't read {}: {e}", dir.display()));
+    if dir.try_exists().map_err(cant_read)? {
+        for entry in fs::read_dir(dir).map_err(cant_read)? {
             not_a_link(&entry.map_err(cant_read)?.path())?;
         }
     }

@@ -70,18 +70,18 @@ struct Pending {
     /// Whether it asks for a greeting: Plow takes a key again only with the
     /// same request.
     greet: bool,
+    /// Where latch was last told to save its credential.
+    kept: PathBuf,
 }
 
 impl Pending {
     /// On disk before Plow is asked: the key is how a lost create is found
     /// again, even after a power loss.
     fn save(&self, file: &Path) -> Result<(), Failure> {
-        let dir = file.parent().expect("a file in a folder");
-        let json = serde_json::to_vec(self).expect("serializes");
-        fs::create_dir_all(dir)
-            .and_then(|()| crate::replace_file(file, &json))
-            .and_then(|()| fs::File::open(file)?.sync_all())
-            .and_then(|()| crate::sync_dirs(dir))
+        crate::write_file(file, &serde_json::to_string(self).expect("serializes"))?;
+        fs::File::open(file)
+            .and_then(|saved| saved.sync_all())
+            .and_then(|()| crate::sync_dirs(file.parent().expect("a file in a folder")))
             .map_err(|err| failed(file, err))
     }
 }
@@ -155,9 +155,8 @@ pub fn make(
     let env = home.join("agent.env");
     let _lock = claim(&folders.root, &folder, created)?;
     let pending_file = folders.pending_file(&folder)?;
-    clear_dead(&env, &folders.store)?;
-    if credential(&env)? {
-        let agent = existing(latch, folder, &env)?;
+    let (mut saved, agent) = found(latch, folders, &folder)?;
+    if let Some(agent) = agent {
         same(&agent.folder, &agent.name, &agent.number)?;
         // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
@@ -168,18 +167,18 @@ pub fn make(
     }
     if crate::background::without_agent(&folder)? {
         let message = format!(
-            "{} has a team without a line. Give it one in the Plow app, with Give It a Line, or choose another folder",
+            "{} has a team without a line, and setup can't give it one",
             folder.display()
         );
-        return Err(fail(message));
+        let next = "use Give It a Line in the Plow app, or choose another folder";
+        return Err(fail(message).next(next));
     }
-    if let Some(saved) = pending(&pending_file) {
+    if let Some(saved) = &saved {
         same(&folder, &saved.name, &saved.number)?;
     }
     loop {
-        let saved = pending(&pending_file);
         let resumed = saved.is_some();
-        let mut pending = match saved {
+        let mut pending = match saved.take() {
             Some(pending) => pending,
             None => {
                 if picked.is_none() && asked.line.is_some() {
@@ -204,15 +203,16 @@ pub fn make(
                     number,
                     name: name.clone(),
                     greet: true,
+                    kept: PathBuf::new(),
                 }
             }
         };
         // The link first, so a credential saved as setup stops is found. One
         // there by now leads nowhere: a refused create's. Each try has a new
         // folder: a latch stopped mid-create leaves its own file in the last.
-        let kept = folders.store.join(random()).join("agent.env");
+        pending.kept = folders.store.join(random()).join("agent.env");
         let _ = fs::remove_file(&env);
-        std::os::unix::fs::symlink(&kept, &env).map_err(|err| failed(&env, err))?;
+        std::os::unix::fs::symlink(&pending.kept, &env).map_err(|err| failed(&env, err))?;
         crate::sync_dirs(&home).map_err(|err| failed(&home, err))?;
         pending.save(&pending_file)?;
         let greeting = format!(
@@ -228,7 +228,7 @@ pub fn make(
                 "new",
                 "--own",
                 "--credential-file",
-                kept.to_str().expect("a UTF-8 home"),
+                pending.kept.to_str().expect("a UTF-8 home"),
                 &name,
                 "--line",
                 &pending.line,
@@ -284,7 +284,11 @@ pub fn make(
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
             "no_such_line" if resumed => {
-                let check = format!("{} agents", crate::setup::quoted(latch));
+                let mut check = crate::setup::quoted(latch);
+                if let Some(dir) = &asked.latch_state_dir {
+                    check += &format!(" --state-dir {}", crate::setup::quoted(dir));
+                }
+                check += " agents";
                 let message = format!(
                     "The number an earlier setup of {} chose is gone, and that setup may have made your agent {}. Look for it with {check}; if it isn't there, delete {} and run plow setup again",
                     folder.display(),
@@ -304,9 +308,8 @@ pub fn make(
             }
             "outcome_unknown" => {
                 let message = "Plow may have made your agent, but its answer was lost: run plow setup again with the same name within 24 hours";
-                return Err(
-                    Failure::new(OUTCOME_UNKNOWN, message.into()).next(&crate::setup::again())
-                );
+                let next = crate::setup::again_as(&folder, &pending.name, &pending.number, asked);
+                return Err(Failure::new(OUTCOME_UNKNOWN, message.into()).next(&next));
             }
             _ => return Err(failure),
         }
@@ -326,14 +329,12 @@ pub fn team(
 ) -> Result<(PathBuf, String), Failure> {
     let (name, folder) = choose(&folders.root, asked, "team", "Team", input, out)?;
     let _lock = claim(&folders.root, &folder, created)?;
-    let env = folder.join(".plow/agent.env");
-    if let Some(saved) = pending(&folders.pending_file(&folder)?) {
-        return Err(another(&folder, &saved.name, &saved.number, asked));
+    let (saved, agent) = found(latch, folders, &folder)?;
+    if let Some(agent) = agent {
+        return Err(another(&folder, &agent.name, &agent.number, asked));
     }
-    clear_dead(&env, &folders.store)?;
-    if credential(&env)? {
-        let agent = existing(latch, folder, &env)?;
-        return Err(another(&agent.folder, &agent.name, &agent.number, asked));
+    if let Some(saved) = saved {
+        return Err(another(&folder, &saved.name, &saved.number, asked));
     }
     Ok((folder, name))
 }
@@ -429,20 +430,28 @@ fn claim(
     Ok(lock)
 }
 
-/// Removes `env` if it links to a credential no longer in `store`: that of
-/// an agent since removed, or never made. Dead or not, the file a latch
-/// stopped mid-create left beside it goes too: it may hold a credential.
-fn clear_dead(env: &Path, store: &Path) -> Result<(), Failure> {
-    let Ok(kept) = fs::read_link(env) else {
-        return Ok(());
+/// What `folder` has already: a create setup hasn't finished, by its own
+/// record, and an agent. What a latch stopped mid-create left, which may
+/// hold a credential, goes, and so does a link to a credential no longer in
+/// the store: that of an agent since removed, or never made.
+fn found(
+    latch: &Path,
+    folders: &Folders,
+    folder: &Path,
+) -> Result<(Option<Pending>, Option<Agent>), Failure> {
+    let saved = pending(&folders.pending_file(folder)?);
+    if let Some(saved) = &saved {
+        let _ = fs::remove_file(saved.kept.with_file_name(".agent.env.latch-new"));
+    }
+    let env = folder.join(".plow/agent.env");
+    if fs::read_link(&env).is_ok_and(|kept| kept.starts_with(&folders.store)) && !env.exists() {
+        fs::remove_file(&env).map_err(|err| failed(&env, err))?;
+    }
+    let agent = match credential(&env)? {
+        true => Some(existing(latch, folder)?),
+        false => None,
     };
-    if kept.parent().and_then(Path::parent) == Some(store) {
-        let _ = fs::remove_file(kept.with_file_name(".agent.env.latch-new"));
-    }
-    if kept.starts_with(store) && matches!(kept.try_exists(), Ok(false)) {
-        fs::remove_file(env).map_err(|err| failed(env, err))?;
-    }
-    Ok(())
+    Ok((saved, agent))
 }
 
 /// The agent `env` keeps the credential of, by the uid latch notes in it.
@@ -527,21 +536,44 @@ fn credential(env: &Path) -> Result<bool, Failure> {
 /// folder's real path, the base of the credential in its `.plow`).
 fn seed(folder: &Path) -> Result<(), Failure> {
     let home = folder.join(".plow");
-    let at_home = |name: &str| (name == "PLOW_HOME").then(|| home.display().to_string());
-    let base = crate::auth::resolve(&crate::auth::Sources::from_vars(at_home))?.api_base;
+    let base = crate::auth::resolve(&sources(&home))?.api_base;
     let real = folder.canonicalize().map_err(|err| failed(folder, err))?;
     crate::claude::seed(&home, &real, &base, &uid(&home.join("agent.env"))?)
 }
 
 /// The folder's agent, already made: shown by latch from the uid its file
-/// keeps.
-fn existing(latch: &Path, folder: PathBuf, env: &Path) -> Result<Agent, Failure> {
-    let shown = latch_json(latch, &["agents", "show", &uid(env)?])?;
+/// notes. The file may be someone else's, so its credential must be that
+/// agent's, at the owner's Plow: its token is sent nowhere else.
+fn existing(latch: &Path, folder: &Path) -> Result<Agent, Failure> {
+    let home = folder.join(".plow");
+    let env = home.join("agent.env");
+    let shown = latch_json(latch, &["agents", "show", &uid(&env)?])?;
+    let name = text(&shown, "/agent/name");
+    let owner = text(&latch_json(latch, &["status", "--local"])?, "/api_url");
+    let sources = sources(&home);
+    let ours = crate::auth::resolve(&sources)?.api_base == owner.trim_end_matches('/');
+    let signs_in = || {
+        let runtime = tokio::runtime::Runtime::new().expect("the runtime starts");
+        runtime.block_on(crate::api::Client::connect(&sources))
+    };
+    if !ours || signs_in()?.agent().uid != text(&shown, "/agent/uid") {
+        let message = format!(
+            "{} isn't the credential of {name}, the agent it names. Nothing was started",
+            env.display()
+        );
+        return Err(fail(message).next("choose another folder, or move that file out of this one"));
+    }
     Ok(Agent {
-        folder,
-        name: text(&shown, "/agent/name"),
+        folder: folder.into(),
+        name,
         number: text(&shown, "/agent/line/number"),
     })
+}
+
+/// Where a session whose `PLOW_HOME` is `home` finds its credential.
+fn sources(home: &Path) -> crate::auth::Sources {
+    let home = home.display().to_string();
+    crate::auth::Sources::from_vars(|name| (name == "PLOW_HOME").then(|| home.clone()))
 }
 
 /// Plow's lines, as `latch agents lines` lists them.
@@ -668,8 +700,21 @@ fn failed(path: &Path, err: std::io::Error) -> Failure {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
+    use std::sync::LazyLock;
 
     use super::*;
+    use crate::claude::stub::Stub;
+
+    /// The Plow the stand-in latch's owner is signed in to.
+    static PLOW: LazyLock<Stub> = LazyLock::new(|| Stub::start(""));
+
+    /// The credential of the stand-in latch's agent.
+    fn agent_env() -> String {
+        format!(
+            "PLOW_API_BASE={}\nPLOW_AGENT_TOKEN=secret\n# plow-agent-uid: agt_1\n",
+            PLOW.base
+        )
+    }
 
     /// A stand-in latch with three lines, the middle one held, and the
     /// others too while its folder holds `none-free`. `agents new`
@@ -677,16 +722,18 @@ mod tests {
     /// folder holds lines of an error code and exit status to answer with.
     fn fake_latch(dir: &Path) -> PathBuf {
         let path = dir.join("latch");
-        let d = dir.display();
+        let (d, base) = (dir.display(), &PLOW.base);
+        fs::write(dir.join("agent.env"), agent_env()).unwrap();
         let script = format!(
             r#"#!/bin/sh
 echo "$*" >> '{d}/calls'
 case "$1 $2" in
+"status --local") echo '{{"api_url": "{base}/"}}';;
 "agents lines") [ -e '{d}/none-free' ] && free=false || free=true
   echo '{{"lines": [{{"uid": "ln_1", "number": "+15550000001", "name": "Elm", "available": '$free'}},
   {{"uid": "ln_2", "number": "+15550000002", "name": "Oak", "available": false}},
   {{"uid": "ln_3", "number": "+15550000003", "name": "Juniper", "available": '$free'}}]}}';;
-"agents show") echo '{{"agent": {{"name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
+"agents show") echo '{{"agent": {{"uid": "agt_1", "name": "Robin", "line": {{"number": "+15550000003"}}}}}}';;
 "agents new")
   if [ -e '{d}/fail' ]; then
     {{ read -r code status; cat > '{d}/more'; }} < '{d}/fail'
@@ -697,7 +744,7 @@ case "$1 $2" in
   case "$*" in *--greeting*) greeting='"sent"';; *) greeting=null;; esac
   while [ "$1" != --credential-file ]; do shift; done
   mkdir -p "${{2%/*}}"
-  printf 'PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: u1\n' > "$2"
+  cat '{d}/agent.env' > "$2"
   echo '{{"agent": {{"name": "Made", "line": {{"number": "+15550000003"}}}}, "greeting": '"$greeting"'}}';;
 esac
 "#
@@ -899,7 +946,7 @@ esac
         let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
         let env = dir.path().join("agents/robin/.plow/agent.env");
         fs::create_dir_all(env.parent().unwrap()).unwrap();
-        fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();
+        fs::write(&env, agent_env()).unwrap();
 
         let (made, said) = run(dir.path(), "\nRobin\nn\nSam\n");
         assert!(said.contains("robin already exists. Use it?"), "{said}");
@@ -918,20 +965,24 @@ esac
         std::os::unix::fs::symlink(&outside, home.join("setup.lock")).unwrap();
         assert!(run(dir.path(), "\nAnn\ny\n").0.is_err());
         assert_eq!(fs::read_to_string(&outside).unwrap(), "theirs");
-        assert_eq!(
-            fs::read_to_string(&env).unwrap(),
-            "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n"
-        );
+        assert_eq!(fs::read_to_string(&env).unwrap(), agent_env());
 
         // A link to a removed agent's credential is refused before setup is saved.
         let home = dir.path().join("agents/lee/.plow");
         fs::create_dir_all(&home).unwrap();
         std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
-        let beside = dir.path().join(".agent.env.latch-new");
-        fs::write(&beside, "").unwrap();
         assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
-        assert!(beside.exists(), "only the store's is setup's to clear");
         assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
+
+        // What a latch left mid-create goes by setup's own record of it, not
+        // by where a link in the folder leads: another create's stays.
+        let other = dir.path().join("store/other");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join(".agent.env.latch-new"), "").unwrap();
+        fs::remove_file(home.join("agent.env")).unwrap();
+        std::os::unix::fs::symlink(other.join("agent.env"), home.join("agent.env")).unwrap();
+        run(dir.path(), "\nLee\ny\n").0.unwrap();
+        assert!(other.join(".agent.env.latch-new").exists());
     }
 
     #[test]
@@ -941,8 +992,11 @@ esac
         run(dir.path(), "\nRobin\n").0.unwrap_err();
         let kept = fs::read_link(dir.path().join("agents/robin/.plow/agent.env")).unwrap();
         fs::create_dir_all(kept.parent().unwrap()).unwrap();
-        fs::write(&kept, "PLOW_AGENT_TOKEN=t\n# plow-agent-uid: u1\n").unwrap();
+        fs::write(&kept, agent_env()).unwrap();
+        let left = kept.with_file_name(".agent.env.latch-new");
+        fs::write(&left, "").unwrap();
         run(dir.path(), "\nRobin\ny\n").0.unwrap();
+        assert!(kept.exists() && !left.exists());
         assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
     }
 

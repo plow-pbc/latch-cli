@@ -967,6 +967,7 @@ final class AppModel {
         if let line {
             try await giveAgent(on: line, in: folder, using: kitchen)
         } else {
+            try await kitchen.prepare(folder, check: true)
             try clearCredential(in: folder, store: kitchen.credentials)
             try await kitchen.prepare(folder)
         }

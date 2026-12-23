@@ -23,7 +23,7 @@ mod render;
 pub mod source;
 #[cfg(test)]
 #[path = "../../tests/support/mod.rs"]
-mod stub;
+pub(crate) mod stub;
 
 pub(crate) use install::{PLUGIN, write_plugin};
 pub use install::{Scope, install, uninstall, write_files};

@@ -28,7 +28,7 @@ pub fn sign_in(
     // a file or a pipe that could keep it.
     if !std::io::stderr().is_terminal() {
         let message = "signing in to Plow by text needs a terminal".to_string();
-        return Err(Failure::new(FAILED, message).next("plow setup"));
+        return Err(Failure::new(FAILED, message).next(&crate::setup::again()));
     }
     by_text(latch, input, out)
 }
@@ -74,8 +74,8 @@ fn by_text(
         let why = error["message"]
             .as_str()
             .unwrap_or("the sign-in by text did not finish");
-        let next = error["next"].as_str().unwrap_or("plow setup");
-        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(next));
+        let next = (error["next"].as_str()).map_or_else(crate::setup::again, str::to_owned);
+        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(&next));
     }
     let peer = &ended["peer"];
     let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");

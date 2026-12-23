@@ -229,7 +229,7 @@ final class TeamActionsTests {
         #expect(app.sheet == nil)
         #expect(latch.said.isEmpty)
         let team = "\(folder)/Plow/agents/research"
-        #expect(runner.runs.filter { $0.arguments != ["ls"] } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
+        #expect(runner.runs.filter { ![["ls"], ["--check"]].contains($0.arguments.suffix(1)) } == [ToolRun(program: "plow", arguments: ["install", "claude", "--files-only", "--new-agent-folder", team]),
                                 ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team)])
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
     }
@@ -405,6 +405,13 @@ final class TeamActionsTests {
         #expect(error == .unreachable(said, detail: "No open."))
     }
 
+    // It may be making an agent, which its folder's settings and link are for.
+    @Test func aTeamWithoutALineLeavesAnUnfinishedSetupAlone() async throws {
+        runner.failing = "--check"
+        await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
+        #expect(runner.runs.isEmpty)
+    }
+
     // Kitchen opened the team but can't list it: it may be running, so it
     // isn't called failed, nor is it to be made again unlooked for.
     @Test func aTeamOpenedButNotListedIsNotSaidToHaveFailed() async throws {
@@ -444,12 +451,12 @@ final class TeamActionsTests {
     }
 
     // A team without a line never takes up a credential already in its
-    // folder: New Team says so, and nothing runs.
+    // folder: New Team says so, and nothing runs but plow's check.
     @Test func noLineInAFolderHoldingACredentialIsRefused() async throws {
         try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
         try Data("# plow-agent-uid: b2\n".utf8).write(to: URL(filePath: "\(folder)/research/.plow/agent.env"))
         await #expect(throws: LatchError.self) { try await self.app.newTeam(in: "\(self.folder)/research", line: nil) }
-        #expect(runner.runs.isEmpty)
+        #expect(runner.runs.map(\.arguments.last) == ["--check"])
     }
 
     // A link into the app's store goes only once its credential is gone:
