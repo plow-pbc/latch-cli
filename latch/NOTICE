@@ -51,3 +51,7 @@ Copyright (c) 2026 Bruno Guidolim and contributors. Licensed under the MIT
 license (LICENSE-PhoneNumberKit).
 The Mac app's window (gui/) links it too, to write agents' phone numbers,
 its metadata embedded the same way.
+
+The Mac app's window (gui/) links SwiftTerm (migueldeicaza/SwiftTerm 1.99.6),
+which draws a team's terminal. Copyright (c) 2019-2026 Miguel de Icaza and
+others. Licensed under the MIT license (LICENSE-SwiftTerm).

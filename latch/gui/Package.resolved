@@ -1,5 +1,5 @@
 {
-  "originHash" : "d7c8b1a96aa0765957080db592174c7fdee8305452d71f1bc3b3bb8e412e556f",
+  "originHash" : "295fc3cdceb4596e8827f8970346bb9a8af855a466845174640b4990bdea2c41",
   "pins" : [
     {
       "identity" : "phonenumberkit",
@@ -8,6 +8,24 @@
       "state" : {
         "revision" : "df3bcccd1d88ba96fb89cccf51b84b7b6f7f53fe",
         "version" : "5.0.12"
+      }
+    },
+    {
+      "identity" : "swift-argument-parser",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/apple/swift-argument-parser",
+      "state" : {
+        "revision" : "6a52f3251125d74daf04fcbd5e6f08a75d074382",
+        "version" : "1.8.2"
+      }
+    },
+    {
+      "identity" : "swiftterm",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/migueldeicaza/SwiftTerm.git",
+      "state" : {
+        "revision" : "2ac12e98beadedc67cd56e622285a38f369075b8",
+        "version" : "1.99.6"
       }
     }
   ],

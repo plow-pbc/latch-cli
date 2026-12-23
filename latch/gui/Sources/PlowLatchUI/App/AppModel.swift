@@ -885,6 +885,8 @@ final class AppModel {
     var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
+    /// The teams `sessionEnded` is waiting on, by id.
+    private var teamsEnding: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
     /// dismissed.
     var teamFailure: TeamFailure?
@@ -893,10 +895,26 @@ final class AppModel {
         guard let kitchen else { return }
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
-        case let .success(listed)?: (teams, teamsError) = (listed, nil)
+        case var .success(listed)?:
+            for i in listed.indices where listed[i].lead == .starting && teamsEnding.contains(listed[i].id) {
+                listed[i].lead = teams?.first { $0.id == listed[i].id }?.lead ?? .starting
+            }
+            (teams, teamsError) = (listed, nil)
         // What kitchen said before may no longer hold, as after a stop.
         case let .failure(error)?: (teams, teamsError) = (nil, error)
         }
+    }
+
+    /// Reads the teams again once `team`'s session has ended in the app's
+    /// terminal. For a moment after a lead exits, kitchen calls it starting,
+    /// so that isn't shown unless it lasts.
+    func sessionEnded(_ team: Team, every wait: Duration = .milliseconds(500)) async {
+        guard let kitchen, teamsEnding.insert(team.id).inserted else { return }
+        for _ in 0..<20 {
+            guard (try? await kitchen.lead(of: team)) == .starting, (try? await Task.sleep(for: wait)) != nil else { break }
+        }
+        teamsEnding.remove(team.id)
+        await refreshTeams()
     }
 
     var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }

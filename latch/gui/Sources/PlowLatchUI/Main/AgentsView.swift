@@ -44,8 +44,8 @@ struct TeamFailure: Equatable {
 /// Agent Teams: the account's agents and this Mac's teams in one list, a
 /// team whose lead is an agent as one row, and the one picked in full:
 /// an agent with Message, a row for each host that opens its requests
-/// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop and
-/// Open in Terminal. New Team is here too.
+/// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop, Open
+/// in Terminal and, while its lead is live, its session. New Team is here too.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
 
@@ -78,7 +78,7 @@ struct AgentsView: View {
                         Divider()
                         switch row {
                         case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
-                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).id(row.id)
+                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).modifier(WithTerminal(team: team)).id(row.id)
                         }
                     }
                 case .listing:
@@ -199,6 +199,29 @@ struct Row: View {
     }
 
     static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }
+}
+
+/// A row's details and, for a team on this Mac with a session to show, its
+/// terminal, a tab away.
+private struct WithTerminal: ViewModifier {
+    var team: Team?
+    @State private var showsTerminal = true
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        if let team, team.leadLive, team.attachCommand != nil, let kitchen = app.kitchen {
+            VStack(spacing: 0) {
+                Picker("Show", selection: $showsTerminal) {
+                    Text("Terminal").tag(true)
+                    Text("Details").tag(false)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+                if showsTerminal { TeamTerminal(team: team, kitchen: kitchen).id(team.id) } else { content }
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// A team's folder and state, with what can be done to it now.
@@ -343,6 +366,7 @@ struct AgentDetail: View {
                 }
             }
             .formStyle(.grouped)
+            .modifier(WithTerminal(team: team))
         }
     }
 }

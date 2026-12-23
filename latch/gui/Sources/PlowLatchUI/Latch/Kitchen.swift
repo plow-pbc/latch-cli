@@ -110,7 +110,7 @@ nonisolated struct Kitchen: Sendable {
 
     /// What `kitchen status` says of the lead (kitchen's `sous`) of a team
     /// whose supervisor is running.
-    private func lead(of team: Team) async throws -> Team.Lead {
+    func lead(of team: Team) async throws -> Team.Lead {
         do {
             let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
             guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }
@@ -200,6 +200,11 @@ nonisolated struct Kitchen: Sendable {
             throw LatchError.unreachable("", detail: detail)
         }
     }, program: { try locate($0) }, latch: latch) }
+
+    /// `kitchen attach` for the team, for a terminal in the app.
+    func attach(_ team: Team) throws -> TerminalCommand {
+        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "--kitchen-id=\(team.id)"], environment: environment)
+    }
 
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
