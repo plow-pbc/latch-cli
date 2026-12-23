@@ -12,7 +12,7 @@ nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ state
             StateFolder.choose(given: given, launched: $0, defaults: .standard)
         } ?? (given, false)
         let client = LiveLatchClient(executable: latch, stateDir: state)
-        var kitchen = Kitchen.live
+        var kitchen = Kitchen.live(latch: (latch, URL(filePath: state)))
         kitchen.missing = { try await client.teamsMissing() }
         // A dev build (`just app`) keeps its teams' credentials in its state
         // folder, under the checkout's .dev, never in the installed app's.

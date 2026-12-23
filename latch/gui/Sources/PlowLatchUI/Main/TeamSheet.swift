@@ -16,8 +16,8 @@ final class TeamSheet {
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// The new team, once made, until it's opened in Terminal.
-    var made: Team?
+    /// The new team Terminal is setting up: the folder and line's uid asked for.
+    var settingUp: (folder: String, line: String?)?
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
         self.team = team
@@ -51,9 +51,9 @@ final class TeamSheet {
         }
     }
 
-    /// The new team, or the line for the team, once this Mac has what the
-    /// team needs to start; once it's done, the sheet says what's next for
-    /// a new team, else closes. It says why if it couldn't.
+    /// The new team's setup in Terminal, or the line for the team, once this
+    /// Mac has what the team needs to start; the sheet then waits for a new
+    /// team, else closes. It says why if it couldn't.
     func submit(app: AppModel) async {
         guard ready else { return }
         working = true
@@ -67,7 +67,11 @@ final class TeamSheet {
                 try await app.giveLine(picked, to: team)
                 app.close(.team(self))
             } else {
-                made = try await app.newTeam(in: folder, line: picked)
+                if app.team(in: folder) != nil {
+                    throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+                }
+                settingUp = (folder, asked)
+                openTerminal(app: app)
             }
         } catch {
             let error = LatchError.from(error)
@@ -76,37 +80,39 @@ final class TeamSheet {
         }
     }
 
-    /// The new team, as last listed, has no live lead to open.
-    func madeStopped(_ app: AppModel) -> Bool {
-        guard let made, let teams = app.teams else { return false }
-        return teams.first { $0.id == made.id }?.leadLive != true
+    /// Terminal on the new team's setup; run again, it picks up where it stopped.
+    func openTerminal(app: AppModel) {
+        guard let settingUp, let kitchen = app.kitchen else { return }
+        do {
+            app.open(try kitchen.setupScript(folder: settingUp.folder, line: settingUp.line))
+            error = nil
+        } catch {
+            let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
+            self.error = .unreachable("Couldn't open Terminal for \(name).", detail: cause.details ?? cause.message)
+        }
     }
 
-    /// Open Terminal: the new team there, where Claude may ask something. One
-    /// that has stopped is left to its Start in Agent Teams.
-    func openMade(app: AppModel) async {
-        guard let made else { return }
-        working = true
-        defer { working = false }
-        await app.refreshTeams()
-        app.close(.team(self))
-        if !madeStopped(app) { app.openInTerminal(made) }
+    /// Reads the teams again until the new one's lead is live, then closes
+    /// the sheet on its row.
+    func watchSetup(app: AppModel, every wait: Duration = .seconds(5)) async {
+        guard let settingUp else { return }
+        while (try? await Task.sleep(for: wait)) != nil {
+            await app.refreshTeams()
+            guard let team = app.team(in: settingUp.folder), team.leadLive else { continue }
+            // Its agent is setup's doing, so not listed yet, here or on a host.
+            await app.refreshAgents()
+            app.selectedRow = team.id
+            return app.close(.team(self))
+        }
     }
 }
 
-/// What teams lack here, and the button that fixes it: setup, as at launch,
-/// or Claude's own sign-in in Terminal.
+/// That teams lack something here, and the button that sets it up.
 struct MissingNotice: View {
-    let missing: Kitchen.Missing
-    /// Who can start once signed in.
-    var teams = "your teams"
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if missing == .claudeSignIn {
-            Text("Sign in to Claude so \(teams) can start.")
-            Button("Sign In") { app.signInToClaude() }
-        } else if let setup = app.setup, setup.error == nil {
+        if let setup = app.setup, setup.error == nil {
             Text(setup.step.line)
         } else {
             Text("Teams aren't set up on this Mac.")
@@ -122,10 +128,8 @@ struct TeamSheetView: View {
 
     var body: some View {
         Group {
-            if flow.made != nil {
-                almostSet
-            } else if flow.working, flow.team == nil {
-                settingUp
+            if let setup = flow.settingUp {
+                almostSet((setup.folder as NSString).lastPathComponent, in: setup.folder)
             } else {
                 form
             }
@@ -138,44 +142,35 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        .onChange(of: flow.madeStopped(app), initial: true) { if $1 { app.close(.team(flow)) } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
         }
     }
 
-    /// The new team's name, as its folder has it.
-    private var name: String { (flow.folder as NSString).lastPathComponent }
-
-    private var settingUp: some View {
-        VStack(alignment: .leading) {
-            Text("New Team").font(.title2.weight(.semibold))
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Setting up \(name)…").foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(height: 200)
-    }
-
-    private var almostSet: some View {
+    private func almostSet(_ name: String, in folder: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("You're almost set").font(.title2.weight(.semibold))
-            ForEach(["\(name) lives in \((flow.folder as NSString).abbreviatingWithTildeInPath).",
-                     "Next, we'll open \(name) in Terminal. If Claude asks a question, check the selected answer before pressing Return.",
-                     "Close the window when you're done. \(name) stays running."], id: \.self) { line in
+            ForEach(["\(name) lives in \((folder as NSString).abbreviatingWithTildeInPath).",
+                     "Finish setup in Terminal. If Claude asks a question, check what's selected before pressing Return.",
+                     "Close the Terminal window when you're done. \(name) stays running."], id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(line)
                 }
             }
-            Button("Open Terminal") { Task { await flow.openMade(app: app) } }
-                .keyboardShortcut(.defaultAction)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            if let error = flow.error { ErrorText(error: error) }
+            HStack {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Waiting for \(name) to start…").foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button("Close") { app.close(.team(flow)) }
+                    .keyboardShortcut(.cancelAction)
+                Button("Run Setup Again") { flow.openTerminal(app: app) }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .task { if !app.still { await flow.watchSetup(app: app) } }
     }
 
     private var form: some View {
@@ -215,8 +210,8 @@ struct TeamSheetView: View {
                         ProgressView().controlSize(.small)
                     }
                 }
-                if let missing = app.teamsMissing {
-                    VStack(alignment: .leading, spacing: 6) { MissingNotice(missing: missing, teams: "this team") }
+                if app.teamsMissing != nil {
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice() }
                 }
                 if let error = flow.error {
                     ErrorText(error: error)

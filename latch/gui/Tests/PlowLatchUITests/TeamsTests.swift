@@ -69,7 +69,7 @@ struct TeamsTests {
                 guard run.arguments == ["ls"] else { return Data("{}".utf8) }
                 try await self.listing()
                 return Data(self.listed.utf8)
-            }, program: { self.program }, scripts: folder)
+            }, program: { _ in self.program }, latch: (URL(filePath: "/"), URL(filePath: "/")), scripts: folder)
         }
     }
 
@@ -223,7 +223,7 @@ struct TeamsTests {
         let pending = AppModel(client: none, kitchen: try Runner().kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         await pending.refreshAgentList()
         #expect(AgentsPage(pending) == .listing)
-        let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { URL(filePath: "/") })
+        let failing = Kitchen(run: { _ in throw LatchError.unreachable("No kitchen.") }, program: { _ in URL(filePath: "/") }, latch: (URL(filePath: "/"), URL(filePath: "/")))
         #expect(await AgentsPage(app(failing, client: Agents(result: .failure(.unreachable("No latch."))))) == .failed)
         #expect(await AgentsPage(app(failing, client: none)) == .failed)
     }
@@ -231,10 +231,11 @@ struct TeamsTests {
     // kitchen runs without the Plow credentials or the latch and kitchen
     // the app may have been started inside.
     @Test func kitchenRunsWithoutInheritedSessionCredentials() {
-        let inherited = ["HOME": "/Users/me", "PATH": "/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
-                         "PLOW_API_URL": "u", "PLOW_HOME": "/h", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k"]
+        let inherited = ["HOME": "/Users/me", "PATH": "bin::/bin", "PLOW_AGENT_TOKEN": "t", "PLOW_TOKEN_FILE": "f", "PLOW_API_BASE": "b",
+                         "PLOW_API_URL": "u", "PLOW_HOME": "/h", "LATCH_STATE_DIR": "/s", "KITCHEN_INSTANCE": "k", "LATCH_HOST": "h", "LATCH_PLOW_CHAT": "c"]
         let given = Kitchen.environment(inherited)
         #expect(Set(given.keys) == ["HOME", "PATH"])
-        #expect(given["PATH"]?.hasSuffix(":/bin") == true)
+        #expect(given["PATH"]?.hasPrefix("\(NSHomeDirectory())/.local/bin:") == true && given["PATH"]?.hasSuffix("/usr/local/bin:/bin") == true)
+        #expect(Kitchen.environment([:])["PATH"]?.hasSuffix(":/usr/bin:/bin:/usr/sbin:/sbin") == true)
     }
 }
