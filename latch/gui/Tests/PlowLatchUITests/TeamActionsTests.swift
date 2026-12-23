@@ -358,14 +358,17 @@ final class TeamActionsTests {
         }
     }
 
-    // With kitchen missing, or plow missing or too old for what's asked of
-    // it, no line is claimed.
+    // With kitchen missing, or plow missing, too old for what's asked of it,
+    // or refusing an unfinished setup, whose link stays, no line is claimed.
     @Test func aMissingProgramStopsALineBeforeItsClaimed() async throws {
-        for program in ["kitchen", "plow"] {
+        let link = "\(folder)/research/.plow/agent.env", kept = "\(folder)/its $(id) \"store\"/b7/agent.env"
+        try FileManager.default.createDirectory(atPath: "\(folder)/research/.plow", withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: kept)
+        for program in ["kitchen", "plow", "--check"] {
             runner.failing = program
             await #expect(throws: LatchError.self) { try await self.teamWithALine() }
         }
-        #expect(latch.said.isEmpty && runner.runs.isEmpty)
+        #expect(try latch.said.isEmpty && runner.runs.isEmpty && FileManager.default.destinationOfSymbolicLink(atPath: link) == kept)
     }
 
     // A Mac a team can't start on, as kitchen would find it, claims no
@@ -532,16 +535,18 @@ final class TeamActionsTests {
     }
 
     // A link into the app's store goes only once its credential is gone:
-    // one another login's agent still holds, unlisted here, stays; and a
-    // link that can't be removed stops the line before it's claimed.
-    @Test(arguments: [false, true]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool) async throws {
-        let plow = "\(folder)/research/.plow", kept = "\(folder)/its $(id) \"store\"/b7/agent.env"
-        for dir in [plow, "\(folder)/its $(id) \"store\"/b7"] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
+    // one another login's agent still holds, unlisted here, stays, readable
+    // or not; and a link that can't be removed stops the line before it's
+    // claimed.
+    @Test(arguments: [(false, true), (false, false), (true, true)]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool, readable: Bool) async throws {
+        let plow = "\(folder)/research/.plow", store = "\(folder)/its $(id) \"store\"/b7", kept = "\(store)/agent.env"
+        for dir in [plow, store] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }
         if !stuck { try Data("# plow-agent-uid: b7\n".utf8).write(to: URL(filePath: kept)) }
         try FileManager.default.createSymbolicLink(atPath: "\(plow)/agent.env", withDestinationPath: kept)
         try Data("*\n".utf8).write(to: URL(filePath: "\(plow)/.gitignore"))
         chmod(plow, stuck ? 0o500 : 0o700)
-        defer { chmod(plow, 0o700) }
+        chmod(store, readable ? 0o700 : 0)
+        defer { chmod(plow, 0o700); chmod(store, 0o700) }
         await #expect(throws: LatchError.self) { try await self.teamWithALine() }
         #expect(latch.said.isEmpty && (try? FileManager.default.destinationOfSymbolicLink(atPath: "\(plow)/agent.env")) == kept)
     }

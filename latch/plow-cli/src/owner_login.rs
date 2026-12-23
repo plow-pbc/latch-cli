@@ -28,7 +28,7 @@ pub fn sign_in(
     // a file or a pipe that could keep it.
     if !std::io::stderr().is_terminal() {
         let message = "signing in to Plow by text needs a terminal".to_string();
-        return Err(Failure::new(FAILED, message).next("plow setup"));
+        return Err(Failure::new(FAILED, message).next(&crate::setup::again()));
     }
     by_text(latch, input, out)
 }
@@ -74,8 +74,8 @@ fn by_text(
         let why = error["message"]
             .as_str()
             .unwrap_or("the sign-in by text did not finish");
-        let next = error["next"].as_str().unwrap_or("plow setup");
-        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(next));
+        let next = (error["next"].as_str()).map_or_else(crate::setup::again, str::to_owned);
+        return Err(Failure::new(FAILED, format!("Plow sign-in failed: {why}")).next(&next));
     }
     let peer = &ended["peer"];
     let name = peer["name"].as_str().filter(|_| peer["kind"] == "device");
@@ -90,7 +90,7 @@ fn by_text(
 /// One `latch login --events` with the further `args`, showing the code to text when it
 /// gives one: its last event, `verified`, `expired` or `error`.
 fn login(latch: &Path, args: &[String]) -> Result<Value, Failure> {
-    let mut login = crate::background::for_owner(latch)
+    let mut login = crate::background::owners_latch(latch)
         .args(["login", "--events"])
         .args(args)
         .stdin(Stdio::null())
@@ -125,7 +125,7 @@ fn signed_in(name: &str) {
 /// The machine's name, when `latch status --local` says latch holds the
 /// owner's login (Plow calls it a device's).
 fn owner(latch: &Path) -> Result<Option<String>, Failure> {
-    let for_owner = crate::background::for_owner(latch);
+    let for_owner = crate::background::owners_latch(latch);
     let status = crate::background::run_json(for_owner, &["status", "--local"], Path::new("."))?;
     let name = status["this_machine"]["name"].as_str().unwrap_or_default();
     Ok((status["login"]["kind"] == "device").then(|| name.to_string()))

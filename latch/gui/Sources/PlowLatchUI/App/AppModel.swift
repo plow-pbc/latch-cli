@@ -1018,9 +1018,9 @@ final class AppModel {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
-        try clearCredential(in: folder, store: kitchen.credentials)
         _ = try kitchen.program("kitchen")
         try await kitchen.prepare(folder, check: true)
+        try clearCredential(in: folder, store: kitchen.credentials)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be a git checkout: nothing in `.plow` is committed,
         // unless the owner wrote ignore rules of their own there.
@@ -1060,7 +1060,8 @@ final class AppModel {
         guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
         guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
               URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/"),
-              !FileManager.default.fileExists(atPath: kept),
+              // Gone, not just unreadable now.
+              Darwin.access(kept, F_OK) == -1, errno == ENOENT,
               // unlink(2) removes only the link, never a folder.
               unlink(link) == 0 else {
             throw LatchError.unreachable("The credential path \(link) is already in use.")

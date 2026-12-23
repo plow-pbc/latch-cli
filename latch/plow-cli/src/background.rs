@@ -10,6 +10,7 @@ use std::fs;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use serde_json::{Value, json};
 
@@ -29,10 +30,10 @@ pub struct Tools {
     pub latch: PathBuf,
 }
 
-/// Starts the agent in `folder` and latch's host; returns what to tell the
-/// person, a line each.
-pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
-    write_kitchen_json(folder, true)?;
+/// Starts the agent in `folder`, or a team without one, and latch's host if
+/// `host`; returns what to tell the person, a line each.
+pub fn run(folder: &Path, tools: &Tools, agent: bool, host: bool) -> Result<Vec<String>, Failure> {
+    write_kitchen_json(folder, agent)?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
     let said = |f: &Failure, what: &str| {
@@ -59,7 +60,9 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
         true => "Your agent is already running.".to_string(),
         false => "Your agent is running in the background.".to_string(),
     }];
-    said.push(latch_host(&tools.latch)?);
+    if host {
+        said.push(latch_host(&tools.latch)?);
+    }
     Ok(said)
 }
 
@@ -83,11 +86,39 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
 }
 
 /// A team `folder`'s `.plow`, refused if it, or a latch folder in it, isn't
-/// plow's own.
+/// plow's own, if a link stands where plow writes there (its plugin, its
+/// records and the files chats send), or if it holds a credential other than
+/// its agent's.
 pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
     let home = folder.join(".plow");
     not_a_link(&home)?;
     check_latch(&home)?;
+    for dir in ["claude/receive", "files"] {
+        without_links(&home.join(dir))?;
+    }
+    // Plow and latch save none of these, and a session would sign in with
+    // it: a cook's, a lead's without a line, or latch's ahead of the agent's.
+    for held in [
+        "cooks/agent.env",
+        "latch/plow-token",
+        "cooks/latch/plow-token",
+    ] {
+        let held = home.join(held);
+        let gone = |e: std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+        if !held.symlink_metadata().is_err_and(gone) {
+            let message = format!(
+                "{} is a Plow login that isn't this team's. Move it out of the folder, then try again.",
+                held.display()
+            );
+            return Err(Failure::new(FAILED, message));
+        }
+    }
+    for (file, _) in crate::claude::PLUGIN {
+        let file = home.join("claude/plugin").join(file);
+        for path in file.ancestors().take_while(|path| *path != home) {
+            not_a_link(path)?;
+        }
+    }
     Ok(home)
 }
 
@@ -96,15 +127,17 @@ pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
 pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
     let cooks = home.join("cooks");
     not_a_link(&cooks)?;
-    for latch in [home.join("latch"), cooks.join("latch")] {
-        not_a_link(&latch)?;
-        let cant_read = |e: std::io::Error| {
-            Failure::new(FAILED, format!("Can't read {}: {e}", latch.display()))
-        };
-        if !latch.try_exists().map_err(cant_read)? {
-            continue;
-        }
-        for entry in fs::read_dir(&latch).map_err(cant_read)? {
+    without_links(&home.join("latch"))?;
+    without_links(&cooks.join("latch"))
+}
+
+/// Refuses `dir` if it's a link, or holds one.
+fn without_links(dir: &Path) -> Result<(), Failure> {
+    not_a_link(dir)?;
+    let cant_read =
+        |e: std::io::Error| Failure::new(FAILED, format!("Can't read {}: {e}", dir.display()));
+    if dir.try_exists().map_err(cant_read)? {
+        for entry in fs::read_dir(dir).map_err(cant_read)? {
             not_a_link(&entry.map_err(cant_read)?.path())?;
         }
     }
@@ -207,6 +240,14 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
     crate::replace_file(&path, text.as_bytes()).map_err(|e| crate::cant_write(&path, e))
 }
 
+/// Whether setup made `folder`'s team without an agent, by the mark that
+/// leaves in its `.kitchen.json`.
+pub(crate) fn without_agent(folder: &Path) -> Result<bool, Failure> {
+    let kept = kept_settings(folder)?;
+    let env = &kept["sous"]["claude"]["settings"]["env"];
+    Ok(!env["PLOW_SETUP_ADDED"].is_null())
+}
+
 /// The folder's `.kitchen.json`, a JSON object, or an empty one if there's
 /// none; any other file is refused, never replaced.
 fn kept_settings(folder: &Path) -> Result<Value, Failure> {
@@ -269,12 +310,25 @@ pub(crate) fn latch_host(latch: &Path) -> Result<String, Failure> {
     Ok("latch is running.".into())
 }
 
+/// The state folder of the owner's login latch uses, if setup is given one.
+pub(crate) static LATCH_STATE: OnceLock<PathBuf> = OnceLock::new();
+
+/// latch acting for the owner, on the login setup is given, if any.
+pub(crate) fn owners_latch(latch: &Path) -> Command {
+    let mut command = for_owner(latch);
+    command.envs(LATCH_STATE.get().map(|state| ("LATCH_STATE_DIR", state)));
+    command
+}
+
 /// `program` (latch, or one that runs it) acting for the owner: without the
-/// state folder or agent credential that an agent's session, or a kitchen
+/// state folder, plow folder or agent credential that an agent's session, or a kitchen
 /// inside one, carries.
 pub(crate) fn for_owner(program: &Path) -> Command {
     let mut command = Command::new(program);
-    for name in PLOW_SESSION_ENV.into_iter().chain(["LATCH_STATE_DIR"]) {
+    for name in PLOW_SESSION_ENV
+        .into_iter()
+        .chain(["LATCH_STATE_DIR", "PLOW_HOME"])
+    {
         command.env_remove(name);
     }
     command
@@ -288,6 +342,7 @@ pub(crate) fn for_owner(program: &Path) -> Command {
 pub(crate) fn host(latch: &Path) -> Command {
     let mut command = Command::new(latch);
     command.env_clear();
+    command.envs(LATCH_STATE.get().map(|state| ("LATCH_STATE_DIR", state)));
     // latch's own last: where its installer puts its app for a dev install,
     // and whether its host checks for releases.
     for name in [
@@ -424,7 +479,7 @@ mod tests {
         let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus"}},
             "cooks": {"claude": {"settings": {"deniedMcpServers": [{"serverName": "mail"}]}}}});
         fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
-        run(&folder, &tools).unwrap();
+        run(&folder, &tools, true, true).unwrap();
 
         let home = folder.join(".plow");
         let plugin = home.join("claude/plugin/plow");
@@ -458,7 +513,7 @@ mod tests {
         let mut chosen = file;
         chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
         fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
-        run(&folder, &tools).unwrap();
+        run(&folder, &tools, true, true).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
         assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
@@ -495,7 +550,7 @@ mod tests {
             ),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
-            assert_eq!(run(&folder, &tools).unwrap(), said);
+            assert_eq!(run(&folder, &tools, true, true).unwrap(), said);
             let opens: Vec<_> = (["open --help"].iter().chain(opens))
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
@@ -518,7 +573,7 @@ mod tests {
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools).map_err(|f| f.error());
+            let said = run(&folder, &tools, true, true).map_err(|f| f.error());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
                 // With latch's own words and its next step.
@@ -546,7 +601,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::write(&secret, r#"{"key": "do not copy"}"#).unwrap();
         std::os::unix::fs::symlink(&secret, folder.join(".kitchen.json")).unwrap();
-        assert!(run(&folder, &tools).is_err());
+        assert!(run(&folder, &tools, true, true).is_err());
         assert!(
             fs::symlink_metadata(folder.join(".kitchen.json"))
                 .unwrap()
@@ -564,7 +619,7 @@ mod tests {
                 "kitchen" => tools.kitchen = gone,
                 _ => tools.latch = gone,
             }
-            let failed = run(&folder, &tools).unwrap_err();
+            let failed = run(&folder, &tools, true, true).unwrap_err();
             assert!(
                 failed.message.starts_with("Can't run"),
                 "{}",
@@ -577,7 +632,7 @@ mod tests {
     fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
         let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
         let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
-        let failed = run(&folder, &tools).unwrap_err();
+        let failed = run(&folder, &tools, true, true).unwrap_err();
         assert!(
             failed.message.contains("open --detach --resume"),
             "{}",
