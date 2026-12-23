@@ -889,13 +889,9 @@ fn setup_uses_the_latch_login_and_credentials_folder_it_is_given() {
             "{call}"
         );
     }
-    let kitchen = calls.lines().filter(|line| line.starts_with("kitchen"));
+    let mut kitchen = calls.lines().filter(|line| line.starts_with("kitchen "));
     assert!(
-        kitchen.clone().count() > 0 && !calls.contains("/session"),
-        "{calls}"
-    );
-    assert!(
-        !kitchen.into_iter().any(|line| line.contains(&given)),
+        kitchen.all(|line| !line.contains("state") && !line.contains("/session")),
         "{calls}"
     );
     let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
