@@ -157,11 +157,12 @@ fn run() -> Result<(), Failure> {
         &home.join("Plow/agents"),
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
+        &mut |folder| claude_first_run_done(Some(folder)),
         &mut |agent, made, input| handoff(agent, made, &home, &kitchen, input),
     )?;
     let tools = Tools { kitchen, latch };
     let name = &agent.name;
-    claude_first_run_done(&agent.folder)?;
+    claude_first_run_done(None)?;
     let started = progress::spin(&format!("Starting {name} in the background…"), || {
         background::run(&agent.folder, &tools)
     })?;
@@ -615,15 +616,17 @@ fn claude_config(home: &Path) -> PathBuf {
 }
 
 /// Claude Code's first-run questions, answered ahead for an agent's or
-/// team's session in `folder`: onboarding is done, and the text style is
-/// Claude Code's default where none was chosen. The folder is trusted if
-/// it's in ~/Plow/agents; any other question is left to the person.
-pub(crate) fn claude_first_run_done(folder: &Path) -> Result<(), Failure> {
+/// team's session: onboarding is done, and the text style is Claude Code's
+/// default where none was chosen. `created`, a folder plow has just made in
+/// ~/Plow/agents, is trusted too. Any other folder can hold someone else's
+/// files, a copied `.plow` among them, so Claude Code asks about it.
+pub(crate) fn claude_first_run_done(created: Option<&Path>) -> Result<(), Failure> {
     let home = std::env::home_dir().unwrap_or_default();
-    let agents = home.join("Plow/agents").canonicalize().ok();
-    let real = folder.canonicalize().ok();
-    let trusted = real.filter(|real| agents.is_some() && real.parent() == agents.as_deref());
-    answer_first_run(&claude_config(&home), trusted.as_deref())
+    let real = created.map(Path::canonicalize).transpose();
+    let real = real.map_err(|e| {
+        Failure::new(FAILED, "Can't find the new folder.".into()).detail("cause", e.to_string())
+    })?;
+    answer_first_run(&claude_config(&home), real.as_deref())
 }
 
 /// `claude_first_run_done` in `config`, trusting `trusted`, if any.

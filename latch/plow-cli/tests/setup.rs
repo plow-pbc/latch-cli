@@ -576,6 +576,22 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     assert_eq!(trusted["hasTrustDialogAccepted"], true);
 }
 
+// Someone else's files may be in it, a copied .plow included, so Claude
+// Code asks about it itself; the yes to using it is not one to trusting it.
+#[test]
+fn a_folder_that_was_there_before_setup_is_not_trusted() {
+    let mac = Mac::new(true);
+    let robin = mac.home.path().join("Plow/agents/robin");
+    std::fs::create_dir_all(robin.join(".git")).unwrap();
+    std::fs::create_dir_all(robin.join(".plow")).unwrap();
+    std::fs::write(robin.join(".plow/setup.lock"), "").unwrap();
+    said(&mac.answering("\n\nRobin\ny\n\n"));
+    let config = std::fs::read(mac.home.path().join(".claude.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+    let answered = serde_json::json!({"hasCompletedOnboarding": true, "theme": "dark"});
+    assert_eq!(config, answered);
+}
+
 #[test]
 fn anything_but_enter_at_the_handoff_makes_nothing() {
     for handoff in ["no\n", " "] {

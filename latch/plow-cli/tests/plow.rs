@@ -283,9 +283,9 @@ fn prepare_team(home: &std::path::Path, folder: &str, more: &[&str]) -> std::pro
 }
 
 // A new team meets Claude Code's first-run questions answered, as plow
-// setup's agent does, keeping what the person chose. One in ~/Plow/agents
-// has its folder trusted, and no other; one elsewhere has nothing trusted.
-// A config that can't be changed is left alone.
+// setup's agent does, keeping what the person chose. Its folder was there
+// before plow, so it's never trusted, wherever it is. A config that can't
+// be changed is left alone.
 #[test]
 fn a_new_team_has_claudes_first_run_answered() {
     let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
@@ -308,14 +308,9 @@ fn a_new_team_has_claudes_first_run_answered() {
     );
     std::fs::write(&config, r#"{"theme": "light"}"#).unwrap();
     prepare("Plow/agents/ada", &[]);
-    let ada = dir.path().join("Plow/agents/ada");
     assert_eq!(
         parsed(),
-        json!({
-            "hasCompletedOnboarding": true,
-            "theme": "light",
-            "projects": {ada.to_str().unwrap(): {"hasTrustDialogAccepted": true}},
-        })
+        json!({"hasCompletedOnboarding": true, "theme": "light"})
     );
     // Answered already, it isn't written again.
     let compact = parsed().to_string();
