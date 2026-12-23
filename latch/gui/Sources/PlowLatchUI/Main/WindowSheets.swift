@@ -52,13 +52,21 @@ enum Confirmation: Equatable {
         case let .removeAgent(agent):
             "\(agent.phone ?? "Its line") is freed, its credential stops working at once and its chats are closed."
                 + (agent.kind == "cloud" ? "" : " The program you run for it keeps running until you stop it.")
-        case let .closeTeam(_, agent):
+        case let .closeTeam(team, agent):
             "The team stops running"
                 + (agent.map { $0.phone.map { " and gives up its iMessage number, \($0). Chats close" } ?? ", chats close" } ?? "")
-                + ", and teammates, tickets, and notes are deleted. Work in its folder isn't lost."
+                + ", and teammates, tickets, and notes are deleted. \(Self.kept(team))"
         case .removeVaultItem: "Agents can no longer fill it. This can't be undone."
         case let .removeDevice(device): "\(device.name) is logged out of Plow and can no longer send requests as you."
         }
+    }
+
+    /// What closing `team` leaves. Kitchen may remove a folder it made as a
+    /// worktree, so only one where New Team and `plow setup` make theirs is
+    /// said to stay.
+    private static func kept(_ team: Team) -> String {
+        let folder = Row.folder(team)
+        return (folder as NSString).deletingLastPathComponent == "~/Plow/agents" ? "\(folder) remains." : "Work in its folder isn't lost."
     }
 
     var action: String {

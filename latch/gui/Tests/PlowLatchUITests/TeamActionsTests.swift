@@ -481,15 +481,18 @@ final class TeamActionsTests {
     }
 
     // Close says what goes: the number its agent answers on, if it has an
-    // agent, and what the team holds.
-    @Test func closeSaysWhatGoes() throws {
-        let team = Team(id: "t1", name: "research", cwd: "/research", running: true)
+    // agent, and what the team holds. It says a folder stays only where New
+    // Team makes them; elsewhere Kitchen may have made it, and may remove it.
+    @Test(arguments: [("Plow/agents/research", "~/Plow/agents/research remains."), ("code/research", "Work in its folder isn't lost."),
+                      ("Plow/agents/scout/research", "Work in its folder isn't lost.")])
+    func closeSaysWhatGoes(folder: String, kept: String) throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(NSHomeDirectory())/\(folder)", running: true)
         var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
         let phone = try #require(agent.phone)
-        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and teammates, tickets, and notes are deleted. \(kept)")
         agent.line = nil
-        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
-        #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and teammates, tickets, and notes are deleted. \(kept)")
+        #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and teammates, tickets, and notes are deleted. \(kept)")
     }
 
     @Test func removeAsksToCloseOnlyForATeamsLead() async throws {
