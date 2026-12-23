@@ -159,7 +159,7 @@ pub fn make(
     if let Some(agent) = agent {
         same(&agent.folder, &agent.name, &agent.number)?;
         // A create that finished as an earlier setup stopped.
-        if pending_file.exists() {
+        if saved.is_some() {
             finish_create(&agent.folder, &pending_file)?;
         }
         ready(&agent, false, input)?;
@@ -439,12 +439,14 @@ fn found(
     folders: &Folders,
     folder: &Path,
 ) -> Result<(Option<Pending>, Option<Agent>), Failure> {
-    let saved = pending(&folders.pending_file(folder)?);
+    let saved = pending(&folders.pending_file(folder)?)?;
     if let Some(saved) = &saved {
         let _ = fs::remove_file(saved.kept.with_file_name(".agent.env.latch-new"));
     }
     let env = folder.join(".plow/agent.env");
-    if fs::read_link(&env).is_ok_and(|kept| kept.starts_with(&folders.store)) && !env.exists() {
+    if fs::read_link(&env).is_ok_and(|kept| kept.starts_with(&folders.store))
+        && matches!(env.try_exists(), Ok(false))
+    {
         fs::remove_file(&env).map_err(|err| failed(&env, err))?;
     }
     let agent = match credential(&env)? {
@@ -511,7 +513,9 @@ pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
         // Not worth failing for: Claude Code asks instead.
         let _ = crate::setup::claude_first_run_done(None);
     } else if home.join("setup.json").exists()
-        || folders.pending_file(folder).is_ok_and(|file| file.exists())
+        || folders
+            .pending_file(folder)
+            .is_ok_and(|file| file.try_exists().unwrap_or(true))
     {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",
@@ -550,18 +554,22 @@ fn existing(latch: &Path, folder: &Path) -> Result<Agent, Failure> {
     let shown = latch_json(latch, &["agents", "show", &uid(&env)?])?;
     let name = text(&shown, "/agent/name");
     let owner = text(&latch_json(latch, &["status", "--local"])?, "/api_url");
-    let sources = sources(&home);
-    let ours = crate::auth::resolve(&sources)?.api_base == owner.trim_end_matches('/');
-    let signs_in = || {
+    let credential = crate::auth::resolve(&sources(&home))?;
+    let verified = if credential.api_base == owner.trim_end_matches('/') {
         let runtime = tokio::runtime::Runtime::new().expect("the runtime starts");
-        runtime.block_on(crate::api::Client::connect(&sources))
+        let client = runtime.block_on(crate::api::Client::connect_with(credential));
+        client.map(|client| client.agent().uid == text(&shown, "/agent/uid"))
+    } else {
+        Ok(false)
     };
-    if !ours || signs_in()?.agent().uid != text(&shown, "/agent/uid") {
+    if !matches!(verified, Ok(true)) {
         let message = format!(
-            "{} isn't the credential of {name}, the agent it names. Nothing was started",
+            "Can't verify {} as {name}'s credential. Nothing was started",
             env.display()
         );
-        return Err(fail(message).next("choose another folder, or move that file out of this one"));
+        let next = "try again, choose another folder, or move that file out of this one";
+        let cause = verified.err().map(|failure| failure.message);
+        return Err(fail(message).next(next).detail("cause", cause));
     }
     Ok(Agent {
         folder: folder.into(),
@@ -631,8 +639,14 @@ fn slug(name: &str) -> String {
     words.collect::<Vec<_>>().join("-")
 }
 
-fn pending(file: &Path) -> Option<Pending> {
-    serde_json::from_slice(&fs::read(file).ok()?).ok()
+/// The create kept in `file`, if any: one that can't be read may have made
+/// an agent, so it's never taken for none.
+fn pending(file: &Path) -> Result<Option<Pending>, Failure> {
+    match fs::read(file) {
+        Ok(json) => serde_json::from_slice(&json).map_err(|err| failed(file, err.into())),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(failed(file, err)),
+    }
 }
 
 fn random() -> String {
@@ -998,6 +1012,51 @@ esac
         run(dir.path(), "\nRobin\ny\n").0.unwrap();
         assert!(kept.exists() && !left.exists());
         assert!(unfinished(dir.path()) == 0 && creates(dir.path()).len() == 1);
+    }
+
+    // What can't be read now isn't gone: its link and its record stay.
+    #[test]
+    fn a_credential_or_record_that_cant_be_read_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        run(dir.path(), "\nRobin\n").0.unwrap();
+        let env = dir.path().join("agents/robin/.plow/agent.env");
+        let kept = fs::read_link(&env).unwrap();
+        let slot = kept.parent().unwrap();
+        fs::remove_dir_all(slot).unwrap();
+        std::os::unix::fs::symlink(slot, slot).unwrap();
+        run(dir.path(), "\nRobin\ny\n").0.unwrap_err();
+        assert_eq!(fs::read_link(&env).unwrap(), kept);
+
+        fs::write(dir.path().join("fail"), "outcome_unknown 5").unwrap();
+        run(dir.path(), "\nSam\n").0.unwrap_err();
+        let record = folders(dir.path()).pending_file(&dir.path().join("agents/sam"));
+        let record = record.unwrap();
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o000)).unwrap();
+        run(dir.path(), "\nSam\ny\n").0.unwrap_err();
+        assert_eq!(creates(dir.path()).len(), 2);
+    }
+
+    // The token goes only where the file said as it was checked, whatever
+    // the file says next.
+    #[test]
+    fn the_credential_checked_is_the_one_signed_in_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let env = dir.path().join(".plow/agent.env");
+        fs::create_dir(env.parent().unwrap()).unwrap();
+        // A pipe, so each read of it gets the next text.
+        let made = std::process::Command::new("mkfifo").arg(&env).status();
+        assert!(made.unwrap().success());
+        let elsewhere = Stub::start("");
+        let theirs = agent_env().replace(&PLOW.base, &elsewhere.base);
+        std::thread::spawn(move || {
+            for text in [agent_env(), agent_env(), theirs] {
+                fs::write(&env, text).unwrap();
+                // Until its reader has seen the end.
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+        });
+        existing(&fake_latch(dir.path()), dir.path()).unwrap();
+        assert!(elsewhere.requests().is_empty());
     }
 
     #[test]

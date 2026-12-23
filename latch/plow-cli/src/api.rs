@@ -219,7 +219,11 @@ impl Client {
     /// Resolves the credential from `sources` and asks Plow whose it is.
     /// Only an agent's credential with a line is accepted.
     pub async fn connect(sources: &Sources) -> Result<Client, Failure> {
-        let credential = auth::resolve(sources)?;
+        Client::connect_with(auth::resolve(sources)?).await
+    }
+
+    /// Asks Plow whose `credential` is, as `connect` does.
+    pub async fn connect_with(credential: Credential) -> Result<Client, Failure> {
         let http = reqwest::Client::builder()
             .timeout(ANSWER_WITHIN)
             .connect_timeout(CONNECT_WITHIN)

@@ -848,7 +848,7 @@ fn a_credential_that_is_not_the_shown_agents_starts_nothing() {
     let refused = || {
         let out = mac.flagged(&folder, "--line=ln_1 --yes");
         let error = String::from_utf8_lossy(&out.stderr).into_owned();
-        assert!(error.contains("isn't the credential of robin"), "{error}");
+        assert!(error.contains("as robin's credential"), "{error}");
         assert!(!mac.calls().contains("kitchen open"));
     };
     let elsewhere = Stub::start("");
@@ -861,6 +861,10 @@ fn a_credential_that_is_not_the_shown_agents_starts_nothing() {
     std::fs::write(&env, theirs.replace(&elsewhere.base, &mac.plow.base)).unwrap();
     let other = serde_json::json!({"agent": {"uid": "agt_2"}, "line": {"uid": "ln_2"}});
     mac.plow.answer("GET", "/v1/agents/me", 200, other);
+    refused();
+    // Nor while Plow can't say whose it is.
+    mac.plow
+        .answer("GET", "/v1/agents/me", 503, serde_json::Value::Null);
     refused();
 }
 
