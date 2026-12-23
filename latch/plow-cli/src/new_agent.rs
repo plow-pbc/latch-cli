@@ -91,6 +91,7 @@ pub fn make(
         }
     };
     let home = folder.join(".plow");
+    crate::background::check_team(&folder)?;
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
@@ -284,6 +285,7 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
+    crate::background::check_team(folder)?;
     if !check {
         // A team without a line has no credential, and nothing to receive.
         let agent = credential(&folder.join(".plow/agent.env"))?;
@@ -691,5 +693,18 @@ esac
         std::os::unix::fs::symlink(dir.path().join("gone"), home.join("agent.env")).unwrap();
         assert!(run(dir.path(), "\nLee\ny\n").0.is_err());
         assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
+
+        // So is a latch folder, or a `.plow`, that is a link.
+        let elsewhere = dir.path().join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        for (name, link) in [("Max", ".plow"), ("Ned", ".plow/latch")] {
+            let link = dir.path().join("agents").join(slug(name)).join(link);
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+            let refused = run(dir.path(), &format!("\n{name}\ny\n")).0.unwrap_err();
+            assert!(refused.message.contains(link.to_str().unwrap()), "{name}");
+        }
+        assert_eq!(fs::read_dir(&elsewhere).unwrap().count(), 0);
+        assert_eq!(creates(dir.path()).len(), 2);
     }
 }
