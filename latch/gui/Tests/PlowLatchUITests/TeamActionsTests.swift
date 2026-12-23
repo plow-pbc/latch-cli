@@ -16,6 +16,10 @@ final class TeamActionsTests {
         private let calls = Mutex<[String]>([])
         var said: [String] { calls.withLock { $0 } }
         var refusesRemoval = false
+        /// The account has no phone number or Apple ID to greet.
+        var noTextHandle = false
+        /// The greeting of each try.
+        private(set) var greetings: [String?] = []
         /// Another agent in the account, made outside the app.
         var other: String?
         var lines = [AgentLine(uid: "ln_1", number: "+15550000005", name: "Maple", available: true),
@@ -30,7 +34,9 @@ final class TeamActionsTests {
         var reading: (@Sendable () async -> Void)?
         func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
         /// Its credential file names the agent, as latch's does.
-        func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+        func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
+            greetings.append(greeting)
+            if noTextHandle, greeting != nil { throw LatchError.failed(LatchFailure(code: "no_text_handle", message: "")) }
             calls.withLock { $0.append("new \(name) \(line) \(credentialFile)") }
             try FileManager.default.createDirectory(atPath: (credentialFile as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try "PLOW_AGENT_TOKEN=secret\n# plow-agent-uid: a9\n".write(toFile: credentialFile, atomically: true, encoding: .utf8)
@@ -117,10 +123,14 @@ final class TeamActionsTests {
     }
 
     // Its agent is made with its credential in the folder, and plow makes
-    // the folder ready, before kitchen opens the team.
-    @Test func aNewTeamWithALineGetsItsAgentBeforeItOpens() async throws {
+    // the folder ready, before kitchen opens the team. The agent greets its
+    // owner, unless the account has nowhere to text one.
+    @Test(arguments: [false, true]) func aNewTeamWithALineGetsItsAgentBeforeItOpens(noTextHandle: Bool) async throws {
+        latch.noTextHandle = noTextHandle
         let team = "\(folder)/research"
         try await app.newTeam(in: team, line: latch.lines[0])
+        let hello = "Hey! I'm research, your new agent. You can text me here anytime."
+        #expect(latch.greetings == (noTextHandle ? [hello, nil] : [hello]))
         #expect(latch.said == ["new research ln_1 \(try kept(team))"])
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: team), ToolRun(arguments: ["ls"])])
         // The credential's folder is ignored by git, as the folder may be a
@@ -132,6 +142,21 @@ final class TeamActionsTests {
         // Terminal's own PATH may lack the folder setup puts tmux in.
         #expect(try terminal().contains("export PATH='\(NSHomeDirectory())/.local/bin:"))
         #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
+    }
+
+    // latch is given the greeting only when there is one.
+    @Test(arguments: [nil, "Hey!"]) func latchIsGivenTheGreeting(greeting: String?) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let script = URL(filePath: "\(folder)/latch")
+        try writeTool(script, """
+            printf '%s\\n' "$@" > "\(folder)/argv"
+            echo '{"agent":{"kind":"own","name":"ada","uid":"a9"}}'
+            """)
+        let client = LiveLatchClient(executable: script, stateDir: folder)
+        _ = try await client.newOwnAgent(name: "ada", line: "ln_1", greeting: greeting, key: "k1", credentialFile: "/c")
+        let argv = try String(contentsOfFile: "\(folder)/argv", encoding: .utf8).split(separator: "\n").map(String.init)
+        #expect(argv.dropFirst(2) == ["agents", "new", "--own", "--name", "ada", "--line", "ln_1", "--credential-file", "/c", "--idempotency-key", "k1"]
+            + (greeting.map { ["--greeting", $0] } ?? []))
     }
 
     // A team kitchen lists as running restarts to take up its line, though
@@ -177,6 +202,7 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         try await app.giveLine(latch.lines[0], to: team)
         #expect(runner.runs == plowInstall + [ToolRun(arguments: ["ls"])] && opened.isEmpty)
+        #expect(latch.greetings == ["Hey! I'm research, your new agent. You can text me here anytime."])
     }
 
     // New Team and Give It a Line open tall enough to show their form,
@@ -487,6 +513,22 @@ final class TeamActionsTests {
         await app.askClose(team)
         let agent = try #require(app.agents?.first { $0.uid == "b2" })
         #expect(app.sheet == .confirm(.closeTeam(team, agent: agent)))
+    }
+
+    // Close says what goes: the number its agent answers on, if it has an
+    // agent, and what the team holds. It says a folder stays only where New
+    // Team makes them; elsewhere Kitchen may have made it, and may remove it.
+    @Test(arguments: [("Plow/agents/research", "~/Plow/agents/research remains."), ("code/research", "Work in its folder isn't lost."),
+                      ("Plow/agents/scout/research", "Work in its folder isn't lost.")])
+    func closeSaysWhatGoes(folder: String, kept: String) throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(NSHomeDirectory())/\(folder)", running: true)
+        var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
+        // On one line: no-break spaces and hyphens.
+        let phone = try #require(agent.phone).replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running and gives up its iMessage number, \(phone). Chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
+        agent.line = nil
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "The team stops running, chats close, and its agent, teammates, tickets, and notes are deleted. \(kept)")
+        #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and teammates, tickets, and notes are deleted. \(kept)")
     }
 
     @Test func removeAsksToCloseOnlyForATeamsLead() async throws {
