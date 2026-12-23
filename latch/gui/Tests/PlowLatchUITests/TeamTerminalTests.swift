@@ -119,60 +119,19 @@ final class TeamTerminalTests {
         }
     }
 
-    nonisolated private static let tmux = Kitchen.environment(["PATH": "/usr/bin"])["PATH"]!.split(separator: ":").map { "\($0)/tmux" }
-        .first(where: FileManager.default.isExecutableFile)
-
-    // On a real tmux, with kitchen's own way of attaching: alone, the session
-    // is Plow's size. Open in another window too, it keeps that one's size
-    // through being shown and Plow coming to the front, until a click or a key
-    // in Plow's; leaving the row gives the other its size back.
-    @Test(.enabled(if: tmux != nil)) func onlyAClickOrAKeyTakesASessionsSizeFromAnotherWindow() async throws {
-        // Run in its folder: a socket's whole path would be too long.
-        let tmux = try #require(Self.tmux), here = "cd '\(runner.folder.path)' && exec"
-        @discardableResult func ask(_ command: String) throws -> String {
-            let process = Process(), out = Pipe()
-            (process.executableURL, process.arguments, process.standardOutput) = (URL(filePath: "/bin/sh"), ["-c", "\(here) \(tmux) -S s -f /dev/null \(command)"], out)
-            try process.run()
-            return String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
-        }
-        try ask("new-session -d -s kitchen cat")
-        defer { _ = try? ask("kill-server") }
-        func size() -> String? { try? ask("display -p -t kitchen '#{window_width}x#{window_height}'").trimmingCharacters(in: .newlines) }
-        // Less tmux's own line at the bottom.
-        func fits(_ terminal: ProcessTerminal) -> Bool { size() == "\(terminal.terminalDimensions.cols)x\(terminal.terminalDimensions.rows - 1)" }
-
-        let app = try await app(attach: "\(here) tmux -S s set-option -t =kitchen: status on ';' attach-session -t =kitchen")
-        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
-        func shown() -> ProcessTerminal? { terminals(in: window.contentView).first }
-        await waitUntil { shown().map(fits) == true }
-
-        let other = terminal("\(here) \(tmux) -S s attach -t kitchen")
-        defer { other.stop() }
-        _ = show(other)
-        await waitUntil { fits(other) }
-        let stopped = try #require(app.rows.first { $0.team?.running == false }).id
-        for (type, mark) in [(NSEvent.EventType.leftMouseDown, "before a click"), (.keyDown, "before a key")] {
-            app.selectedRow = stopped
-            await waitUntil { window.layoutIfNeeded(); return shown() == nil && fits(other) }
-            app.selectedRow = nil
-            await waitUntil { window.layoutIfNeeded(); return (try? ask("list-clients").split(separator: "\n").count) == 2 }
-            let plow = try #require(shown())
-            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-            // Its answer comes after all that tmux was asked before.
-            plow.process.send(data: Array("\(mark)\n".utf8)[...])
-            await waitUntil { self.text(other).contains(mark) }
-            #expect(fits(other))
-            window.makeFirstResponder(plow)
-            let place = plow.convert(CGPoint(x: 50, y: 50), to: nil)
-            NSApp.sendEvent(try #require(type == .keyDown
-                ? .keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                            characters: "x", charactersIgnoringModifiers: "x", isARepeat: false, keyCode: 7)
-                : .mouseEvent(with: type, location: place, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
-                              eventNumber: 0, clickCount: 1, pressure: 1)))
-            await waitUntil { fits(plow) }
-        }
-        app.selectedRow = stopped
-        await waitUntil { window.layoutIfNeeded(); return fits(other) }
+    // tmux fits a session to the terminal last used: coming back to the
+    // window counts as use, so a larger one attached elsewhere no longer
+    // cuts it off.
+    @Test func comingBackToTheWindowClaimsTheSessionsSize() async throws {
+        // Told to start only once its first layout has sized it.
+        let terminal = terminal("read go; trap 'echo resized' WINCH; echo ready; while :; do sleep 0.05; done")
+        defer { terminal.stop() }
+        let window = show(terminal)
+        terminal.process.send(data: Array("go\n".utf8)[...])
+        await waitUntil { self.text(terminal).contains("ready") }
+        #expect(!text(terminal).contains("resized"))
+        NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+        await waitUntil { self.text(terminal).contains("resized") }
     }
 
     // A session can put text on the clipboard, as Claude's own copy does,

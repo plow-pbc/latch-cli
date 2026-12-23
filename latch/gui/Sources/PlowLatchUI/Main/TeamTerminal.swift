@@ -17,26 +17,9 @@ final class ProcessTerminal: TerminalView {
     var ended: () -> Void = {}
     /// Where text the program copies goes.
     var pasteboard = NSPasteboard.general
-    private var events: Any?
-    private var command: TerminalCommand
-    /// Whether the session is fitted to this terminal as to any other's.
-    private var takesSize = false
-
-    /// The `tmux` that kitchen finds first on its PATH here. It attaches as a
-    /// client whose size tmux ignores while another is attached, or, given
-    /// that client's terminal in `PLOW_TAKES_SIZE`, has its size count.
-    private static let tmux = #"""
-        #!/bin/sh
-        PATH=${PATH#*:}
-        case " $* " in *" attach-session "*)
-          [ "$PLOW_TAKES_SIZE" ] && exec tmux "$1" "$2" refresh-client -t "$PLOW_TAKES_SIZE" -f '!ignore-size'
-          set -- "$@" -f ignore-size
-        esac
-        exec tmux "$@"
-        """#
+    private var keys: Any?
 
     init(_ command: TerminalCommand) {
-        self.command = command
         super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 400), font: .monospacedSystemFont(ofSize: 12, weight: .regular))
         terminalDelegate = self
         process = LocalProcess(delegate: self, dispatchQueue: .main)
@@ -51,22 +34,8 @@ final class ProcessTerminal: TerminalView {
         installColors(Self.palette)
         // tmux won't attach from what it takes for one of its own panes.
         var environment = command.environment.filter { $0.key != "TMUX" }
-        environment.merge(["TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": environment["LANG"] ?? "en_US.UTF-8",
-                           "PATH": "\(Self.tools.path):\(environment["PATH"] ?? "")"]) { $1 }
-        self.command.environment = environment
-        Self.writeTmux()
+        environment.merge(["TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": environment["LANG"] ?? "en_US.UTF-8"]) { $1 }
         process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" })
-    }
-
-    private static let tools = FileManager.default.temporaryDirectory.appending(path: "plow-terminal")
-
-    /// Written for each use, as macOS clears old temporary files. Without it
-    /// kitchen finds the real tmux, and the terminal still works.
-    private static func writeTmux() {
-        let file = tools.appending(path: "tmux")
-        try? FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
-        try? Data(tmux.utf8).write(to: file, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
@@ -95,51 +64,28 @@ final class ProcessTerminal: TerminalView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        events.map(NSEvent.removeMonitor)
-        events = nil
-        guard window != nil else { return }
-        // Caught on their way in: a click that brings the window to the front
-        // never reaches the view, and SwiftTerm's `keyDown` isn't open to overriding.
-        events = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown]) { [weak self] event in
-            guard let self, event.window === window else { return event }
-            if event.type == .leftMouseDown {
-                if visibleRect.contains(convert(event.locationInWindow, from: nil)) { takeSize() }
-                return event
-            }
-            guard window?.firstResponder === self else { return event }
-            // From then on typing alone has tmux fit the session to it.
-            if !takesSize, !event.modifierFlags.contains(.command) { takeSize() }
-            // Shift-Return is a new line, as Claude reads Escape then Return;
-            // SwiftTerm sends a plain Return.
-            guard !hasMarkedText(), event.keyCode == 36,
+        keys.map(NSEvent.removeMonitor)
+        keys = nil
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(takeSize), name: NSWindow.didBecomeKeyNotification, object: window)
+        // Shift-Return is a new line, as Claude reads Escape then Return.
+        // SwiftTerm sends a plain Return, and its `keyDown` isn't open to
+        // overriding, so it's caught on its way in.
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, event.window === self.window, self.window?.firstResponder === self, !hasMarkedText(), event.keyCode == 36,
                   event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift else { return event }
             process.send(data: [0x1B, 0x0D])
             return nil
         }
     }
 
-    /// Fits the session to this terminal, though another is attached to it.
-    /// tmux does that for the client last used, and being told its size
-    /// changed counts as use.
-    private func takeSize() {
-        guard process.running else { return }
-        if takesSize {
-            kill(process.shellPid, SIGWINCH)
-            return
-        }
-        guard let terminal = ptsname(process.childfd) else { return }
-        takesSize = true
-        let environment = command.environment.merging(["PLOW_TAKES_SIZE": String(cString: terminal)]) { $1 }
-        Self.writeTmux()
-        Task {
-            // Not attached yet, say: the next click or key asks again.
-            do {
-                _ = try await LatchProcess(executable: command.program, arguments: command.arguments, environment: environment).output()
-                if process.running { kill(process.shellPid, SIGWINCH) }
-            } catch {
-                takesSize = false
-            }
-        }
+    /// tmux sizes a session shown in several terminals for the one last used,
+    /// cutting it off in a smaller one. Being told its size changed counts as
+    /// use, so coming back to this window fits the session to it again.
+    @objc private func takeSize() {
+        let pid = process.shellPid
+        if pid > 0 { kill(pid, SIGWINCH) }
     }
 }
 
