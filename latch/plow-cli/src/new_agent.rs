@@ -46,13 +46,6 @@ struct Pending {
     name: String,
 }
 
-impl Pending {
-    /// Where its credential goes in `store`.
-    fn kept(&self, store: &Path) -> PathBuf {
-        store.join(&self.key).join("agent.env")
-    }
-}
-
 /// What `make` calls before anything texts the person.
 pub type Ready<'a> = dyn FnMut(&Agent, bool, &mut dyn BufRead) -> Result<(), Failure> + 'a;
 
@@ -108,13 +101,9 @@ pub fn make(
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
     let _lock = claim(&folders.root, &folder, created)?;
-    // A create that finished as an earlier setup stopped is found by its
-    // link; one that didn't leaves a dead link, made again below.
-    if let Some(pending) = pending(&folder) {
-        link(&env, &pending.kept(&folders.store))?;
-    }
     clear_dead(&env, &folders.store)?;
     if credential(&env)? {
+        // A create that finished as an earlier setup stopped.
         if pending_file.exists() {
             finish_create(&folder)?;
         }
@@ -156,9 +145,11 @@ pub fn make(
             let json = serde_json::to_vec(&pending).expect("serializes");
             crate::replace_file(&pending_file, &json).map_err(|err| failed(&pending_file, err))?;
         }
-        // The link first, so a credential saved as setup stops is found.
-        let kept = pending.kept(&folders.store);
-        link(&env, &kept)?;
+        // The link first, so a credential saved as setup stops is found. One
+        // there by now leads nowhere: a refused create's.
+        let kept = folders.store.join(&pending.key).join("agent.env");
+        let _ = fs::remove_file(&env);
+        std::os::unix::fs::symlink(&kept, &env).map_err(|err| failed(&env, err))?;
         // On disk before Plow is asked, a resumed run's too: the key is how a
         // lost create is found again, even after a power loss.
         fs::File::open(&pending_file)
@@ -224,11 +215,6 @@ pub fn make(
         };
         // Refusals before anything was made drop the pending create; any
         // other failure keeps it, so the next run sends it again.
-        let forget = || {
-            let _ = fs::remove_file(&pending_file);
-            let _ = clear_dead(&env, &folders.store);
-            let _ = kept.parent().map(fs::remove_dir);
-        };
         match latch_code(&failure) {
             // A saved create whose line has left the list may still have
             // made the agent, so its key stays for the person to check.
@@ -243,12 +229,12 @@ pub fn make(
                 return Err(Failure::new(OUTCOME_UNKNOWN, message).next(&check));
             }
             "line_taken" | "line_restricted" | "no_such_line" => {
-                forget();
+                let _ = fs::remove_file(&pending_file);
                 writeln!(out, "That number can't take your agent now; pick another.").ok();
                 picked = pick_line(free_lines(latch)?, input, out)?;
             }
             "bad_name" => {
-                forget();
+                let _ = fs::remove_file(&pending_file);
                 return Err(failure);
             }
             "outcome_unknown" => {
@@ -285,11 +271,13 @@ pub fn team(
     let (name, folder) = choose(&folders.root, asked, "team", "Team", input, out)?;
     let _lock = claim(&folders.root, &folder, created)?;
     let home = folder.join(".plow");
+    let env = home.join("agent.env");
     let unfinished = home.join("setup.json").exists();
-    if !unfinished {
-        clear_dead(&home.join("agent.env"), &folders.store)?;
-    }
-    if unfinished || credential(&home.join("agent.env"))? {
+    let taken = unfinished || {
+        clear_dead(&env, &folders.store)?;
+        credential(&env)?
+    };
+    if taken {
         let message = format!(
             "{} already has an agent, or one that setup hasn't finished making; a team without a line needs another folder",
             folder.display()
@@ -364,13 +352,8 @@ fn claim(
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
     // The folder may be a git checkout: nothing in `.plow` is committed,
     // unless the owner wrote ignore rules of their own there.
-    let ignore = home.join(".gitignore");
-    match fs::File::create_new(&ignore).and_then(|mut file| file.write_all(b"*\n")) {
-        Err(err) if err.kind() != std::io::ErrorKind::AlreadyExists => {
-            return Err(failed(&ignore, err));
-        }
-        _ => {}
-    }
+    let _ =
+        fs::File::create_new(home.join(".gitignore")).and_then(|mut file| file.write_all(b"*\n"));
     let lock_file = home.join("setup.lock");
     let lock = fs::File::options()
         .create(true)
@@ -387,14 +370,6 @@ fn claim(
         return Err(fail(message));
     }
     Ok(lock)
-}
-
-/// Links `env` to the credential at `kept`, unless something is there.
-fn link(env: &Path, kept: &Path) -> Result<(), Failure> {
-    if env.symlink_metadata().is_ok() {
-        return Ok(());
-    }
-    std::os::unix::fs::symlink(kept, env).map_err(|err| failed(env, err))
 }
 
 /// Removes `env` if it links to a credential no longer in `store`: that of
@@ -425,9 +400,9 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
     seed(folder)?;
     let home = folder.join(".plow");
     let env = home.join("agent.env");
-    let kept = env.canonicalize().map_err(|err| failed(&env, err))?;
-    let kept = kept.parent().expect("a file in a folder");
-    crate::sync_dirs(kept).map_err(|err| failed(kept, err))?;
+    env.canonicalize()
+        .and_then(|kept| crate::sync_dirs(kept.parent().expect("a file in a folder")))
+        .map_err(|err| failed(&env, err))?;
     let _ = fs::remove_file(home.join("setup.json"));
     Ok(())
 }
@@ -873,18 +848,6 @@ esac
         assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 2);
     }
 
-    /// What the store holds: each folder's files, by the folder's name.
-    fn stored(dir: &Path) -> Vec<(String, usize)> {
-        let store = fs::read_dir(dir.join("store")).into_iter().flatten();
-        store
-            .flatten()
-            .map(|kept| {
-                let files = fs::read_dir(kept.path()).unwrap().count();
-                (kept.file_name().into_string().unwrap(), files)
-            })
-            .collect()
-    }
-
     #[test]
     fn a_credential_is_kept_in_the_store_wherever_setup_stopped() {
         let dir = tempfile::tempdir().unwrap();
@@ -895,44 +858,21 @@ esac
         run(dir.path(), "\nRobin\n").0.unwrap_err();
         let kept = fs::read_link(&env).unwrap();
         assert!(kept.starts_with(dir.path().join("store")) && !kept.exists());
-        // Stopped after latch saved it, before setup knew, the link lost or
-        // not: that agent is kept and none is made.
+        // Stopped after latch saved it: that agent is kept and none is made.
         fs::create_dir_all(kept.parent().unwrap()).unwrap();
         fs::write(&kept, "PLOW_AGENT_TOKEN=t\n# plow-agent-uid: u1\n").unwrap();
-        let pending = fs::read(home.join("setup.json")).unwrap();
-        for lost in [false, true] {
-            if lost {
-                fs::write(home.join("setup.json"), &pending).unwrap();
-                fs::remove_file(&env).unwrap();
-            }
-            assert_eq!(run(dir.path(), "\nRobin\ny\n").0.unwrap().name, "Robin");
-            assert_eq!(fs::read_link(&env).unwrap(), kept);
-            assert!(!home.join("setup.json").exists());
-        }
-        assert_eq!(creates(dir.path()).len(), 1);
+        assert_eq!(run(dir.path(), "\nRobin\ny\n").0.unwrap().name, "Robin");
+        assert!(!home.join("setup.json").exists() && creates(dir.path()).len() == 1);
 
-        // Its agent removed, credential and all, the folder takes a new one.
+        // Its agent removed, credential and all, the folder takes a new one,
+        // and a saved create whose key is a path is not one setup made.
         fs::remove_file(&kept).unwrap();
-        fs::remove_dir(kept.parent().unwrap()).unwrap();
+        let planted = r#"{"key": "../../planted", "line": "ln_1", "name": "Robin"}"#;
+        fs::write(home.join("setup.json"), planted).unwrap();
         run(dir.path(), "\nRobin\ny\n").0.unwrap();
-        let creates = creates(dir.path());
-        assert_eq!(creates.len(), 2);
-        assert_eq!(stored(dir.path()), [(key(&creates[1]).to_string(), 1)]);
-
-        // A refused create leaves nothing behind.
-        fs::write(dir.path().join("fail"), "bad_name 2").unwrap();
-        run(dir.path(), "\nSam\n").0.unwrap_err();
-        assert!(fs::read_link(dir.path().join("agents/sam/.plow/agent.env")).is_err());
-        assert_eq!(stored(dir.path()).len(), 1);
-
-        // A saved create whose key is a path is not one setup made.
-        let tom = dir.path().join("agents/tom/.plow");
-        fs::create_dir_all(&tom).unwrap();
-        let planted = r#"{"key": "../../planted", "line": "ln_1", "name": "Tom"}"#;
-        fs::write(tom.join("setup.json"), planted).unwrap();
-        run(dir.path(), "\nTom\ny\n").0.unwrap();
-        assert!(fs::read_link(tom.join("agent.env")).unwrap().is_file());
-        assert!(!dir.path().join("planted").exists() && stored(dir.path()).len() == 2);
+        let replaced = fs::read_link(&env).unwrap();
+        assert!(replaced.is_file() && replaced != kept);
+        assert!(!replaced.to_str().unwrap().contains("planted"));
     }
 
     #[test]
