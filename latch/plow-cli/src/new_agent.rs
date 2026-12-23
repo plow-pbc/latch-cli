@@ -1033,6 +1033,10 @@ esac
         let record = record.unwrap();
         fs::set_permissions(&record, fs::Permissions::from_mode(0o000)).unwrap();
         run(dir.path(), "\nSam\ny\n").0.unwrap_err();
+        // Nor is a damaged record taken for none.
+        fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+        fs::write(&record, "{").unwrap();
+        run(dir.path(), "\nSam\ny\n").0.unwrap_err();
         assert_eq!(creates(dir.path()).len(), 2);
     }
 
