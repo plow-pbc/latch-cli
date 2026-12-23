@@ -29,10 +29,10 @@ pub struct Tools {
     pub latch: PathBuf,
 }
 
-/// Starts the agent in `folder` and latch's host; returns what to tell the
-/// person, a line each.
-pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
-    write_kitchen_json(folder, true)?;
+/// Starts the agent in `folder`, or a team without one, and latch's host if
+/// `host`; returns what to tell the person, a line each.
+pub fn run(folder: &Path, tools: &Tools, agent: bool, host: bool) -> Result<Vec<String>, Failure> {
+    write_kitchen_json(folder, agent)?;
     // A kitchen whose sous runs answers `already_running`, or fails saying
     // it is already open. One with no saved sous to resume starts afresh.
     let said = |f: &Failure, what: &str| {
@@ -59,7 +59,9 @@ pub fn run(folder: &Path, tools: &Tools) -> Result<Vec<String>, Failure> {
         true => "Your agent is already running.".to_string(),
         false => "Your agent is running in the background.".to_string(),
     }];
-    said.push(latch_host(&tools.latch)?);
+    if host {
+        said.push(latch_host(&tools.latch)?);
+    }
     Ok(said)
 }
 
@@ -383,7 +385,7 @@ mod tests {
         let theirs = json!({"permissions": "ask", "sous": {"claude": {"model": "opus"}},
             "cooks": {"claude": {"settings": {"deniedMcpServers": [{"serverName": "mail"}]}}}});
         fs::write(folder.join(".kitchen.json"), theirs.to_string()).unwrap();
-        run(&folder, &tools).unwrap();
+        run(&folder, &tools, true, true).unwrap();
 
         let home = folder.join(".plow");
         let plugin = home.join("claude/plugin/plow");
@@ -417,7 +419,7 @@ mod tests {
         let mut chosen = file;
         chosen["sous"]["claude"]["settings"]["tui"] = json!("fullscreen");
         fs::write(folder.join(".kitchen.json"), chosen.to_string()).unwrap();
-        run(&folder, &tools).unwrap();
+        run(&folder, &tools, true, true).unwrap();
         let file: Value =
             serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
         assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
@@ -454,7 +456,7 @@ mod tests {
             ),
         ] {
             let (dir, folder, tools) = setup(kitchen, latch);
-            assert_eq!(run(&folder, &tools).unwrap(), said);
+            assert_eq!(run(&folder, &tools, true, true).unwrap(), said);
             let opens: Vec<_> = (["open --help"].iter().chain(opens))
                 .map(|open| format!("{}: {open}", folder.display()))
                 .collect();
@@ -477,7 +479,7 @@ mod tests {
 "serve -d") echo '{{}}';;"#
             );
             let (dir, folder, tools) = setup(KITCHEN_STOPPED, &latch);
-            let said = run(&folder, &tools).map_err(|f| f.error());
+            let said = run(&folder, &tools, true, true).map_err(|f| f.error());
             match plain {
                 true => assert_eq!(said.unwrap()[1], "latch is running."),
                 // With latch's own words and its next step.
@@ -505,7 +507,7 @@ mod tests {
         let secret = dir.path().join("secret");
         fs::write(&secret, r#"{"key": "do not copy"}"#).unwrap();
         std::os::unix::fs::symlink(&secret, folder.join(".kitchen.json")).unwrap();
-        assert!(run(&folder, &tools).is_err());
+        assert!(run(&folder, &tools, true, true).is_err());
         assert!(
             fs::symlink_metadata(folder.join(".kitchen.json"))
                 .unwrap()
@@ -523,7 +525,7 @@ mod tests {
                 "kitchen" => tools.kitchen = gone,
                 _ => tools.latch = gone,
             }
-            let failed = run(&folder, &tools).unwrap_err();
+            let failed = run(&folder, &tools, true, true).unwrap_err();
             assert!(
                 failed.message.starts_with("Can't run"),
                 "{}",
@@ -536,7 +538,7 @@ mod tests {
     fn a_kitchen_that_fails_is_one_error_with_what_it_said_and_had_installers_on_path() {
         let broken = r#"*) echo "$PATH" >&2; echo 'ERR_KITCHEN tmux not found' >&2; exit 1;;"#;
         let (_dir, folder, tools) = setup(broken, LATCH_RUNNING);
-        let failed = run(&folder, &tools).unwrap_err();
+        let failed = run(&folder, &tools, true, true).unwrap_err();
         assert!(
             failed.message.contains("open --detach --resume"),
             "{}",
