@@ -276,6 +276,17 @@ struct AccountTests {
         #expect(app.logOutWarning == "This Mac is logged out, but Plow couldn't take it out of your account. It may still be listed until Plow can be reached.")
     }
 
+    /// A logout in Terminal, which the status stream reports, forgets the
+    /// account's agents too.
+    @Test func aTerminalLogoutForgetsTheAgents() throws {
+        let app = AppModel(client: AccountClient(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.stage(status: try Fixtures.decode(Fixtures.serving))
+        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
+        #expect(app.agents != nil)
+        app.statusChanged(try Fixtures.decode(Fixtures.loggedOut))
+        #expect(app.agents == nil)
+    }
+
     /// The status stream said "logged out" while the logout still ran.
     @Test func aLogoutTheStreamAnnouncedFirstStillOpensOnboarding() async throws {
         let client = AccountClient()

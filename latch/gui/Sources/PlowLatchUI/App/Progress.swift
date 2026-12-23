@@ -41,7 +41,7 @@ struct Progress: Equatable {
         if finished { return .main }
         // Set up again walks Welcome and Log in too; a first run that is
         // logged in already is past them.
-        let steps: [Step] = rerun ? [.welcome, .login, .privacy, .gatekeeper, .access, .start] : [.privacy, .gatekeeper, .access, .start]
+        let steps = Step.allCases.drop { !rerun && $0 != .privacy }
         return .onboarding(steps.first { passed[$0] == nil } ?? .start)
     }
 

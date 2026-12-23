@@ -15,6 +15,13 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
+            // Logged out, here or in Terminal: the next account's agents
+            // aren't this one's.
+            if oldValue?.login != nil, status?.login == nil {
+                agents = nil
+                agentsReadAt = nil
+                standings = [:]
+            }
         }
     }
     private(set) var statusError: LatchError?
@@ -841,10 +848,6 @@ final class AppModel {
             leaveMainIfLoggedOut()
         }
         let result = try await client.logout()
-        // The next account's agents aren't this one's.
-        agents = nil
-        agentsReadAt = nil
-        standings = [:]
         if let device = result.device, !device.removed {
             logOutWarning = "This Mac is logged out, but Plow couldn't take \(device.name ?? "it") out of your account. "
                 + "It may still be listed until Plow can be reached."
@@ -1507,11 +1510,12 @@ final class AppModel {
     }
 
     /// Starts this Mac's host the way `setup --status` says (with the last
-    /// serve's flags when there were any). Nothing to do when it isn't
-    /// needed. A host latch says can't start now throws, with latch's reason
-    /// as detail.
-    func startHost() async throws {
-        guard let host = try await client.setupStatus().step("host") else { return }
+    /// serve's flags when there were any), or `setup` when already read.
+    /// Nothing to do when it isn't needed. A host latch says can't start
+    /// now throws, with latch's reason as detail.
+    func startHost(_ setup: SetupStatus? = nil) async throws {
+        let setup = if let setup { setup } else { try await client.setupStatus() }
+        guard let host = setup.step("host") else { return }
         switch host.state {
         case "needed": if let args = host.args { try await client.perform(args) }
         case "blocked": throw LatchError.unreachable("Plow can't start on this Mac right now.", detail: host.reason)

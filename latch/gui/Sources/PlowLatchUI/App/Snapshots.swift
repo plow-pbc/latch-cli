@@ -415,8 +415,8 @@ package enum SnapshotRunner {
             // Signed in just now: the check holds, then Privacy, with nothing to press.
             ("02-login-verified-advancing", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio"); $0.stage(advancing: true) }),
             ("02-login-name-taken-unnamed", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: nil, lastSeen: nil) }),
-            ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
-            ("03-privacy-not-read", .privacy, Fixtures.stopped, Progress(), { _ in }),
+            ("03-privacy", .privacy, Fixtures.stopped, Progress(), { _ in }),
+            ("03-privacy-not-read", .privacy, Fixtures.loggedOut, Progress(), { _ in }),
             // The demonstration, each deck judged, mid-run and with a verdict opened.
             ("04-gatekeeper-email", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 4) }),
             ("04-gatekeeper-code", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .code, verdicts: 4) }),

@@ -183,7 +183,7 @@ struct OnboardingFooter: View {
 
     /// One dot for each screen from Sign in to Keep Plow ready.
     private var dots: some View {
-        let steps: [Step] = [.login, .privacy, .gatekeeper, .access, .start]
+        let steps = Array(Step.allCases.dropFirst())
         let current = steps.firstIndex(of: flow.step) ?? steps.count
         return HStack(spacing: 8) {
             ForEach(steps.indices, id: \.self) { index in

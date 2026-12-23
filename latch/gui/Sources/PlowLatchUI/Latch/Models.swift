@@ -49,12 +49,11 @@ nonisolated struct LocalStatus: Decodable, Equatable {
         var reason: String?
 
         /// What the host is doing about it, in words; nil when the switch
-        /// says it all. `willRun`: a host not running yet is about to start.
-        func said(willRun: Bool = false) -> String? {
+        /// says it all.
+        func said() -> String? {
             guard enabled, held != nil else { return nil }
             if held == true { return "Plow is keeping this Mac awake while it's plugged in." }
             return switch reason {
-            case "not_serving" where willRun: "Once Plow is running, it keeps this Mac awake while it's plugged in."
             case "not_serving": "Plow isn't running, so this Mac sleeps as usual."
             case "on_battery": "This setting is inactive on battery."
             case "refused": "macOS didn't let Plow keep this Mac awake."

@@ -94,15 +94,12 @@ struct KeepAwakeTests {
 
     /// What the host makes of an on switch, in words; off says nothing.
     @Test func eachReasonIsSaid() {
-        func said(_ held: Bool?, _ reason: String?, enabled: Bool = true, willRun: Bool = false) -> String? {
-            LocalStatus.KeepAwake(enabled: enabled, held: held, reason: reason).said(willRun: willRun)
+        func said(_ held: Bool?, _ reason: String?, enabled: Bool = true) -> String? {
+            LocalStatus.KeepAwake(enabled: enabled, held: held, reason: reason).said()
         }
         #expect(said(false, "disabled", enabled: false) == nil)
         #expect(said(nil, nil) == nil)
         #expect(said(false, "not_serving") == "Plow isn't running, so this Mac sleeps as usual.")
-        // Start, with Run Latch now on: it's about to run.
-        #expect(said(false, "not_serving", willRun: true) == "Once Plow is running, it keeps this Mac awake while it's plugged in.")
-        #expect(said(false, "on_battery", willRun: true) == "This setting is inactive on battery.")
         #expect(said(false, "on_battery") == "This setting is inactive on battery.")
         #expect(said(false, "refused") == "macOS didn't let Plow keep this Mac awake.")
         #expect(said(false, "unknown") == "This setting is inactive because Plow can't tell whether this Mac is plugged in.")

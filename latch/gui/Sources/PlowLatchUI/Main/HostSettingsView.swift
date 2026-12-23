@@ -256,10 +256,8 @@ enum KeepAwakeSwitch {
     static let title = "Keep this Mac awake while plugged in"
     static let detail = "This setting controls system sleep. Closing the lid still sleeps the Mac."
 
-    /// What the host does about the choice, and a failed save. On Start,
-    /// with Run Latch now on, a host not running yet is about to be.
+    /// What the host does about the choice, and a failed save.
     struct Said: View {
-        var willRun = false
         /// Onboarding's: only what the switch doesn't show already (not
         /// held, or about to be once Plow runs), a failed save in clay, and
         /// curly apostrophes.
@@ -272,7 +270,7 @@ enum KeepAwakeSwitch {
                     .foregroundStyle(onboarding ? Brand.clay : .red)
             } else if app.status != nil, app.status?.thisMachine.hosting.keepAwake == nil {
                 Text(curl("Plow couldn't read this Mac's settings."))
-            } else if let keepAwake = app.status?.thisMachine.hosting.keepAwake, let said = keepAwake.said(willRun: willRun),
+            } else if let keepAwake = app.status?.thisMachine.hosting.keepAwake, let said = keepAwake.said(),
                       !(onboarding && (keepAwake.held == true || keepAwake.reason == "not_serving")) {
                 Text(curl(said))
             }

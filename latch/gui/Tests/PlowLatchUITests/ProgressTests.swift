@@ -161,6 +161,21 @@ struct OnboardingFlowTests {
         #expect(loginItem == [false, true])
     }
 
+    /// A press after the connections read answered starts a stopped host
+    /// as that read says: no second `setup --status`.
+    @Test func startReusesTheReadToStartTheHost() async {
+        let client = ScriptedClient { _ in nil }
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.setLoginItem = { _ in }
+        await app.refreshStatus()
+        let flow = app.stage(.start)
+        flow.readConnections()
+        flow.primary()
+        await waitUntil { flow.progress.finished }
+        #expect(client.looked == 1)
+        #expect(client.performed == [["serve", "-d", "--again"]])
+    }
+
     /// macOS may register the login item yet hold it for the person to
     /// allow in Login Items: Start stays on its screen, says so, and offers
     /// Login Items in System Settings, opened only on that click; once it's

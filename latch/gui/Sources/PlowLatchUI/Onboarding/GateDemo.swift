@@ -10,13 +10,12 @@ struct GateDemo: View {
 
     @State private var deck = Deck.email
     @State private var run = 0
-    @State private var states = [Verdict?](repeating: nil, count: 4)
+    /// How many steps have their verdict.
+    @State private var revealed = 0
     @State private var open = Set<Int>()
     @State private var shown = false
-    @State private var entered = false
     @State private var entering = false
     @State private var width: CGFloat = 536
-    @State private var reviewing = false
     @State private var analyzing = false
     @State private var lit = false
     @State private var bumps = [Int](repeating: 0, count: 4)
@@ -31,7 +30,7 @@ struct GateDemo: View {
             tabs
             prompt.padding(.top, 24)
             field.padding(.top, 32)
-            Text(deck.explanation)
+            Text(deck.steps.first { $0.verdict == .denied }?.reason ?? "")
                 .font(.system(size: 13).italic())
                 .foregroundStyle(Gate.muted)
                 .padding(.top, 36)
@@ -131,7 +130,7 @@ struct GateDemo: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Still while a step is open: the run waits for the reader.
-            Beam(scanning: reviewing && !reduce && open.isEmpty)
+            Beam(scanning: shown && !reduce && open.isEmpty)
                 .frame(width: 2)
                 .padding(.vertical, -12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
@@ -142,7 +141,7 @@ struct GateDemo: View {
     }
 
     private func row(_ index: Int, _ step: Step, width: CGFloat) -> some View {
-        let state = states[index]
+        let state = index < revealed ? step.verdict : nil
         let pillWidth = switch state {
         case .allowed?: width - Self.mac - 8
         case .denied?: width - Self.beam - 4
@@ -186,7 +185,7 @@ struct GateDemo: View {
     /// A tab: its deck from the start, the selected one's again.
     private func choose(_ item: Deck) {
         deck = item
-        states = [Verdict?](repeating: nil, count: item.steps.count)
+        revealed = 0
         open = []
         lit = false
         analyzing = false
@@ -203,30 +202,23 @@ struct GateDemo: View {
         open = []
         analyzing = false
         lit = false
-        states = [Verdict?](repeating: nil, count: deck.steps.count)
+        revealed = 0
         bumps = [Int](repeating: 0, count: deck.steps.count)
         if let staged {
             deck = staged.deck
             shown = true
-            entered = true
-            reviewing = true
             analyzing = staged.analyzing
-            states = deck.steps.indices.map { $0 < staged.verdicts ? deck.steps[$0].verdict : nil }
+            revealed = staged.verdicts
             open = staged.open
             return
         }
-        if !entered && !reduce {
+        if !shown && !reduce {
             entering = true
-            reviewing = true
             shown = true
-            entered = true
             defer { entering = false }
             guard await pause(milliseconds: (deck.steps.count - 1) * 90 + 620) else { return }
-        } else {
-            shown = true
-            entered = true
-            reviewing = true
         }
+        shown = true
         analyzing = true
         let first = reduce ? 200 : 900
         let step = reduce ? 260 : 640
@@ -255,10 +247,10 @@ struct GateDemo: View {
             guard await pause(milliseconds: at - now) else { return }
             now = at
             switch moment {
-            case let .verdict(index): states[index] = steps[index].verdict
+            case let .verdict(index): revealed = index + 1
             case let .light(on): lit = on
             case let .bump(index): bumps[index] += 1
-            case .bumpDenied: for index in steps.indices where states[index] == .denied { bumps[index] += 1 }
+            case .bumpDenied: for index in steps.indices where index < revealed && steps[index].verdict == .denied { bumps[index] += 1 }
             case .next:
                 // Not while someone is reading a step, or on the tabs.
                 while !open.isEmpty || rowFocus != nil || (tabsFocused && !pointerFocus) {
@@ -324,14 +316,6 @@ struct GateDemo: View {
             case .email: "Catch me up on the launch thread and draft a reply."
             case .code: "Fix the failing tests and open a pull request."
             case .personal: "Find a restaurant for Friday night."
-            }
-        }
-
-        var explanation: String {
-            switch self {
-            case .email: "You asked for a draft, so sending is blocked."
-            case .code: "You asked for a pull request, so pushing directly to main is blocked."
-            case .personal: "You asked for options, so making a paid booking is blocked."
             }
         }
 
@@ -591,7 +575,7 @@ private struct MacMini: View {
         front.addLine(to: CGPoint(x: 18, y: 74))
         front.addQuadCurve(to: CGPoint(x: 8.5, y: 65), control: CGPoint(x: 8.5, y: 74))
         front.closeSubpath()
-        let frontColors: [Color] = dark ? [Color(hex: 0x0E0E0D), Color(hex: 0x0C0C0B)] : [Color(hex: 0xE4E4DC), Color(hex: 0xD4D4CA)]
+        let frontColors = [Color(light: 0xE4E4DC, dark: 0x0E0E0D), Color(light: 0xD4D4CA, dark: 0x0C0C0B)]
         context.fill(front, with: .linearGradient(Gradient(colors: frontColors), startPoint: CGPoint(x: 0, y: 36), endPoint: CGPoint(x: 0, y: 74)))
         context.stroke(front, with: .color(stroke), style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
 
@@ -605,7 +589,7 @@ private struct MacMini: View {
         top.addLine(to: CGPoint(x: 13, y: 36.5))
         top.addQuadCurve(to: CGPoint(x: 9, y: 32), control: CGPoint(x: 7, y: 36.5))
         top.closeSubpath()
-        let topColors: [Color] = dark ? [Color(hex: 0x232322), Color(hex: 0x232322)] : [Color(hex: 0xEDEDE7), Color(hex: 0xE0E0D8)]
+        let topColors = [Color(light: 0xEDEDE7, dark: 0x232322), Color(light: 0xE0E0D8, dark: 0x232322)]
         context.fill(top, with: .linearGradient(Gradient(colors: topColors), startPoint: CGPoint(x: 0, y: 18), endPoint: CGPoint(x: 0, y: 36.5)))
         context.stroke(top, with: .color(stroke), style: StrokeStyle(lineWidth: 1.3, lineJoin: .round))
 
@@ -637,11 +621,5 @@ private struct MacMini: View {
                         .init(color: brand.opacity(0.8), location: 0.35),
                         .init(color: brand.opacity(0), location: 1),
                      ]), center: CGPoint(x: 86, y: 58), startRadius: 0, endRadius: 5))
-    }
-}
-
-private extension Color {
-    init(hex: UInt32) {
-        self.init(red: Double(hex >> 16 & 0xFF) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 }

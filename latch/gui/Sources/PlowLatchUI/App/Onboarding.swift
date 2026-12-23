@@ -58,9 +58,6 @@ final class Onboarding {
     private var advanceTask: Task<Void, Never>?
     /// "Use another name": what the person typed.
     var loginName = ""
-    /// Whether this Mac is signed in to Plow, for Privacy's banner: nil
-    /// until read, or when it couldn't be.
-    private(set) var signedIn: Bool?
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
@@ -151,6 +148,10 @@ final class Onboarding {
         if pressTask != nil { starting = false }
         pressTask?.cancel()
         pressTask = nil
+        // A read from this visit is this visit's alone.
+        connectionsRead?.cancel()
+        connectionsRead = nil
+        connected = nil
         advanceTask?.cancel()
         advanceTask = nil
         advancing = false
@@ -214,7 +215,7 @@ final class Onboarding {
                     // press itself was dropped.
                     let wait = startWait
                     await withTaskGroup(of: Void.self) { group in
-                        group.addTask { await read.value }
+                        group.addTask { _ = await read.value }
                         group.addTask {
                             try? await Task.sleep(for: wait)
                             if !Task.isCancelled { read.cancel() }
@@ -223,6 +224,8 @@ final class Onboarding {
                         group.cancelAll()
                     }
                     guard !Task.isCancelled else { return }
+                    // Ended by now: its answer, or nil when it was cut short.
+                    connected = await read.value
                     pressTask = nil
                     go(texting: agent)
                 }
@@ -290,12 +293,7 @@ final class Onboarding {
 
     /// Connect has both connections on: leaving it is continuing, not
     /// skipping.
-    var stepDone: Bool {
-        switch step {
-        case .access: accessDone && google == .connected
-        default: false
-        }
-    }
+    var stepDone: Bool { accessDone && google == .connected }
 
     /// A connector failed for a reason other than access: System Settings
     /// won't help.
@@ -384,13 +382,6 @@ final class Onboarding {
         case let .waiting(code), let .expired(code): app.open(code.smsLink)
         default: break
         }
-    }
-
-    // MARK: Privacy
-
-    /// Reads whether this Mac is signed in to Plow, as `setup --status` says.
-    func checkSignedIn() async {
-        signedIn = try? await client.setupStatus().step("login").map { $0.state == "done" }
     }
 
     // MARK: Connect Google
@@ -667,7 +658,8 @@ final class Onboarding {
         defer { starting = false }
         startError = nil
         do {
-            if app.status?.thisMachine.hosting.ready != true { try await app.startHost() }
+            // The press's read says how to start it: no second read of Plow.
+            if app.status?.thisMachine.hosting.ready != true { try await app.startHost(connected) }
             if app.loginItemOffered { try app.setLoginItem(startAtLogin) }
             await app.refreshStatus()
             if let link { app.open(link) }
@@ -687,9 +679,10 @@ final class Onboarding {
     }
 
     /// What latch says is connected, read beside the agents; a press made
-    /// meanwhile waits for it.
-    private(set) var connectionsRead: Task<Void, Never>?
-    /// Its answer, which the starter counts; nil when latch didn't give one.
+    /// meanwhile waits for it. Leaving the screen cancels it.
+    private(set) var connectionsRead: Task<SetupStatus?, Never>?
+    /// Its answer, as the press took it, which the starter counts and
+    /// starting the host reuses; nil when latch didn't give one.
     private(set) var connected: SetupStatus?
     /// A press waiting on that read.
     private var pressTask: Task<Void, Never>?
@@ -698,10 +691,7 @@ final class Onboarding {
 
     func readConnections() {
         guard connectionsRead == nil else { return }
-        connectionsRead = Task {
-            connected = try? await client.setupStatus()
-            connectionsRead = nil
-        }
+        connectionsRead = Task { [client] in try? await client.setupStatus() }
     }
 
     /// Start is waiting for the login item to be allowed in Login Items.

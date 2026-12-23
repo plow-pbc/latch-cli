@@ -102,7 +102,7 @@ struct TextAgentTests {
         client.connectorsOn = on
         let (flow, opened) = try start([Self.scout], client: client)
         flow.readConnections()
-        await flow.connectionsRead?.value
+        _ = await flow.connectionsRead?.value
         await press(flow)
         #expect(opened().first?.absoluteString.removingPercentEncoding?.hasSuffix("body=" + starter) == true)
     }
@@ -137,6 +137,22 @@ struct TextAgentTests {
         await waitUntil { flow.progress.finished }
         #expect(opened().count == 1)
         #expect(flow.connectionsRead == nil)
+    }
+
+    /// Leaving Keep Plow ready cancels its read and drops it: a later
+    /// visit reads again rather than take the earlier visit's answer.
+    @Test func leavingDropsTheRead() async throws {
+        var client = FakeLatchClient()
+        client.setupHangs = true
+        let (flow, _) = try start([Self.scout], client: client)
+        flow.readConnections()
+        let first = try #require(flow.connectionsRead)
+        flow.stopWork()
+        #expect(flow.connectionsRead == nil)
+        #expect(await first.value == nil)
+        flow.readConnections()
+        #expect(flow.connectionsRead != nil)
+        #expect(flow.connected == nil)
     }
 
     /// Closing the window while a press waits on that read drops it.

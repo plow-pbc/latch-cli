@@ -31,15 +31,17 @@ latch --version
 ## First run
 
 The first install starts setup for you. On macOS 26 or later it opens the
-Plow app instead, which takes you through the same steps but the
-device rule, which you set in the app's Rules. To run setup again at any
-time:
+Plow app instead. The app logs this Mac in to Plow, shows a scripted example
+of the gatekeeper checking an agent's steps against your request, lets you
+connect Google and Messages & Contacts (both optional), and starts the host
+when you finish. You set the device rule in the app's Rules. To run setup
+in a terminal at any time:
 
 ```sh
 latch setup
 ```
 
-Setup logs this machine in to Plow: you text a code from your phone. It then
+In a terminal, setup logs this machine in to Plow: you text a code from your phone. It then
 connects Google, turns on Messages and Contacts on a Mac, and offers to start
 the host.
 

@@ -156,23 +156,16 @@ struct SetupDetails: View {
     }
 }
 
-/// Setup's running text: "Getting Plow ready…" and the step's detail
-/// (`SetupStep.detail`), laid out by `layout` alone.
+/// Setup's running text: "Getting Plow ready…" where Back would be, and
+/// the step's detail (`SetupStep.detail`) where Get started will be.
 struct SetupFooterText: View {
-    enum Layout { case split, leading, center, trailing }
-
     var line: String
-    /// Split: the label where Back would be, the line where Get started
-    /// will be. The others keep both together on one side, or centred.
-    var layout = Layout.split
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            if layout == .trailing || layout == .center { Spacer(minLength: 0) }
             Text("Getting Plow ready…").fontWeight(.semibold)
-            if layout == .split { Spacer(minLength: 0) }
+            Spacer(minLength: 0)
             Text(line)
-            if layout == .leading || layout == .center { Spacer(minLength: 0) }
         }
         .font(.system(size: 13))
         .foregroundStyle(Brand.muted)

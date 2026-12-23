@@ -152,7 +152,7 @@ struct LoginView: View {
         switch flow.login {
         // Verified says so with its check; the name is on Privacy.
         case .verified: nil
-        case .failed, .nameTaken: nil
+        case .failed, .nameTaken, .expired: nil
         default: Self.waitingLead
         }
     }
@@ -236,10 +236,9 @@ struct LoginView: View {
                     }
                     .foregroundStyle(Brand.muted)
                 }
-                noCamera(code)
-                    .opacity(expired ? 0.4 : 1)
-                    .padding(.top, 14)
                 if !expired {
+                    noCamera(code)
+                        .padding(.top, 14)
                     Button("Open Messages") { flow.openMessages() }
                         .buttonStyle(CompactButtonStyle())
                 }
@@ -345,10 +344,11 @@ struct PrivacyView: View {
         } bottom: {
             banner.padding(.bottom, 20)
         }
-        .task { if !flow.app.still { await flow.checkSignedIn() } }
     }
 
-    /// Hidden, keeping its room, until this Mac is read as signed in.
+    private var signedIn: Bool { flow.app.status?.login != nil }
+
+    /// Hidden, keeping its room, while this Mac isn't read as signed in.
     private var banner: some View {
         Label {
             Text(flow.app.status?.loggedInAs.map { "Signed in to Plow. This Mac is linked as \($0)." } ?? "Signed in to Plow. This Mac is linked.")
@@ -357,8 +357,8 @@ struct PrivacyView: View {
         }
         .font(.system(size: 12))
         .foregroundStyle(Brand.volt)
-        .opacity(flow.signedIn == true ? 1 : 0)
-        .accessibilityHidden(flow.signedIn != true)
+        .opacity(signedIn ? 1 : 0)
+        .accessibilityHidden(!signedIn)
     }
 
     private func statement(_ icon: Phosphor, _ title: String, _ detail: String?) -> some View {
@@ -742,7 +742,7 @@ struct StartView: View {
         }
         // What the host makes of keep-awake: a failed save, settings it
         // couldn't read, or macOS refusing, as Host Settings says it.
-        KeepAwakeSwitch.Said(willRun: true, onboarding: true).foregroundStyle(Brand.muted).font(.callout)
+        KeepAwakeSwitch.Said(onboarding: true).foregroundStyle(Brand.muted).font(.callout)
         if flow.loginItemNeedsApproval {
             // macOS waiting for the person, not a failure.
             VStack(alignment: .leading, spacing: 10) {

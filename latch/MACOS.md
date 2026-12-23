@@ -45,10 +45,11 @@ with and goes back to it on a launch with no arguments, since macOS's Quit &
 Reopen (after Full Disk Access is granted) drops them; opening it with
 `--state-dir` naming latch's default folder forgets it.
 
-The window walks a new owner through setup (log in, how the gatekeeper
-judges, Google, Contacts & Messages, starting latch), each step a latch
-command (`login --events`, `rules try`, `plugins enable`, `serve -d`), then
-shows this Mac's `status --local`. It remembers only which
+The window walks a new owner through setup: log in (`login --events`), a
+scripted example of the gatekeeper checking an agent's steps (nothing is
+judged or sent), Google and Contacts & Messages, both optional (`plugins
+enable`), and Keep Plow ready, whose button starts latch (`serve -d`). Then
+it shows this Mac's `status --local`. It remembers only which
 screens were passed, in its own preferences; a relaunch resumes at the first
 screen not passed. `swift run Snapshots DIR` in `latch/gui` renders every
 screen and state, light and dark, on a sample latch; `gui/build.sh
