@@ -750,25 +750,37 @@ fn the_same_command_again_makes_no_second_agent() {
     let check = check.env("HOME", mac.home.path()).output().unwrap();
     let refused = String::from_utf8_lossy(&check.stderr).contains("hasn't finished");
     assert!(refused, "{check:?}");
+    let store = mac
+        .home
+        .path()
+        .join("Library/Application Support/Plow/agents");
+    // What latch wrote before it was stopped, which may be a credential.
+    let left = || {
+        let kept = std::fs::read_dir(&store).unwrap();
+        let kept = kept.map(|kept| kept.unwrap().path().join(".agent.env.latch-new"));
+        kept.filter(|left| left.exists()).count()
+    };
+    assert!(!setup().status.success());
+    assert_eq!(left(), 1);
     std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
     // Then the agent is made, but its team can't start.
     mac.write("first-run", "");
     mac.write("old-kitchen", "");
     assert!(!setup().status.success());
     assert_eq!(key().unwrap(), first);
+    assert_eq!(left(), 0);
+    // Stopped once the credential was in place, latch leaves both.
+    let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
+    std::fs::write(kept.with_file_name(".agent.env.latch-new"), "").unwrap();
     std::fs::remove_file(mac.fakes.path().join("first-run")).unwrap();
     mac.write("line-held", "");
     said(&setup());
     assert_eq!(key(), None, "{}", mac.calls());
+    assert!(left() == 0 && kept.is_file());
 
     // The app's Remove Agent finds the credential by the uid it names, one
     // folder down in its store, and deletes both; the same command then
     // makes a new agent.
-    let store = mac
-        .home
-        .path()
-        .join("Library/Application Support/Plow/agents");
-    let kept = std::fs::read_link(folder.join(".plow/agent.env")).unwrap();
     assert_eq!(kept.parent().unwrap().parent().unwrap(), store);
     assert_eq!(kept.file_name().unwrap(), "agent.env");
     let named = std::fs::read_to_string(&kept).unwrap();
@@ -865,6 +877,53 @@ fn another_name_or_line_than_the_folders_setup_is_refused() {
     way_on();
     assert!(!mac.calls().contains("agents new"), "{}", mac.calls());
     said(&mac.flagged(&folder, same));
+}
+
+// The command setup gives to go on works pasted into a new Terminal window,
+// whose PATH lacks the app's latch and whose folder is another.
+#[test]
+fn the_way_on_from_the_app_works_in_a_new_terminal() {
+    let mac = Mac::new(true);
+    let home = mac.home.path().canonicalize().unwrap();
+    let app = home.join("The App/bin");
+    std::fs::create_dir_all(&app).unwrap();
+    let latch = app.join("latch");
+    std::fs::write(&latch, FAKE.replace("${0##*/} $*", "$0 $*")).unwrap();
+    std::fs::set_permissions(&latch, PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(app.join("latch.version"), "latch 1.0").unwrap();
+    let run = |name: &str| {
+        let mut setup = mac.command();
+        let path = format!("{}:{}", app.display(), mac.fakes.path().display());
+        setup.current_dir(&home).env("PATH", path);
+        setup.args(["--folder=robin", "--line=ln_1", "--yes", "--tools-as-is"]);
+        setup.args(["--latch-state-dir=its state", "--credentials-dir=its store"]);
+        mac.answer(setup.arg(format!("--name={name}")), "")
+    };
+    mac.write("killed", "");
+    assert!(!run("Robin").status.success());
+    std::fs::remove_file(mac.fakes.path().join("killed")).unwrap();
+    let out = run("Wren");
+    let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
+    let next = line["error"]["next"].as_str().unwrap();
+
+    let mut shell = Command::new("/bin/sh");
+    for (name, value) in mac.command().get_envs() {
+        shell.env(name, value.unwrap_or_default());
+    }
+    said(&mac.answer(shell.args(["-c", next]).current_dir("/"), ""));
+    let calls = mac.calls();
+    let made = format!("{} agents new", latch.display());
+    let made = calls.lines().find(|call| call.starts_with(&made));
+    let made = made.unwrap_or_else(|| panic!("{next}: {calls}"));
+    assert!(
+        made.contains(&format!("in {}", home.join("its state").display())),
+        "{made}"
+    );
+    let kept = std::fs::read_link(home.join("robin/.plow/agent.env")).unwrap();
+    assert!(
+        kept.starts_with(home.join("its store")) && kept.is_file(),
+        "{kept:?}"
+    );
 }
 
 // A development build of the app has its own latch login and store. The

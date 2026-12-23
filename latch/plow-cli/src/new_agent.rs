@@ -411,8 +411,25 @@ fn claim(
 }
 
 /// Removes `env` if it links to a credential no longer in `store`: that of
-/// an agent since removed, or never made.
+/// an agent since removed, or never made. Dead or not, the file a latch
+/// stopped mid-create left beside it goes too: it may hold a credential.
 fn clear_dead(env: &Path, store: &Path) -> Result<(), Failure> {
+    let kept = fs::read_link(env).unwrap_or_default();
+    let mut within = kept.strip_prefix(store).into_iter().flat_map(Path::iter);
+    if let (Some(own), Some(file), None) = (within.next(), within.next(), within.next())
+        && own != ".."
+        && file == "agent.env"
+    {
+        let left = kept.with_file_name(".agent.env.latch-new");
+        match fs::remove_file(&left) {
+            Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                return Err(failed(&left, err));
+            }
+            // Its folder too, if that was all it held.
+            Ok(()) => drop(fs::remove_dir(store.join(own))),
+            Err(_) => {}
+        }
+    }
     match fs::read_link(env) {
         Ok(kept) if kept.starts_with(store) && matches!(kept.try_exists(), Ok(false)) => {
             fs::remove_file(env).map_err(|err| failed(env, err))
@@ -750,6 +767,32 @@ esac
     fn key(create: &str) -> &str {
         let rest = create.split("--idempotency-key ").nth(1).unwrap();
         rest.split(' ').next().unwrap()
+    }
+
+    // Only the file latch itself writes, only in a folder of the store.
+    #[test]
+    fn only_latchs_own_leftover_in_the_store_is_cleared() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, env) = (dir.path().join("store"), dir.path().join("link"));
+        for (kept, cleared) in [
+            ("store/a/agent.env", true),
+            ("store/a/other.env", false),
+            ("store/a/b/agent.env", false),
+            ("store/../out/agent.env", false),
+            ("out/agent.env", false),
+        ] {
+            let kept = dir.path().join(kept);
+            fs::create_dir_all(kept.parent().unwrap()).unwrap();
+            let left = kept.with_file_name(".agent.env.latch-new");
+            let beside = kept.with_file_name("beside");
+            fs::write(&left, "").unwrap();
+            fs::write(&beside, "").unwrap();
+            std::os::unix::fs::symlink(&kept, &env).unwrap();
+            clear_dead(&env, &store).unwrap();
+            assert_eq!(!left.exists(), cleared, "{kept:?}");
+            assert!(beside.exists());
+            let _ = fs::remove_file(&env);
+        }
     }
 
     #[test]

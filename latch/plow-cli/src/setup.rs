@@ -577,22 +577,35 @@ pub(crate) fn again_as(folder: &Path, name: &str, number: &str, asked: &SetupArg
         flag("name", Path::new(name)),
         flag("line", Path::new(number)),
     ];
-    words.extend((asked.latch_state_dir.iter()).map(|dir| flag("latch-state-dir", dir)));
-    words.extend((asked.credentials_dir.iter()).map(|dir| flag("credentials-dir", dir)));
+    let dirs = [
+        ("latch-state-dir", &asked.latch_state_dir),
+        ("credentials-dir", &asked.credentials_dir),
+    ];
+    for (name, dir) in dirs {
+        // Whole, as it may be run in another folder.
+        let dir = (dir.iter()).map(|dir| std::path::absolute(dir).unwrap_or(dir.clone()));
+        words.extend(dir.map(|dir| flag(name, &dir)));
+    }
     words.extend(asked.yes.then(|| "--yes".into()));
     words.extend(asked.tools_as_is.then(|| "--tools-as-is".into()));
     plow(words)
 }
 
-/// This plow with `words`, for a shell.
+/// This plow with `words`, for a shell. Given a login of its own, as by the
+/// app, it's with the latch found now, which a new shell's PATH may lack.
 fn plow(words: impl IntoIterator<Item = OsString>) -> String {
     let plow = std::env::current_exe().map_or("plow".into(), |plow| quoted(&plow));
     let words = words.into_iter().map(|word| match word.to_str() {
         Some(word) if plain(word) => word.into(),
         _ => quoted(Path::new(&word)),
     });
-    [plow]
-        .into_iter()
+    let latch = background::LATCH_STATE.get().and_then(|_| find("latch"));
+    let path = latch.map(|latch| {
+        let dir = latch.parent().expect("a file in a folder");
+        format!("PATH={}:\"$PATH\"", quoted(dir))
+    });
+    path.into_iter()
+        .chain([plow])
         .chain(words)
         .collect::<Vec<_>>()
         .join(" ")
