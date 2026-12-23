@@ -480,6 +480,18 @@ final class TeamActionsTests {
         #expect(app.sheet == .confirm(.closeTeam(team, agent: agent)))
     }
 
+    // Close says what goes: the number its agent answers on, if it has an
+    // agent, and what the team holds.
+    @Test func closeSaysWhatGoes() throws {
+        let team = Team(id: "t1", name: "research", cwd: "/research", running: true)
+        var agent = AgentsList.Agent(uid: "a9", name: "scout", line: .init(number: "+16505550104"))
+        let phone = try #require(agent.phone)
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "You'll give up its iMessage number, \(phone), so texting it no longer reaches scout. The team stops running, chats close, and teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
+        agent.line = nil
+        #expect(Confirmation.closeTeam(team, agent: agent).detail == "You'll give up its iMessage number, so texting it no longer reaches scout. The team stops running, chats close, and teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
+        #expect(Confirmation.closeTeam(team, agent: nil).detail == "The team stops running, and its teammates, tickets, and notes are deleted. Work in its folder isn't lost.")
+    }
+
     @Test func removeAsksToCloseOnlyForATeamsLead() async throws {
         latch.other = "b2"
         try await app.newTeam(in: "\(folder)/research", line: latch.lines[0])
