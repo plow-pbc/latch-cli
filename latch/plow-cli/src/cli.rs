@@ -82,6 +82,9 @@ pub enum Command {
     /// FILE.minisig, with the release key it carries, as plow release TAG
     #[command(hide = true)]
     VerifySignature(VerifyArgs),
+    /// Internal: the plugin's check, before a session's first Bash command, that the latch folders in HOME, its PLOW_HOME, are plow's own
+    #[command(hide = true)]
+    CheckLatch { home: PathBuf },
 }
 
 #[derive(Args, Debug)]

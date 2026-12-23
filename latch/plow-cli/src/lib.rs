@@ -66,6 +66,7 @@ pub fn run() -> ExitCode {
         }
         Command::Mcp(Server::Claude) => claude::serve(),
         Command::VerifySignature(args) => signature::run(&args, cli.pretty),
+        Command::CheckLatch { home } => background::check_latch(&home),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -90,8 +90,7 @@ pub fn make(
             }
         }
     };
-    let home = folder.join(".plow");
-    crate::background::check_team(&folder)?;
+    let home = crate::background::checked_team_home(&folder)?;
     let env = home.join("agent.env");
     let pending_file = home.join("setup.json");
     fs::create_dir_all(&home).map_err(|err| failed(&home, err))?;
@@ -285,17 +284,17 @@ fn finish_create(folder: &Path) -> Result<(), Failure> {
 /// while a setup there is still making an agent, whose retry another
 /// agent's credential would end.
 pub fn prepare(folder: &Path, check: bool) -> Result<Value, Failure> {
-    crate::background::check_team(folder)?;
+    let home = crate::background::checked_team_home(folder)?;
     if !check {
         // A team without a line has no credential, and nothing to receive.
-        let agent = credential(&folder.join(".plow/agent.env"))?;
+        let agent = credential(&home.join("agent.env"))?;
         if agent {
             seed(folder)?;
         }
         crate::background::write_kitchen_json(folder, agent)?;
         // Not worth failing for: Claude Code asks instead.
         let _ = crate::setup::claude_first_run_done(None);
-    } else if folder.join(".plow").join("setup.json").exists() {
+    } else if home.join("setup.json").exists() {
         return Err(fail(format!(
             "plow setup in {} hasn't finished; run it again there",
             folder.display()
@@ -656,7 +655,9 @@ esac
 
     #[test]
     fn an_existing_folder_is_asked_about_and_its_credential_kept() {
-        let dir = tempfile::tempdir().unwrap();
+        let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.dev/tests");
+        fs::create_dir_all(&tests).unwrap();
+        let dir = tempfile::tempdir_in(tests.canonicalize().unwrap()).unwrap();
         let env = dir.path().join("agents/robin/.plow/agent.env");
         fs::create_dir_all(env.parent().unwrap()).unwrap();
         fs::write(&env, "PLOW_AGENT_TOKEN=old\n# plow-agent-uid: u1\n").unwrap();

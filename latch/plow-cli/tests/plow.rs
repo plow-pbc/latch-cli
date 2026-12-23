@@ -336,10 +336,12 @@ fn a_plow_home_with_a_linked_latch_folder_is_refused() {
     let commands = [
         &["install", "claude", "--files-only"][..],
         &["mcp", "claude"],
+        &["check-latch", linked.to_str().unwrap()],
     ];
     for args in commands {
         assert!(run(args).status.success(), "{args:?}");
     }
+    // One can turn into a link after the folder was set up.
     std::os::unix::fs::symlink(dir.path(), home.join("latch")).unwrap();
     for args in commands {
         let out = run(args);

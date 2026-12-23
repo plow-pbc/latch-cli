@@ -82,12 +82,13 @@ fn returns_early(path: &Path, folder: &Path) -> bool {
     help.is_ok_and(|help| String::from_utf8_lossy(&help.stdout).contains("--no-wait"))
 }
 
-/// Refuses a team `folder` whose `.plow`, or a latch folder in it, isn't
+/// A team `folder`'s `.plow`, refused if it, or a latch folder in it, isn't
 /// plow's own.
-pub(crate) fn check_team(folder: &Path) -> Result<(), Failure> {
+pub(crate) fn checked_team_home(folder: &Path) -> Result<PathBuf, Failure> {
     let home = folder.join(".plow");
     not_a_link(&home)?;
-    check_latch(&home)
+    check_latch(&home)?;
+    Ok(home)
 }
 
 /// Refuses `home`, a `PLOW_HOME`, if a latch folder a session of its uses is
@@ -95,36 +96,34 @@ pub(crate) fn check_team(folder: &Path) -> Result<(), Failure> {
 pub(crate) fn check_latch(home: &Path) -> Result<(), Failure> {
     let cooks = home.join("cooks");
     not_a_link(&cooks)?;
+    let cant_read = |e: std::io::Error| {
+        Failure::new(FAILED, format!("Can't read {}.", home.display()))
+            .detail("cause", e.to_string())
+    };
     for latch in [home.join("latch"), cooks.join("latch")] {
         not_a_link(&latch)?;
         let entries = match fs::read_dir(&latch) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(cant_read(&latch, e)),
+            Err(e) => return Err(cant_read(e)),
         };
         for entry in entries {
-            not_a_link(&entry.map_err(|e| cant_read(&latch, e))?.path())?;
+            not_a_link(&entry.map_err(cant_read)?.path())?;
         }
     }
     Ok(())
 }
 
 fn not_a_link(path: &Path) -> Result<(), Failure> {
-    match path.symlink_metadata() {
-        Ok(meta) if meta.is_symlink() => {
-            let message = format!(
-                "{} is a link, which plow didn't make. Move it aside, then try again.",
-                path.display()
-            );
-            Err(Failure::new(FAILED, message))
-        }
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(cant_read(path, e)),
-        _ => Ok(()),
+    if !path.is_symlink() {
+        return Ok(());
     }
-}
-
-fn cant_read(path: &Path, e: std::io::Error) -> Failure {
-    Failure::new(FAILED, format!("Can't read {}.", path.display())).detail("cause", e.to_string())
+    let folder = path.parent().unwrap_or(path).display();
+    let message = format!(
+        "{} is a link. Move the link out of {folder}, then try again.",
+        path.display()
+    );
+    Err(Failure::new(FAILED, message))
 }
 
 /// The folder's `.kitchen.json`, setup's own: the sous's plow, and the
@@ -137,10 +136,9 @@ fn cant_read(path: &Path, e: std::io::Error) -> Failure {
 /// `latch` never acts as the owner. Without an `agent`, the sous is set up
 /// as the cooks are.
 pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failure> {
-    check_team(folder)?;
+    let home = checked_team_home(folder)?;
     // Whole, as the sous may start in another folder.
-    let home =
-        &std::path::absolute(folder.join(".plow")).map_err(|e| crate::cant_write(folder, e))?;
+    let home = &std::path::absolute(home).map_err(|e| crate::cant_write(folder, e))?;
     let pinned = |home: &Path| {
         let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch")});
         for name in PLOW_SESSION_ENV {
