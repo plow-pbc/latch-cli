@@ -219,9 +219,10 @@ a failure shows there with Try Again and, for a team program, Continue.
 Otherwise they install in the background and a failure shows in Settings with
 Retry. A latch built from a checkout installs none of them.
 
-`latch clis check` says what a team still lacks: those tools, or a new enough
-Claude Code. Agent Teams, Start and New Team go by it, on any build. Whether
-Claude is signed in isn't checked.
+`latch clis check` says what a team still lacks: those tools, a new enough Claude
+Code, or its sign-in. Agent Teams, Start and New Team go by it, on any build.
+Signed out stops none of them: New Team is `plow setup` in Terminal, which signs
+in to Claude itself, and Start opens Terminal on Claude's sign-in, then the team.
 
 - `kitchen` or `plow` missing from `~/.local/bin` is installed by its
   release's `install.sh` (plow's with `--no-setup`, editing no shell

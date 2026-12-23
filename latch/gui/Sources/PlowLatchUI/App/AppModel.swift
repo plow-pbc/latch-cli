@@ -914,10 +914,17 @@ final class AppModel {
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
+            guard running else { return try await kitchen.stop(team) }
             // What's missing shows in the page's bar instead.
-            if running, await self.teamNeeds() != nil { return }
-            running ? try await kitchen.start(team) : try await kitchen.stop(team)
+            if await self.teamNeeds() == nil { _ = try await self.start(team, with: kitchen) }
         }
+    }
+
+    /// Starts `team` in the background or, with Claude signed out, in
+    /// Terminal, which signs in first; whether it's Terminal.
+    private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
+        if claudeSignedOut { open(try kitchen.signInScript(team: team.id)) } else { try await kitchen.start(team) }
+        return claudeSignedOut
     }
 
     /// Runs a start, stop or close of `team`, one at a time, saying why it
@@ -950,36 +957,22 @@ final class AppModel {
     /// The lines a new agent of yours can take.
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
-    /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given, else prepared to act as no one; picked in Agent Teams.
-    @discardableResult
-    func newTeam(in folder: String, line: AgentLine?) async throws -> Team? {
-        guard let kitchen else { return nil }
-        if teams?.contains(where: { $0.cwd == folder }) == true {
-            throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+    /// The team in `folder`, as last listed: the same folder on disk, however
+    /// kitchen and the person each spell it.
+    func team(in folder: String) -> Team? {
+        func file(_ path: String) -> [Int64]? {
+            var found = stat()
+            return stat(path, &found) == 0 ? [Int64(found.st_dev), Int64(bitPattern: found.st_ino)] : nil
         }
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line {
-            try await giveAgent(on: line, in: folder, using: kitchen)
-        } else {
-            try clearCredential(in: folder, store: kitchen.credentials)
-            try await kitchen.prepare(folder)
-        }
-        do {
-            try await kitchen.open(folder)
-        } catch {
-            let cause = LatchError.from(error)
-            let name = URL(filePath: folder).lastPathComponent
-            await refreshTeams()
-            throw LatchError.unreachable(line == nil ? "\(name) couldn't start. Its folder is ready." : "\(name) has its line, but couldn't start.",
-                                         detail: cause.details ?? cause.message)
-        }
-        await refreshTeams()
-        guard let team = teams?.first(where: { $0.cwd == folder }) else {
-            throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
-        }
-        selectedRow = team.id
-        return team
+        guard let folder = file(folder) else { return nil }
+        return teams?.first { file($0.cwd) == folder }
+    }
+
+    /// Terminal, setting up a new team in `folder`, its lead on the line with
+    /// uid `line`, or on none.
+    func setUpTeam(in folder: String, line: String?) throws {
+        guard let kitchen else { return }
+        open(try kitchen.setupScript(folder: folder, line: line))
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
@@ -990,12 +983,14 @@ final class AppModel {
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
         await refreshTeams()
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
-        let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
+        let restarted = await Self.result({ try await kitchen.stop(team); return try await self.start(team, with: kitchen) })
         await refreshTeams()
-        if case let .failure(error)? = restarted {
+        switch restarted {
+        case let .failure(error)?:
             throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
+        case .success(true)?: break
+        default: openInTerminal(team)
         }
-        openInTerminal(team)
     }
 
     /// Where New Team and Give It a Line say what went wrong, for Console.
@@ -1004,14 +999,18 @@ final class AppModel {
     /// What this Mac lacks for a team to start, as last checked: Agent Teams
     /// says so and dims Start.
     private(set) var teamsMissing: Kitchen.Missing?
+    /// Claude was signed out at that check, which stops no team: `start`.
+    private var claudeSignedOut = false
 
-    /// What this Mac lacks for kitchen to start a team, if anything, checked
-    /// again. A check that fails counts as not set up; one that's cancelled
-    /// changes nothing.
+    /// What this Mac lacks for a team to start, if anything, checked again. A
+    /// check that fails counts as not set up; one that's cancelled changes
+    /// nothing.
     func teamNeeds() async -> Kitchen.Missing? {
         guard let kitchen, let found = await Self.result({ try await kitchen.missing() }) else { return teamsMissing }
         switch found {
-        case let .success(missing): teamsMissing = missing
+        case let .success(missing):
+            claudeSignedOut = missing == .claudeSignIn
+            teamsMissing = claudeSignedOut ? nil : missing
         case .failure: teamsMissing = .tools
         }
         if let teamsMissing {

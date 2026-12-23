@@ -1081,8 +1081,8 @@ async fn claude_code_is_installed_when_missing_or_too_old() {
     assert!(!installed.exists());
 }
 
-/// What a team lacks is said in the order it's fixed: the tools, then a
-/// Claude Code that is new enough and runs.
+/// What a team lacks is said in the order it's fixed: the tools, a Claude
+/// Code that is new enough and runs, then its sign-in.
 #[tokio::test]
 async fn what_a_team_lacks_is_said_in_order() {
     let world = World::new();
@@ -1094,13 +1094,27 @@ async fn what_a_team_lacks_is_said_in_order() {
         write_executable(&bin.join(tool), "#!/bin/sh\n");
     }
     assert_eq!(missing().await, Some("claude"));
-    // Signed out or not isn't asked: this Claude Code only says its version.
-    for (version, lacks) in [
-        ("echo 2.1.336", Some("claude")),
-        ("echo 2.1.337; exit 1", Some("claude")),
-        ("echo 2.1.337", None),
+    for (version, status, lacks) in [
+        (
+            "echo 2.1.336; exit 0",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 1",
+            r#"echo '{"loggedIn":true}'"#,
+            Some("claude"),
+        ),
+        (
+            "echo 2.1.337; exit 0",
+            r#"echo '{"loggedIn":false}'; exit 1"#,
+            Some("claude_sign_in"),
+        ),
+        ("echo 2.1.337; exit 0", r#"echo '{"loggedIn":true}'"#, None),
     ] {
-        let script = format!("#!/bin/sh\n[ \"$*\" = --version ] || exit 2\n{version}\n");
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then {version}; fi\n[ \"$*\" = 'auth status' ] || exit 2\n{status}\n"
+        );
         write_executable(&bin.join("claude"), &script);
         assert_eq!(missing().await, lacks, "{script}");
     }

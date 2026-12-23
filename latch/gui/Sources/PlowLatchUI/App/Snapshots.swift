@@ -842,12 +842,15 @@ package enum SnapshotRunner {
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team once Create is clicked, and once the team is made.
-            for (name, made) in [("15-teams-new-setting-up", false), ("15-teams-new-almost-set", true)]
+            // New Team while Terminal sets the team up, and with Terminal
+            // not opened.
+            let unopened = LatchError.unreachable("Couldn't open samson in Terminal.", detail: "The disk is full.")
+            for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
             where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let sheet = TeamSheet(home: NSHomeDirectory())
-                (sheet.name, sheet.working, sheet.made) = ("samson", !made, made ? Fixtures.starting(.starting) : nil)
-                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 260), dark: dark,
+                sheet.settingUp = ("\(sheet.parent)/samson", nil)
+                sheet.error = error
+                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 280), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")

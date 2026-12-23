@@ -69,6 +69,8 @@ nonisolated struct Kitchen: Sendable {
     var program: @Sendable () throws -> URL
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
+    /// The app's own latch, which setup uses over another install's.
+    var latch: URL?
     /// Where the leads' credentials are kept: the app's own folder in
     /// Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
@@ -80,6 +82,9 @@ nonisolated struct Kitchen: Sendable {
         /// kitchen, plow or tmux.
         case tools
         case claude
+        /// Claude Code is there, but not signed in: a team starts in
+        /// Terminal, once it is (`signInScript`).
+        case claudeSignIn = "claude_sign_in"
     }
 
     private struct Listed: Decodable { var kitchens: [Team] }
@@ -133,11 +138,6 @@ nonisolated struct Kitchen: Sendable {
     /// Stops a team, keeping its conversations and queued work for `start`.
     func stop(_ team: Team) async throws {
         _ = try await run(ToolRun(arguments: ["suspend", "--kitchen-id", team.id]))
-    }
-
-    /// Makes a team in `folder` and starts it in the background.
-    func open(_ folder: String) async throws {
-        _ = try await run(ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: folder))
     }
 
     /// Stops a team and deletes its teammates, tickets and notes; its folder
@@ -199,12 +199,43 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate("kitchen") })
 
-    /// A script Terminal runs on opening it: `kitchen attach` for the team,
-    /// by the kitchen `program` finds with the app's folders first on PATH,
-    /// since Terminal's may have neither it nor tmux. It removes itself once started.
+    /// A script for Terminal: `kitchen attach` for the team.
     func terminalScript(team: String) throws -> URL {
-        let body = "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))"
-        let file = scripts.appending(path: "\(team).command")
+        try script(named: team, "exec \(try attach(team))")
+    }
+
+    /// A script for Terminal: Claude's own sign-in, then the team started
+    /// and shown, as `start` and `terminalScript` do.
+    func signInScript(team: String) throws -> URL {
+        let kitchen = Self.quote(try program().path)
+        return try script(named: "\(team)-sign-in", """
+        claude auth login &&
+        \(kitchen) open --kitchen-id=\(Self.quote(team)) --resume --detach --no-wait >/dev/null &&
+        exec \(try attach(team))
+        """)
+    }
+
+    /// A script for Terminal: `plow setup` for a new team in `folder`, named
+    /// after it, its lead on the line with uid `line`, or on none. Named
+    /// apart, so one that waits on Terminal isn't removed by another.
+    func setupScript(folder: String, line: String?) throws -> URL {
+        // Joined by `=`, as a name can start with a dash.
+        let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
+        let name = Self.quote((folder as NSString).lastPathComponent)
+        let first = latch.map { "PATH=\(Self.quote($0.deletingLastPathComponent().path)):\"$PATH\"\n" } ?? ""
+        return try script(named: "plow-setup-\(UUID().uuidString)",
+                          "\(first)exec plow setup --folder=\(Self.quote(folder)) --name=\(name) \(line) --yes --tools-as-is")
+    }
+
+    private func attach(_ team: String) throws -> String {
+        "\(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))"
+    }
+
+    /// `body` as a script Terminal runs on opening it, with the folders
+    /// installers use first on PATH, since Terminal's may lack them. It
+    /// removes itself once started.
+    private func script(named name: String, _ body: String) throws -> URL {
+        let file = scripts.appending(path: "\(name).command")
         try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file

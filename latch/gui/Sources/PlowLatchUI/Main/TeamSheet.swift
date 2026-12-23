@@ -16,8 +16,9 @@ final class TeamSheet {
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// The new team, once made, until it's opened in Terminal.
-    var made: Team?
+    /// The new team Terminal is setting up, as it was asked for: its folder
+    /// and its line's uid.
+    var settingUp: (folder: String, line: String?)?
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
         self.team = team
@@ -51,9 +52,9 @@ final class TeamSheet {
         }
     }
 
-    /// The new team, or the line for the team, once this Mac has what the
-    /// team needs to start; once it's done, the sheet says what's next for
-    /// a new team, else closes. It says why if it couldn't.
+    /// The new team's setup in Terminal, or the line for the team, once this
+    /// Mac has what the team needs to start; the sheet then waits for a new
+    /// team, else closes. It says why if it couldn't.
     func submit(app: AppModel) async {
         guard ready else { return }
         working = true
@@ -67,7 +68,11 @@ final class TeamSheet {
                 try await app.giveLine(picked, to: team)
                 app.close(.team(self))
             } else {
-                made = try await app.newTeam(in: folder, line: picked)
+                if app.team(in: folder) != nil {
+                    throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+                }
+                settingUp = (folder, asked)
+                openTerminal(app: app)
             }
         } catch {
             let error = LatchError.from(error)
@@ -76,21 +81,31 @@ final class TeamSheet {
         }
     }
 
-    /// The new team, as last listed, has no live lead to open.
-    func madeStopped(_ app: AppModel) -> Bool {
-        guard let made, let teams = app.teams else { return false }
-        return teams.first { $0.id == made.id }?.leadLive != true
+    /// Terminal on the new team's setup, which can be run again, as after it
+    /// failed or was quit: it picks up where it stopped.
+    func openTerminal(app: AppModel) {
+        guard let settingUp else { return }
+        do {
+            try app.setUpTeam(in: settingUp.folder, line: settingUp.line)
+            error = nil
+        } catch {
+            let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
+            self.error = .unreachable("Couldn't open \(name) in Terminal.", detail: cause.details ?? cause.message)
+        }
     }
 
-    /// Open Terminal: the new team there, where Claude may ask something. One
-    /// that has stopped is left to its Start in Agent Teams.
-    func openMade(app: AppModel) async {
-        guard let made else { return }
-        working = true
-        defer { working = false }
-        await app.refreshTeams()
-        app.close(.team(self))
-        if !madeStopped(app) { app.openInTerminal(made) }
+    /// Reads the teams again until the new one's lead is live, then closes
+    /// the sheet on its row.
+    func watchSetup(app: AppModel, every wait: Duration = .seconds(5)) async {
+        guard let settingUp else { return }
+        while (try? await Task.sleep(for: wait)) != nil {
+            await app.refreshTeams()
+            guard let team = app.team(in: settingUp.folder), team.leadLive else { continue }
+            // Its agent is setup's doing, so not listed yet.
+            await app.refreshAgentList()
+            app.selectedRow = team.id
+            return app.close(.team(self))
+        }
     }
 }
 
@@ -116,10 +131,8 @@ struct TeamSheetView: View {
 
     var body: some View {
         Group {
-            if flow.made != nil {
-                almostSet
-            } else if flow.working, flow.team == nil {
-                settingUp
+            if let setup = flow.settingUp {
+                almostSet((setup.folder as NSString).lastPathComponent, in: setup.folder)
             } else {
                 form
             }
@@ -132,44 +145,35 @@ struct TeamSheetView: View {
             if case let .success(folder) = chosen { flow.parent = folder.path }
         }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
-        .onChange(of: flow.madeStopped(app), initial: true) { if $1 { app.close(.team(flow)) } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
         }
     }
 
-    /// The new team's name, as its folder has it.
-    private var name: String { (flow.folder as NSString).lastPathComponent }
-
-    private var settingUp: some View {
-        VStack(alignment: .leading) {
-            Text("New Team").font(.title2.weight(.semibold))
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Setting up \(name)…").foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .frame(height: 200)
-    }
-
-    private var almostSet: some View {
+    private func almostSet(_ name: String, in folder: String) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("You're almost set").font(.title2.weight(.semibold))
-            ForEach(["\(name) lives in \((flow.folder as NSString).abbreviatingWithTildeInPath).",
-                     "Next, we'll open \(name) in Terminal. If Claude asks a question, check the selected answer before pressing Return.",
-                     "Close the window when you're done. \(name) stays running."], id: \.self) { line in
+            ForEach(["\(name) lives in \((folder as NSString).abbreviatingWithTildeInPath).",
+                     "Finish setting up \(name) in Terminal. If Claude asks a question, check the selected answer before pressing Return.",
+                     "Close the Terminal window when you're done. \(name) stays running."], id: \.self) { line in
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
                     Text(line)
                 }
             }
-            Button("Open Terminal") { Task { await flow.openMade(app: app) } }
-                .keyboardShortcut(.defaultAction)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            if let error = flow.error { ErrorText(error: error) }
+            HStack {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Waiting for \(name) to start…").foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Button("Close") { app.close(.team(flow)) }
+                    .keyboardShortcut(.cancelAction)
+                Button("Open Terminal Again") { flow.openTerminal(app: app) }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .task { if !app.still { await flow.watchSetup(app: app) } }
     }
 
     private var form: some View {

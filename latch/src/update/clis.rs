@@ -97,13 +97,23 @@ pub async fn ensure(state: &StateDir, name: &str) -> Result<Value, Failure> {
 }
 
 /// What kitchen needs to start a team's lead, if this Mac lacks it: its
-/// tools, or a Claude Code it can use.
+/// tools, a Claude Code it can use, or that one's sign-in.
 pub(super) async fn missing(home: &Path, path: &OsStr) -> Option<&'static str> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Status {
+        logged_in: bool,
+    }
     let tools = ["kitchen", "plow", "tmux"];
     if tools.iter().any(|name| find(name, home, path).is_none()) {
         return Some("tools");
     }
-    (!claude_is_current(home, path).await).then_some("claude")
+    if !claude_is_current(home, path).await {
+        return Some("claude");
+    }
+    let status = claude_says(&["auth", "status"], home, path).await;
+    let status = status.and_then(|said| serde_json::from_slice::<Status>(&said).ok());
+    (!status.is_some_and(|status| status.logged_in)).then_some("claude_sign_in")
 }
 
 /// The program `name` in `home`'s ~/.local/bin, else on `path`.
@@ -175,18 +185,18 @@ pub(super) async fn claude(
 /// Whether the Claude Code found says a version (`2.1.355 (Claude Code)`)
 /// kitchen can use.
 async fn claude_is_current(home: &Path, path: &OsStr) -> bool {
-    let said = claude_version(home, path).await;
+    let said = claude_says(&["--version"], home, path).await;
     let text = String::from_utf8_lossy(said.as_deref().unwrap_or_default());
     let version = text.split_whitespace().next().unwrap_or_default();
     let numbers: Vec<u64> = version.split('.').map_while(|n| n.parse().ok()).collect();
     numbers.len() == 3 && numbers[..] >= CLAUDE_OLDEST[..]
 }
 
-/// What the Claude Code found prints for `--version`, if it works, within
-/// 30 seconds.
-async fn claude_version(home: &Path, path: &OsStr) -> Option<Vec<u8>> {
+/// What the Claude Code found prints for `args`, if it works, within 30
+/// seconds.
+async fn claude_says(args: &[&str], home: &Path, path: &OsStr) -> Option<Vec<u8>> {
     let mut command = Command::new(find("claude", home, path)?);
-    let run = command.arg("--version").kill_on_drop(true).output();
+    let run = command.args(args).kill_on_drop(true).output();
     let out = tokio::time::timeout(Duration::from_secs(30), run).await;
     let out = out.ok()?.ok()?;
     out.status.success().then_some(out.stdout)
