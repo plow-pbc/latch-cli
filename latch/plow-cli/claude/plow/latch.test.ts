@@ -44,12 +44,13 @@ test("on a Mac the session's first Bash command runs latch as the agent, set up 
   ])
 })
 
-test('a latch folder plow refuses stops Bash until plow accepts it', async ($, on) => {
+// An older plow, without check-latch, exits 2: a usage error.
+for (const ended of [0, 2]) test(`a latch folder plow refuses stops Bash until its check ends with ${ended}`, async ($, on) => {
   let exitCode = 1
   const seen = session(on, installed, undefined, false, () => exitCode)
   const refused = await $.tool.call({ tool: 'Bash', command: 'latch status' })
   expect(refused.deny).toBe('latch is a link')
-  exitCode = 0
+  exitCode = ended
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   await $.tool.call({ tool: 'Bash', command: 'ls' })
   const check = 'plow check-latch /h/.plow'

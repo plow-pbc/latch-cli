@@ -43,9 +43,9 @@ export function giveLatch(on: On): void {
       // the agent's login, and Plow keeps one key a login.
       const dir = await $.env.get('LATCH_STATE_DIR')
       if (!dir?.startsWith(`${plow}/latch-`) || dir.includes('/', plow.length + 1)) {
-        // A session without plow on its PATH still gets its Bash.
-        const check = await $.process.run(['plow', 'check-latch', plow]).catch(() => undefined)
-        if (check && check.exitCode !== 0) return check.stderr.trim()
+        // Only plow's own refusal stops Bash, not a plow that's missing, older or stuck.
+        const check = await $.process.run(['plow', 'check-latch', plow], { timeoutMs: 5_000 }).catch(() => undefined)
+        if (check?.exitCode === 1 && check.stderr) return check.stderr.trim()
         await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
       }
       // As plow resolves it: the file's token goes with the file's base, and
