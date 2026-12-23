@@ -163,8 +163,8 @@ fn not_a_link(path: &Path) -> Result<(), Failure> {
 /// credential the person's shell or tmux carries, latch to `latch` in each:
 /// the sous's to the agent's `.plow`, whose plugin also gives latch its token;
 /// the cooks' to `.plow/cooks`, which holds no credential, so a cook's
-/// `latch` never acts as the owner. Without an `agent`, the sous is set up
-/// as the cooks are.
+/// `latch` never acts as the owner. Codex cooks get the same variables as
+/// Claude ones. Without an `agent`, the sous is set up as the Claude cooks are.
 pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failure> {
     let home = checked_team_home(folder)?;
     // Whole, as the sous may start in another folder.
@@ -177,12 +177,12 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
         env
     };
     let env = pinned(home);
-    let cooks = home.join("cooks");
+    let cooks_env = pinned(&home.join("cooks"));
     let denial = json!({"serverName": "plow"});
-    let cooks = json!({"claude": {"settings": {
+    let mut cooks = json!({"claude": {"settings": {
         "enabledPlugins": {"plow@plow": false},
         "deniedMcpServers": [denial],
-        "env": pinned(&cooks),
+        "env": cooks_env,
     }}});
     // Settings the person added to the file are kept; setup's own replace
     // what they had there.
@@ -205,6 +205,7 @@ pub(crate) fn write_kitchen_json(folder: &Path, agent: bool) -> Result<(), Failu
             sous
         }
     };
+    cooks["codex"] = json!({"env": cooks_env});
     merge(&mut kept, json!({"sous": sous, "cooks": cooks}));
     // Setup's own entries for the sous's other mode go.
     let sous = &mut kept["sous"]["claude"];
@@ -502,11 +503,14 @@ mod tests {
                     "pluginDirs": [plugin],
                     "settings": {"env": env, "tui": "default"},
                 }},
-                "cooks": {"claude": {"settings": {
-                    "enabledPlugins": {"plow@plow": false},
-                    "deniedMcpServers": [{"serverName": "mail"}, {"serverName": "plow"}],
-                    "env": cooks,
-                }}},
+                "cooks": {
+                    "claude": {"settings": {
+                        "enabledPlugins": {"plow@plow": false},
+                        "deniedMcpServers": [{"serverName": "mail"}, {"serverName": "plow"}],
+                        "env": cooks,
+                    }},
+                    "codex": {"env": cooks},
+                },
             })
         );
         // A renderer the person chose there stands.
@@ -517,6 +521,41 @@ mod tests {
         let file: Value =
             serde_json::from_slice(&fs::read(folder.join(".kitchen.json")).unwrap()).unwrap();
         assert_eq!(file["sous"]["claude"]["settings"]["tui"], "fullscreen");
+    }
+
+    /// The `cooks` of `folder`'s `.kitchen.json` once plow has written it.
+    fn written_cooks(folder: &Path, agent: bool) -> Value {
+        write_kitchen_json(folder, agent).unwrap();
+        kept_settings(folder).unwrap()["cooks"].take()
+    }
+
+    /// Codex cooks get plow's variables, with a line or without; a rerun on
+    /// a team whose file has only the person's own Codex settings adds them,
+    /// and keeps theirs.
+    #[test]
+    fn a_first_run_or_a_rerun_gives_codex_cooks_the_env_and_keeps_the_persons_settings() {
+        for agent in [true, false] {
+            let (_dir, folder, _) = setup(KITCHEN_STOPPED, LATCH_RUNNING);
+            let home = folder.join(".plow/cooks");
+            let mut env = json!({"PLOW_HOME": home, "LATCH_STATE_DIR": home.join("latch"),
+                "PLOW_AGENT_TOKEN": "", "PLOW_TOKEN_FILE": "", "PLOW_API_BASE": "", "PLOW_API_URL": ""});
+            let mut cooks = written_cooks(&folder, agent);
+            assert_eq!(cooks["codex"], json!({"env": env}), "line: {agent}");
+
+            let config = json!({"model_verbosity": "low"});
+            let servers = json!({"docs": {"url": "https://docs.example/mcp"}});
+            cooks["codex"] =
+                json!({"config": config, "mcpServers": servers, "env": {"LOG_LEVEL": "debug"}});
+            let team = json!({"cooks": cooks});
+            fs::write(folder.join(".kitchen.json"), team.to_string()).unwrap();
+            env["LOG_LEVEL"] = json!("debug");
+            let want = json!({"config": config, "mcpServers": servers, "env": env});
+            assert_eq!(
+                written_cooks(&folder, agent)["codex"],
+                want,
+                "line: {agent}"
+            );
+        }
     }
 
     /// After a restart either may have stopped: a rerun starts only that,
