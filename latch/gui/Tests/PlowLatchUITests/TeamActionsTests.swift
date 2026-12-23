@@ -123,8 +123,7 @@ final class TeamActionsTests {
     /// its PATH and a profile's own settings: what they print.
     private func ran(_ programs: [String: String]) async throws -> String {
         let others = ["claude", "latch", "plow", "kitchen", "tmux", "brew"].map { ("terminal/\($0)", "echo another $0 >> '\(folder)/calls'") }
-        let programs = programs.merging(others) { $1 }
-        for (path, script) in programs {
+        for (path, script) in programs.merging(others, uniquingKeysWith: { $1 }) {
             try FileManager.default.createDirectory(atPath: ("\(folder)/\(path)" as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
             try writeTool(URL(filePath: "\(folder)/\(path)"), script)
         }
@@ -170,9 +169,8 @@ final class TeamActionsTests {
     }
 
     // New Team is `plow setup` in Terminal, given the folder, name and line
-    // as they are, whatever a shell would make of them, by the app's plow,
-    // not one first on PATH, with its own latch and login, and every tool and
-    // setting the app has, not Terminal's. The app makes nothing itself.
+    // as they are, whatever a shell would make of them, by the app's plow, with
+    // its latch, login, tools and settings, not Terminal's. The app makes nothing.
     @Test(arguments: [#"it's $HOME "x" `id` \\"#, "--yes; exit 1", "two  spaces\nand *", "日本"], ["ln_1", nil])
     func newTeamRunsSetupInTerminal(name: String, line: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
@@ -182,13 +180,13 @@ final class TeamActionsTests {
         (sheet.name, sheet.wantsLine) = (name, line != nil)
         await sheet.submit(app: app)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
-        let tools = ["claude", "kitchen", "tmux", "brew"].map { "it's bin/\($0)" }
+        let tools = ["claude", "kitchen", "tmux"].map { "it's bin/\($0)" }
         let given = try await ran(["app's/plow": #"""
             printf '%s\0' "$HOME" "$KITCHEN_HOME" "$CLAUDE_CONFIG_DIR$KITCHEN_INSTANCE$LATCH_HOST$PLOW_HOME"
             for tool in latch claude kitchen tmux brew; do printf '%s\0' "$(command -v $tool)"; done
             printf '%s\0' "$@"
             """#, "own latch/latch": "", "own latch/plow": "echo another"].merging(tools.map { ($0, "") }) { $1 })
-        let found = ["", "/it's kitchens"].map { folder + $0 } + [""] + (["own latch/latch"] + tools).map { "\(folder)/\($0)" }
+        let found = ["", "/it's kitchens"].map { folder + $0 } + [""] + (["own latch/latch"] + tools).map { "\(folder)/\($0)" } + [""]
         let asked: [String] = found + ["setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
                                "--latch-state-dir=\(folder)/it's state", "--credentials-dir=\(folder)/its $(id) \"store\"", "--yes", "--tools-as-is"]
         #expect(given == asked.map { "\($0)\0" }.joined())
@@ -238,21 +236,18 @@ final class TeamActionsTests {
         await sheet.submit(app: app)
         guard case .unreachable("Couldn't open Terminal for research.", _)? = sheet.error else { Issue.record("\(String(describing: sheet.error))"); return }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        sheet.openTerminal(app: app)
-        #expect(sheet.error == nil && opened.count == 1)
         let plow = runner.at.removeValue(forKey: "plow")
         sheet.openTerminal(app: app)
-        #expect(sheet.error == .unreachable("Couldn't open Terminal for research.", detail: "No plow.") && opened.count == 1)
+        #expect(sheet.error == .unreachable("Couldn't open Terminal for research.", detail: "No plow.") && opened.isEmpty)
         runner.at["plow"] = plow
         sheet.openTerminal(app: app)
-        #expect(sheet.error == nil && opened.count == 2)
+        #expect(sheet.error == nil && opened.count == 1)
     }
 
     // With Claude signed out, which the page doesn't say, Start and a line's
-    // restart open Terminal on Claude's own sign-in, then the team. A sign-in
-    // left undone starts nothing, nor does a refusal, said there, by the app's
-    // plow, not one first on PATH, of a folder that changed meanwhile; an
-    // older plow, or none (never found, or gone since), stops nothing.
+    // restart open Terminal on Claude's own sign-in, then the team. Left undone,
+    // it starts nothing, nor if the app's plow, saying why, refuses a folder that
+    // changed meanwhile; an older plow, or none (now or from the first), is fine.
     @Test(arguments: [false, true], [("exit 1", "exit 0", "exit 1"), ("exit 0", "exit 0", nil), ("exit 0", "echo '{}' >&2; exit 2", nil), ("exit 0", nil, nil),
                                      ("cd ~/research; mkdir -p .plow; mv .plow moved; ln -s moved .plow",
                                       #"[ ! -L "$3/.plow" ] || { echo '{"error":{"code":"failed","message":"A link."}}' >&2; exit 1; }"#, "exit 1: A link.")])
@@ -270,10 +265,8 @@ final class TeamActionsTests {
         } else {
             await app.setRunning(team, true)
         }
-        #expect(app.teamsMissing == nil && app.teamFailure == nil && opened.count == 1)
-        #expect(!runner.runs.contains { $0.arguments.first == "open" })
-        let calls = "\(folder)/calls"
-        let log = #"echo "${0##*/} $*" >> '\#(calls)'"#
+        #expect(app.teamsMissing == nil && app.teamFailure == nil && opened.count == 1 && !runner.runs.contains { $0.arguments.first == "open" })
+        let calls = "\(folder)/calls", log = #"echo "${0##*/} $*" >> '\#(calls)'"#
         var programs = ["it's bin/claude": "\(log); \(then.claude)", "it's bin/kitchen": log], said: String?
         programs["app's/plow"] = then.plow.map { "\(log); \($0)" }
         do { _ = try await ran(programs) } catch { said = LatchError.from(error).details }
@@ -546,9 +539,8 @@ final class TeamActionsTests {
     }
 
     // A link into the app's store goes only once its credential is gone:
-    // one another login's agent still holds, unlisted here, stays, readable
-    // or not; and a link that can't be removed stops the line before it's
-    // claimed.
+    // one another login's agent holds, unlisted here, stays, readable or not;
+    // and a link that can't be removed stops the line before it's claimed.
     @Test(arguments: [(false, true), (false, false), (true, true)]) func aLinkToALiveOrStuckCredentialStopsALine(stuck: Bool, readable: Bool) async throws {
         let plow = "\(folder)/research/.plow", store = "\(folder)/its $(id) \"store\"/b7", kept = "\(store)/agent.env"
         for dir in [plow, store] { try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true) }

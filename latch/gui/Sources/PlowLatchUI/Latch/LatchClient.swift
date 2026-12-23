@@ -384,9 +384,10 @@ nonisolated struct LiveLatchClient: LatchClient {
     /// `LATCH_HOST` (a terminal launch, `launchctl setenv`) can't redirect
     /// a read meant for this Mac.
     private static let environment = childEnvironment(ProcessInfo.processInfo.environment)
+    static let targets = ["LATCH_HOST", "LATCH_PLOW_CHAT"]
 
     static func childEnvironment(_ inherited: [String: String]) -> [String: String] {
-        inherited.filter { !["LATCH_HOST", "LATCH_PLOW_CHAT"].contains($0.key) }
+        inherited.filter { !targets.contains($0.key) }
     }
 
     private func on(_ host: String?) -> [String] {

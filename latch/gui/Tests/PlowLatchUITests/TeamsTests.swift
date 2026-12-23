@@ -210,7 +210,6 @@ struct TeamsTests {
         app.openInTerminal(try #require(app.teams?.last))
         let script = try #require(opened.first)
         #expect(script.path.contains("/.dev/tests/teams "))
-        #expect(try String(contentsOf: script, encoding: .utf8).contains(" PATH='\(Kitchen.environment(ProcessInfo.processInfo.environment)["PATH"]!)':\"$PATH\"\n"))
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()
         #expect(String(decoding: ran, as: UTF8.self) == "kitchen attach --kitchen-id=k2\n")
         #expect(!FileManager.default.fileExists(atPath: script.path))
@@ -237,5 +236,6 @@ struct TeamsTests {
         let given = Kitchen.environment(inherited)
         #expect(Set(given.keys) == ["HOME", "PATH"])
         #expect(given["PATH"]?.hasPrefix("\(NSHomeDirectory())/.local/bin:") == true && given["PATH"]?.hasSuffix("/usr/local/bin:/bin") == true)
+        #expect(Kitchen.environment([:])["PATH"]?.hasSuffix(":/usr/bin:/bin:/usr/sbin:/sbin") == true)
     }
 }

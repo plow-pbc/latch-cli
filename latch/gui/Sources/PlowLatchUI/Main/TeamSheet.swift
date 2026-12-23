@@ -80,8 +80,7 @@ final class TeamSheet {
         }
     }
 
-    /// Terminal on the new team's setup, which can be run again, as after it
-    /// failed or was quit: it picks up where it stopped.
+    /// Terminal on the new team's setup; run again, it picks up where it stopped.
     func openTerminal(app: AppModel) {
         guard let settingUp, let kitchen = app.kitchen else { return }
         do {
@@ -108,8 +107,7 @@ final class TeamSheet {
     }
 }
 
-/// That teams lack something here, and the button that fixes it: setup, as
-/// at launch.
+/// That teams lack something here, and the button that sets it up.
 struct MissingNotice: View {
     @Environment(AppModel.self) private var app
 

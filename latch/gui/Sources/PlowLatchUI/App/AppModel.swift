@@ -992,8 +992,7 @@ final class AppModel {
 
     /// What the last check found this Mac lacks for teams.
     private var lastCheck: Kitchen.Missing?
-    /// What of that stops a team, as a signed-out Claude doesn't (`start`):
-    /// Agent Teams says so and dims Start.
+    /// What of that stops a team, as a signed-out Claude doesn't (`start`).
     var teamsMissing: Kitchen.Missing? { lastCheck == .claudeSignIn ? nil : lastCheck }
 
     /// What this Mac lacks for a team to start, if anything, checked again. A

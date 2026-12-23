@@ -166,7 +166,7 @@ nonisolated struct Kitchen: Sendable {
     /// `installed`, then `environment`'s PATH (a LaunchServices launch has a
     /// minimal one), less what depends on the folder it's read in.
     private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        ([installed] + (environment["PATH"] ?? "").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)).joined(separator: ":")
+        ([installed] + (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)).joined(separator: ":")
     }
 
     /// The program (kitchen, plow) found first on `path`.
@@ -179,7 +179,7 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// The Plow credentials, latch and kitchen a program may be started inside.
-    private static let session = ["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "LATCH_HOST", "LATCH_PLOW_CHAT", "KITCHEN_INSTANCE"]
+    private static let session = ["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"] + LiveLatchClient.targets
 
     /// The app's environment for kitchen and plow: `path`, and none of
     /// `session`, as `plow setup` runs them.
@@ -227,14 +227,13 @@ nonisolated struct Kitchen: Sendable {
         """)
     }
 
-    /// `body` as a script Terminal runs on opening it, with what the app has,
-    /// whatever a shell profile sets, of what decides which programs, logins
-    /// and teams are found. Started, it removes only itself.
+    /// `body` as a script for Terminal that finds the app's programs, logins and
+    /// teams, whatever a shell profile sets. Started, it removes only itself.
     private func script(_ body: String) throws -> URL {
         let shared = ["HOME", "CLAUDE_CONFIG_DIR", "KITCHEN_HOME", "KITCHEN_RUNTIME_DIR"]
         let given = (shared + ["PATH"]).compactMap { name in environment[name].map { "\(name)=\(Self.quote($0))" } }.joined(separator: " ")
         let file = scripts.appending(path: "plow-\(UUID().uuidString).command")
-        try Data("#!/bin/sh\nrm -f \"$0\"\nunset \((Self.session + shared).joined(separator: " "))\nexport \(given):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
+        try Data("#!/bin/sh\nunset \((Self.session + shared).joined(separator: " "))\nexport \(given)\nrm -f \"$0\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }
