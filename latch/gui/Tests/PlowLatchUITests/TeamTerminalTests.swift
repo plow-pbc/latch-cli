@@ -160,8 +160,9 @@ final class TeamTerminalTests {
     // but never read it.
     @Test func aSessionCanCopyButNotReadTheClipboard() async throws {
         pasteboard.setString("secret", forType: .string)
-        // "copied" in base64, once the read has had time to be answered.
-        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'"#)
+        // "copied" in base64, once the read has had time to be answered. It
+        // then stays: SwiftTerm may drop what a program says as it exits.
+        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; exec cat"#)
         defer { terminal.stop() }
         _ = show(terminal)
         await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
