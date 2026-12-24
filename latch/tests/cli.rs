@@ -9343,6 +9343,25 @@ fn a_program_stops_soon_after_its_time_limit_even_while_its_host_is_frozen() {
 }
 
 #[test]
+fn exec_distinguishes_a_signal_from_its_shell_exit_code() {
+    let bench = Bench::new();
+    let _serve = bench.serve();
+    for (script, code, signal) in [
+        ("kill -KILL $$", Value::Null, json!("SIGKILL")),
+        ("exit 137", json!(137), Value::Null),
+    ] {
+        let output = bench
+            .exec(&bench.owner, "10", script)
+            .wait_with_output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["exit_code"], code, "{result}");
+        assert_eq!(result["signal"], signal, "{result}");
+    }
+}
+
+#[test]
 fn a_failing_program_is_a_result_and_one_past_its_timeout_an_error_with_its_output() {
     let bench = Bench::new();
     let _serve = bench.serve();

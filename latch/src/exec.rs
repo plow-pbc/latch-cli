@@ -508,7 +508,19 @@ async fn run_program(
         secret_env: args.secret_env.clone(),
         error_token: to_hex(&rand::random::<[u8; 32]>()),
     };
-    let started_exec = workers.start_exec(args, tmpdir, &private.error_token, kill_after);
+    #[cfg(target_os = "macos")]
+    let (mut signals, writer) = match std::io::pipe() {
+        Ok(pipe) => pipe,
+        Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
+    };
+    let started_exec = workers.start_exec(
+        args,
+        tmpdir,
+        &private.error_token,
+        kill_after,
+        #[cfg(target_os = "macos")]
+        writer,
+    );
     let mut child = match started_exec {
         Ok(child) => child,
         Err(error) => return Done::worker(error, audit),
@@ -529,6 +541,19 @@ async fn run_program(
         });
     }
     let (status, end) = wait_or_kill(&mut child, limits).await;
+    // Only the supervisor can write here, and it has exited. An ordinary
+    // exit (including 128 + N) leaves the pipe empty.
+    #[cfg(target_os = "macos")]
+    let status = if status.code().is_some() {
+        let mut signal = [0];
+        match std::io::Read::read(&mut signals, &mut signal) {
+            Ok(0) => status,
+            Ok(_) => ExitStatus::from_raw(i32::from(signal[0])),
+            Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
+        }
+    } else {
+        status
+    };
     let timed_out = matches!(end, End::TimedOut);
     // Both streams get the same grace, side by side.
     let ((stdout, stdout_cut), (stderr, stderr_cut)) = tokio::join!(
@@ -960,7 +985,14 @@ mod tests {
         .unwrap();
         let args = value.0;
         let mut child = workers
-            .start_exec(&args, &tmp, "startup-test-token", 5)
+            .start_exec(
+                &args,
+                &tmp,
+                "startup-test-token",
+                5,
+                #[cfg(target_os = "macos")]
+                std::io::pipe().unwrap().1,
+            )
             .unwrap();
         let pid = child.id().unwrap();
         let read_arguments = || {

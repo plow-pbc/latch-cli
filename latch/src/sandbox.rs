@@ -181,7 +181,7 @@ pub fn watch_host() -> Result<HostWatch, String> {
 /// included), and at `kill_after` seconds at the latest, even if the host
 /// that should stop it by then cannot. On macOS the worker forks; the child
 /// returns to confine itself and become the program while the parent stays
-/// outside its sandbox to watch, and ends as the program did. On Linux the
+/// outside its sandbox to watch and report the program's status. On Linux the
 /// launcher outside bubblewrap does this, so this returns at once.
 pub fn supervise(watch: HostWatch, kill_after: Option<u64>) -> Result<(), String> {
     platform::supervise(watch, kill_after)
@@ -214,7 +214,7 @@ pub fn wait_for_host(watch: HostWatch) -> bool {
 
 /// Ends this process as `status` says another ended: with the same exit
 /// code, or killed by the same signal.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(target_os = "linux")]
 fn exit_with_status(status: std::process::ExitStatus) -> ! {
     use std::os::unix::process::ExitStatusExt;
     if let Some(signal) = status.signal() {
@@ -313,7 +313,7 @@ mod platform {
     use std::os::unix::process::ExitStatusExt;
     use std::path::{Path, PathBuf};
 
-    use super::{Policy, exit_with_status, reap};
+    use super::{Policy, reap};
 
     // `sandbox_init` is part of macOS's system library. Apple marks it
     // deprecated but it is what `sandbox-exec` and other tools still use.
@@ -394,6 +394,19 @@ mod platform {
     }
 
     pub fn supervise(watch: HostWatch, kill_after: Option<u64>) -> Result<(), String> {
+        // The host supplies a private pipe. Never let the program inherit
+        // its writer: it could forge a signal or hold the pipe open.
+        let signals = std::env::var("LATCH_SIGNAL_FD")
+            .ok()
+            .map(|fd| fd.parse::<i32>())
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        if let Some(fd) = signals {
+            // SAFETY: F_SETFD takes an integer flag and accesses no Rust memory.
+            if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } < 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+        }
         // SAFETY: fork is needed to supervise outside Seatbelt. This worker
         // has not started other threads, so no other thread can leave a Rust
         // lock held in the child. Only the child returns to confine itself;
@@ -441,9 +454,19 @@ mod platform {
                 break;
             }
         }
-        exit_with_status(
-            reap(program).unwrap_or_else(|_| std::process::ExitStatus::from_raw(libc::SIGKILL)),
-        )
+        let status = reap(program).map_err(|e| e.to_string())?;
+        if let Some(signal) = status.signal() {
+            // Re-raising would make macOS file a crash report naming latch.
+            if let Some(fd) = signals {
+                let byte = signal as u8;
+                // SAFETY: write reads one byte from a live local.
+                if unsafe { libc::write(fd, (&byte as *const u8).cast(), 1) } != 1 {
+                    return Err(std::io::Error::last_os_error().to_string());
+                }
+            }
+            std::process::exit(128 + signal);
+        }
+        std::process::exit(status.code().unwrap_or(125));
     }
 
     /// Kills the worker's process group: the program, everything it

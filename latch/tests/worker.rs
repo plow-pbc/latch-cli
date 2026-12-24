@@ -574,14 +574,17 @@ fn serve_refuses_to_start_when_the_sandbox_cannot_be_installed() {
     );
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
-fn exec_preserves_signals_and_does_not_confuse_them_with_exit_codes() {
+fn exec_worker_reports_the_program_status_without_crashing_on_macos() {
     use std::os::unix::process::ExitStatusExt;
     let dir = setup();
     for (script, code, signal) in [
         ("exit 139", Some(139), None),
+        #[cfg(target_os = "linux")]
         ("kill -SEGV $$", None, Some(libc::SIGSEGV)),
+        #[cfg(target_os = "macos")]
+        ("kill -KILL $$", Some(128 + libc::SIGKILL), None),
     ] {
         let output = exec_worker(
             Command::new(env!("CARGO_BIN_EXE_latch"))
