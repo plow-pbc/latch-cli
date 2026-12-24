@@ -661,6 +661,24 @@ final class TeamActionsTests {
         #expect(app.teams?.isEmpty == true && app.agents?.isEmpty == true && latch.said.contains("removed a9") && app.teamFailure == nil)
     }
 
+    // Close confirmed while a signed-out start still checks what it needs
+    // takes away the sign-in that start opens.
+    @Test func closeEndsTheSignInOfAStartThatsRunning() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), begun = Gate(), release = Gate()
+        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(team.id, in: team.cwd)
+        runner.missing = .claudeSignIn
+        await app.refreshTeams()
+        runner.checking = { await begun.open(); await release.wait() }
+        let start = Task { await app.setRunning(team, true) }
+        await begun.wait()
+        let close = Task { await app.closeTeam(team, agent: nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        release.open()
+        _ = await (start.value, close.value)
+        #expect(app.setups.isEmpty && app.teams?.isEmpty == true)
+    }
+
     // Removing an agent deletes its credential, which its team's folder
     // linked to, so Give It a Line shows again there; a credential file
     // the owner put in another folder, though it names the same agent, stays.

@@ -75,19 +75,21 @@ final class TeamTerminalTests {
     }
 
     // A lead can exit with its cooks still running, its session then showing
-    // one: the terminal goes, though its attach goes on. A read that fails
-    // says nothing of the lead, so it stays.
+    // one: the terminal goes, though its attach goes on. One read that fails
+    // says nothing of the lead, so it stays; two running, and it can't be told.
     @Test func aTerminalLastsAsLongAsItsLead() async throws {
         let failed = LatchError.unreachable("Busy."), said = Mutex<Result<String, LatchError>>(.failure(failed)), app = try await app()
         let window = show(NSHostingView(rootView: AgentsView().environment(app))), first = try #require(terminals(in: window.contentView).first)
         await waitUntil { self.text(first).contains("attach") }
-        runner.status = { try said.withLock { $0 }.get() }
         let reads = Mutex(0)
+        runner.status = { try reads.withLock { $0 } % 2 == 0 ? #"{"agents":[{"name":"sous","state":"idle"}]}"# : said.withLock { $0 }.get() }
         runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
         await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
         #expect(terminals(in: window.contentView).first === first && first.process.running)
+        runner.status = { try said.withLock { $0 }.get() }
+        await waitUntil(within: .seconds(10)) { app.shownRow?.team?.lead == .unchecked(failed) }
         said.withLock { $0 = .success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#) }
         await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
         #expect(app.shownRow?.team?.state == "Not running")
@@ -461,6 +463,24 @@ final class TeamTerminalTests {
         #expect(!shows(terminal))
     }
 
+    // Details, picked while a team is set up, stays through its row's changes,
+    // until another row is picked.
+    @Test func detailsStaysAsATeamIsSetUp() async throws {
+        let app = try await samson(), window = show(NSHostingView(rootView: AgentsView().environment(app))), setup = try await create(app)
+        app.showsTerminal = false
+        type("good", in: setup)
+        await app.watch(setup, every: .milliseconds(5))
+        await waitUntil { window.layoutIfNeeded(); return app.shownRow?.id == "k9" }
+        try "# plow-agent-uid: u1\n".write(to: runner.folder.appending(path: "Plow/agents/samson/.plow/agent.env"), atomically: true, encoding: .utf8)
+        await app.refreshTeams()
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutIfNeeded()
+        #expect(app.shownRow?.id == "u1" && !app.showsTerminal && terminals(in: window.contentView).isEmpty)
+        app.selectedRow = "u2"
+        #expect(app.showsTerminal)
+        app.attached.values.forEach { $0.hangUp() }
+    }
+
     // A team that went live out of sight, then stopped and started there,
     // shows its new session, not that setup's ended.
     @Test func aSessionThatEndedOutOfSightIsForgotten() async throws {
@@ -549,6 +569,24 @@ final class TeamTerminalTests {
         await app.refreshTeams()
         await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
         #expect(app.setups.isEmpty && terminal.process.running && lines("attached").count == 1)
+        // New Team, next, needs no sign-in of its own.
+        await app.watch(setup)
+        #expect(!app.claudeSignedOut)
+    }
+
+    // Try Again on a start that failed signs in only if that's still needed.
+    @Test func startingAgainSignsInOnlyIfNeeded() async throws {
+        try FileManager.default.createDirectory(at: runner.folder.appending(path: "Plow/agents/samson"), withIntermediateDirectories: true)
+        let app = try await samson(signedOut: true), team = try #require(app.teams?.first)
+        await app.setRunning(team, true)
+        let setup = try #require(app.setups.first)
+        await signIn(setup)
+        type("bad", in: setup)
+        await waitUntil { setup.ended }
+        try Data().write(to: runner.folder.appending(path: "signed-in"))
+        app.runAgain(setup)
+        await waitUntil { app.shownRow?.team?.leadLive == true && app.teamsBusy.isEmpty }
+        #expect(app.setups.isEmpty && !app.claudeSignedOut)
     }
 
     // Quitting asks only while a setup runs with no live team; quit, setup
@@ -599,6 +637,30 @@ final class TeamTerminalTests {
         await update.value
         _ = try await create(app)
         app.endSetups()
+    }
+
+    // A new team given a line as its lead starts, or once it's ready, shows
+    // its new session, never setup's, which the restart ends.
+    @Test(arguments: ["starting", "idle"]) func aNewTeamGivenALineShowsItsNewSession(lead: String) async throws {
+        let latch = TeamActionsTests.Latch()
+        latch.other = "a1"
+        let app = try await samson(client: latch, busy: true), state = runner.folder.appending(path: "lead")
+        try lead.write(to: state, atomically: true, encoding: .utf8)
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), old = try #require(setup.terminal)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups.isEmpty == (lead == "idle"))
+        await waitUntil { window.layoutIfNeeded(); return old.window === window }
+        try "idle".write(to: state, atomically: true, encoding: .utf8)
+        try await app.giveLine(latch.lines[0], to: try #require(app.teams?.first))
+        #expect(app.setups.isEmpty)
+        await waitUntil(within: .seconds(10)) {
+            window.layoutIfNeeded()
+            return self.terminals(in: window.contentView).first.map { $0 !== old && $0.process.running && self.text($0).contains("session") } == true
+        }
+        await waitUntil { !old.process.running }
     }
 
     // A running team given a line restarts, and its row shows its new

@@ -72,12 +72,14 @@ extension AppModel {
         terminal.ended = { [weak self, weak setup] in
             setup?.revealed = true
             // Its team may be live by now: only the session was left.
-            Task { await self?.refreshTeams(); setup?.ended = true }
+            Task { await self?.refreshTeams(); setup?.ended = true; _ = await self?.teamNeeds() }
         }
         (setup.terminal, setup.ended, setup.revealed) = (terminal, false, false)
     }
 
     func runAgain(_ setup: TeamSetup) {
+        // It may have signed in before it failed.
+        if let team = setup.team { close(setup); Task { await setRunning(team, true) }; return }
         do { try run(setup) } catch { teamFailure = TeamFailure(title: "Couldn't start \(setup.name)", error: .from(error)) }
     }
 
@@ -85,6 +87,12 @@ extension AppModel {
     func close(_ setup: TeamSetup) {
         setup.terminal?.hangUp()
         setups.removeAll { $0 == setup }
+    }
+
+    /// Drops the terminal a team's setup made, before its session is ended.
+    func letGo(of team: Team) {
+        if let setup = setup(for: team) { close(setup) }
+        attached.removeValue(forKey: team.id)?.hangUp()
     }
 
     /// Reads the teams again until the setup's is live or its row is closed.
@@ -95,6 +103,8 @@ extension AppModel {
         }
         // Its agent is setup's doing, so not listed yet, here or on a host.
         await refreshAgents()
+        // It may have signed in to Claude.
+        _ = await teamNeeds()
     }
 
     func setup(for team: Team) -> TeamSetup? { setups.first { self.team(in: $0.folder)?.id == team.id } }

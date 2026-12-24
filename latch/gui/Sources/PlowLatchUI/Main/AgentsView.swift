@@ -217,10 +217,10 @@ struct Row: View {
 private struct WithTerminal: ViewModifier {
     var team: Team?
     var setup: TeamSetup?
-    @State private var showsTerminal = true
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
+        @Bindable var app = app
         let setup = setup ?? team.flatMap(app.setup(for:))
         // A restart ends its session: the new one is attached once it's over.
         let live = team.flatMap { $0.leadLive && $0.attachCommand != nil && !app.teamsBusy.contains($0.id) ? $0 : nil }
@@ -229,12 +229,12 @@ private struct WithTerminal: ViewModifier {
             TeamSetupView(setup: setup)
         } else if setup != nil || live != nil {
             VStack(spacing: 0) {
-                Picker("Show", selection: $showsTerminal) {
+                Picker("Show", selection: $app.showsTerminal) {
                     Text("Details").tag(false)
                     Text("Terminal").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
-                if !showsTerminal {
+                if !app.showsTerminal {
                     content
                 } else if let setup {
                     TeamSetupView(setup: setup)
