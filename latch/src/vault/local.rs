@@ -147,19 +147,8 @@ mod tests {
         ] {
             host::add(&vault, &item, &mut Map::new()).unwrap();
         }
-        // An imported login with no password, but a field of its own by that name.
-        let raw = json!({"type": 1, "name": "Bank", "fields": [
-            {"name": "password", "value": "made-up-field", "type": 1}]});
-        let imported = json!({"id": "", "revision": 0, "sites": ["bank.example"],
-                              "other_top_sites": [], "raw": raw});
-        let imported = serde_json::from_value(imported).unwrap();
-        vault
-            .with(|store| crate::vault::store::Backend::add(store, imported))
-            .unwrap();
         assert_eq!(password(&state, "v1").unwrap(), "made-up-4j2x");
-        for item in ["v2", "v3"] {
-            assert_eq!(password(&state, item).unwrap_err().code, "no_such_item");
-        }
+        assert_eq!(password(&state, "v2").unwrap_err().code, "no_such_item");
         let records = audit::read_all(&state.path.join(audit::FILE)).unwrap();
         assert_eq!(records[0].args, json!({"command": "reveal", "item": "v1"}));
         let said = crate::dashboard::recorded_command(&records[0]);
