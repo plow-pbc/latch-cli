@@ -102,7 +102,7 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: app.teamsStarting) { if !app.still { await app.watchStarts() } }
+        .task { if !app.still { await app.watchTeams() } }
     }
 }
 

@@ -201,9 +201,10 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate($0) }, latch: latch) }
 
-    /// `kitchen attach` for the team, for a terminal in the app.
+    /// `kitchen attach` for the team's lead, for a terminal in the app. Unnamed,
+    /// it would show whichever agent was shown last, a cook too.
     func attach(_ team: Team) throws -> TerminalCommand {
-        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "--kitchen-id=\(team.id)"], environment: environment)
+        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "sous", "--kitchen-id=\(team.id)"], environment: environment)
     }
 
     /// Claude's own sign-in, for a terminal in the app.
@@ -215,7 +216,7 @@ nonisolated struct Kitchen: Sendable {
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
     func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
-        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach sous \(id)"
         // With no plow, the shell's `:`, which passes any folder.
         let plow = (try? program("plow")).map { Self.quote($0.path) } ?? ":"
         return try script(!signingIn ? attach : """
