@@ -359,7 +359,8 @@ nonisolated enum Fixtures {
             printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '; exec cat
             """#.utf8).write(to: program)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-        return Kitchen(run: { _ in Data(#"{"kitchens":[]}"#.utf8) }, program: { _ in program }, latch: (program, folder))
+        let claude = try signIn(in: folder, fails: false)
+        return Kitchen(run: { _ in Data(#"{"kitchens":[]}"#.utf8) }, program: { $0 == "claude" ? claude : program }, latch: (program, folder))
     }
     /// A setup at Claude's sign-in, made up; with `fails`, one that didn't work.
     static func signIn(in folder: URL, fails: Bool) throws -> URL {
@@ -852,35 +853,65 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, or none free; a line for a running team.
+            // New Team with a line picked, or none free, or signing in to Claude;
+            // what to expect; a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
             let sheets: [(String, TeamSheet, [AgentLine])] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-new", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-signed-out", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-signing-in", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-sign-in-code", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-sign-in-failed", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-signed-in", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-almost-set", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-almost-set-no-line", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-almost-set-needs-you", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-lines-unread", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-updating", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-line-gone", TeamSheet(home: NSHomeDirectory()), [cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
             for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
-                let app = try await app(Fixtures.trio)
-                app.stage(teams: [])
-                sheet.name = sheet.team == nil ? "research" : ""
-                sheet.wantsLine = true
+                let app = try await app(Fixtures.trio), signs = name.contains("sign")
+                app.stage(teams: [], missing: signs ? .claudeSignIn : nil)
+                sheet.name = sheet.team == nil ? "samson" : ""
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
-                try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
-                                 file: output.appending(path: "\(name)-\(mode).png"))
+                if name.contains("sign-in") || name.contains("signing-in") || name.hasSuffix("signed-in") {
+                    sheet.signInToClaude(app: app)
+                }
+                sheet.signInEnded = name.hasSuffix("failed")
+                sheet.showsSignIn = name.hasSuffix("code")
+                if name.hasSuffix("signed-in") { app.stage(teams: []) }
+                if name.contains("almost") { sheet.setup = TeamSetup(folder: sheet.folder, team: nil, line: lines.first) { scripts } }
+                sheet.setup?.revealed = name.hasSuffix("needs-you")
+                if name.hasSuffix("unread") { (sheet.lines, sheet.error) = (nil, .unreachable("Couldn't reach Plow.")) }
+                if name.hasSuffix("updating") { sheet.error = .unreachable("Plow is updating. Try again when it's done.") }
+                if name.hasSuffix("line-gone") { sheet.line = maple.uid }
+                // Shown as a window in use, its terminal included.
+                try await renderWindow(size: nil, dark: dark, file: output.appending(path: "\(name)-\(mode).png")) { window -> AnyObject? in
+                    let content = NSHostingController(rootView: TeamSheetView(flow: sheet).environment(app))
+                    content.safeAreaRegions = []
+                    window.contentViewController = content
+                    window.titlebarAppearsTransparent = true
+                    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
+                    return nil
+                }
+                sheet.cancelSignIn()
             }
-            // A new team's setup: signing in, over too soon, and in Terminal
-            // instead; a stopped team's start with Claude signed out; quitting.
-            for name in ["setting-up", "setup-ended", "setup-in-terminal", "signing-in", "quit"] {
+            // A new team's setup: starting, its terminal once it may be asking
+            // something, and over too soon; a stopped team's start with Claude
+            // signed out; quitting.
+            for name in ["setting-up", "setup-asks", "setup-ended", "signing-in", "quit"] {
                 let file = output.appending(path: "15-teams-\(name)-\(mode).png"), starts = name == "signing-in"
                 guard wanted(file) else { continue }
                 let app = try await app(Fixtures.trio), folder = starts ? scripts.path : "/Users/morgan/Plow/agents/samson"
-                app.open = { _ in }
                 let team = starts ? Team(id: "432d73888dd4a651", name: "samson", cwd: folder, running: false) : nil
                 app.stage(teams: Fixtures.teams + [team].compactMap { $0 })
-                try app.setUp(folder, starting: team) { try Fixtures.signIn(in: scripts, fails: name == "setup-ended") }
+                let setup = try app.setUp(folder, starting: team) { try Fixtures.signIn(in: scripts, fails: name == "setup-ended") }
                 defer { app.endSetups() }
-                if name == "setup-in-terminal" { await app.openInTerminal(app.setups[0]) }
+                setup.revealed = name == "setup-asks"
                 if name == "quit", let question = app.quitQuestion() {
                     try await renderAlert(question, dark: dark, file: file)
                 } else {
@@ -1257,14 +1288,15 @@ package enum SnapshotRunner {
     }
 
     /// `build` fills the window, returning what must stay alive while it's drawn.
-    private static func renderWindow(size: CGSize, dark: Bool, file: URL, build: (NSWindow) -> AnyObject?) async throws {
+    /// With no `size`, as large as its content.
+    private static func renderWindow(size: CGSize?, dark: Bool, file: URL, build: (NSWindow) -> AnyObject?) async throws {
         guard wanted(file) else { return }
-        let window = StillWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size),
+        let window = StillWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size ?? .zero),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let owner = build(window)
-        window.setFrame(CGRect(origin: CGPoint(x: -4000, y: -4000), size: size), display: true)
+        window.setFrame(CGRect(origin: CGPoint(x: -4000, y: -4000), size: size ?? window.frame.size), display: true)
         // Drawn as the window in use. Key in this app only: the app never
         // comes to the front, and the window is on no display.
         window.makeKeyAndOrderFront(nil)

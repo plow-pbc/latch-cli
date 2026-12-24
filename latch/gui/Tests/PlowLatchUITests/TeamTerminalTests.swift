@@ -41,8 +41,9 @@ final class TeamTerminalTests {
 
     private func text(_ terminal: ProcessTerminal) -> String { String(decoding: terminal.getBufferAsData(), as: UTF8.self) }
 
+    /// The terminals showing in `view`, not one kept back.
     private func terminals(in view: NSView?) -> [ProcessTerminal] {
-        guard let view else { return [] }
+        guard let view, view.alphaValue > 0 else { return [] }
         return (view as? ProcessTerminal).map { [$0] } ?? view.subviews.flatMap(terminals)
     }
 
@@ -74,19 +75,21 @@ final class TeamTerminalTests {
     }
 
     // A lead can exit with its cooks still running, its session then showing
-    // one: the terminal goes, though its attach goes on. A read that fails
-    // says nothing of the lead, so it stays.
+    // one: the terminal goes, though its attach goes on. One read that fails
+    // says nothing of the lead, so it stays; two running, and it can't be told.
     @Test func aTerminalLastsAsLongAsItsLead() async throws {
         let failed = LatchError.unreachable("Busy."), said = Mutex<Result<String, LatchError>>(.failure(failed)), app = try await app()
         let window = show(NSHostingView(rootView: AgentsView().environment(app))), first = try #require(terminals(in: window.contentView).first)
         await waitUntil { self.text(first).contains("attach") }
-        runner.status = { try said.withLock { $0 }.get() }
         let reads = Mutex(0)
+        runner.status = { try reads.withLock { $0 } % 2 == 0 ? #"{"agents":[{"name":"sous","state":"idle"}]}"# : said.withLock { $0 }.get() }
         runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
         await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
         #expect(terminals(in: window.contentView).first === first && first.process.running)
+        runner.status = { try said.withLock { $0 }.get() }
+        await waitUntil(within: .seconds(10)) { app.shownRow?.team?.lead == .unchecked(failed) }
         said.withLock { $0 = .success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#) }
         await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
         #expect(app.shownRow?.team?.state == "Not running")
@@ -191,21 +194,22 @@ final class TeamTerminalTests {
 
     /// Agent Teams, with stand-ins for plow, kitchen and claude in the
     /// test's folder, and samson in it, listed once there and live once
-    /// started; `opened` runs as Terminal would be opened.
-    private func samson(client: any LatchClient = TeamsTests.Agents(), signedOut: Bool = true, opened: @escaping (URL) -> Void = { _ in }) async throws -> AppModel {
+    /// started. With `busy`, setup works away, never quiet, until `go` is there.
+    private func samson(client: any LatchClient = TeamsTests.Agents(), signedOut: Bool = false, busy: Bool = false) async throws -> AppModel {
         let home = runner.folder.path, tools = runner.program.deletingLastPathComponent()
         let real = ["plow", "kitchen", "claude", "codex", "latch", "tmux"].filter { name in ["/usr/bin", "/bin"].contains { FileManager.default.fileExists(atPath: "\($0)/\(name)") } }
         try #require(real.isEmpty, "It would run this Mac's own programs.")
-        try writeTool(tools.appending(path: "claude"), #"echo Paste code; read code; [ "$code" = good ] || { echo Bad code; exit 1; }"#)
-        // What it leaves behind outlasts a hang-up by a second.
+        try writeTool(tools.appending(path: "claude"), #"echo Paste code; read code; [ "$code" = good ] || { echo Bad code; exit 1; }; touch "$HOME/signed-in""#)
         try writeTool(tools.appending(path: "plow"), #"""
             [ $1 = setup ] || exit 0
-            echo "$*" >> "$HOME/setups"; (trap '' HUP; while kill -0 $$; do sleep 0.1; done; sleep 1) 2>/dev/null & claude || exit
+            echo "$*" >> "$HOME/setups"
+            \#(busy ? #"while [ ! -e "$HOME/go" ]; do printf .; sleep 0.1; done"# : "claude || exit")
+            [ ! -e "$HOME/fails" ] || { echo Failed; exit 1; }
             mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach; echo Left
             """#)
         try writeTool(tools.appending(path: "kitchen"), #"case $1 in open) touch "$HOME/started";; attach) echo $$ >> "$HOME/attached"; echo session; while [ -e "$HOME/started" ]; do read -t 1 line && break; done;; esac"#)
         var kitchen = Kitchen(run: { run in
-            if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"idle"}]}"#.utf8) }
+            if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#((try? String(contentsOfFile: "\(home)/lead", encoding: .utf8)) ?? "idle")"}]}"#.utf8) }
             if run.arguments.first == "suspend" { try FileManager.default.removeItem(atPath: "\(home)/started") }
             if run.arguments.first == "open" { try Data().write(to: URL(filePath: "\(home)/started")) }
             let cwd = "\(home)/Plow/agents/samson", there = FileManager.default.fileExists(atPath: cwd), live = FileManager.default.fileExists(atPath: "\(home)/started")
@@ -213,23 +217,210 @@ final class TeamTerminalTests {
         }, program: { tools.appending(path: $0) }, latch: (tools.appending(path: "latch"), runner.folder), scripts: runner.folder)
         kitchen.environment = ["HOME": home, "PATH": "\(tools.path):/usr/bin:/bin"]
         kitchen.credentials = runner.folder.appending(path: "credentials")
-        kitchen.missing = { signedOut ? .claudeSignIn : nil }
+        kitchen.missing = { signedOut && !FileManager.default.fileExists(atPath: "\(home)/signed-in") ? .claudeSignIn : nil }
         let app = AppModel(client: client, kitchen: kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
-        app.open = opened
+        app.open = { Issue.record("opened \($0)") }
         await app.enter(.account(.agents))
         return app
     }
 
-    /// Creates samson in New Team, up to its sign-in.
-    private func create(_ app: AppModel) async throws -> TeamSetup {
+    /// New Team, ready to create samson.
+    private func newTeam(_ app: AppModel) -> TeamSheet {
         let sheet = TeamSheet(home: runner.folder.path)
         sheet.name = "samson"
+        sheet.lines = []
         app.sheet = .team(sheet)
+        return sheet
+    }
+
+    /// Creates samson in New Team, past Continue, up to its first question.
+    private func create(_ app: AppModel, asks: Bool = true) async throws -> TeamSetup {
+        let sheet = newTeam(app)
         await sheet.submit(app: app)
-        #expect(app.sheet == nil && sheet.error == nil)
-        let setup = try #require(app.setups.first)
-        await signIn(setup)
+        #expect(app.sheet == .team(sheet) && sheet.error == nil)
+        let setup = try #require(sheet.setup)
+        app.close(.team(sheet))
+        app.proceed(to: setup)
+        if asks { await signIn(setup) }
         return setup
+    }
+
+    /// Return, or its repeat while held, as the event the app is on.
+    private func returnKey(in window: NSWindow, held: Bool = false) throws -> NSEvent {
+        let key = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: held, keyCode: 36))
+        // Taking it from the app's queue would end the tests' own run loop.
+        NSApp.setValue(key, forKey: "currentEvent")
+        try #require(NSApp.currentEvent === key)
+        return key
+    }
+
+    /// Everything a window says, as VoiceOver reads it.
+    private func said(in window: NSWindow) -> [String] {
+        // SwiftUI makes its accessibility tree only once something asks for it.
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: true, with: "AXEnhancedUserInterface")
+        window.layoutIfNeeded()
+        // Its nodes answer the methods without declaring the protocol.
+        func read(_ element: NSObject, _ name: String) -> Any? {
+            element.responds(to: NSSelectorFromString(name)) ? element.perform(NSSelectorFromString(name))?.takeUnretainedValue() : nil
+        }
+        var stack = [window.contentView as NSObject?].compactMap { $0 }, found: [String] = []
+        while let element = stack.popLast() {
+            found += ["accessibilityLabel", "accessibilityValue"].compactMap { read(element, $0) as? String }
+            stack += read(element, "accessibilityChildren") as? [NSObject] ?? []
+        }
+        return found
+    }
+
+    // Return held from Create never goes on through Continue, nor one held
+    // from before into Create: each takes a press of its own.
+    @Test func aHeldReturnStopsAtEachScreen() async throws {
+        let app = try await samson(busy: true), sheet = newTeam(app)
+        let window = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
+        #expect(try window.performKeyEquivalent(with: returnKey(in: window, held: true)))
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(sheet.setup == nil && !sheet.working)
+        #expect(try window.performKeyEquivalent(with: returnKey(in: window)))
+        await waitUntil { self.said(in: window).contains("You're almost set") }
+        await waitUntil { !sheet.working }
+        for _ in 0..<5 { #expect(try window.performKeyEquivalent(with: returnKey(in: window, held: true))) }
+        #expect(app.sheet == .team(sheet) && app.setups == [sheet.setup])
+        #expect(try window.performKeyEquivalent(with: returnKey(in: window)))
+        #expect(app.sheet == nil && app.shownRow == sheet.setup.map(TeamRow.setup))
+        app.endSetups()
+    }
+
+    // Continue shows Starting, with no terminal to type in, through its
+    // lead's own start; then the team's terminal, with the keyboard, but
+    // without the repeats of a Return held since Continue.
+    @Test func theTerminalShowsAndTakesKeysOnceLive() async throws {
+        let app = try await samson(busy: true), home = runner.folder
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), terminal = try #require(setup.terminal)
+        await waitUntil { self.said(in: window).contains("Starting samson…") }
+        func lead(_ state: String) throws { try state.write(to: home.appending(path: "lead"), atomically: true, encoding: .utf8) }
+        try lead("starting")
+        try Data().write(to: home.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups == [setup] && app.shownRow?.team?.state == "Starting…" && said(in: window).contains("Starting samson…"))
+        #expect(terminals(in: window.contentView).isEmpty)
+        // Slow to start, it may need the person: it shows, for a click.
+        try lead("blocked")
+        await app.refreshTeams()
+        await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
+        #expect(window.firstResponder !== terminal)
+        try lead("idle")
+        await app.refreshTeams()
+        await waitUntil { window.layoutIfNeeded(); return window.firstResponder === terminal }
+        #expect(app.setups.isEmpty)
+        func press(held: Bool) throws { try terminal.screened(returnKey(in: window, held: held)).map(window.sendEvent) }
+        for _ in 0..<5 { try press(held: true) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(terminal.process.running)
+        // The session ends at its first line.
+        try press(held: false)
+        await waitUntil { !terminal.process.running }
+    }
+
+    // Ready while another page shows, the terminal never takes the keyboard:
+    // coming back, the next key isn't for it.
+    @Test func aTeamReadyOutOfSightNeverTakesTheKeyboard() async throws {
+        let app = try await samson(busy: true)
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), terminal = try #require(setup.terminal)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        window.contentView = NSView()
+        await app.refreshTeams()
+        #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9")
+        window.contentView = NSHostingView(rootView: AgentsView().environment(app))
+        await waitUntil { window.layoutIfNeeded(); return terminal.window === window }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.firstResponder !== terminal)
+    }
+
+    // Stopped while its lead still waits, a new team is only stopped, not one
+    // that couldn't start.
+    @Test func stoppingANewTeamDropsItsSetup() async throws {
+        let app = try await samson(busy: true)
+        try "blocked".write(to: runner.folder.appending(path: "lead"), atomically: true, encoding: .utf8)
+        let setup = try await create(app, asks: false)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups == [setup] && app.shownRow?.team?.lead == .waiting)
+        await app.setRunning(try #require(app.shownRow?.team), false)
+        #expect(app.setups.isEmpty && app.shownRow?.team?.state == "Stopped")
+    }
+
+    // Setup kept back shows its terminal as soon as it stops, saying so, or
+    // once it goes quiet, as it does to ask something, without the keyboard.
+    @Test(arguments: [true, false]) func aHiddenSetupShowsWhenItStopsOrMayAsk(stops: Bool) async throws {
+        let app = try await samson(busy: stops)
+        try Data().write(to: runner.folder.appending(path: "fails"))
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), terminal = try #require(setup.terminal)
+        await waitUntil { self.said(in: window).contains("Starting samson…") }
+        #expect(terminals(in: window.contentView).isEmpty)
+        if stops { try Data().write(to: runner.folder.appending(path: "go")) }
+        await waitUntil(within: .seconds(20)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
+        #expect(window.firstResponder !== terminal && text(terminal).contains(stops ? "Failed" : "Paste code"))
+        await waitUntil { setup.ended == stops && self.said(in: window).contains("Couldn't start samson.") == stops }
+        let sheet = newTeam(app)
+        sheet.setup = setup
+        let expecting = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
+        await waitUntil { self.said(in: expecting).contains(stops ? "Couldn't start samson." : "samson may need you. Press Continue.") }
+        let row = show(NSHostingView(rootView: Row(row: .setup(setup))))
+        await waitUntil { self.said(in: row).contains(stops ? "samson, Not running" : "samson, Setting up…") }
+        app.endSetups()
+    }
+
+    // New Team asks for Claude's sign-in only when it's signed out, and then
+    // creates nothing before it: done in its own terminal, with a code, tried
+    // again after one that fails, or called off.
+    @Test func newTeamSignsInToClaudeOnlyWhenSignedOut() async throws {
+        let ask = "Sign in to Claude so this team can start."
+        for signedOut in [false, true] {
+            let app = try await samson(signedOut: signedOut), sheet = newTeam(app)
+            let window = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
+            await waitUntil { self.said(in: window).contains("New Team") }
+            #expect(said(in: window).contains(ask) == signedOut)
+            guard signedOut else { continue }
+            await sheet.submit(app: app)
+            #expect(sheet.setup == nil && app.setups.isEmpty)
+            func signIn(_ code: String) async throws {
+                sheet.signInToClaude(app: app)
+                let terminal = try #require(sheet.signIn)
+                await waitUntil { self.text(terminal).contains("Paste code") }
+                #expect(terminals(in: window.contentView).isEmpty)
+                sheet.showsSignIn = true
+                await waitUntil { window.layoutIfNeeded(); return window.firstResponder === terminal }
+                terminal.process.send(data: Array("\(code)\n".utf8)[...])
+            }
+            try await signIn("bad")
+            await waitUntil { sheet.signInEnded && self.said(in: window).contains("Couldn't sign in to Claude.") }
+            sheet.signInToClaude(app: app)
+            let group = try #require(sheet.signIn).process.shellPid
+            sheet.cancelSignIn()
+            await waitUntil { kill(-group, 0) != 0 && self.said(in: window).contains(ask) }
+            // A check that fails says nothing of the sign-in, which goes on.
+            sheet.signInToClaude(app: app)
+            let going = try #require(sheet.signIn)
+            app.stage(teams: [], missing: .tools)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(going.process.running && !said(in: window).contains("Signed in to Claude."))
+            app.stage(teams: [], missing: .claudeSignIn)
+            sheet.cancelSignIn()
+            try await signIn("good")
+            await waitUntil { !app.claudeSignedOut && self.said(in: window).contains("Signed in to Claude.") }
+            // Signed out again, it isn't still signing in.
+            app.stage(teams: [], missing: .claudeSignIn)
+            await waitUntil { self.said(in: window).contains("Couldn't sign in to Claude.") }
+            await sheet.submit(app: app)
+            #expect(sheet.setup != nil && !said(in: window).contains(ask))
+            app.endSetups()
+        }
     }
 
     private func signIn(_ setup: TeamSetup) async { await waitUntil { setup.terminal.map(self.text)?.contains("Paste code") == true } }
@@ -270,6 +461,24 @@ final class TeamTerminalTests {
         app.selectedRow = "k9"
         await waitUntil { self.lines("attached").count == 2 }
         #expect(!shows(terminal))
+    }
+
+    // Details, picked while a team is set up, stays through its row's changes,
+    // until another row is picked.
+    @Test func detailsStaysAsATeamIsSetUp() async throws {
+        let app = try await samson(), window = show(NSHostingView(rootView: AgentsView().environment(app))), setup = try await create(app)
+        app.showsTerminal = false
+        type("good", in: setup)
+        await app.watch(setup, every: .milliseconds(5))
+        await waitUntil { window.layoutIfNeeded(); return app.shownRow?.id == "k9" }
+        try "# plow-agent-uid: u1\n".write(to: runner.folder.appending(path: "Plow/agents/samson/.plow/agent.env"), atomically: true, encoding: .utf8)
+        await app.refreshTeams()
+        try await Task.sleep(for: .milliseconds(300))
+        window.layoutIfNeeded()
+        #expect(app.shownRow?.id == "u1" && !app.showsTerminal && terminals(in: window.contentView).isEmpty)
+        app.selectedRow = "u2"
+        #expect(app.showsTerminal)
+        app.attached.values.forEach { $0.hangUp() }
     }
 
     // A team that went live out of sight, then stopped and started there,
@@ -335,50 +544,21 @@ final class TeamTerminalTests {
         app.selectedRow = "u2"
         #expect(try await create(app) == setup && app.shownRow == .setup(setup) && lines("setups").count == 1)
         type("bad", in: setup)
-        await waitUntil { setup.state == .ended }
+        await waitUntil { setup.ended }
         #expect(setup.terminal.map(text)?.contains("Bad code") == true && app.quitQuestion() == nil && app.shownRow == .setup(setup))
         app.runAgain(setup)
         await signIn(setup)
-        #expect(setup.state == .here && lines("setups").count == 2 && Set(lines("setups")).count == 1)
+        #expect(!setup.ended && lines("setups").count == 2 && Set(lines("setups")).count == 1)
         type("bad", in: setup)
-        await waitUntil { setup.state == .ended }
+        await waitUntil { setup.ended }
         app.close(setup)
         #expect(app.setups.isEmpty && app.shownRow?.id == "u2")
-    }
-
-    // Open in Terminal opens the same setup only once all of Plow's own has
-    // gone, then waits for the team, whose terminal then attaches.
-    @Test func openInTerminalStopsPlowsOwnSetupFirst() async throws {
-        var left: [Int32] = [], group: pid_t = 0, script: URL?
-        let app = try await samson { left.append(kill(-group, 0)); script = $0 }
-        let window = show(NSHostingView(rootView: AgentsView().environment(app))), setup = try await create(app)
-        group = try #require(setup.terminal).process.shellPid
-        try #require(group > 0 && kill(-group, 0) == 0)
-        await app.openInTerminal(setup)
-        #expect(left == [-1] && setup.state == .inTerminal && app.quitQuestion() == nil)
-        #expect(try String(contentsOf: #require(script), encoding: .utf8).contains(" setup --folder='\(setup.folder)' "))
-        try FileManager.default.createDirectory(atPath: setup.folder, withIntermediateDirectories: true)
-        try Data().write(to: runner.folder.appending(path: "started"))
-        await app.refreshTeams()
-        await waitUntil { window.layoutIfNeeded(); return self.lines("attached").count == 1 }
-        #expect(app.setups.isEmpty && lines("setups").count == 1)
-    }
-
-    // Closed, or run again, while Plow's own stops, it doesn't open Terminal.
-    @Test(arguments: [false, true]) func openInTerminalCanBeCalledOff(byClosing: Bool) async throws {
-        let app = try await samson { Issue.record("opened \($0)") }, setup = try await create(app)
-        let opening = Task.immediate { await app.openInTerminal(setup) }
-        #expect(setup.state == .inTerminal)
-        if byClosing { app.close(setup) } else { app.runAgain(setup) }
-        await opening.value
-        #expect(app.setups == (byClosing ? [] : [setup]) && setup.state == (byClosing ? .inTerminal : .here))
-        app.endSetups()
     }
 
     // With Claude signed out, Start signs in and starts in the team's row.
     @Test func aSignedOutStartRunsInTheTeamsRow() async throws {
         try FileManager.default.createDirectory(at: runner.folder.appending(path: "Plow/agents/samson"), withIntermediateDirectories: true)
-        let app = try await samson(), team = try #require(app.teams?.first)
+        let app = try await samson(signedOut: true), team = try #require(app.teams?.first)
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         await app.setRunning(team, true)
         let setup = try #require(app.setups.first), terminal = try #require(setup.terminal)
@@ -389,6 +569,24 @@ final class TeamTerminalTests {
         await app.refreshTeams()
         await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
         #expect(app.setups.isEmpty && terminal.process.running && lines("attached").count == 1)
+        // New Team, next, needs no sign-in of its own.
+        await app.watch(setup)
+        #expect(!app.claudeSignedOut)
+    }
+
+    // Try Again on a start that failed signs in only if that's still needed.
+    @Test func startingAgainSignsInOnlyIfNeeded() async throws {
+        try FileManager.default.createDirectory(at: runner.folder.appending(path: "Plow/agents/samson"), withIntermediateDirectories: true)
+        let app = try await samson(signedOut: true), team = try #require(app.teams?.first)
+        await app.setRunning(team, true)
+        let setup = try #require(app.setups.first)
+        await signIn(setup)
+        type("bad", in: setup)
+        await waitUntil { setup.ended }
+        try Data().write(to: runner.folder.appending(path: "signed-in"))
+        app.runAgain(setup)
+        await waitUntil { app.shownRow?.team?.leadLive == true && app.teamsBusy.isEmpty }
+        #expect(app.setups.isEmpty && !app.claudeSignedOut)
     }
 
     // Quitting asks only while a setup runs with no live team; quit, setup
@@ -427,13 +625,11 @@ final class TeamTerminalTests {
     // An update quits Plow without asking once it's downloaded, so none
     // starts meanwhile.
     @Test func noSetupStartsDuringAnUpdate() async throws {
-        let latch = UpdatingClient(), app = try await samson(client: latch), sheet = TeamSheet(home: runner.folder.path)
+        let latch = UpdatingClient(), app = try await samson(client: latch), sheet = newTeam(app)
         let begun = Gate(), release = Gate()
         latch.updating = { await begun.open(); await release.wait() }
         let update = Task { await app.installUpdate() }
         await begun.wait()
-        sheet.name = "samson"
-        app.sheet = .team(sheet)
         await sheet.submit(app: app)
         #expect(app.setups.isEmpty && sheet.error?.message == "Plow is updating. Try again when it's done." && app.sheet == .team(sheet))
         app.endSetups()
@@ -443,6 +639,30 @@ final class TeamTerminalTests {
         app.endSetups()
     }
 
+    // A new team given a line as its lead starts, or once it's ready, shows
+    // its new session, never setup's, which the restart ends.
+    @Test(arguments: ["starting", "idle"]) func aNewTeamGivenALineShowsItsNewSession(lead: String) async throws {
+        let latch = TeamActionsTests.Latch()
+        latch.other = "a1"
+        let app = try await samson(client: latch, busy: true), state = runner.folder.appending(path: "lead")
+        try lead.write(to: state, atomically: true, encoding: .utf8)
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), old = try #require(setup.terminal)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups.isEmpty == (lead == "idle"))
+        await waitUntil { window.layoutIfNeeded(); return old.window === window }
+        try "idle".write(to: state, atomically: true, encoding: .utf8)
+        try await app.giveLine(latch.lines[0], to: try #require(app.teams?.first))
+        #expect(app.setups.isEmpty)
+        await waitUntil(within: .seconds(10)) {
+            window.layoutIfNeeded()
+            return self.terminals(in: window.contentView).first.map { $0 !== old && $0.process.running && self.text($0).contains("session") } == true
+        }
+        await waitUntil { !old.process.running }
+    }
+
     // A running team given a line restarts, and its row shows its new
     // session, not that the old one ended; nothing opens Terminal.
     @Test func aTeamGivenALineShowsItsNewSession() async throws {
@@ -450,7 +670,7 @@ final class TeamTerminalTests {
         try FileManager.default.createDirectory(at: cwd, withIntermediateDirectories: true)
         try Data().write(to: runner.folder.appending(path: "started"))
         latch.other = "a1"
-        let app = try await samson(client: latch, signedOut: false) { Issue.record("opened \($0)") }
+        let app = try await samson(client: latch)
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         app.selectedRow = "k9"
         await waitUntil { window.layoutIfNeeded(); return self.lines("attached").count == 1 }

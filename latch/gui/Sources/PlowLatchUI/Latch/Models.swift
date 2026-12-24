@@ -265,6 +265,8 @@ nonisolated struct AgentLine: Decodable, Equatable, Identifiable {
     var available: Bool
 
     var id: String { uid }
+    /// Its number, as people write it.
+    @MainActor var phone: String { PhoneNumber(number)?.formatted() ?? number }
 }
 
 /// `latch vault list`: a host's vault items, never their secrets.

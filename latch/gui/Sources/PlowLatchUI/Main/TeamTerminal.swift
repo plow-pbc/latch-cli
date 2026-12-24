@@ -20,6 +20,12 @@ final class ProcessTerminal: TerminalView {
     /// Where text the program copies goes.
     var pasteboard = NSPasteboard.general
     private var keys: Any?
+    /// To take the keyboard once it's in a window.
+    private var wantsKeys = false
+    /// Drops the repeats of a key still held from before it had the keyboard.
+    private var dropsRepeats = false
+    private let began = Date.now
+    private var lastSaid = Date.now
 
     init(_ command: TerminalCommand) {
         super.init(frame: CGRect(x: 0, y: 0, width: 640, height: 400), font: .monospacedSystemFont(ofSize: 12, weight: .regular))
@@ -96,18 +102,24 @@ final class ProcessTerminal: TerminalView {
         if group > 0 { kill(-group, SIGHUP) }
     }
 
-    /// `hangUp`, returning once all of it has gone, made to after 5 seconds.
-    func hungUp() async {
-        let group = process.shellPid
-        hangUp()
-        guard group > 0 else { return }
-        for _ in 0..<100 where kill(-group, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
-        if kill(-group, 0) == 0 { kill(-group, SIGKILL) }
+    /// Whether what it runs may be asking something: it's quiet, as work with
+    /// a spinner never is, or has gone on too long.
+    var mayAsk: Bool { lastSaid.timeIntervalSinceNow < -4 || began.timeIntervalSinceNow < -60 }
+
+    /// Only a click or `takeKeys` gives it the keyboard: neither its window
+    /// opening nor Tab may leave the next key going to a live agent.
+    override var canBecomeKeyView: Bool { false }
+
+    func takeKeys() {
+        (wantsKeys, dropsRepeats) = (window == nil, true)
+        window?.makeFirstResponder(self)
     }
 
-    /// Only a click gives it the keyboard: neither its window opening nor
-    /// Tab may leave the next key going to a live agent.
-    override var canBecomeKeyView: Bool { false }
+    /// Moved from setup's view to its team's, it keeps the keyboard.
+    override func viewWillMove(toWindow new: NSWindow?) {
+        if new == nil, window?.firstResponder === self { wantsKeys = true }
+        super.viewWillMove(toWindow: new)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -116,19 +128,29 @@ final class ProcessTerminal: TerminalView {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         guard let window else {
             // Moved to another row, it may be a moment before it's in the window again.
-            Task { try? await Task.sleep(for: .milliseconds(500)); if self.window == nil { left?() } }
+            Task { try? await Task.sleep(for: .milliseconds(500)); if self.window == nil { wantsKeys = false; left?() } }
             return
         }
         NotificationCenter.default.addObserver(self, selector: #selector(takeSize), name: NSWindow.didBecomeKeyNotification, object: window)
-        // Shift-Return is a new line, as Claude reads Escape then Return.
-        // SwiftTerm sends a plain Return, and its `keyDown` isn't open to
-        // overriding, so it's caught on its way in.
+        // SwiftTerm's `keyDown` isn't open to overriding, so keys are caught
+        // on their way in.
         keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, event.window === self.window, self.window?.firstResponder === self, !hasMarkedText(), event.keyCode == 36,
-                  event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift else { return event }
-            process.send(data: [0x1B, 0x0D])
-            return nil
+            guard let self, event.window === self.window else { return event }
+            return screened(event)
         }
+        if wantsKeys { takeKeys() }
+    }
+
+    /// `event`, unless it's taken care of here.
+    func screened(_ event: NSEvent) -> NSEvent? {
+        guard window?.firstResponder === self else { return event }
+        if dropsRepeats, event.isARepeat { return nil }
+        dropsRepeats = false
+        // Shift-Return is a new line, as Claude reads Escape then Return;
+        // SwiftTerm sends a plain Return.
+        guard !hasMarkedText(), event.keyCode == 36, event.modifierFlags.intersection([.shift, .control, .option, .command]) == .shift else { return event }
+        process.send(data: [0x1B, 0x0D])
+        return nil
     }
 
     /// tmux sizes a session shown in several terminals for the one last used,
@@ -172,7 +194,10 @@ extension ProcessTerminal: @preconcurrency LocalProcessDelegate {
         ended()
     }
     func processFailedToStart(_ source: LocalProcess, error: LocalProcessError) { ended() }
-    func dataReceived(slice: ArraySlice<UInt8>) { feed(byteArray: slice) }
+    func dataReceived(slice: ArraySlice<UInt8>) {
+        lastSaid = .now
+        feed(byteArray: slice)
+    }
     func getWindowSize() -> winsize {
         winsize(ws_row: UInt16(terminalDimensions.rows), ws_col: UInt16(terminalDimensions.cols), ws_xpixel: 0, ws_ypixel: 0)
     }
