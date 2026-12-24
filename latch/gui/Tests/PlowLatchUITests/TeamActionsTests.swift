@@ -207,7 +207,7 @@ final class TeamActionsTests {
             """#, "own latch/latch": "", "own latch/plow": "echo another"].merging(tools.map { ($0, "") }) { $1 })
         let found = ["", "/it's kitchens"].map { folder + $0 } + [""] + (["own latch/latch"] + tools).map { "\(folder)/\($0)" } + [""]
         let asked: [String] = found + ["setup", "--folder=\(sheet.parent)/\(name)", "--name=\(name)", line.map { "--line=\($0)" } ?? "--no-line",
-                               "--latch-state-dir=\(folder)/it's state", "--credentials-dir=\(folder)/its $(id) \"store\"", "--yes", "--tools-as-is"]
+                               "--latch-state-dir=\(folder)/it's state", "--credentials-dir=\(folder)/its $(id) \"store\"", "--tools-as-is"]
         #expect(given == asked.map { "\($0)\0" }.joined())
     }
 

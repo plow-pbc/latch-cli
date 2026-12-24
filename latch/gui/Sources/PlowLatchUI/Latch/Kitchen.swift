@@ -222,13 +222,14 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// A script for Terminal: `plow setup` for a new team in `folder`, named
-    /// after it, its lead on the line with uid `line`, or on none.
+    /// after it, its lead on the line with uid `line`, or on none. With one,
+    /// and no `--yes`, setup says what comes next and waits for Return.
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         return try script("""
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
-        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --tools-as-is
         """)
     }
 
