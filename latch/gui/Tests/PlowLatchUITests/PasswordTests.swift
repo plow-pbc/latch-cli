@@ -22,7 +22,7 @@ struct PasswordTests {
         reveal.show(item, with: reader, until: { try await Task.sleep(for: .seconds(600)) }, focused: { true })
         await waitUntil { reveal.state == .shown("secret of v1") }
         #expect(asked == 2)
-        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: nil)
+        NSWindow().resignKey()
         #expect(reveal.state == .hidden)
         // The focus went elsewhere before the read finished.
         var looked = false
