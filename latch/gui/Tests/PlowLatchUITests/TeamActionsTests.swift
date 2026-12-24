@@ -183,7 +183,7 @@ final class TeamActionsTests {
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]] && opened.isEmpty)
         app.openInTerminal(try #require(app.teams?.first))
-        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
+        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach sous --kitchen-id='t9'\n"))
     }
 
     // New Team is `plow setup`, given the folder, name and line
@@ -249,7 +249,7 @@ final class TeamActionsTests {
         programs["app's/plow"] = then.plow.map { "\(log); \($0)" }
         do { _ = try await ran(programs) } catch { said = LatchError.from(error).details }
         let checked = then.claude == "exit 1" || then.plow == nil ? "" : "plow check-latch --team \(team.cwd)\n"
-        let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach --kitchen-id=t'1\n" : ""
+        let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach sous --kitchen-id=t'1\n" : ""
         #expect(try said == then.refusal && String(contentsOfFile: calls, encoding: .utf8) == "claude auth login\n" + checked + started)
         // Signed in since, Start is kitchen's own.
         runner.missing = nil

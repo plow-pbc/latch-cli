@@ -47,7 +47,7 @@ final class TeamTerminalTests {
     }
 
     /// Agent Teams, on a kitchen whose `attach` is a script.
-    private func app(attach: String = "echo $2; exec cat") async throws -> AppModel {
+    private func app(attach: String = "echo $*; exec cat") async throws -> AppModel {
         try writeTool(runner.program, attach)
         let app = AppModel(client: TeamsTests.Agents(), kitchen: runner.kitchen, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         await app.enter(.account(.agents))
@@ -66,10 +66,31 @@ final class TeamTerminalTests {
         app.stage(teams: try #require(app.teams) + [Team(id: "k0", name: "scout", cwd: "/s", running: true, attachCommand: "a", agentUID: "u3")])
         await waitUntil { shows("k0") && !first.process.running }
         #expect(Set(app.rows.map(\.place)) == [.thisMac, .cloud, .other])
+        #expect(text(try #require(terminals(in: window.contentView).first)).contains("attach sous"))
         for row in app.rows where row.team?.running != true {
             app.selectedRow = row.id
             await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
         }
+    }
+
+    // A lead can exit with its cooks still running, its session then showing
+    // one: the terminal goes, though its attach goes on. A read that fails
+    // says nothing of the lead, so it stays.
+    @Test func aTerminalLastsAsLongAsItsLead() async throws {
+        let failed = LatchError.unreachable("Busy."), said = Mutex<Result<String, LatchError>>(.failure(failed)), app = try await app()
+        let window = show(NSHostingView(rootView: AgentsView().environment(app))), first = try #require(terminals(in: window.contentView).first)
+        await waitUntil { self.text(first).contains("attach") }
+        runner.status = { try said.withLock { $0 }.get() }
+        let reads = Mutex(0)
+        runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
+        let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
+        defer { watch.cancel() }
+        await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
+        #expect(terminals(in: window.contentView).first === first && first.process.running)
+        said.withLock { $0 = .success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#) }
+        await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
+        #expect(app.shownRow?.team?.state == "Not running")
+        await waitUntil { !first.process.running }
     }
 
     // Kitchen calls a lead that just exited starting until it sees its

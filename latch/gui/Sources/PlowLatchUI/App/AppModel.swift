@@ -905,18 +905,24 @@ final class AppModel {
     /// dismissed.
     var teamFailure: TeamFailure?
 
-    func refreshTeams() async {
+    /// A failed read says nothing of a lead that was live, so that's kept; so
+    /// is the list with `keeping`, for a read that follows no change.
+    func refreshTeams(keeping: Bool = false) async {
         guard let kitchen else { return }
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
         case var .success(listed)?:
-            for i in listed.indices where listed[i].lead == .starting && teamsEnding.contains(listed[i].id) {
-                listed[i].lead = teams?.first { $0.id == listed[i].id }?.lead ?? .starting
+            for i in listed.indices {
+                guard let last = teams?.first(where: { $0.id == listed[i].id }) else { continue }
+                switch listed[i].lead {
+                case .starting where teamsEnding.contains(last.id), .unchecked where last.leadLive: listed[i].lead = last.lead
+                default: break
+                }
             }
             (teams, teamsError) = (listed, nil)
             handOver()
         // What kitchen said before may no longer hold, as after a stop.
-        case let .failure(error)?: (teams, teamsError) = (nil, error)
+        case let .failure(error)?: (teams, teamsError) = (keeping ? teams : nil, error)
         }
     }
 
@@ -932,15 +938,10 @@ final class AppModel {
         await refreshTeams()
     }
 
-    var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
-
-    /// Reads the teams again until none is starting or waiting, as Agent
-    /// Teams does while it shows.
-    func watchStarts(every wait: Duration = .seconds(5)) async {
-        while teamsStarting {
-            guard (try? await Task.sleep(for: wait)) != nil else { return }
-            await refreshTeams()
-        }
+    /// Reads the teams again and again, as Agent Teams does while it shows: a
+    /// lead can exit with its session going on, showing one of its cooks.
+    func watchTeams(every wait: Duration = .seconds(5)) async {
+        while (try? await Task.sleep(for: wait)) != nil { await refreshTeams(keeping: true) }
     }
 
     /// Starts a stopped team, or stops a running one; then the teams are

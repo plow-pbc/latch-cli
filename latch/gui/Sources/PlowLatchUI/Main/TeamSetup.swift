@@ -98,7 +98,7 @@ extension AppModel {
     func watch(_ setup: TeamSetup, every wait: Duration = .seconds(5)) async {
         while setups.contains(setup) {
             guard (try? await Task.sleep(for: wait)) != nil else { return }
-            await refreshTeams()
+            await refreshTeams(keeping: true)
         }
         // Its agent is setup's doing, so not listed yet, here or on a host.
         await refreshAgents()
