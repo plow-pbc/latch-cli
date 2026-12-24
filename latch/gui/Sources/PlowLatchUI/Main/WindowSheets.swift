@@ -70,7 +70,7 @@ enum Confirmation: Equatable {
     }
 
     /// `phone` with no-break spaces and hyphens, so it stays on one line.
-    private static func unbroken(_ phone: String) -> String {
+    static func unbroken(_ phone: String) -> String {
         phone.replacing(" ", with: "\u{A0}").replacing("-", with: "\u{2011}")
     }
 

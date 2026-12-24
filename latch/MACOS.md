@@ -223,14 +223,15 @@ Retry. A latch built from a checkout installs none of them.
 
 `latch clis check` says what a team still lacks: those tools, a new enough Claude
 Code, or its sign-in. Agent Teams, Start and New Team go by it, on any build.
-Signed out stops none of them: New Team is `plow setup`, which signs in to
-Claude itself, and Start is Claude's sign-in, then the team. Both run in the
+New Team signs in to Claude first, if need be, with `claude auth login` in its
+sheet, then runs `plow setup --yes` behind what to expect. Signed out doesn't
+stop Start, which is Claude's sign-in, then the team. Setup and Start run in the
 window, in a terminal the app holds, so they go on while another page shows.
-Setup's row is there before `kitchen ls` lists its team. Once the team is live,
-that terminal, where setup ends by attaching, is the team's, with no second
-attach. Open in Terminal hangs up on all that runs there, then starts the same
-script in Terminal. Quitting meanwhile asks first, then hangs up as closing a
-Terminal window does.
+Setup's row is there before `kitchen ls` lists its team; it shows Starting, and
+its terminal only once that stops, goes quiet for 4 seconds (it may be asking
+something) or has run for a minute. Once the team is live, that terminal, where
+setup ends by attaching, is the team's, with no second attach. Quitting
+meanwhile asks first, then hangs up as closing a Terminal window does.
 
 - `kitchen` or `plow` missing from `~/.local/bin` is installed by its
   release's `install.sh` (plow's with `--no-setup`, editing no shell

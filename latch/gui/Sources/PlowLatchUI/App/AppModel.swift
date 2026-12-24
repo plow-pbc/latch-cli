@@ -1028,6 +1028,8 @@ final class AppModel {
     /// What of that stops a team, as a signed-out Claude doesn't (`start`).
     var teamsMissing: Kitchen.Missing? { lastCheck == .claudeSignIn ? nil : lastCheck }
 
+    var claudeSignedOut: Bool { lastCheck == .claudeSignIn }
+
     /// What this Mac lacks for a team to start, if anything, checked again. A
     /// check that fails counts as not set up; one that's cancelled changes
     /// nothing.

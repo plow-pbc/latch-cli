@@ -80,7 +80,14 @@ struct AgentsView: View {
                         switch row {
                         case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
                         case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).modifier(WithTerminal(team: team)).id(row.id)
-                        case let .setup(setup): TeamSetupView(setup: setup).id(row.id)
+                        case let .setup(setup):
+                            Form {
+                                Section("Team on this Mac") {
+                                    LabeledContent("Name", value: setup.name)
+                                    LabeledContent("Folder", value: (setup.folder as NSString).abbreviatingWithTildeInPath)
+                                }
+                            }
+                            .formStyle(.grouped).modifier(WithTerminal(setup: setup)).id(row.id)
                         }
                     }
                 case .listing:
@@ -189,6 +196,9 @@ struct Row: View {
                     Text(name).lineLimit(1)
                     Spacer(minLength: 0)
                     if let team = row.team { TeamState(team: team).font(.caption).fixedSize() }
+                    if case let .setup(setup) = row {
+                        Text(setup.ended ? "Not running" : "Setting up…").font(.caption).foregroundStyle(.secondary).fixedSize()
+                    }
                 }
                 if let under {
                     Text(under).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
@@ -204,24 +214,31 @@ struct Row: View {
 }
 
 /// A row's details and, for a team on this Mac with a session to show, its
-/// terminal, a tab away; or its start with Claude signed out, while that runs.
+/// terminal, a tab away; or its setup or start in the app, while that runs.
 private struct WithTerminal: ViewModifier {
     var team: Team?
+    var setup: TeamSetup?
     @State private var showsTerminal = true
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
-        if let team, let setup = app.setup(for: team) {
-            TeamSetupView(setup: setup)
+        let setup = setup ?? team.flatMap(app.setup(for:))
         // A restart ends its session: the new one is attached once it's over.
-        } else if let team, team.leadLive, team.attachCommand != nil, !app.teamsBusy.contains(team.id), let kitchen = app.kitchen {
+        let live = team.flatMap { $0.leadLive && $0.attachCommand != nil && !app.teamsBusy.contains($0.id) ? $0 : nil }
+        if setup != nil || live != nil {
             VStack(spacing: 0) {
                 Picker("Show", selection: $showsTerminal) {
                     Text("Details").tag(false)
                     Text("Terminal").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
-                if showsTerminal { TeamTerminal(team: team, kitchen: kitchen).id(team.id) } else { content }
+                if !showsTerminal {
+                    content
+                } else if let setup {
+                    TeamSetupView(setup: setup)
+                } else if let live, let kitchen = app.kitchen {
+                    TeamTerminal(team: live, kitchen: kitchen).id(live.id)
+                }
             }
         } else {
             content

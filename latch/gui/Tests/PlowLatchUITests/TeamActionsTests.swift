@@ -115,11 +115,11 @@ final class TeamActionsTests {
     deinit { try? FileManager.default.removeItem(atPath: folder) }
 
     /// The script the app's terminal ran, once it has ended there with no
-    /// program found, as Terminal would be given it.
+    /// program found, written again.
     private func inTerminal() async throws {
         let setup = try #require(app.setups.first)
-        await waitUntil { setup.state == .ended }
-        await app.openInTerminal(setup)
+        await waitUntil { setup.ended }
+        opened.append(try setup.script())
     }
 
     /// The script Terminal was given, read once.
@@ -195,7 +195,7 @@ final class TeamActionsTests {
         runner.at["plow"] = "\(folder)/app's/plow"
         let sheet = TeamSheet(home: "\(folder)/a $(id) 'home'")
         await sheet.load(app: app)
-        (sheet.name, sheet.wantsLine) = (name, line != nil)
+        (sheet.name, sheet.line) = (name, line)
         await sheet.submit(app: app)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
         try await inTerminal()
@@ -217,8 +217,9 @@ final class TeamActionsTests {
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
         app.sheet = .team(sheet)
+        await sheet.load(app: app)
         await sheet.submit(app: app)
-        #expect(sheet.error != nil && app.sheet == .team(sheet) && app.setups.isEmpty)
+        #expect(sheet.error != nil && sheet.setup == nil && app.sheet == .team(sheet) && app.setups.isEmpty)
     }
 
     // With Claude signed out, which the page doesn't say, Start and a line's
@@ -339,16 +340,18 @@ final class TeamActionsTests {
         }
     }
 
-    // No free line: the sheet says so and can't give one, only a team
-    // without. A name is one folder in the one chosen, never a path out of it.
+    // New Team takes the first free line; with none free, it makes a team
+    // without, but not before the lines are read. A name is one folder in
+    // ~/Plow/agents, never a path out of it.
     @Test func noFreeLineOrABadNameOpensNothing() async throws {
+        let sheet = TeamSheet(home: folder), another = TeamSheet(home: folder)
+        await another.load(app: app)
+        #expect(another.line == "ln_1")
         latch.lines.removeAll()
-        let sheet = TeamSheet(home: folder)
-        (sheet.name, sheet.wantsLine) = ("research", true)
+        sheet.name = "research"
+        #expect(!sheet.ready)
         await sheet.load(app: app)
-        #expect(sheet.lines == [] && !sheet.ready)
-        sheet.wantsLine = false
-        #expect(sheet.ready)
+        #expect(sheet.lines == [] && sheet.line == nil && sheet.ready)
         for name in ["../research", "a/b", "..", " "] {
             sheet.name = name
             await sheet.submit(app: app)
@@ -376,7 +379,6 @@ final class TeamActionsTests {
         runner.missing = .tools
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
-        sheet.wantsLine = true
         await sheet.load(app: app)
         await sheet.submit(app: app)
         // Said where Agent Teams says it, from the same check.
@@ -390,7 +392,7 @@ final class TeamActionsTests {
         #expect(sheet.line == nil)
         runner.missing = nil
         await sheet.load(app: app, again: true)
-        #expect(await app.teamNeeds() == nil && sheet.line == nil && !sheet.ready)
+        #expect(await app.teamNeeds() == nil && sheet.line == nil)
         sheet.line = "ln_3"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         await sheet.submit(app: app)
@@ -508,8 +510,9 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: sheet.folder, withIntermediateDirectories: true)
         runner.add("t1", in: sheet.folder)
         await app.refreshTeams()
+        await sheet.load(app: app)
         await sheet.submit(app: app)
-        #expect(sheet.error == .unreachable("\(sheet.folder) already has a team. Choose a different name or folder."))
+        #expect(sheet.error == .unreachable("\(sheet.folder) already has a team. Choose a different name."))
         #expect(opened.isEmpty && app.setups.isEmpty)
     }
 

@@ -82,7 +82,7 @@ nonisolated struct Kitchen: Sendable {
         /// kitchen, plow or tmux.
         case tools
         case claude
-        /// Claude Code isn't signed in: Terminal does that, then starts the team.
+        /// Claude Code isn't signed in: New Team does that, or a team's start.
         case claudeSignIn = "claude_sign_in"
     }
 
@@ -206,6 +206,11 @@ nonisolated struct Kitchen: Sendable {
         TerminalCommand(program: try program("kitchen"), arguments: ["attach", "--kitchen-id=\(team.id)"], environment: environment)
     }
 
+    /// Claude's own sign-in, for a terminal in the app.
+    func claudeSignIn() throws -> TerminalCommand {
+        TerminalCommand(program: try program("claude"), arguments: ["auth", "login"], environment: environment)
+    }
+
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
@@ -221,7 +226,7 @@ nonisolated struct Kitchen: Sendable {
         """)
     }
 
-    /// A script for Terminal: `plow setup` for a new team in `folder`, named
+    /// A script for the app's terminal: `plow setup` for a new team in `folder`, named
     /// after it, its lead on the line with uid `line`, or on none.
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.
