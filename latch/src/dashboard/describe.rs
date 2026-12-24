@@ -228,7 +228,7 @@ pub fn refused(op: &str, code: &str, message: &str) -> Finished {
 }
 
 /// For a vault record with `read`, which no request can put there.
-const PASSWORD_READ: &str = "Password read by Plow";
+const PASSWORD_READ: &str = "You unlocked a password in Plow";
 
 /// The command a call ran, as people read it: `latch KIND COMMAND`, on one
 /// line. The board's detail shows it, and `latch audit` gives it as each

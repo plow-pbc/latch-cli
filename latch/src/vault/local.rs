@@ -155,7 +155,7 @@ mod tests {
         assert_eq!(records[0].args, kept);
         let on_board = crate::dashboard::recorded(&records[0], "host").unwrap().2;
         let said = crate::dashboard::recorded_command(&records[0]).unwrap();
-        assert_eq!(said, "Password read by Plow");
+        assert_eq!(said, "You unlocked a password in Plow");
         assert_eq!([on_board.command, on_board.title], [said.clone(), said]);
         assert!(!serde_json::to_string(&records).unwrap().contains("made-up"));
     }
