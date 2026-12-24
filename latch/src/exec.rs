@@ -509,8 +509,8 @@ async fn run_program(
         error_token: to_hex(&rand::random::<[u8; 32]>()),
     };
     #[cfg(target_os = "macos")]
-    let (mut signals, writer) = match std::io::pipe() {
-        Ok(pipe) => pipe,
+    let signals = match tempfile::tempfile_in(&workers.state_dir) {
+        Ok(file) => file,
         Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
     };
     let started_exec = workers.start_exec(
@@ -519,7 +519,7 @@ async fn run_program(
         &private.error_token,
         kill_after,
         #[cfg(target_os = "macos")]
-        writer,
+        &signals,
     );
     let mut child = match started_exec {
         Ok(child) => child,
@@ -541,12 +541,12 @@ async fn run_program(
         });
     }
     let (status, end) = wait_or_kill(&mut child, limits).await;
-    // Only the supervisor can write here, and it has exited. An ordinary
-    // exit (including 128 + N) leaves the pipe empty.
+    // The supervisor shares our offset in the unlinked file. Read from
+    // zero. An ordinary exit (including 128 + N) leaves it empty.
     #[cfg(target_os = "macos")]
     let status = if status.code().is_some() {
         let mut signal = [0];
-        match std::io::Read::read(&mut signals, &mut signal) {
+        match std::os::unix::fs::FileExt::read_at(&signals, &mut signal, 0) {
             Ok(0) => status,
             Ok(_) => ExitStatus::from_raw(i32::from(signal[0])),
             Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
@@ -795,6 +795,7 @@ mod tests {
             state_dir: dir.path().join("state"),
             program,
         };
+        std::fs::create_dir(&workers.state_dir).unwrap();
         (dir, workers)
     }
 
@@ -974,7 +975,6 @@ mod tests {
         let (dir, mut workers) = worker_setup();
         let binary = std::env::current_exe().unwrap();
         workers.program = binary.parent().unwrap().parent().unwrap().join("latch");
-        std::fs::create_dir(&workers.state_dir).unwrap();
         let tmp = dir.path().join("tmp");
         std::fs::create_dir(&tmp).unwrap();
         let marker = "worker-argv-private-marker-4a7d";
@@ -991,7 +991,7 @@ mod tests {
                 "startup-test-token",
                 5,
                 #[cfg(target_os = "macos")]
-                std::io::pipe().unwrap().1,
+                &tempfile::tempfile_in(&workers.state_dir).unwrap(),
             )
             .unwrap();
         let pid = child.id().unwrap();

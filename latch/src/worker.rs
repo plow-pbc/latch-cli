@@ -391,7 +391,7 @@ impl WorkerSetup {
         tmpdir: &Path,
         error_token: &str,
         kill_after: u64,
-        #[cfg(target_os = "macos")] signals: io::PipeWriter,
+        #[cfg(target_os = "macos")] signals: &File,
     ) -> Result<Child, WorkerError> {
         let caches = crate::exec::caches(self);
         let writes = args.writes.iter().cloned().chain(caches).collect();
@@ -413,12 +413,13 @@ impl WorkerSetup {
         #[cfg(target_os = "macos")]
         {
             use std::os::fd::AsRawFd;
-            command.env("LATCH_SIGNAL_FD", signals.as_raw_fd().to_string());
+            let fd = signals.as_raw_fd();
+            command.env("LATCH_SIGNAL_FD", fd.to_string());
             // SAFETY: only the child inherits this writer. fcntl is async-signal-safe
-            // and the closure owns the descriptor until exec.
+            // and the caller holds the file open through spawn.
             unsafe {
                 command.pre_exec(move || {
-                    if libc::fcntl(signals.as_raw_fd(), libc::F_SETFD, 0) < 0 {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
                         return Err(io::Error::last_os_error());
                     }
                     Ok(())
