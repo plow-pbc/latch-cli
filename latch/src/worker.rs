@@ -391,6 +391,7 @@ impl WorkerSetup {
         tmpdir: &Path,
         error_token: &str,
         kill_after: u64,
+        #[cfg(target_os = "macos")] signals: &File,
     ) -> Result<Child, WorkerError> {
         let caches = crate::exec::caches(self);
         let writes = args.writes.iter().cloned().chain(caches).collect();
@@ -409,6 +410,22 @@ impl WorkerSetup {
             .arg("exec");
         #[cfg(target_os = "linux")]
         die_with_host(&mut command);
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::fd::AsRawFd;
+            let fd = signals.as_raw_fd();
+            command.env("LATCH_SIGNAL_FD", fd.to_string());
+            // SAFETY: only the child inherits this writer. fcntl is async-signal-safe
+            // and the caller holds the file open through spawn.
+            unsafe {
+                command.pre_exec(move || {
+                    if libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        }
         if let Some(workdir) = &args.workdir {
             command.arg("--workdir").arg(workdir);
         }
