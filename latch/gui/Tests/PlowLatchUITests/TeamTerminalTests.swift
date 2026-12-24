@@ -1,5 +1,5 @@
 import AppKit
-import SwiftTerm
+@testable import SwiftTerm
 import SwiftUI
 import Synchronization
 import Testing
@@ -167,6 +167,26 @@ final class TeamTerminalTests {
         _ = show(terminal)
         await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
         #expect(text(terminal).contains("got0."))
+    }
+
+    // SwiftTerm's own check decides which web links open; other kinds never
+    // do. Neither its alerts nor a browser opens here.
+    @Test func onlyWebLinksSwiftTermAllowsOpen() async throws {
+        let terminal = terminal("exec cat")
+        defer { terminal.stop() }
+        _ = show(terminal)
+        var opened: [String] = [], said: [String] = []
+        let click = { (link: String) in
+            terminal.activateLink(link, params: [:], isExplicit: true, presentAlert: { alert, _, _ in said.append(alert.messageText) }, open: { opened.append($0.absoluteString) })
+        }
+        click("https:///no-host")
+        await waitUntil { !said.isEmpty }
+        try #require(said == ["Link blocked"], "The next links would open a browser.")
+        click("https://example.com/\u{202E}gpj.exe")
+        await waitUntil { said.count == 2 }
+        for link in ["file:///etc/hosts", "mailto:a@example.com", "x-app://run", "HTTPS://example.com/ok"] { click(link) }
+        await waitUntil { !opened.isEmpty }
+        #expect(opened == ["HTTPS://example.com/ok"] && said == ["Link blocked", "Link blocked"])
     }
 
     /// Agent Teams, with stand-ins for plow, kitchen and claude in the
