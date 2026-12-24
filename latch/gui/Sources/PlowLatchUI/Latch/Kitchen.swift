@@ -201,16 +201,17 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate($0) }, latch: latch) }
 
-    /// `kitchen attach` for the team, for a terminal in the app.
+    /// `kitchen attach` for the team's lead, for a terminal in the app. Unnamed,
+    /// it would show whichever agent was shown last, a cook too.
     func attach(_ team: Team) throws -> TerminalCommand {
-        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "--kitchen-id=\(team.id)"], environment: environment)
+        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "sous", "--kitchen-id=\(team.id)"], environment: environment)
     }
 
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
     func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
-        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach sous \(id)"
         // With no plow, the shell's `:`, which passes any folder.
         let plow = (try? program("plow")).map { Self.quote($0.path) } ?? ":"
         return try script(!signingIn ? attach : """
@@ -222,13 +223,14 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// A script for Terminal: `plow setup` for a new team in `folder`, named
-    /// after it, its lead on the line with uid `line`, or on none.
+    /// after it, its lead on the line with uid `line`, or on none. With one,
+    /// and no `--yes`, setup says what comes next and waits for Return.
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.
         let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
         return try script("""
         PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
-        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --tools-as-is
         """)
     }
 

@@ -216,6 +216,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         app.endGoogleSignIn()
     }
 
+    /// Quits instead while that would ask first, which can keep the window.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard app.quitQuestion() != nil else { return true }
+        app.quit()
+        return false
+    }
+
     func windowWillClose(_ notification: Notification) {
         end()
         if Self.shown === self { Self.shown = nil }

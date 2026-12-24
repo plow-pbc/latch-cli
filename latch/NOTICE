@@ -54,4 +54,5 @@ its metadata embedded the same way.
 
 The Mac app's window (gui/) links SwiftTerm (migueldeicaza/SwiftTerm 1.99.6),
 which draws a team's terminal. Copyright (c) 2019-2026 Miguel de Icaza and
-others. Licensed under the MIT license (LICENSE-SwiftTerm).
+others. Licensed under the MIT license (LICENSE-SwiftTerm). Its link checks are
+adapted from Ghostty: Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.

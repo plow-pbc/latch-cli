@@ -130,7 +130,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainWindowController.open(model)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        PlowLatchApp.model?.mayQuit() == false ? .terminateCancel : .terminateNow
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        PlowLatchApp.model?.endSetups()
         LatchProcess.terminateAll()
         QuickLookFiles.shared.removeAll()
         ShotFolder.removeAll()

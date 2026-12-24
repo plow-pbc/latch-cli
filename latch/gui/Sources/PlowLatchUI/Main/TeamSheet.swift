@@ -16,8 +16,6 @@ final class TeamSheet {
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// The new team Terminal is setting up: the folder and line's uid asked for.
-    var settingUp: (folder: String, line: String?)?
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
         self.team = team
@@ -51,9 +49,9 @@ final class TeamSheet {
         }
     }
 
-    /// The new team's setup in Terminal, or the line for the team, once this
-    /// Mac has what the team needs to start; the sheet then waits for a new
-    /// team, else closes. It says why if it couldn't.
+    /// The new team's setup, in a row of its own, or the line for the team,
+    /// once this Mac has what the team needs to start; the sheet then closes.
+    /// It says why if it couldn't.
     func submit(app: AppModel) async {
         guard ready else { return }
         working = true
@@ -65,44 +63,18 @@ final class TeamSheet {
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
-                app.close(.team(self))
-            } else {
+            } else if let kitchen = app.kitchen {
+                let folder = folder
                 if app.team(in: folder) != nil {
                     throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
                 }
-                settingUp = (folder, asked)
-                openTerminal(app: app)
+                try app.setUp(folder) { try kitchen.setupScript(folder: folder, line: asked) }
             }
+            app.close(.team(self))
         } catch {
             let error = LatchError.from(error)
             AppModel.teamsLog.error("\(self.team == nil ? "New Team" : "Give It a Line", privacy: .public) failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
             self.error = error
-        }
-    }
-
-    /// Terminal on the new team's setup; run again, it picks up where it stopped.
-    func openTerminal(app: AppModel) {
-        guard let settingUp, let kitchen = app.kitchen else { return }
-        do {
-            app.open(try kitchen.setupScript(folder: settingUp.folder, line: settingUp.line))
-            error = nil
-        } catch {
-            let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
-            self.error = .unreachable("Couldn't open Terminal for \(name).", detail: cause.details ?? cause.message)
-        }
-    }
-
-    /// Reads the teams again until the new one's lead is live, then closes
-    /// the sheet on its row.
-    func watchSetup(app: AppModel, every wait: Duration = .seconds(5)) async {
-        guard let settingUp else { return }
-        while (try? await Task.sleep(for: wait)) != nil {
-            await app.refreshTeams()
-            guard let team = app.team(in: settingUp.folder), team.leadLive else { continue }
-            // Its agent is setup's doing, so not listed yet, here or on a host.
-            await app.refreshAgents()
-            app.selectedRow = team.id
-            return app.close(.team(self))
         }
     }
 }
@@ -127,13 +99,7 @@ struct TeamSheetView: View {
     @State private var choosing = false
 
     var body: some View {
-        Group {
-            if let setup = flow.settingUp {
-                almostSet((setup.folder as NSString).lastPathComponent, in: setup.folder)
-            } else {
-                form
-            }
-        }
+        form
         // Nothing, Cancel and Escape included, while a line or team is made.
         .disabled(flow.working)
         .padding(20)
@@ -146,31 +112,6 @@ struct TeamSheetView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
         }
-    }
-
-    private func almostSet(_ name: String, in folder: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("You're almost set").font(.title2.weight(.semibold))
-            ForEach(["\(name) lives in \((folder as NSString).abbreviatingWithTildeInPath).",
-                     "Finish setup in Terminal. If Claude asks a question, check what's selected before pressing Return.",
-                     "Close the Terminal window when you're done. \(name) stays running."], id: \.self) { line in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(line)
-                }
-            }
-            if let error = flow.error { ErrorText(error: error) }
-            HStack {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text("Waiting for \(name) to start…").foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button("Close") { app.close(.team(flow)) }
-                    .keyboardShortcut(.cancelAction)
-                Button("Run Setup Again") { flow.openTerminal(app: app) }
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .task { if !app.still { await flow.watchSetup(app: app) } }
     }
 
     private var form: some View {
@@ -202,7 +143,7 @@ struct TeamSheetView: View {
                                 }
                             }
                             if let team = flow.team {
-                                Text("Unless it shows Stopped, \(team.name) restarts to take up its line, even if it shows Not running. That interrupts any work in progress. Terminal then opens so you can answer anything it asks.")
+                                Text("Unless it shows Stopped, \(team.name) restarts to take up its line, even if it shows Not running. That interrupts any work in progress. Plow then shows the team's terminal so you can answer anything it asks.")
                                     .foregroundStyle(.secondary)
                             }
                         }

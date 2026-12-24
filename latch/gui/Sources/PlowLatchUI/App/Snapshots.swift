@@ -359,7 +359,18 @@ nonisolated enum Fixtures {
             printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '; exec cat
             """#.utf8).write(to: program)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
-        return Kitchen(run: { _ in throw LatchError.unreachable("") }, program: { _ in program }, latch: (program, folder))
+        return Kitchen(run: { _ in Data(#"{"kitchens":[]}"#.utf8) }, program: { _ in program }, latch: (program, folder))
+    }
+    /// A setup at Claude's sign-in, made up; with `fails`, one that didn't work.
+    static func signIn(in folder: URL, fails: Bool) throws -> URL {
+        let script = folder.appending(path: "setup-\(fails)")
+        try Data(#"""
+            #!/bin/sh
+            printf '\r\n  \033[1mClaude\033[0m\r\n  Your browser is opening. Sign in to Claude there, then come back.\r\nIf the browser didn'\''t open, visit:\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=example&state=example\r\nPaste code here if prompted > '
+            \#(fails ? #"printf '\r\n\r\n  \033[31m✗\033[0m Claude sign-in did not finish.\r\n'"# : "exec cat")
+            """#.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
     }
     /// As a New Team leaves it when Claude Code or tmux is missing.
     static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
@@ -858,15 +869,23 @@ package enum SnapshotRunner {
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team while Terminal sets the team up, or couldn't open.
-            let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
-            for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
-            where wanted(output.appending(path: "\(name)-\(mode).png")) {
-                let sheet = TeamSheet(home: NSHomeDirectory())
-                sheet.settingUp = ("\(sheet.parent)/samson", nil)
-                sheet.error = error
-                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 280), dark: dark,
-                                 file: output.appending(path: "\(name)-\(mode).png"))
+            // A new team's setup: signing in, over too soon, and in Terminal
+            // instead; a stopped team's start with Claude signed out; quitting.
+            for name in ["setting-up", "setup-ended", "setup-in-terminal", "signing-in", "quit"] {
+                let file = output.appending(path: "15-teams-\(name)-\(mode).png"), starts = name == "signing-in"
+                guard wanted(file) else { continue }
+                let app = try await app(Fixtures.trio), folder = starts ? scripts.path : "/Users/morgan/Plow/agents/samson"
+                app.open = { _ in }
+                let team = starts ? Team(id: "432d73888dd4a651", name: "samson", cwd: folder, running: false) : nil
+                app.stage(teams: Fixtures.teams + [team].compactMap { $0 })
+                try app.setUp(folder, starting: team) { try Fixtures.signIn(in: scripts, fails: name == "setup-ended") }
+                defer { app.endSetups() }
+                if name == "setup-in-terminal" { await app.openInTerminal(app.setups[0]) }
+                if name == "quit", let question = app.quitQuestion() {
+                    try await renderAlert(question, dark: dark, file: file)
+                } else {
+                    try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: file)
+                }
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
             if wanted(menu) {

@@ -15,6 +15,8 @@ nonisolated struct TerminalCommand: Equatable, Sendable {
 final class ProcessTerminal: TerminalView {
     private(set) var process: LocalProcess!
     var ended: () -> Void = {}
+    /// Called once it has gone from its window, and not to show elsewhere.
+    var left: (() -> Void)?
     /// Where text the program copies goes.
     var pasteboard = NSPasteboard.general
     private var keys: Any?
@@ -27,35 +29,80 @@ final class ProcessTerminal: TerminalView {
         // but with Delete still takes a word.
         optionAsMetaKey = false
         optionAsMetaKeyForFunctionalKeys = true
-        // Dark in either appearance: programs' colors assume it.
-        nativeBackgroundColor = Self.background
-        nativeForegroundColor = NSColor(srgbRed: 0.90, green: 0.90, blue: 0.90, alpha: 1)
+        // A program may pick its colors for the other look, as Claude does
+        // where its theme is set: text too close to its background is moved
+        // until it reads.
+        minimumContrastRatio = 4.5
         caretColor = .systemBlue
-        installColors(Self.palette)
+        selectedTextBackgroundColor = .selectedTextBackgroundColor
+        selectedTextForegroundColor = .selectedTextColor
+        takeLook()
         // tmux won't attach from what it takes for one of its own panes.
         var environment = command.environment.filter { $0.key != "TMUX" }
         environment.merge(["TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": environment["LANG"] ?? "en_US.UTF-8"]) { $1 }
-        process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" })
+        process.startProcess(executable: command.program.path, args: command.arguments, environment: environment.map { "\($0)=\($1)" }, currentDirectory: environment["HOME"])
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
-    static let background = NSColor(srgbRed: 0.09, green: 0.09, blue: 0.10, alpha: 1)
+    static let background = NSColor(name: nil) { $0.isDark ? NSColor(srgbRed: 0.09, green: 0.09, blue: 0.10, alpha: 1) : .white }
 
-    /// The 16 ANSI colors, readable on the dark background: SwiftTerm's blue,
-    /// which links take, isn't.
-    private static let palette: [SwiftTerm.Color] = [
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        takeLook()
+    }
+
+    /// Takes the Mac's light or dark look, and tells a program that asked to
+    /// hear of it, which can then ask for the new background.
+    private func takeLook() {
+        let dark = effectiveAppearance.isDark
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            nativeBackgroundColor = Self.background
+            nativeForegroundColor = NSColor(white: dark ? 0.90 : 0.12, alpha: 1)
+        }
+        installColors(dark ? Self.darkPalette : Self.lightPalette)
+        updateColorScheme(dark ? .dark : .light)
+    }
+
+    /// The 16 ANSI colors, readable on each background: SwiftTerm's blue,
+    /// which links take, isn't on the dark one, nor its yellow on white.
+    private static let darkPalette = colors([
         0x1D1F21, 0xE06C75, 0x8CC570, 0xE5C07B, 0x61AFEF, 0xC678DD, 0x56B6C2, 0xD0D0D0,
         0x7F848E, 0xFF7B86, 0xA5E075, 0xF0D399, 0x7CC3FF, 0xDE8CF2, 0x6AD1DE, 0xFFFFFF,
-    ].map { (rgb: UInt32) in
-        let red = UInt16(rgb >> 16 & 0xFF), green = UInt16(rgb >> 8 & 0xFF), blue = UInt16(rgb & 0xFF)
-        return SwiftTerm.Color(red: red * 257, green: green * 257, blue: blue * 257)
+    ])
+    private static let lightPalette = colors([
+        0x1D1F21, 0xB3261E, 0x2B7016, 0x855900, 0x1A5FB4, 0x8E2FA8, 0x0B6E7A, 0x55595F,
+        0x6B7078, 0xCC2F39, 0x357F1D, 0x946300, 0x2470CC, 0xA23CBD, 0x0F7C89, 0x3A3D42,
+    ])
+
+    private static func colors(_ palette: [UInt32]) -> [SwiftTerm.Color] {
+        palette.map { rgb in
+            let red = UInt16(rgb >> 16 & 0xFF), green = UInt16(rgb >> 8 & 0xFF), blue = UInt16(rgb & 0xFF)
+            return SwiftTerm.Color(red: red * 257, green: green * 257, blue: blue * 257)
+        }
     }
 
     /// Ends the program; of a team, that only detaches from its session.
     func stop() {
         ended = {}
         process.terminate()
+    }
+
+    /// Hangs up on everything it runs, as closing a Terminal window does.
+    func hangUp() {
+        ended = {}
+        let group = process.shellPid
+        // 0 would be the app's own group.
+        if group > 0 { kill(-group, SIGHUP) }
+    }
+
+    /// `hangUp`, returning once all of it has gone, made to after 5 seconds.
+    func hungUp() async {
+        let group = process.shellPid
+        hangUp()
+        guard group > 0 else { return }
+        for _ in 0..<100 where kill(-group, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
+        if kill(-group, 0) == 0 { kill(-group, SIGKILL) }
     }
 
     /// Only a click gives it the keyboard: neither its window opening nor
@@ -67,7 +114,11 @@ final class ProcessTerminal: TerminalView {
         keys.map(NSEvent.removeMonitor)
         keys = nil
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        guard let window else { return }
+        guard let window else {
+            // Moved to another row, it may be a moment before it's in the window again.
+            Task { try? await Task.sleep(for: .milliseconds(500)); if self.window == nil { left?() } }
+            return
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(takeSize), name: NSWindow.didBecomeKeyNotification, object: window)
         // Shift-Return is a new line, as Claude reads Escape then Return.
         // SwiftTerm sends a plain Return, and its `keyDown` isn't open to
@@ -82,10 +133,10 @@ final class ProcessTerminal: TerminalView {
 
     /// tmux sizes a session shown in several terminals for the one last used,
     /// cutting it off in a smaller one. Being told its size changed counts as
-    /// use, so coming back to this window fits the session to it again.
+    /// use, so coming back fits it again. tmux may be setup's child: all are told.
     @objc private func takeSize() {
         let pid = process.shellPid
-        if pid > 0 { kill(pid, SIGWINCH) }
+        if pid > 0 { kill(-pid, SIGWINCH) }
     }
 }
 
@@ -102,9 +153,10 @@ extension ProcessTerminal: TerminalViewDelegate {
     }
     func clipboardRead(source: TerminalView) -> Data? { nil }
     /// Web links only: what a session prints can't open a file or an app.
+    /// SwiftTerm blocks a misleading one, and says so.
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        guard let url = URL(string: request.link), ["https", "http"].contains(url.scheme?.lowercased()) else { return }
-        NSWorkspace.shared.open(url)
+        guard ["https", "http"].contains(URL(string: request.link)?.scheme?.lowercased()) else { return }
+        request.openDefault()
     }
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
@@ -124,6 +176,10 @@ extension ProcessTerminal: @preconcurrency LocalProcessDelegate {
     func getWindowSize() -> winsize {
         winsize(ws_row: UInt16(terminalDimensions.rows), ws_col: UInt16(terminalDimensions.cols), ws_xpixel: 0, ws_ypixel: 0)
     }
+}
+
+private extension NSAppearance {
+    var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
 
 private struct TerminalScreen: NSViewRepresentable {
@@ -148,11 +204,16 @@ struct TeamTerminal: View {
     var body: some View {
         switch Result(catching: { try kitchen.attach(team) }) {
         case let .success(command):
-            TerminalScreen(command: command) {
-                ended = true
-                Task { await app.sessionEnded(team) }
+            Group {
+                if let held = app.attached[team.id] {
+                    HeldTerminal(terminal: held).onAppear {
+                        held.ended = over
+                        if !held.process.running { over() }
+                    }
+                } else {
+                    TerminalScreen(command: command, ended: over).id(attempt)
+                }
             }
-            .id(attempt)
             .padding(6)
             .background(Color(nsColor: ProcessTerminal.background))
             .accessibilityLabel("\(team.name)'s terminal")
@@ -160,16 +221,23 @@ struct TeamTerminal: View {
                 if ended {
                     VStack(spacing: 10) {
                         Text("Disconnected from \(team.name)").font(.headline)
-                        Button("Reconnect") { (ended, attempt) = (false, attempt + 1) }
+                        Button("Reconnect") {
+                            app.attached[team.id] = nil
+                            (ended, attempt) = (false, attempt + 1)
+                        }
                             .buttonStyle(.borderedProminent)
                             .keyboardShortcut(.defaultAction)
                     }
                     .padding(24)
                     .background(.regularMaterial, in: .rect(cornerRadius: 12))
-                    .environment(\.colorScheme, .dark)
                 }
             }
         case let .failure(error): ErrorText(error: .from(error)).padding().frame(maxHeight: .infinity)
         }
+    }
+
+    private func over() {
+        ended = true
+        Task { await app.refreshTeams(keeping: true) }
     }
 }

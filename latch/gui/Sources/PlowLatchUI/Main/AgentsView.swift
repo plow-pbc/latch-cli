@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// One row of Agent Teams: an account's agent, with the team on this Mac
-/// whose lead speaks as it, or a team with no agent.
+/// whose lead speaks as it, a team with no agent, or one being set up.
 enum TeamRow: Identifiable, Equatable {
     case account(AgentsList.Agent, Team?)
     case local(Team)
+    case setup(TeamSetup)
 
     var agent: AgentsList.Agent? { if case let .account(agent, _) = self { agent } else { nil } }
-    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
-    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
-    var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name } }
+    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team; case .setup: nil } }
+    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id; case let .setup(setup): setup.id } }
+    var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name; case let .setup(setup): setup.name } }
 
     /// Where it runs, titled as its section of the list, in their order.
     enum Place: String, CaseIterable {
@@ -18,7 +19,7 @@ enum TeamRow: Identifiable, Equatable {
 
     /// Other is an agent you run that leads no team here: Plow doesn't say
     /// where it runs.
-    var place: Place { team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
+    var place: Place { agent == nil || team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
 }
 
 /// What Agent Teams shows under its notices.
@@ -79,6 +80,7 @@ struct AgentsView: View {
                         switch row {
                         case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
                         case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).modifier(WithTerminal(team: team)).id(row.id)
+                        case let .setup(setup): TeamSetupView(setup: setup).id(row.id)
                         }
                     }
                 case .listing:
@@ -93,7 +95,7 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: app.teamsStarting) { if !app.still { await app.watchStarts() } }
+        .task { if !app.still { await app.watchTeams() } }
     }
 }
 
@@ -202,18 +204,21 @@ struct Row: View {
 }
 
 /// A row's details and, for a team on this Mac with a session to show, its
-/// terminal, a tab away.
+/// terminal, a tab away; or its start with Claude signed out, while that runs.
 private struct WithTerminal: ViewModifier {
     var team: Team?
     @State private var showsTerminal = true
     @Environment(AppModel.self) private var app
 
     func body(content: Content) -> some View {
-        if let team, team.leadLive, team.attachCommand != nil, let kitchen = app.kitchen {
+        if let team, let setup = app.setup(for: team) {
+            TeamSetupView(setup: setup)
+        // A restart ends its session: the new one is attached once it's over.
+        } else if let team, team.leadLive, team.attachCommand != nil, !app.teamsBusy.contains(team.id), let kitchen = app.kitchen {
             VStack(spacing: 0) {
                 Picker("Show", selection: $showsTerminal) {
-                    Text("Terminal").tag(true)
                     Text("Details").tag(false)
+                    Text("Terminal").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
                 if showsTerminal { TeamTerminal(team: team, kitchen: kitchen).id(team.id) } else { content }
@@ -239,7 +244,7 @@ private struct TeamSection: View {
                 TeamState(team: team)
                 switch team.lead {
                 case .ready, .starting: EmptyView()
-                case .waiting: Text("It may have a question in Terminal.")
+                case .waiting: Text("It may have a question in its Terminal tab, or in the Terminal app if you opened it there.")
                 case .neverStarted: Text("Its lead never started.")
                 case .exited: Text("Its lead exited.")
                 case let .unchecked(error): ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
