@@ -36,17 +36,17 @@ struct PasswordTests {
     @Test(arguments: [LAError.userCancel, .passcodeNotSet, nil])
     func withoutTheOwnerNothingIsRead(_ code: LAError.Code?) async throws {
         let gate = Gate(), reveal = PasswordReveal()
-        var answered = false
+        var started = false
         let reader = PasswordReader(checkOwner: { _ in
+            started = true
             await gate.wait()
-            answered = true
             if let code { throw LAError(code) }
         }) { _ in Issue.record("read"); return nil }
         reveal.show(try shop(), with: reader)
+        await waitUntil { started }
         if code == nil { reveal.hide() }
         gate.open()
-        await waitUntil { answered && reveal.state != .asking }
-        try await Task.sleep(for: .milliseconds(50))
+        await reveal.task?.value
         #expect(reveal.state == (code == nil ? .hidden : .failed(code == .passcodeNotSet
             ? "Set a password for this Mac to see saved passwords." : "Couldn't confirm it's you.")))
     }

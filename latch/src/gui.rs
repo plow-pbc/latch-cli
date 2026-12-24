@@ -82,8 +82,7 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
         .ok_or_else(|| missing("the app has no Frameworks folder".into()))?
         .join(LIBRARY);
     let c = |path: &std::path::Path| CString::new(path.as_os_str().as_bytes()).unwrap();
-    let state_dir = state.path;
-    let (library, latch, state) = (c(&library), c(&latch), c(&state_dir));
+    let (library, latch, state) = (c(&library), c(&latch), c(&state.path));
     let launched = launched as c_int;
     // SAFETY: a NUL-terminated path; the library stays loaded for the life
     // of the process.
@@ -100,9 +99,7 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
     }
     // Only a latch whose vault key macOS keeps for it alone shows passwords;
     // if macOS can't say, the window opens without them.
-    let password: Option<Password> = crate::secrets::Secrets::open(&state_dir)
-        .is_ok_and(|secrets| secrets.in_keychain())
-        .then_some(password);
+    let password: Option<Password> = crate::secrets::uses_keychain().then_some(password);
     // SAFETY: latch_gui_main is `(const char *latch, const char *state_dir,
     // int launched_on, Password password) -> int` (a `Launched`)
     // (latch/gui/Sources/PlowLatchUI/App/PlowLatchApp.swift); it runs the

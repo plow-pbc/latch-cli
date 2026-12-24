@@ -59,7 +59,7 @@ pub(crate) fn password(state: &StateDir, id: &str) -> Result<String, Failure> {
                 let code = crate::failure::code::no_such_item;
                 Failure::new(code, "no such login has a password".into())
             })?;
-        audit.insert("shown".into(), json!(true));
+        audit.insert("read".into(), json!(true));
         Ok(json!({}))
     })?;
     Ok(password)
@@ -151,11 +151,11 @@ mod tests {
         assert_eq!(password(&state, "v1").unwrap(), "made-up-4j2x");
         assert_eq!(password(&state, "v2").unwrap_err().code, "no_such_item");
         let records = audit::read_all(&state.path.join(audit::FILE)).unwrap();
-        let kept = json!({"command": "reveal", "item": "v1", "shown": true});
+        let kept = json!({"command": "reveal", "item": "v1", "read": true});
         assert_eq!(records[0].args, kept);
         let on_board = crate::dashboard::recorded(&records[0], "host").unwrap().2;
         let said = crate::dashboard::recorded_command(&records[0]).unwrap();
-        assert_eq!(said, "Password shown to you in Plow");
+        assert_eq!(said, "Password read by Plow");
         assert_eq!([on_board.command, on_board.title], [said.clone(), said]);
         assert!(!serde_json::to_string(&records).unwrap().contains("made-up"));
     }

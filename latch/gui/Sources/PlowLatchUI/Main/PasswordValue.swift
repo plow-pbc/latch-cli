@@ -22,7 +22,7 @@ final class PasswordReveal {
     enum State: Equatable { case hidden, asking, shown(String), failed(String) }
 
     private(set) var state: State
-    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private(set) var task: Task<Void, Never>?
     @ObservationIgnored private var focus: AnyCancellable?
 
     init(_ state: State = .hidden) {
