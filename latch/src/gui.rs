@@ -98,9 +98,10 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
     if entry.is_null() {
         return Err(missing("its library has no latch_gui_main".into()));
     }
-    // Only a latch whose vault key macOS keeps for it alone shows passwords.
-    let password: Option<Password> = crate::secrets::Secrets::open(&state_dir)?
-        .in_keychain()
+    // Only a latch whose vault key macOS keeps for it alone shows passwords;
+    // if macOS can't say, the window opens without them.
+    let password: Option<Password> = crate::secrets::Secrets::open(&state_dir)
+        .is_ok_and(|secrets| secrets.in_keychain())
         .then_some(password);
     // SAFETY: latch_gui_main is `(const char *latch, const char *state_dir,
     // int launched_on, Password password) -> int` (a `Launched`)

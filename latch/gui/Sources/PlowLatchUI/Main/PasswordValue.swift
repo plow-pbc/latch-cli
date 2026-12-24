@@ -7,8 +7,10 @@ struct PasswordReader {
     /// Touch ID, Apple Watch or the Mac password, asked afresh every time;
     /// throws unless the owner is there. Given what the prompt says.
     var checkOwner: (String) async throws -> Void = { reason in
-        guard try await LAContext().evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
-        else { throw LAError(.authenticationFailed) }
+        nonisolated(unsafe) let context = LAContext()
+        guard try await withTaskCancellationHandler(operation: {
+            try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+        }, onCancel: { context.invalidate() }) else { throw LAError(.authenticationFailed) }
     }
     /// latch's own `password` (src/gui.rs), by item.
     var read: @Sendable (String) -> String?
@@ -31,7 +33,7 @@ final class PasswordReveal {
     }
 
     /// `focused`: whether the window it was asked in still has the focus.
-    func show(_ item: VaultList.Item, with reader: PasswordReader, for time: Duration = .seconds(10),
+    func show(_ item: VaultList.Item, with reader: PasswordReader, until timeUp: @escaping () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
               focused: @escaping () -> Bool = { [window = NSApplication.shared.keyWindow] in window?.isKeyWindow == true }) {
         state = .asking
         task = Task {
@@ -43,7 +45,7 @@ final class PasswordReveal {
                 guard let password else { return state = .failed("Couldn't show this password.") }
                 guard focused() else { return state = .hidden }
                 state = .shown(password)
-                try await Task.sleep(for: time)
+                try await timeUp()
                 state = .hidden
             } catch {
                 guard !Task.isCancelled else { return }

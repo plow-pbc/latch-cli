@@ -37,7 +37,9 @@ thread (`src/gui.rs`): a normal Dock app. The window needs macOS 26 or
 later; below that the app shows one alert pointing to `latch setup` and
 quits. Every other run of the same binary is the CLI and loads no AppKit or
 SwiftUI. The window gets everything it shows from this bundle's own latch,
-run with `--state-dir`, except Agent Teams' teams: those come from the
+run with `--state-dir`, except two things. A login's password, shown only by
+the signed app once macOS has checked the owner, is read inside the app's own
+process, by a function latch hands the window. Agent Teams' teams come from the
 separately installed `kitchen` (`kitchen ls`), joined to agents by the uid
 in each team's `.plow/agent.env`, so `--state-dir` doesn't change which of
 this Mac's teams show or can be started and stopped. The window remembers a `--state-dir` it was opened

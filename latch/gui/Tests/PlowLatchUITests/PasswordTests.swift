@@ -9,16 +9,17 @@ struct PasswordTests {
     private func shop() throws -> VaultList.Item { (try Fixtures.decode(Fixtures.vaultShows["v1"]!) as VaultShow).item }
 
     @Test func eachRevealAsksThenHidesAfterItsTimeOrOnLosingFocus() async throws {
-        let gate = Gate(), reveal = PasswordReveal(), item = try shop()
+        let gate = Gate(), time = Gate(), reveal = PasswordReveal(), item = try shop()
         var asked = 0
         let reader = PasswordReader(checkOwner: { _ in asked += 1; await gate.wait() }) { "secret of \($0)" }
-        reveal.show(item, with: reader, for: .milliseconds(300), focused: { true })
+        reveal.show(item, with: reader, until: { await time.wait() }, focused: { true })
         await waitUntil { asked == 1 }
         #expect(reveal.state == .asking)
         gate.open()
         await waitUntil { reveal.state == .shown("secret of v1") }
+        time.open()
         await waitUntil { reveal.state == .hidden }
-        reveal.show(item, with: reader, focused: { true })
+        reveal.show(item, with: reader, until: { try await Task.sleep(for: .seconds(600)) }, focused: { true })
         await waitUntil { reveal.state == .shown("secret of v1") }
         #expect(asked == 2)
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: nil)
