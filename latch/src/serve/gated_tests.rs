@@ -1314,6 +1314,23 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     assert_eq!(t.judged(), 0);
 }
 
+/// The Mac app's window reads a password inside its own process: no command,
+/// socket message or network call does.
+#[tokio::test]
+async fn no_caller_can_ask_for_a_saved_password() {
+    let t = start(judged_by(never_connected)).await;
+    let (device, agent) = (t.caller("device").await, t.caller("agent").await);
+    let reveal = || json!({"command": "reveal", "item": "v1"});
+    let (from_device, _) = t.call(&device, "vault", reveal()).await;
+    let (from_agent, _) = t.call(&agent, "vault", reveal()).await;
+    assert_eq!(refusal(&from_device).1, "bad_command");
+    assert_eq!(refusal(&from_agent).1, "owner_only");
+    let on_socket = t.local_call("vault", reveal()).await;
+    assert_eq!(refusal(&on_socket).1, "bad_command");
+    let command = ["latch", "vault", "reveal", "v1"];
+    assert!(<crate::cli::Cli as clap::Parser>::try_parse_from(command).is_err());
+}
+
 #[tokio::test]
 async fn an_agent_plow_gives_no_uid_runs_nothing() {
     let t = start(judged_by(never_connected)).await;

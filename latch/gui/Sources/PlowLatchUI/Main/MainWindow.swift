@@ -655,6 +655,7 @@ struct Inspector: View {
         case let .host(.vault, host?):
             if let item = app.inspectedVaultItem(on: host) {
                 VaultItemInspector(item: item, show: app.vaultShow(of: item, on: host), hostName: host.name,
+                                   passwords: showing && host.isThisMac ? app.passwords : nil,
                                    edit: { Task { await app.beginVaultEdit(item, on: host) } },
                                    remove: { app.ask(.removeVaultItem(item, on: host)) })
                     // Read only while it shows: a closed inspector, or one

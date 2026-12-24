@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A host's vault: its items, never their secrets; an item opens in the
+/// A host's vault: its items, without their secrets; an item opens in the
 /// window's inspector, and items are added, changed, removed and imported
 /// in the window's sheets, each on the host it was opened for.
 struct VaultView: View {
@@ -190,13 +190,15 @@ extension VaultList.Item {
     }
 }
 
-/// One item: its fields (secret ones only as saved, never shown), where it
-/// fills, and Edit and Remove.
+/// One item: its fields (secret ones only as saved, but for a password its
+/// owner asks to see), where it fills, and Edit and Remove.
 struct VaultItemInspector: View {
     var item: VaultList.Item
     /// What `vault show` said; nil while it's read.
     var show: Result<VaultShow, LatchError>?
     var hostName: String
+    /// Reads a login's password; nil where none can be shown.
+    var passwords: PasswordReader?
     var edit: () -> Void
     var remove: () -> Void
 
@@ -222,7 +224,10 @@ struct VaultItemInspector: View {
                 }
                 ForEach(shownFields, id: \.label) { field in
                     LabeledContent(VaultKind.title(of: field.label)) {
-                        if field.hidden {
+                        if let passwords, item.kind == "login", field.label == "password" {
+                            // Another item, or a change to this one, starts hidden.
+                            PasswordValue(item: item, reader: passwords).id("\(item.item)@\(item.revision)")
+                        } else if field.hidden {
                             Text("Hidden").foregroundStyle(.secondary)
                         } else {
                             Text(value(field.label))

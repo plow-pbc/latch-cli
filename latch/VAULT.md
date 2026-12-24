@@ -2,7 +2,9 @@
 
 One vault per latch install, on the host, shared by every browser engine
 and session. `latch browser fill` puts values into pages itself, and no
-command returns a password or other secret field's value. A username is no
+command returns a password or other secret field's value. The signed Mac
+app can show a login's password on the Mac whose vault holds it, once Touch
+ID, Apple Watch or the Mac password confirms the owner. A username is no
 secret: a page, or the address it goes to next, may show it.
 
 ## Items
@@ -67,7 +69,7 @@ printf '{"password": "…"}' | latch vault edit v3 --revision 2 --stdin
 
 `show ITEM` returns the item's metadata, as `list` does (each field by
 label, marked secret or not), and the values of the fields that are not
-secret. A secret value is never shown.
+secret. `show` never shows a secret value.
 
 `edit` changes an item at the revision `list` shows: `--title`, `--site`
 and `--other-top-site` (each list given replaces the old one; `--no-sites` and
@@ -115,7 +117,7 @@ uniformly from letters, digits and the symbols `!#$%*+-.:=?@^_~`, with at
 least one of each (`--length N`, 12 to 64; `--no-symbols` drops the
 symbols). The answer is the new login's id, kind, title and sites; no
 answer, error or audit record holds the password, which leaves the vault
-only by a fill, so the caller signs up with `latch browser fill --item vN
+only by a fill or the Mac app's Show, so the caller signs up with `latch browser fill --item vN
 --field password=eN,eN` into the sign-up form's two boxes. The caller
 gives one site and no value but the username, and only a login is made:
 a second site would let the password be filled somewhere it was never

@@ -33,6 +33,8 @@ final class AppModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+    /// Reads this Mac's saved passwords; only the signed app has it.
+    var passwords: PasswordReader?
     /// Floats the Full Disk Access helper under System Settings, with this
     /// app to drag into the list.
     var guideGrant: (URL) -> any GrantGuide = { GrantHelper.show(dragging: $0) }

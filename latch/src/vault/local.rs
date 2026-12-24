@@ -42,6 +42,28 @@ pub(super) fn call(state: &StateDir, args: Value) -> Result<Value, Failure> {
     })
 }
 
+/// A saved login's password, for the Mac app's window alone (`gui.rs`),
+/// which asks macOS to check the owner first. No command or operation leads
+/// here, and the value goes in no answer, error or record.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn password(state: &StateDir, id: &str) -> Result<String, Failure> {
+    use super::{classify, item, store::Backend};
+    let mut password = String::new();
+    audited(state, "reveal", |vault, audit| {
+        audit.insert("item".into(), json!(id));
+        password = vault
+            .with(|store| Ok(store.item(id)))?
+            .filter(|item| item.raw.kind == item::LOGIN)
+            .and_then(|item| classify::read(&item.raw, classify::PASSWORD))
+            .ok_or_else(|| {
+                let code = crate::failure::code::no_such_item;
+                Failure::new(code, "no such login has a password".into())
+            })?;
+        Ok(json!({}))
+    })?;
+    Ok(password)
+}
+
 /// An export in `path`, parsed, kept to the 1Password `vaults` named (all
 /// if none) and marked against the vault.
 fn read_export(
@@ -108,4 +130,37 @@ pub(super) async fn link(state: &StateDir, args: Value) -> Result<Value, Failure
         crate::dial::ANSWER_WITHIN,
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_logins_password_is_read_and_the_audit_names_the_item_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = StateDir {
+            path: dir.path().to_path_buf(),
+        };
+        let (key, _) = state.load_or_create_key().unwrap();
+        let peer = json!({"key": key.to_string(), "kind": "device", "name": "studio"});
+        let peer = serde_json::from_value(peer).unwrap();
+        let api_url = "http://127.0.0.1:9".to_string();
+        state
+            .save_config(&crate::state::Config { api_url, peer })
+            .unwrap();
+        let vault = host::Vault::new(state.path.clone());
+        for item in [
+            json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
+                   "values": {"password": "made-up-4j2x"}}),
+            json!({"kind": "card", "title": "Visa", "values": {"number": "4111111111111111"}}),
+        ] {
+            host::add(&vault, &item, &mut Map::new()).unwrap();
+        }
+        assert_eq!(password(&state, "v1").unwrap(), "made-up-4j2x");
+        assert_eq!(password(&state, "v2").unwrap_err().code, "no_such_item");
+        let records = audit::read_all(&state.path.join(audit::FILE)).unwrap();
+        assert_eq!(records[0].args, json!({"command": "reveal", "item": "v1"}));
+        assert!(!serde_json::to_string(&records).unwrap().contains("made-up"));
+    }
 }

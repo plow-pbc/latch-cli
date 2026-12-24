@@ -9,7 +9,7 @@
 //! exactly `--state-dir PATH` (`open APP --args --state-dir PATH`). The
 //! window needs macOS 26 or later; below that the app says so and quits.
 
-use std::ffi::{CString, OsString, c_char, c_int};
+use std::ffi::{CStr, CString, OsString, c_char, c_int};
 use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -82,7 +82,8 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
         .ok_or_else(|| missing("the app has no Frameworks folder".into()))?
         .join(LIBRARY);
     let c = |path: &std::path::Path| CString::new(path.as_os_str().as_bytes()).unwrap();
-    let (library, latch, state) = (c(&library), c(&latch), c(&state.path));
+    let state_dir = state.path;
+    let (library, latch, state) = (c(&library), c(&latch), c(&state_dir));
     let launched = launched as c_int;
     // SAFETY: a NUL-terminated path; the library stays loaded for the life
     // of the process.
@@ -97,16 +98,39 @@ fn run(bundle: &CFBundle, state_dir: Option<PathBuf>) -> Result<ExitCode, Failur
     if entry.is_null() {
         return Err(missing("its library has no latch_gui_main".into()));
     }
+    // Only a latch whose vault key macOS keeps for it alone shows passwords.
+    let password: Option<Password> = crate::secrets::Secrets::open(&state_dir)?
+        .in_keychain()
+        .then_some(password);
     // SAFETY: latch_gui_main is `(const char *latch, const char *state_dir,
-    // int launched_on) -> int` (a `Launched`)
+    // int launched_on, Password password) -> int` (a `Launched`)
     // (latch/gui/Sources/PlowLatchUI/App/PlowLatchApp.swift); it runs the
     // app on this, the main, thread and copies both strings first.
-    let main: extern "C" fn(*const c_char, *const c_char, c_int) -> c_int =
+    let main: extern "C" fn(*const c_char, *const c_char, c_int, Option<Password>) -> c_int =
         unsafe { std::mem::transmute(entry) };
-    Ok(match main(latch.as_ptr(), state.as_ptr(), launched) {
+    let exit = main(latch.as_ptr(), state.as_ptr(), launched, password);
+    Ok(match exit {
         0 => ExitCode::SUCCESS,
         _ => ExitCode::FAILURE,
     })
+}
+
+/// A login's password in a state folder's vault, in memory the caller
+/// frees; null if it can't be read. The window asks macOS to check the
+/// owner before each call.
+type Password = extern "C" fn(state_dir: *const c_char, item: *const c_char) -> *mut c_char;
+
+extern "C" fn password(state_dir: *const c_char, item: *const c_char) -> *mut c_char {
+    // SAFETY: the window passes two NUL-terminated strings.
+    let (state_dir, item) = unsafe { (CStr::from_ptr(state_dir), CStr::from_ptr(item)) };
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(state_dir.to_bytes()));
+    crate::vault::local::password(&StateDir { path }, &item.to_string_lossy())
+        .ok()
+        .and_then(|password| CString::new(password).ok())
+        // SAFETY: a live NUL-terminated string, copied.
+        .map_or(std::ptr::null_mut(), |password| unsafe {
+            libc::strdup(password.as_ptr())
+        })
 }
 
 /// Which state folder a launch names, as the window is told: the window

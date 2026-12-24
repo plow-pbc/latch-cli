@@ -338,7 +338,8 @@ const SYMBOLS: &str = "!#$%*+-.:=?@^_~";
 
 /// Saves a new login whose password the host makes: the answer and the
 /// audit name the item, never the password, which leaves the vault only
-/// by a fill. The caller gives its title, sites and username alone.
+/// by a fill or the Mac app's Show. The caller gives its title, sites and
+/// username alone.
 pub(super) fn create(
     vault: &Vault,
     args: &Value,
