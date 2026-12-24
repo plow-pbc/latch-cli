@@ -24,12 +24,6 @@ final class TeamSetup: Identifiable {
     var id: String { folder }
     var name: String { team?.name ?? (folder as NSString).lastPathComponent }
 
-    /// What it says once it's over with no live team.
-    var failure: String {
-        team == nil && FileManager.default.fileExists(atPath: "\(folder)/.plow/agent.env")
-            ? "\(name) has its line, but couldn't start." : "Couldn't start \(name)."
-    }
-
     init(folder: String, team: Team?, script: @escaping () throws -> URL) {
         (self.folder, self.team, self.script) = (folder, team, script)
     }
@@ -103,11 +97,14 @@ extension AppModel {
 
     /// Each setup whose team is live gives the team its terminal, for as
     /// long as that shows: `plow setup` and Start end by attaching in it. A
-    /// new team's waits for its lead to be ready, or to need the person.
+    /// new team's waits for its lead to be ready, showing if it needs the person.
     func handOver() {
         for setup in setups {
             guard let team = team(in: setup.folder), team.leadLive, team.attachCommand != nil else { continue }
-            if setup.team == nil, team.lead == .starting, setup.terminal?.process.running == true { continue }
+            if setup.team == nil, team.lead != .ready, setup.terminal?.process.running == true {
+                if team.lead == .waiting { setup.revealed = true }
+                continue
+            }
             setups.removeAll { $0 == setup }
             guard let terminal = setup.terminal else { continue }
             attached[team.id] = terminal
@@ -172,7 +169,7 @@ struct TeamSetupView: View {
             VStack(spacing: 10) {
                 ProgressView().accessibilityHidden(true)
                 Text("Starting \(setup.name)…").fontWeight(.medium)
-                Text("The terminal will open as soon as Claude is ready.").font(.callout).foregroundStyle(.secondary)
+                Text("The terminal will open as soon as Claude is ready or needs you.").font(.callout).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .task {
@@ -188,7 +185,7 @@ struct TeamSetupView: View {
                         } else {
                             ProgressView().controlSize(.small).accessibilityHidden(true)
                         }
-                        Text(setup.ended ? setup.failure : "Starting \(setup.name)… Sign in to Claude below if asked.")
+                        Text(setup.ended ? "Couldn't start \(setup.name)." : "Starting \(setup.name)… Sign in to Claude below if asked.")
                         Spacer()
                         if setup.ended {
                             Button("Close") { app.close(setup) }

@@ -195,7 +195,8 @@ final class TeamActionsTests {
         runner.at["plow"] = "\(folder)/app's/plow"
         let sheet = TeamSheet(home: "\(folder)/a $(id) 'home'")
         await sheet.load(app: app)
-        (sheet.name, sheet.line) = (name, line)
+        sheet.name = name
+        if line == nil { sheet.line = nil }
         await sheet.submit(app: app)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
         try await inTerminal()
@@ -340,13 +341,11 @@ final class TeamActionsTests {
         }
     }
 
-    // New Team takes the first free line; with none free, it makes a team
-    // without, but not before the lines are read. A name is one folder in
+    // With no line free, New Team makes a team without, but not before the
+    // lines are read. A name is one folder in
     // ~/Plow/agents, never a path out of it.
     @Test func noFreeLineOrABadNameOpensNothing() async throws {
-        let sheet = TeamSheet(home: folder), another = TeamSheet(home: folder)
-        await another.load(app: app)
-        #expect(another.line == "ln_1")
+        let sheet = TeamSheet(home: folder)
         latch.lines.removeAll()
         sheet.name = "research"
         #expect(!sheet.ready)

@@ -225,7 +225,10 @@ private struct WithTerminal: ViewModifier {
         let setup = setup ?? team.flatMap(app.setup(for:))
         // A restart ends its session: the new one is attached once it's over.
         let live = team.flatMap { $0.leadLive && $0.attachCommand != nil && !app.teamsBusy.contains($0.id) ? $0 : nil }
-        if setup != nil || live != nil {
+        // One that signs in first shows whichever tab was picked.
+        if let setup, setup.team != nil {
+            TeamSetupView(setup: setup)
+        } else if setup != nil || live != nil {
             VStack(spacing: 0) {
                 Picker("Show", selection: $showsTerminal) {
                     Text("Details").tag(false)

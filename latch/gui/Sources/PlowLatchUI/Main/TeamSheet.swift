@@ -38,14 +38,14 @@ final class TeamSheet {
     /// it waits for the lines, so as not to go without one unseen.
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        return team != nil ? picked != nil : !(name.isEmpty || name.contains("/") || name == "." || name == "..") && (lines != nil || error != nil)
+        return team != nil ? picked != nil : !(name.isEmpty || name.contains("/") || name == "." || name == "..") && lines != nil
     }
 
     func signInToClaude(app: AppModel) {
         guard let kitchen = app.kitchen else { return }
         do {
             let terminal = ProcessTerminal(try kitchen.claudeSignIn())
-            terminal.ended = { [weak self] in Task { await self?.recheckSignIn(app: app) } }
+            terminal.ended = { [weak self, weak terminal] in Task { if let terminal { await self?.signInEnded(terminal, app: app) } } }
             (signIn, signInFailed, showsSignIn) = (terminal, false, false)
         } catch { self.error = .from(error) }
     }
@@ -55,14 +55,9 @@ final class TeamSheet {
         signIn = nil
     }
 
-    /// Once the sign-in is over, or Plow is back from the browser, where it
-    /// may be done with its program still waiting for a key.
-    func recheckSignIn(app: AppModel) async {
-        guard let terminal = signIn, app.claudeSignedOut else { return }
+    private func signInEnded(_ terminal: ProcessTerminal, app: AppModel) async {
         _ = await app.teamNeeds()
-        guard signIn === terminal else { return }
-        if !app.claudeSignedOut { terminal.hangUp() }
-        signInFailed = app.claudeSignedOut && !terminal.process.running
+        if signIn === terminal { signInFailed = app.claudeSignedOut }
     }
 
     /// The free lines, the first picked; read again, the one already picked
@@ -192,12 +187,12 @@ private struct AlmostSet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Divider()
             HStack {
-                if setup.ended {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                    Text(setup.failure)
-                } else if let team = app.team(in: setup.folder), team.leadLive, team.lead == .ready {
+                if let team = app.team(in: setup.folder), team.leadLive, team.lead == .ready {
                     Circle().fill(.green).frame(width: 7, height: 7)
                     Text("\(name) is ready")
+                } else if setup.ended {
+                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
+                    Text("Couldn't start \(name).")
                 } else {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text("Setting up \(name)…")
@@ -248,8 +243,10 @@ struct TeamSheetView: View {
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
-            Task { await flow.recheckSignIn(app: app) }
         }
+        // Signed in, as Plow finds when it's back from the browser, with the
+        // program perhaps still waiting for a key.
+        .onChange(of: app.claudeSignedOut) { if !app.claudeSignedOut, app.teamsMissing == nil { flow.signIn?.hangUp() } }
     }
 
     private var form: some View {
@@ -260,7 +257,7 @@ struct TeamSheetView: View {
                 if flow.team == nil {
                     if app.claudeSignedOut {
                         Section { ClaudeSignIn(flow: flow) }
-                    } else if flow.signIn != nil {
+                    } else if flow.signIn != nil, app.teamsMissing == nil {
                         Label("Signed in to Claude.", systemImage: "checkmark").foregroundStyle(.green)
                     }
                     TextField("Name", text: $flow.name, prompt: Text("e.g. samson"))

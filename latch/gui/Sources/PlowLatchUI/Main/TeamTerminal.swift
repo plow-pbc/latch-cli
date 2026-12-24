@@ -87,6 +87,12 @@ final class ProcessTerminal: TerminalView {
         window?.makeFirstResponder(self)
     }
 
+    /// Moved from setup's view to its team's, it keeps the keyboard.
+    override func viewWillMove(toWindow new: NSWindow?) {
+        if new == nil, window?.firstResponder === self { wantsKeys = true }
+        super.viewWillMove(toWindow: new)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         keys.map(NSEvent.removeMonitor)

@@ -155,17 +155,16 @@ final class TeamTerminalTests {
         let real = ["plow", "kitchen", "claude", "codex", "latch", "tmux"].filter { name in ["/usr/bin", "/bin"].contains { FileManager.default.fileExists(atPath: "\($0)/\(name)") } }
         try #require(real.isEmpty, "It would run this Mac's own programs.")
         try writeTool(tools.appending(path: "claude"), #"echo Paste code; read code; [ "$code" = good ] || { echo Bad code; exit 1; }; touch "$HOME/signed-in""#)
-        // What it leaves behind outlasts a hang-up by a second.
         try writeTool(tools.appending(path: "plow"), #"""
             [ $1 = setup ] || exit 0
-            echo "$*" >> "$HOME/setups"; (trap '' HUP; while kill -0 $$; do sleep 0.1; done; sleep 1) 2>/dev/null &
+            echo "$*" >> "$HOME/setups"
             \#(busy ? #"while [ ! -e "$HOME/go" ]; do printf .; sleep 0.1; done"# : "claude || exit")
             [ ! -e "$HOME/fails" ] || { echo Failed; exit 1; }
             mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach; echo Left
             """#)
         try writeTool(tools.appending(path: "kitchen"), #"case $1 in open) touch "$HOME/started";; attach) echo $$ >> "$HOME/attached"; echo session; while [ -e "$HOME/started" ]; do read -t 1 line && break; done;; esac"#)
         var kitchen = Kitchen(run: { run in
-            if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(FileManager.default.fileExists(atPath: "\(home)/slow") ? "starting" : "idle")"}]}"#.utf8) }
+            if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#((try? String(contentsOfFile: "\(home)/lead", encoding: .utf8)) ?? "idle")"}]}"#.utf8) }
             if run.arguments.first == "suspend" { try FileManager.default.removeItem(atPath: "\(home)/started") }
             if run.arguments.first == "open" { try Data().write(to: URL(filePath: "\(home)/started")) }
             let cwd = "\(home)/Plow/agents/samson", there = FileManager.default.fileExists(atPath: cwd), live = FileManager.default.fileExists(atPath: "\(home)/started")
@@ -254,13 +253,19 @@ final class TeamTerminalTests {
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         let setup = try await create(app, asks: false), terminal = try #require(setup.terminal)
         await waitUntil { self.said(in: window).contains("Starting samson…") }
-        try Data().write(to: home.appending(path: "slow"))
+        func lead(_ state: String) throws { try state.write(to: home.appending(path: "lead"), atomically: true, encoding: .utf8) }
+        try lead("starting")
         try Data().write(to: home.appending(path: "go"))
         await waitUntil { self.lines("attached").count == 1 }
         await app.refreshTeams()
         #expect(app.setups == [setup] && app.shownRow?.team?.state == "Starting…" && said(in: window).contains("Starting samson…"))
         #expect(terminals(in: window.contentView).isEmpty)
-        try FileManager.default.removeItem(at: home.appending(path: "slow"))
+        // Slow to start, it may need the person: it shows, for a click.
+        try lead("blocked")
+        await app.refreshTeams()
+        await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
+        #expect(window.firstResponder !== terminal)
+        try lead("idle")
         await app.refreshTeams()
         await waitUntil { window.layoutIfNeeded(); return window.firstResponder === terminal }
         #expect(app.setups.isEmpty)
@@ -317,6 +322,14 @@ final class TeamTerminalTests {
             let group = try #require(sheet.signIn).process.shellPid
             sheet.cancelSignIn()
             await waitUntil { kill(-group, 0) != 0 && self.said(in: window).contains(ask) }
+            // A check that fails says nothing of the sign-in, which goes on.
+            sheet.signInToClaude(app: app)
+            let going = try #require(sheet.signIn)
+            app.stage(teams: [], missing: .tools)
+            try await Task.sleep(for: .milliseconds(200))
+            #expect(going.process.running && !said(in: window).contains("Signed in to Claude."))
+            app.stage(teams: [], missing: .claudeSignIn)
+            sheet.cancelSignIn()
             try await signIn("good")
             await waitUntil { !app.claudeSignedOut && self.said(in: window).contains("Signed in to Claude.") }
             await sheet.submit(app: app)
