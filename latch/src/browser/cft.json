@@ -1,36 +1,36 @@
 {
   "engine": "cft",
-  "version": "155.0.8059.84",
+  "version": "159.0.8154.112",
   "driver_contract": 1,
   "builds": {
     "mac_arm64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.84/mac-arm64/chrome-mac-arm64.zip",
-      "zip_sha256": "13b9e98ce56f5ce18e100a009f455c9285f399e7c9dc8a76fdf2f3a9755bb5f2",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-mac-arm64.zip",
+      "zip_sha256": "5e17989f49537c43cc79c976d395f59fdae24d3e5c819922fd7ead662d9ad743",
       "folder": "chrome-mac-arm64",
-      "tree_sha256": "f6abbb67165d686611cbad800ebe1c3eebc842c82569c3e403b676962626902f",
+      "tree_sha256": "cecb95ab4b2b8e82543e87b4dd9964e89b74a8efbac511aea1880058f764df81",
       "executable": "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
       "args": ["--disable-crashpad-for-testing"]
     },
     "mac_x64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.84/mac-x64/chrome-mac-x64.zip",
-      "zip_sha256": "d805a173118daa5f6f5cf464500789e1e00022a9a6aed8abfec821ab828fa862",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-x64/chrome-mac-x64.zip",
+      "zip_sha256": "01d22a50096e9d46979845ec0b71ae54c2bc13334a474575ef7c7bd3f6c3a2dd",
       "folder": "chrome-mac-x64",
-      "tree_sha256": "d325042222b7f45448c8976f52ab96c2a0f0620dad7e557d515ed1f8a8dc7f6b",
+      "tree_sha256": "029faf593f1257b279e7387e6c1d6f8cefd5041c833e953fcfbd685649640080",
       "executable": "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
       "args": ["--disable-crashpad-for-testing"]
     },
     "linux_arm64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.84/linux-arm64/chrome-linux-arm64.zip",
-      "zip_sha256": "1692a407908867de88eb1f1b2a93ca47c348d8fb2e3c04752d966e0f2e0344b4",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-linux-arm64.zip",
+      "zip_sha256": "e843c235a8544e90d5db31d8113d49b3cffc40e57e3701280791a455c2994b5d",
       "folder": "chrome-linux-arm64",
-      "tree_sha256": "1ab4fcc49f33697e9f74c13bfb73143fdb52253a4afff6f447c9976fee8d4e9c",
+      "tree_sha256": "8e20a517a73936d5223d0a19fecea114d7d6aecdf7efd75d19cff9a6dbcfcd77",
       "executable": "chrome"
     },
     "linux_x64": {
-      "url": "https://storage.googleapis.com/chrome-for-testing-public/155.0.8059.84/linux64/chrome-linux64.zip",
-      "zip_sha256": "cf0f049892dea22e6a6db26d47ed0d7776b7158edcbec4634086633df8bafcbc",
+      "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-linux64.zip",
+      "zip_sha256": "6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb",
       "folder": "chrome-linux64",
-      "tree_sha256": "6c31c71ca03f3e5990d8e607254fa03b06e039e231b169dbab28b1b79fb27632",
+      "tree_sha256": "7fbf1dca58997e3e1e5c67c979b7ac60d35571382cad2a43d42b4460855bea92",
       "executable": "chrome"
     }
   },

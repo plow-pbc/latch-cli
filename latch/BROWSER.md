@@ -219,7 +219,8 @@ at every launch, or Firefox's). Everything a browser keeps on disk stays
 there from one session to the next, through idle expiry and host
 restarts: cookies (HttpOnly ones too), site storage, the cache, site
 settings and service workers, and so the sites the agent signed in to. Its
-tabs don't: each session starts on its first page alone. Another agent's
+tabs don't: each session starts on its first page alone. A Chrome for
+Testing update can sign its Mac profiles out once. Another agent's
 sessions never see any of it. Vault items stay in the vault. There is no
 reset yet: removing the folder, with no session open on it, starts the
 agent over.
