@@ -32,7 +32,7 @@ final class PasswordReveal {
 
     /// `focused`: whether the window it was asked in still has the focus.
     func show(_ item: VaultList.Item, with reader: PasswordReader, for time: Duration = .seconds(10),
-              focused: @escaping () -> Bool = { [window = NSApp.keyWindow] in window?.isKeyWindow == true }) {
+              focused: @escaping () -> Bool = { [window = NSApplication.shared.keyWindow] in window?.isKeyWindow == true }) {
         state = .asking
         task = Task {
             do {
