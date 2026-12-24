@@ -964,6 +964,13 @@ package enum SnapshotRunner {
                                      file: output.appending(path: "\(name)-inspector-\(dark ? "dark" : "light").png"))
                 }
             }
+            let shop = (try Fixtures.decode(Fixtures.vaultShows["v1"]!) as VaultShow).item
+            for (name, state) in [("hidden", .hidden), ("cancelled", .failed("Couldn't confirm it's you.")),
+                                  ("shown", .shown("made-up-Pass-81f2"))] as [(String, PasswordReveal.State)] {
+                let row = Form { LabeledContent("Password") { PasswordValue(item: shop, reader: PasswordReader { _ in nil }, reveal: PasswordReveal(state)) } }
+                try await render(row.formStyle(.grouped), size: CGSize(width: 320, height: 120), dark: dark,
+                                 file: output.appending(path: "17-vault-password-\(name)-\(dark ? "dark" : "light").png"))
+            }
             let app = AppModel(client: FakeLatchClient(), still: true)
             app.stage(status: try Fixtures.decode(Fixtures.serving))
             app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
