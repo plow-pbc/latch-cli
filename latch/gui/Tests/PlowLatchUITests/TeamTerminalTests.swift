@@ -93,20 +93,6 @@ final class TeamTerminalTests {
         await waitUntil { !first.process.running }
     }
 
-    // Kitchen calls a lead that just exited starting until it sees its
-    // program gone: the row never says so, even as another team's start is
-    // watched.
-    @Test func aLeadThatExitedIsNeverShownStarting() async throws {
-        let app = try await app(), team = try #require(app.shownRow?.team), state = Mutex("starting")
-        runner.status = { #"{"agents":[{"name":"sous","state":"\#(state.withLock { $0 })"}]}"# }
-        let ended = Task { await app.sessionEnded(team, every: .milliseconds(100)) }
-        await app.refreshTeams()
-        #expect(app.shownRow?.team?.state == "Running")
-        state.withLock { $0 = "exited" }
-        await ended.value
-        #expect(app.shownRow?.team?.lead == .exited)
-    }
-
     // After a detach it says it's disconnected, and Reconnect, its default
     // button, attaches again.
     @Test func reconnectAttachesAgainAfterADetach() async throws {

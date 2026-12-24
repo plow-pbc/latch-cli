@@ -237,6 +237,6 @@ struct TeamTerminal: View {
 
     private func over() {
         ended = true
-        Task { await app.sessionEnded(team) }
+        Task { await app.refreshTeams(keeping: true) }
     }
 }

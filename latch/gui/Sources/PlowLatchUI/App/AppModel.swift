@@ -899,8 +899,6 @@ final class AppModel {
     var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
-    /// The teams `sessionEnded` is waiting on, by id.
-    private var teamsEnding: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
     /// dismissed.
     var teamFailure: TeamFailure?
@@ -913,29 +911,14 @@ final class AppModel {
         case nil: break
         case var .success(listed)?:
             for i in listed.indices {
-                guard let last = teams?.first(where: { $0.id == listed[i].id }) else { continue }
-                switch listed[i].lead {
-                case .starting where teamsEnding.contains(last.id), .unchecked where last.leadLive: listed[i].lead = last.lead
-                default: break
-                }
+                guard case .unchecked = listed[i].lead, let last = teams?.first(where: { $0.id == listed[i].id }), last.leadLive else { continue }
+                listed[i].lead = last.lead
             }
             (teams, teamsError) = (listed, nil)
             handOver()
         // What kitchen said before may no longer hold, as after a stop.
         case let .failure(error)?: (teams, teamsError) = (keeping ? teams : nil, error)
         }
-    }
-
-    /// Reads the teams again once `team`'s session has ended in the app's
-    /// terminal. For a moment after a lead exits, kitchen calls it starting,
-    /// so that isn't shown unless it lasts.
-    func sessionEnded(_ team: Team, every wait: Duration = .milliseconds(500)) async {
-        guard let kitchen, teamsEnding.insert(team.id).inserted else { return }
-        for _ in 0..<20 {
-            guard (try? await kitchen.lead(of: team)) == .starting, (try? await Task.sleep(for: wait)) != nil else { break }
-        }
-        teamsEnding.remove(team.id)
-        await refreshTeams()
     }
 
     /// Reads the teams again and again, as Agent Teams does while it shows: a
