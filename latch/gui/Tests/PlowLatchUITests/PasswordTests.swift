@@ -19,15 +19,16 @@ struct PasswordTests {
         await waitUntil { reveal.state == .shown("secret of v1") }
         time.open()
         await waitUntil { reveal.state == .hidden }
-        reveal.show(item, with: reader, until: { try await Task.sleep(for: .seconds(600)) }, focused: { true })
+        // The focus comes back a moment after the owner check.
+        var looks = 0
+        reveal.show(item, with: reader, until: { try await Task.sleep(for: .seconds(600)) }, focused: { looks += 1; return looks > 3 })
         await waitUntil { reveal.state == .shown("secret of v1") }
         #expect(asked == 2)
         NSWindow().resignKey()
         #expect(reveal.state == .hidden)
         // The focus went elsewhere before the read finished.
-        var looked = false
-        reveal.show(item, with: reader, focused: { looked = true; return false })
-        await waitUntil { looked && reveal.state != .asking }
+        reveal.show(item, with: reader, focused: { false })
+        await waitUntil { reveal.state != .asking }
         #expect(reveal.state == .hidden)
     }
 

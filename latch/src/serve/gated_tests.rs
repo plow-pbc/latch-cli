@@ -1327,6 +1327,11 @@ async fn no_caller_can_ask_for_a_saved_password() {
     assert_eq!(refusal(&from_agent).1, "owner_only");
     let on_socket = t.local_call("vault", reveal()).await;
     assert_eq!(refusal(&on_socket).1, "bad_command");
+    let records = crate::audit::read_all(&t.state.join(crate::audit::FILE)).unwrap();
+    let said = records
+        .iter()
+        .filter_map(crate::dashboard::recorded_command);
+    assert_eq!(said.collect::<Vec<_>>(), ["latch vault reveal"; 3]);
     let command = ["latch", "vault", "reveal", "v1"];
     assert!(<crate::cli::Cli as clap::Parser>::try_parse_from(command).is_err());
 }

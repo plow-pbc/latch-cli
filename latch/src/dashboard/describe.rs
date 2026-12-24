@@ -227,13 +227,16 @@ pub fn refused(op: &str, code: &str, message: &str) -> Finished {
     )
 }
 
+/// For a vault record with `shown`, which no request can put there.
+const PASSWORD_SHOWN: &str = "Password shown to you in Plow";
+
 /// The command a call ran, as people read it: `latch KIND COMMAND`, on one
 /// line. The board's detail shows it, and `latch audit` gives it as each
 /// record's `command`, from this one place. A password shown in the Mac
 /// app's window ran no command, so it is said in words.
 pub fn command_line(kind: &str, command: &str) -> String {
-    if (kind, command) == ("vault", "reveal") {
-        return "Password shown to you in Plow".into();
+    if (kind, command) == ("app", PASSWORD_SHOWN) {
+        return PASSWORD_SHOWN.into();
     }
     let line = format!(
         "latch {} {}",
@@ -376,6 +379,7 @@ fn command(op: &str, request: &Value, audit: &Value) -> Option<(String, String)>
             }
             "browser"
         }
+        "vault" if audit["shown"] == true => return Some(("app".into(), PASSWORD_SHOWN.into())),
         "vault" | "rules" | "plugins" => {
             for key in ["command", "name"] {
                 if let Some(word) = pick(key).as_str() {
@@ -443,6 +447,7 @@ fn title(op: &str, request: &Value, audit: &Value) -> String {
         }
         "browser" => browser_title(request, audit),
         "vault_link" => format!("Phone link: {}", pick("op")),
+        "vault" if audit["shown"] == true => PASSWORD_SHOWN.into(),
         "vault" | "rules" | "plugins" => {
             let command = pick("command");
             let name = request["name"]

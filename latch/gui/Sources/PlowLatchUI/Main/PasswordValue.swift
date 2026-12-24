@@ -43,6 +43,8 @@ final class PasswordReveal {
                 let password = await Task.detached { [read = reader.read] in read(item.item) }.value
                 try Task.checkCancellation()
                 guard let password else { return state = .failed("Couldn't show this password.") }
+                // macOS may give the focus back a moment after its prompt closes.
+                for _ in 0..<20 where !focused() { try await Task.sleep(for: .milliseconds(50)) }
                 guard focused() else { return state = .hidden }
                 state = .shown(password)
                 try await timeUp()

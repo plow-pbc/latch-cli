@@ -224,7 +224,7 @@ struct VaultItemInspector: View {
                 }
                 ForEach(shownFields, id: \.label) { field in
                     LabeledContent(VaultKind.title(of: field.label)) {
-                        if let passwords, item.kind == "login", field.label == "password" {
+                        if let passwords, item.kind == "login", field.label == "password", field.custom != true {
                             // Another item, or a change to this one, starts hidden.
                             PasswordValue(item: item, reader: passwords).id("\(item.item)@\(item.revision)")
                         } else if field.hidden {
