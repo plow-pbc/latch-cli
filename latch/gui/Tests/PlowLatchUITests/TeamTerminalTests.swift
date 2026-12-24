@@ -230,6 +230,24 @@ final class TeamTerminalTests {
         #expect(!shows(terminal))
     }
 
+    // Moving to the team's row can take it out of the window for a moment,
+    // which isn't leaving it.
+    @Test func aTerminalBetweenRowsIsNotLeft() async throws {
+        let terminal = terminal("exec cat"), view = NSView()
+        defer { terminal.stop() }
+        _ = show(view)
+        var left = false
+        terminal.left = { left = true }
+        view.addSubview(terminal)
+        terminal.removeFromSuperview()
+        try await Task.sleep(for: .milliseconds(50))
+        view.addSubview(terminal)
+        try await Task.sleep(for: .seconds(1))
+        #expect(!left)
+        terminal.removeFromSuperview()
+        await waitUntil { left }
+    }
+
     // Left with Ctrl-b d, setup's terminal says it's disconnected, as any
     // team's does, and only Reconnect attaches again.
     @Test func leavingTheSessionAfterSetupDisconnects() async throws {
