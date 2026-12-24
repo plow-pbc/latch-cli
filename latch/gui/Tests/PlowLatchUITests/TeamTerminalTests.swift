@@ -272,6 +272,26 @@ final class TeamTerminalTests {
         #expect(!shows(terminal))
     }
 
+    // A team that went live out of sight, then stopped and started there,
+    // shows its new session, not that setup's ended.
+    @Test func aSessionThatEndedOutOfSightIsForgotten() async throws {
+        let app = try await samson(), setup = try await create(app), terminal = try #require(setup.terminal)
+        app.selectedRow = "u2"
+        type("good", in: setup)
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        let team = try #require(app.teams?.first)
+        #expect(app.attached[team.id] === terminal)
+        await app.setRunning(team, false)
+        await waitUntil { !terminal.process.running }
+        try Data().write(to: runner.folder.appending(path: "started"))
+        await app.refreshTeams()
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        app.selectedRow = team.id
+        await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first.map { $0.process.running && self.text($0).contains("session") } == true }
+        #expect(lines("attached").count == 2)
+    }
+
     // Moving to the team's row can take it out of the window for a moment,
     // which isn't leaving it.
     @Test func aTerminalBetweenRowsIsNotLeft() async throws {
@@ -402,6 +422,25 @@ final class TeamTerminalTests {
         app.endSetups()
         await waitUntil { kill(-group, 0) != 0 }
         #expect(!FileManager.default.fileExists(atPath: setup.folder))
+    }
+
+    // An update quits Plow without asking once it's downloaded, so none
+    // starts meanwhile.
+    @Test func noSetupStartsDuringAnUpdate() async throws {
+        let latch = UpdatingClient(), app = try await samson(client: latch), sheet = TeamSheet(home: runner.folder.path)
+        let begun = Gate(), release = Gate()
+        latch.updating = { await begun.open(); await release.wait() }
+        let update = Task { await app.installUpdate() }
+        await begun.wait()
+        sheet.name = "samson"
+        app.sheet = .team(sheet)
+        await sheet.submit(app: app)
+        #expect(app.setups.isEmpty && sheet.error?.message == "Plow is updating. Try again when it's done." && app.sheet == .team(sheet))
+        app.endSetups()
+        release.open()
+        await update.value
+        _ = try await create(app)
+        app.endSetups()
     }
 
     // A running team given a line restarts, and its row shows its new

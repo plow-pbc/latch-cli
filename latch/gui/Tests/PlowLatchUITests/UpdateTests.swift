@@ -11,12 +11,16 @@ final class UpdatingClient: LatchClient, @unchecked Sendable {
     var check = Fixtures.updateAvailable
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
 
+    /// Run as an update downloads.
+    var updating: (@Sendable () async -> Void)?
+
     func updateCheck() async throws -> UpdateCheck {
         counted.withLock { $0.append("update --check") }
         return try Fixtures.decode(check)
     }
     func update(tag: String?) async throws -> UpdateResult {
         counted.withLock { $0.append((["update"] + (tag.map { [$0] } ?? [])).joined(separator: " ")) }
+        await updating?()
         return try installs.get()
     }
 }
