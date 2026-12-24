@@ -40,7 +40,7 @@ final class PasswordReveal {
                 try Task.checkCancellation()
                 let password = await Task.detached { [read = reader.read] in read(item.item) }.value
                 try Task.checkCancellation()
-                guard let password else { return state = .failed("Couldn't read this password.") }
+                guard let password else { return state = .failed("Couldn't show this password.") }
                 guard focused() else { return state = .hidden }
                 state = .shown(password)
                 try await Task.sleep(for: time)
