@@ -84,6 +84,7 @@ final class TeamActionsTests {
                 if run.arguments.first == "suspend" { await self.stopping?() }
                 return self.state.withLock { state in
                     state.runs.append(run)
+                    if run.arguments.first == "close" { state.teams.removeAll { $0.contains(#""id":"\#(run.arguments.last!)""#) } }
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
                     return Data("{}".utf8)
                 }
@@ -638,6 +639,26 @@ final class TeamActionsTests {
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
         // Its credential stays linked only if the agent does.
         #expect(FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env") == refused)
+    }
+
+    // Close confirmed while the team is stopping follows the stop; confirmed
+    // twice, it closes once and says nothing went wrong.
+    @Test func closeWaitsForAStopThatsRunning() async throws {
+        try await teamWithALine()
+        let team = try #require(app.teams?.first), begun = Gate(), release = Gate()
+        runner.stopping = { await begun.open(); await release.wait() }
+        let stop = Task { await app.setRunning(team, false) }
+        await begun.wait()
+        await app.askClose(team)
+        guard case let .confirm(confirmation)? = app.sheet else { Issue.record("Close wasn't asked"); return }
+        let closes = (0..<2).map { _ in Task { await app.confirmed(confirmation) } }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!runner.runs.contains { ["suspend", "close"].contains($0.arguments.first) })
+        release.open()
+        await stop.value
+        for close in closes { await close.value }
+        #expect(runner.runs.compactMap(\.arguments.first).filter { ["suspend", "close"].contains($0) } == ["suspend", "close"])
+        #expect(app.teams?.isEmpty == true && app.agents?.isEmpty == true && latch.said.contains("removed a9") && app.teamFailure == nil)
     }
 
     // Removing an agent deletes its credential, which its team's folder

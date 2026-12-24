@@ -1,5 +1,5 @@
 import AppKit
-import SwiftTerm
+@testable import SwiftTerm
 import SwiftUI
 import Synchronization
 import Testing
@@ -161,12 +161,33 @@ final class TeamTerminalTests {
     // but never read it.
     @Test func aSessionCanCopyButNotReadTheClipboard() async throws {
         pasteboard.setString("secret", forType: .string)
-        // "copied" in base64, once the read has had time to be answered.
-        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'"#)
+        // "copied" in base64, once the read has had time to be answered. It
+        // then stays: SwiftTerm may drop what a program says as it exits.
+        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; exec cat"#)
         defer { terminal.stop() }
         _ = show(terminal)
         await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
         #expect(text(terminal).contains("got0."))
+    }
+
+    // SwiftTerm's own check decides which web links open; other kinds never
+    // do. Neither its alerts nor a browser opens here.
+    @Test func onlyWebLinksSwiftTermAllowsOpen() async throws {
+        let terminal = terminal("exec cat")
+        defer { terminal.stop() }
+        _ = show(terminal)
+        var opened: [String] = [], said: [String] = []
+        let click = { (link: String) in
+            terminal.activateLink(link, params: [:], isExplicit: true, presentAlert: { alert, _, _ in said.append(alert.messageText) }, open: { opened.append($0.absoluteString) })
+        }
+        click("https:///no-host")
+        await waitUntil { !said.isEmpty }
+        try #require(said == ["Link blocked"], "The next links would open a browser.")
+        click("https://example.com/\u{202E}gpj.exe")
+        await waitUntil { said.count == 2 }
+        for link in ["file:///etc/hosts", "mailto:a@example.com", "x-app://run", "HTTPS://example.com/ok"] { click(link) }
+        await waitUntil { !opened.isEmpty }
+        #expect(opened == ["HTTPS://example.com/ok"] && said == ["Link blocked", "Link blocked"])
     }
 
     /// Agent Teams, with stand-ins for plow, kitchen and claude in the
@@ -440,6 +461,26 @@ final class TeamTerminalTests {
         #expect(!shows(terminal))
     }
 
+    // A team that went live out of sight, then stopped and started there,
+    // shows its new session, not that setup's ended.
+    @Test func aSessionThatEndedOutOfSightIsForgotten() async throws {
+        let app = try await samson(), setup = try await create(app), terminal = try #require(setup.terminal)
+        app.selectedRow = "u2"
+        type("good", in: setup)
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        let team = try #require(app.teams?.first)
+        #expect(app.attached[team.id] === terminal)
+        await app.setRunning(team, false)
+        await waitUntil { !terminal.process.running }
+        try Data().write(to: runner.folder.appending(path: "started"))
+        await app.refreshTeams()
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        app.selectedRow = team.id
+        await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first.map { $0.process.running && self.text($0).contains("session") } == true }
+        #expect(lines("attached").count == 2)
+    }
+
     // Moving to the team's row can take it out of the window for a moment,
     // which isn't leaving it.
     @Test func aTerminalBetweenRowsIsNotLeft() async throws {
@@ -541,6 +582,23 @@ final class TeamTerminalTests {
         app.endSetups()
         await waitUntil { kill(-group, 0) != 0 }
         #expect(!FileManager.default.fileExists(atPath: setup.folder))
+    }
+
+    // An update quits Plow without asking once it's downloaded, so none
+    // starts meanwhile.
+    @Test func noSetupStartsDuringAnUpdate() async throws {
+        let latch = UpdatingClient(), app = try await samson(client: latch), sheet = newTeam(app)
+        let begun = Gate(), release = Gate()
+        latch.updating = { await begun.open(); await release.wait() }
+        let update = Task { await app.installUpdate() }
+        await begun.wait()
+        await sheet.submit(app: app)
+        #expect(app.setups.isEmpty && sheet.error?.message == "Plow is updating. Try again when it's done." && app.sheet == .team(sheet))
+        app.endSetups()
+        release.open()
+        await update.value
+        _ = try await create(app)
+        app.endSetups()
     }
 
     // A running team given a line restarts, and its row shows its new

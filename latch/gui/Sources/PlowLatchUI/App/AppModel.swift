@@ -1108,9 +1108,12 @@ final class AppModel {
     }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and
-    /// removes its lead's agent, if it has one, freeing its line.
+    /// removes its lead's agent, if it has one, freeing its line. A start,
+    /// stop or close of it already running is waited for.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
         if let setup = setup(for: team) { close(setup) }
+        while teamsBusy.contains(team.id) { try? await Task.sleep(for: .milliseconds(100)) }
+        guard teams?.contains(where: { $0.id == team.id }) != false else { return }
         await changeTeam(team, "close") { kitchen in
             try await kitchen.close(team)
             if let agent { await removeAgent(agent) }

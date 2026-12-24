@@ -869,6 +869,7 @@ package enum SnapshotRunner {
                 ("15-teams-almost-set-no-line", TeamSheet(home: NSHomeDirectory()), []),
                 ("15-teams-almost-set-needs-you", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
                 ("15-teams-new-lines-unread", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-updating", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
                 ("15-teams-new-line-gone", TeamSheet(home: NSHomeDirectory()), [cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
@@ -886,6 +887,7 @@ package enum SnapshotRunner {
                 if name.contains("almost") { sheet.setup = TeamSetup(folder: sheet.folder, team: nil, line: lines.first) { scripts } }
                 sheet.setup?.revealed = name.hasSuffix("needs-you")
                 if name.hasSuffix("unread") { (sheet.lines, sheet.error) = (nil, .unreachable("Couldn't reach Plow.")) }
+                if name.hasSuffix("updating") { sheet.error = .unreachable("Plow is updating. Try again when it's done.") }
                 if name.hasSuffix("line-gone") { sheet.line = maple.uid }
                 // Shown as a window in use, its terminal included.
                 try await renderWindow(size: nil, dark: dark, file: output.appending(path: "\(name)-\(mode).png")) { window -> AnyObject? in

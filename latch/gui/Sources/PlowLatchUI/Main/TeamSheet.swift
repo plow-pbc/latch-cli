@@ -271,7 +271,7 @@ struct TeamSheetView: View {
                     if !lines.isEmpty || flow.line != nil {
                         Picker("iMessage line", selection: $flow.line) {
                             Text(flow.team == nil ? "No line" : "Choose a line…").tag(nil as AgentLine.ID?)
-                            if flow.picked == nil, let line = flow.line { Text("No longer free. Choose another…").tag(Optional(line)) }
+                            if flow.picked == nil, let line = flow.line { Text("Already taken. Choose another.").tag(Optional(line)) }
                             ForEach(lines) { line in
                                 Text([line.name, line.phone].compactMap { $0 }.joined(separator: " · ")).tag(Optional(line.uid))
                             }

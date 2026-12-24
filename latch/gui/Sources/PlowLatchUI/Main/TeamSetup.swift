@@ -66,6 +66,8 @@ extension AppModel {
 
     private func run(_ setup: TeamSetup) throws {
         guard let kitchen else { return }
+        // Its installer quits Plow, asking nothing.
+        guard !installingUpdate else { throw LatchError.unreachable("Plow is updating. Try again when it's done.") }
         let terminal = ProcessTerminal(TerminalCommand(program: try setup.script(), arguments: [], environment: kitchen.environment))
         terminal.ended = { [weak self, weak setup] in
             setup?.revealed = true
@@ -101,6 +103,8 @@ extension AppModel {
     /// long as that shows: `plow setup` and Start end by attaching in it. A
     /// new team's waits for its lead to be ready, showing if it needs the person.
     func handOver() {
+        // One that ended out of sight never `left`: the row attaches afresh.
+        for (id, held) in attached where !held.process.running && held.window == nil { attached[id] = nil }
         for setup in setups {
             guard let team = team(in: setup.folder), team.leadLive, team.attachCommand != nil else { continue }
             if setup.team == nil, team.lead != .ready, setup.terminal?.process.running == true {

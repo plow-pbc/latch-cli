@@ -175,9 +175,10 @@ extension ProcessTerminal: TerminalViewDelegate {
     }
     func clipboardRead(source: TerminalView) -> Data? { nil }
     /// Web links only: what a session prints can't open a file or an app.
+    /// SwiftTerm blocks a misleading one, and says so.
     func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
-        guard let url = URL(string: request.link), ["https", "http"].contains(url.scheme?.lowercased()) else { return }
-        NSWorkspace.shared.open(url)
+        guard ["https", "http"].contains(URL(string: request.link)?.scheme?.lowercased()) else { return }
+        request.openDefault()
     }
     func setTerminalTitle(source: TerminalView, title: String) {}
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
