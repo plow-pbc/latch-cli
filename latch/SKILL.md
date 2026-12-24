@@ -337,7 +337,8 @@ fixes it.
 ## Browsing
 
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
-  with the cookies and sign-ins your earlier sessions left. If a session
+  with the cookies and sign-ins your earlier sessions left (a Chrome for
+  Testing update can sign its Mac profiles out once). If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
   The profile is yours alone: signing in there signs in no other agent, so
   the agent that will use a site must sign in itself.
