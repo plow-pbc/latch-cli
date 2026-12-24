@@ -233,7 +233,7 @@ pub fn refused(op: &str, code: &str, message: &str) -> Finished {
 /// app's window ran no command, so it is said in words.
 pub fn command_line(kind: &str, command: &str) -> String {
     if (kind, command) == ("vault", "reveal") {
-        return "Password shown in the Mac app".into();
+        return "Password shown to you in Plow".into();
     }
     let line = format!(
         "latch {} {}",

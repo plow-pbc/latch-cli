@@ -152,7 +152,7 @@ mod tests {
         let records = audit::read_all(&state.path.join(audit::FILE)).unwrap();
         assert_eq!(records[0].args, json!({"command": "reveal", "item": "v1"}));
         let said = crate::dashboard::recorded_command(&records[0]);
-        assert_eq!(said.unwrap(), "Password shown in the Mac app");
+        assert_eq!(said.unwrap(), "Password shown to you in Plow");
         assert!(!serde_json::to_string(&records).unwrap().contains("made-up"));
     }
 }
