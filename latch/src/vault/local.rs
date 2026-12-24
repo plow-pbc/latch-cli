@@ -54,7 +54,7 @@ pub(crate) fn password(state: &StateDir, id: &str) -> Result<String, Failure> {
         password = vault
             .with(|store| Ok(store.item(id)))?
             .filter(|item| item.raw.kind == item::LOGIN)
-            .and_then(|item| classify::read(&item.raw, classify::PASSWORD))
+            .and_then(|item| classify::slot(&item.raw, classify::PASSWORD))
             .ok_or_else(|| {
                 let code = crate::failure::code::no_such_item;
                 Failure::new(code, "no such login has a password".into())
@@ -138,17 +138,7 @@ mod tests {
 
     #[test]
     fn only_a_logins_password_is_read_and_the_audit_names_the_item_alone() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = StateDir {
-            path: dir.path().to_path_buf(),
-        };
-        let (key, _) = state.load_or_create_key().unwrap();
-        let peer = json!({"key": key.to_string(), "kind": "device", "name": "studio"});
-        let peer = serde_json::from_value(peer).unwrap();
-        let api_url = "http://127.0.0.1:9".to_string();
-        state
-            .save_config(&crate::state::Config { api_url, peer })
-            .unwrap();
+        let (_dir, state) = crate::state::logged_in_device();
         let vault = host::Vault::new(state.path.clone());
         for item in [
             json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
@@ -157,10 +147,23 @@ mod tests {
         ] {
             host::add(&vault, &item, &mut Map::new()).unwrap();
         }
+        // An imported login with no password, but a field of its own by that name.
+        let raw = json!({"type": 1, "name": "Bank", "fields": [
+            {"name": "password", "value": "made-up-field", "type": 1}]});
+        let imported = json!({"id": "", "revision": 0, "sites": ["bank.example"],
+                              "other_top_sites": [], "raw": raw});
+        let imported = serde_json::from_value(imported).unwrap();
+        vault
+            .with(|store| crate::vault::store::Backend::add(store, imported))
+            .unwrap();
         assert_eq!(password(&state, "v1").unwrap(), "made-up-4j2x");
-        assert_eq!(password(&state, "v2").unwrap_err().code, "no_such_item");
+        for item in ["v2", "v3"] {
+            assert_eq!(password(&state, item).unwrap_err().code, "no_such_item");
+        }
         let records = audit::read_all(&state.path.join(audit::FILE)).unwrap();
         assert_eq!(records[0].args, json!({"command": "reveal", "item": "v1"}));
+        let said = crate::dashboard::recorded_command(&records[0]);
+        assert_eq!(said.unwrap(), "Password shown in the Mac app");
         assert!(!serde_json::to_string(&records).unwrap().contains("made-up"));
     }
 }

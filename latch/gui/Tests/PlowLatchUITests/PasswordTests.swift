@@ -12,16 +12,21 @@ struct PasswordTests {
         let gate = Gate(), reveal = PasswordReveal(), item = try shop()
         var asked = 0
         let reader = PasswordReader(checkOwner: { _ in asked += 1; await gate.wait() }) { "secret of \($0)" }
-        reveal.show(item, with: reader, for: .milliseconds(300))
+        reveal.show(item, with: reader, for: .milliseconds(300), focused: { true })
         await waitUntil { asked == 1 }
         #expect(reveal.state == .asking)
         gate.open()
         await waitUntil { reveal.state == .shown("secret of v1") }
         await waitUntil { reveal.state == .hidden }
-        reveal.show(item, with: reader)
+        reveal.show(item, with: reader, focused: { true })
         await waitUntil { reveal.state == .shown("secret of v1") }
         #expect(asked == 2)
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: nil)
+        #expect(reveal.state == .hidden)
+        // The focus went elsewhere before the read finished.
+        var looked = false
+        reveal.show(item, with: reader, focused: { looked = true; return false })
+        await waitUntil { looked && reveal.state != .asking }
         #expect(reveal.state == .hidden)
     }
 

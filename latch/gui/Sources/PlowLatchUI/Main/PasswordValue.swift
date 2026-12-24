@@ -30,7 +30,9 @@ final class PasswordReveal {
         }
     }
 
-    func show(_ item: VaultList.Item, with reader: PasswordReader, for time: Duration = .seconds(10)) {
+    /// `focused`: whether the window it was asked in still has the focus.
+    func show(_ item: VaultList.Item, with reader: PasswordReader, for time: Duration = .seconds(10),
+              focused: @escaping () -> Bool = { [window = NSApp.keyWindow] in window?.isKeyWindow == true }) {
         state = .asking
         task = Task {
             do {
@@ -39,6 +41,7 @@ final class PasswordReveal {
                 let password = await Task.detached { [read = reader.read] in read(item.item) }.value
                 try Task.checkCancellation()
                 guard let password else { return state = .failed("Couldn't read this password.") }
+                guard focused() else { return state = .hidden }
                 state = .shown(password)
                 try await Task.sleep(for: time)
                 state = .hidden

@@ -229,8 +229,12 @@ pub fn refused(op: &str, code: &str, message: &str) -> Finished {
 
 /// The command a call ran, as people read it: `latch KIND COMMAND`, on one
 /// line. The board's detail shows it, and `latch audit` gives it as each
-/// record's `command`, from this one place.
+/// record's `command`, from this one place. A password shown in the Mac
+/// app's window ran no command, so it is said in words.
 pub fn command_line(kind: &str, command: &str) -> String {
+    if (kind, command) == ("vault", "reveal") {
+        return "Password shown in the Mac app".into();
+    }
     let line = format!(
         "latch {} {}",
         crate::term::one_line(kind),
