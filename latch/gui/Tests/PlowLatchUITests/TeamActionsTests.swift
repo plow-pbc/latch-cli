@@ -33,7 +33,12 @@ final class TeamActionsTests {
         }
         /// Run as the lines are read.
         var reading: (@Sendable () async -> Void)?
-        func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
+        var failsLines = false
+        func agentLines() async throws -> [AgentLine] {
+            await reading?()
+            if failsLines { throw LatchError.unreachable("Not read.") }
+            return lines
+        }
         /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
             greetings.append(greeting)
@@ -198,6 +203,7 @@ final class TeamActionsTests {
         sheet.name = name
         if line == nil { sheet.line = nil }
         await sheet.submit(app: app)
+        #expect(sheet.setup?.line?.uid == line)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
         try await inTerminal()
         let tools = ["claude", "kitchen", "tmux"].map { "it's bin/\($0)" }
@@ -358,6 +364,18 @@ final class TeamActionsTests {
         }
     }
 
+    // Lines that can't be read are read again on asking, the first then picked.
+    @Test func linesThatCantBeReadAreReadAgain() async throws {
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        latch.failsLines = true
+        await sheet.load(app: app)
+        #expect(sheet.error != nil && !sheet.ready)
+        latch.failsLines = false
+        await sheet.load(app: app)
+        #expect(sheet.error == nil && sheet.line == "ln_1" && sheet.ready)
+    }
+
     // With kitchen missing, or plow missing, too old for what's asked of it,
     // or refusing an unfinished setup, whose link stays, no line is claimed.
     @Test func aMissingProgramStopsALineBeforeItsClaimed() async throws {
@@ -387,11 +405,11 @@ final class TeamActionsTests {
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
         latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
-        await sheet.load(app: app, again: true)
-        #expect(sheet.line == nil)
+        await sheet.load(app: app)
+        #expect(sheet.picked == nil && !sheet.ready)
         runner.missing = nil
-        await sheet.load(app: app, again: true)
-        #expect(await app.teamNeeds() == nil && sheet.line == nil)
+        await sheet.load(app: app)
+        #expect(await app.teamNeeds() == nil && !sheet.ready)
         sheet.line = "ln_3"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         await sheet.submit(app: app)
@@ -437,11 +455,11 @@ final class TeamActionsTests {
         }
         let begun = Gate(), release = Gate()
         latch.reading = { await begun.open(); await release.wait() }
-        let late = Task { await sheet.load(app: app, again: again) }
+        let late = Task { await sheet.load(app: app) }
         await begun.wait()
         #expect(sheet.lines == nil && !sheet.ready)
         latch.reading = nil
-        await sheet.load(app: app, again: true)
+        await sheet.load(app: app)
         sheet.line = "ln_3"
         runner.checking = { await release.open(); await late.value }
         await sheet.submit(app: app)
@@ -458,10 +476,10 @@ final class TeamActionsTests {
         let first = Task { await sheet.load(app: app) }
         await begun[0].wait()
         latch.reading = nil
-        await sheet.load(app: app, again: true)
+        await sheet.load(app: app)
         sheet.line = "ln_3"
         latch.reading = { await begun[1].open(); await release[1].wait() }
-        let another = Task { await sheet.load(app: app, again: true) }
+        let another = Task { await sheet.load(app: app) }
         await begun[1].wait()
         release[0].open()
         await first.value

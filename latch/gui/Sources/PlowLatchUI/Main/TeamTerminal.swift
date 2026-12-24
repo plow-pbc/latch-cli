@@ -128,7 +128,7 @@ final class ProcessTerminal: TerminalView {
         NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         guard let window else {
             // Moved to another row, it may be a moment before it's in the window again.
-            Task { try? await Task.sleep(for: .milliseconds(500)); if self.window == nil { left?() } }
+            Task { try? await Task.sleep(for: .milliseconds(500)); if self.window == nil { wantsKeys = false; left?() } }
             return
         }
         NotificationCenter.default.addObserver(self, selector: #selector(takeSize), name: NSWindow.didBecomeKeyNotification, object: window)

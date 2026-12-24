@@ -931,7 +931,10 @@ final class AppModel {
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
-            guard running else { return try await kitchen.stop(team) }
+            guard running else {
+                if let setup = self.setup(for: team) { self.close(setup) }
+                return try await kitchen.stop(team)
+            }
             // What's missing shows in the page's bar instead.
             if await self.teamNeeds() == nil { try await self.start(team, with: kitchen) }
         }

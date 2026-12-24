@@ -867,6 +867,9 @@ package enum SnapshotRunner {
                 ("15-teams-new-signed-in", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
                 ("15-teams-almost-set", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
                 ("15-teams-almost-set-no-line", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-almost-set-needs-you", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-lines-unread", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-line-gone", TeamSheet(home: NSHomeDirectory()), [cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
             for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
@@ -877,10 +880,13 @@ package enum SnapshotRunner {
                 if name.contains("sign-in") || name.contains("signing-in") || name.hasSuffix("signed-in") {
                     sheet.signInToClaude(app: app)
                 }
-                sheet.signInFailed = name.hasSuffix("failed")
+                sheet.signInEnded = name.hasSuffix("failed")
                 sheet.showsSignIn = name.hasSuffix("code")
                 if name.hasSuffix("signed-in") { app.stage(teams: []) }
-                if name.contains("almost") { sheet.setup = TeamSetup(folder: sheet.folder, team: nil) { scripts } }
+                if name.contains("almost") { sheet.setup = TeamSetup(folder: sheet.folder, team: nil, line: lines.first) { scripts } }
+                sheet.setup?.revealed = name.hasSuffix("needs-you")
+                if name.hasSuffix("unread") { (sheet.lines, sheet.error) = (nil, .unreachable("Couldn't reach Plow.")) }
+                if name.hasSuffix("line-gone") { sheet.line = maple.uid }
                 // Shown as a window in use, its terminal included.
                 try await renderWindow(size: nil, dark: dark, file: output.appending(path: "\(name)-\(mode).png")) { window -> AnyObject? in
                     let content = NSHostingController(rootView: TeamSheetView(flow: sheet).environment(app))

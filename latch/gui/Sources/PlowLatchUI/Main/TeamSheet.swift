@@ -13,13 +13,16 @@ final class TeamSheet {
     var name = ""
     /// The free lines, once read.
     var lines: [AgentLine]?
-    /// The one picked; nil for none.
+    /// Whether they've been read, so that `line` is the person's own choice.
+    private var read = false
+    /// The one picked, which may no longer be free; nil for none.
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
     /// Claude's own sign-in, from Sign In until it's cancelled.
     private(set) var signIn: ProcessTerminal?
-    var signInFailed = false
+    /// Its program is over: still signed out, it failed.
+    var signInEnded = false
     /// Its terminal shows, for a code to paste or what it said as it failed.
     var showsSignIn = false
     /// The new team's, once Create started it.
@@ -35,18 +38,23 @@ final class TeamSheet {
     var picked: AgentLine? { lines?.first { $0.uid == line } }
 
     /// A new team's name is one folder in `parent`, never a path out of it;
-    /// it waits for the lines, so as not to go without one unseen.
+    /// it waits for the lines, and never goes without the one picked.
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        return team != nil ? picked != nil : !(name.isEmpty || name.contains("/") || name == "." || name == "..") && lines != nil
+        return team != nil ? picked != nil : !(name.isEmpty || name.contains("/") || name == "." || name == "..") && lines != nil && (line == nil || picked != nil)
     }
 
     func signInToClaude(app: AppModel) {
         guard let kitchen = app.kitchen else { return }
         do {
             let terminal = ProcessTerminal(try kitchen.claudeSignIn())
-            terminal.ended = { [weak self, weak terminal] in Task { if let terminal { await self?.signInEnded(terminal, app: app) } } }
-            (signIn, signInFailed, showsSignIn) = (terminal, false, false)
+            terminal.ended = { [weak self, weak terminal] in
+                Task {
+                    _ = await app.teamNeeds()
+                    if let self, self.signIn === terminal { self.signInEnded = true }
+                }
+            }
+            (signIn, signInEnded, showsSignIn) = (terminal, false, false)
         } catch { self.error = .from(error) }
     }
 
@@ -55,25 +63,16 @@ final class TeamSheet {
         signIn = nil
     }
 
-    private func signInEnded(_ terminal: ProcessTerminal, app: AppModel) async {
-        _ = await app.teamNeeds()
-        if signIn === terminal { signInFailed = app.claudeSignedOut }
-    }
-
-    /// The free lines, the first picked; read again, the one already picked
-    /// while it's still free, else none. None when they can't be read.
-    func load(app: AppModel, again: Bool = false) async {
+    /// The free lines, the first picked the first time; none when they can't
+    /// be read.
+    func load(app: AppModel) async {
         // Nothing to pick or give while they're read again.
-        lines = nil
+        (lines, error) = (nil, nil)
         do {
             let free = try await app.freeLines()
-            // As picked now: another read may have shown the picker meanwhile.
-            line = again || line != nil || lines != nil ? free.first { $0.uid == line }?.uid : free.first?.uid
-            lines = free
-        } catch {
-            (lines, line) = (nil, nil)
-            self.error = .from(error)
-        }
+            if !read { line = free.first?.uid }
+            (lines, read) = (free, true)
+        } catch { (lines, self.error) = (nil, .from(error)) }
     }
 
     /// The new team's setup, in a row of its own behind what to expect, or the
@@ -85,8 +84,8 @@ final class TeamSheet {
         defer { working = false }
         // Only the line picked as it was asked for, which may have gone
         // while the check ran.
-        let asked = picked?.uid
-        guard await app.teamNeeds() == nil, picked?.uid == asked, team != nil || !app.claudeSignedOut else { return }
+        let asked = picked
+        guard await app.teamNeeds() == nil, picked?.uid == asked?.uid, team != nil || !app.claudeSignedOut else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
@@ -96,7 +95,7 @@ final class TeamSheet {
                 if app.team(in: folder) != nil {
                     throw LatchError.unreachable("\(folder) already has a team. Choose a different name.")
                 }
-                setup = try app.setUp(folder) { try kitchen.setupScript(folder: folder, line: asked) }
+                setup = try app.setUp(folder, line: asked) { try kitchen.setupScript(folder: folder, line: asked?.uid) }
             }
         } catch {
             let error = LatchError.from(error)
@@ -132,7 +131,7 @@ private struct ClaudeSignIn: View {
             if flow.signIn == nil {
                 Image(systemName: "sparkle").foregroundStyle(.orange).accessibilityHidden(true)
                 Text("Sign in to Claude so this team can start.")
-            } else if flow.signInFailed {
+            } else if flow.signInEnded {
                 Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
                 Text("Couldn't sign in to Claude.")
             } else {
@@ -140,7 +139,7 @@ private struct ClaudeSignIn: View {
                 Text("Finish signing in to Claude in your browser.")
             }
             Spacer()
-            if flow.signIn == nil || flow.signInFailed {
+            if flow.signIn == nil || flow.signInEnded {
                 Button(flow.signIn == nil ? "Sign In" : "Try Again") { flow.signInToClaude(app: app) }
                     .buttonStyle(.borderedProminent)
             } else {
@@ -149,7 +148,7 @@ private struct ClaudeSignIn: View {
         }
         .controlSize(.small)
         if let terminal = flow.signIn {
-            DisclosureGroup(flow.signInFailed ? "Details" : "Paste a sign-in code", isExpanded: $flow.showsSignIn) {
+            DisclosureGroup(flow.signInEnded ? "Details" : "Paste a sign-in code", isExpanded: $flow.showsSignIn) {
                 HeldTerminal(terminal: terminal).frame(height: 150).padding(6)
                     .background(Color(nsColor: ProcessTerminal.background), in: .rect(cornerRadius: 8))
                     .accessibilityLabel("Claude's sign-in")
@@ -176,7 +175,7 @@ private struct AlmostSet: View {
                 Text("You're almost set").font(.title2.bold())
             }
             VStack(alignment: .leading, spacing: 16) {
-                if let line = flow.picked {
+                if let line = setup.line {
                     item("message", "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
                     item("terminal", "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it's ready, keeps going even if you close the app.")
                 } else {
@@ -193,6 +192,9 @@ private struct AlmostSet: View {
                 } else if setup.ended {
                     Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
                     Text("Couldn't start \(name).")
+                } else if setup.revealed {
+                    Image(systemName: "questionmark.circle").foregroundStyle(.orange).accessibilityHidden(true)
+                    Text("\(name) may need you. Press Continue.")
                 } else {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text("Setting up \(name)…")
@@ -242,11 +244,11 @@ struct TeamSheetView: View {
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
+            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app) } }
         }
         // Signed in, as Plow finds when it's back from the browser, with the
         // program perhaps still waiting for a key.
-        .onChange(of: app.claudeSignedOut) { if !app.claudeSignedOut, app.teamsMissing == nil { flow.signIn?.hangUp() } }
+        .onChange(of: app.claudeSignedOut) { if !app.claudeSignedOut, app.teamsMissing == nil { flow.signIn?.hangUp(); flow.signInEnded = true } }
     }
 
     private var form: some View {
@@ -266,9 +268,10 @@ struct TeamSheetView: View {
                         .onChange(of: app.claudeSignedOut) { naming = true }
                 }
                 if let lines = flow.lines {
-                    if !lines.isEmpty {
+                    if !lines.isEmpty || flow.line != nil {
                         Picker("iMessage line", selection: $flow.line) {
                             Text(flow.team == nil ? "No line" : "Choose a line…").tag(nil as AgentLine.ID?)
+                            if flow.picked == nil, let line = flow.line { Text("No longer free. Choose another…").tag(Optional(line)) }
                             ForEach(lines) { line in
                                 Text([line.name, line.phone].compactMap { $0 }.joined(separator: " · ")).tag(Optional(line.uid))
                             }
@@ -293,6 +296,7 @@ struct TeamSheetView: View {
                 }
                 if let error = flow.error {
                     ErrorText(error: error)
+                    if flow.lines == nil { Button("Try Again") { Task { await flow.load(app: app) } } }
                 }
             }
             .formStyle(.grouped)

@@ -41,8 +41,9 @@ final class TeamTerminalTests {
 
     private func text(_ terminal: ProcessTerminal) -> String { String(decoding: terminal.getBufferAsData(), as: UTF8.self) }
 
+    /// The terminals showing in `view`, not one kept back.
     private func terminals(in view: NSView?) -> [ProcessTerminal] {
-        guard let view else { return [] }
+        guard let view, view.alphaValue > 0 else { return [] }
         return (view as? ProcessTerminal).map { [$0] } ?? view.subviews.flatMap(terminals)
     }
 
@@ -299,6 +300,37 @@ final class TeamTerminalTests {
         await waitUntil { !terminal.process.running }
     }
 
+    // Ready while another page shows, the terminal never takes the keyboard:
+    // coming back, the next key isn't for it.
+    @Test func aTeamReadyOutOfSightNeverTakesTheKeyboard() async throws {
+        let app = try await samson(busy: true)
+        let window = show(NSHostingView(rootView: AgentsView().environment(app)))
+        let setup = try await create(app, asks: false), terminal = try #require(setup.terminal)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        window.contentView = NSView()
+        await app.refreshTeams()
+        #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9")
+        window.contentView = NSHostingView(rootView: AgentsView().environment(app))
+        await waitUntil { window.layoutIfNeeded(); return terminal.window === window }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(window.firstResponder !== terminal)
+    }
+
+    // Stopped while its lead still waits, a new team is only stopped, not one
+    // that couldn't start.
+    @Test func stoppingANewTeamDropsItsSetup() async throws {
+        let app = try await samson(busy: true)
+        try "blocked".write(to: runner.folder.appending(path: "lead"), atomically: true, encoding: .utf8)
+        let setup = try await create(app, asks: false)
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups == [setup] && app.shownRow?.team?.lead == .waiting)
+        await app.setRunning(try #require(app.shownRow?.team), false)
+        #expect(app.setups.isEmpty && app.shownRow?.team?.state == "Stopped")
+    }
+
     // Setup kept back shows its terminal as soon as it stops, saying so, or
     // once it goes quiet, as it does to ask something, without the keyboard.
     @Test(arguments: [true, false]) func aHiddenSetupShowsWhenItStopsOrMayAsk(stops: Bool) async throws {
@@ -312,6 +344,12 @@ final class TeamTerminalTests {
         await waitUntil(within: .seconds(20)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
         #expect(window.firstResponder !== terminal && text(terminal).contains(stops ? "Failed" : "Paste code"))
         await waitUntil { setup.ended == stops && self.said(in: window).contains("Couldn't start samson.") == stops }
+        let sheet = newTeam(app)
+        sheet.setup = setup
+        let expecting = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
+        await waitUntil { self.said(in: expecting).contains(stops ? "Couldn't start samson." : "samson may need you. Press Continue.") }
+        let row = show(NSHostingView(rootView: Row(row: .setup(setup))))
+        await waitUntil { self.said(in: row).contains(stops ? "samson, Not running" : "samson, Setting up…") }
         app.endSetups()
     }
 
@@ -338,7 +376,7 @@ final class TeamTerminalTests {
                 terminal.process.send(data: Array("\(code)\n".utf8)[...])
             }
             try await signIn("bad")
-            await waitUntil { sheet.signInFailed && self.said(in: window).contains("Couldn't sign in to Claude.") }
+            await waitUntil { sheet.signInEnded && self.said(in: window).contains("Couldn't sign in to Claude.") }
             sheet.signInToClaude(app: app)
             let group = try #require(sheet.signIn).process.shellPid
             sheet.cancelSignIn()
@@ -353,6 +391,9 @@ final class TeamTerminalTests {
             sheet.cancelSignIn()
             try await signIn("good")
             await waitUntil { !app.claudeSignedOut && self.said(in: window).contains("Signed in to Claude.") }
+            // Signed out again, it isn't still signing in.
+            app.stage(teams: [], missing: .claudeSignIn)
+            await waitUntil { self.said(in: window).contains("Couldn't sign in to Claude.") }
             await sheet.submit(app: app)
             #expect(sheet.setup != nil && !said(in: window).contains(ask))
             app.endSetups()

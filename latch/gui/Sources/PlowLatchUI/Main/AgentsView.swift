@@ -187,6 +187,7 @@ struct Row: View {
 
     var body: some View {
         let name = row.name
+        let setup = if case let .setup(setup) = row { setup.ended ? "Not running" : "Setting up…" } else { nil as String? }
         let under = row.agent.map { $0.phone } ?? row.team.map { Self.folder($0) }
         HStack(spacing: 10) {
             if let agent = row.agent { Monogram(agent: agent, size: 30) } else { TeamMark(size: 30) }
@@ -196,9 +197,7 @@ struct Row: View {
                     Text(name).lineLimit(1)
                     Spacer(minLength: 0)
                     if let team = row.team { TeamState(team: team).font(.caption).fixedSize() }
-                    if case let .setup(setup) = row {
-                        Text(setup.ended ? "Not running" : "Setting up…").font(.caption).foregroundStyle(.secondary).fixedSize()
-                    }
+                    if let setup { Text(setup).font(.caption).foregroundStyle(.secondary).fixedSize() }
                 }
                 if let under {
                     Text(under).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
@@ -207,7 +206,7 @@ struct Row: View {
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, under, row.team?.state].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([name, under, row.team?.state ?? setup].compactMap { $0 }.joined(separator: ", "))
     }
 
     static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }

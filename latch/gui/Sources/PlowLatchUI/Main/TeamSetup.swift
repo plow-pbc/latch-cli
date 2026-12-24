@@ -10,6 +10,8 @@ final class TeamSetup: Identifiable {
     let folder: String
     /// The team it starts; nil sets a new one up.
     let team: Team?
+    /// The line a new one takes, if any.
+    let line: AgentLine?
     /// Writes the script to run, afresh each time: it removes itself.
     let script: () throws -> URL
     fileprivate(set) var terminal: ProcessTerminal?
@@ -24,8 +26,8 @@ final class TeamSetup: Identifiable {
     var id: String { folder }
     var name: String { team?.name ?? (folder as NSString).lastPathComponent }
 
-    init(folder: String, team: Team?, script: @escaping () throws -> URL) {
-        (self.folder, self.team, self.script) = (folder, team, script)
+    init(folder: String, team: Team?, line: AgentLine? = nil, script: @escaping () throws -> URL) {
+        (self.folder, self.team, self.line, self.script) = (folder, team, line, script)
     }
 
     /// What quitting asks while `setups` run.
@@ -48,12 +50,12 @@ extension AppModel {
     /// Runs `script` for the team in `folder`, whose row shows it. One
     /// already running there is only shown: two can't use one folder.
     @discardableResult
-    func setUp(_ folder: String, starting team: Team? = nil, script: @escaping () throws -> URL) throws -> TeamSetup {
+    func setUp(_ folder: String, starting team: Team? = nil, line: AgentLine? = nil, script: @escaping () throws -> URL) throws -> TeamSetup {
         if let running = setups.first(where: { $0.folder == folder && !$0.ended }) {
             selectedRow = folder
             return running
         }
-        let setup = TeamSetup(folder: folder, team: team, script: script)
+        let setup = TeamSetup(folder: folder, team: team, line: line, script: script)
         try run(setup)
         setups.removeAll { $0.folder == folder }
         setups.append(setup)
@@ -117,7 +119,7 @@ extension AppModel {
     }
 
     /// Continue, from what to expect: the team's terminal gets the keyboard,
-    /// now or once its lead is ready.
+    /// now or once its lead is ready, if it's on screen then.
     func proceed(to setup: TeamSetup) {
         setup.continued = true
         selectedRow = setup.folder
@@ -125,7 +127,7 @@ extension AppModel {
     }
 
     private func giveKeys(_ team: Team) {
-        if team.leadLive, team.lead == .ready, shownRow?.team?.id == team.id { attached[team.id]?.takeKeys() }
+        if team.leadLive, team.lead == .ready, let terminal = attached[team.id], terminal.window != nil { terminal.takeKeys() }
     }
 
     /// What to ask before quitting, which would stop a setup whose team isn't live.
@@ -165,40 +167,42 @@ struct TeamSetupView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        if setup.covered {
-            VStack(spacing: 10) {
-                ProgressView().accessibilityHidden(true)
-                Text("Starting \(setup.name)…").fontWeight(.medium)
-                Text("The terminal will open as soon as Claude is ready or needs you.").font(.callout).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .task {
-                while setup.terminal?.mayAsk == false { guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return } }
-                setup.revealed = true
-            }
-        } else {
-            VStack(spacing: 0) {
-                if setup.ended || setup.team != nil {
-                    HStack {
-                        if setup.ended {
-                            Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                        } else {
-                            ProgressView().controlSize(.small).accessibilityHidden(true)
-                        }
-                        Text(setup.ended ? "Couldn't start \(setup.name)." : "Starting \(setup.name)… Sign in to Claude below if asked.")
-                        Spacer()
-                        if setup.ended {
-                            Button("Close") { app.close(setup) }
-                            Button("Try Again") { app.runAgain(setup) }.buttonStyle(.borderedProminent)
-                        }
+        VStack(spacing: 0) {
+            if setup.ended || setup.team != nil {
+                HStack {
+                    if setup.ended {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
+                    } else {
+                        ProgressView().controlSize(.small).accessibilityHidden(true)
                     }
-                    .frame(minHeight: 24).padding(.horizontal, 12).padding(.vertical, 8)
+                    Text(setup.ended ? "Couldn't start \(setup.name)." : "Starting \(setup.name)… Sign in to Claude below if asked.")
+                    Spacer()
+                    if setup.ended {
+                        Button("Close") { app.close(setup) }
+                        Button("Try Again") { app.runAgain(setup) }.buttonStyle(.borderedProminent)
+                    }
                 }
-                if let terminal = setup.terminal {
-                    HeldTerminal(terminal: terminal)
-                        .padding(6)
-                        .background(Color(nsColor: ProcessTerminal.background))
-                        .accessibilityLabel("\(setup.name)'s terminal")
+                .frame(minHeight: 24).padding(.horizontal, 12).padding(.vertical, 8)
+            }
+            if let terminal = setup.terminal {
+                HeldTerminal(terminal: terminal)
+                    .padding(6)
+                    .background(Color(nsColor: ProcessTerminal.background))
+                    .accessibilityLabel("\(setup.name)'s terminal")
+                    // Still in the window, which tells that its row shows.
+                    .opacity(setup.covered ? 0 : 1).accessibilityHidden(setup.covered)
+            }
+        }
+        .overlay {
+            if setup.covered {
+                VStack(spacing: 10) {
+                    ProgressView().accessibilityHidden(true)
+                    Text("Starting \(setup.name)…").fontWeight(.medium)
+                    Text("The terminal will open as soon as Claude is ready or needs you.").font(.callout).foregroundStyle(.secondary)
+                }
+                .task {
+                    while setup.terminal?.mayAsk == false { guard (try? await Task.sleep(for: .milliseconds(500))) != nil else { return } }
+                    setup.revealed = true
                 }
             }
         }
