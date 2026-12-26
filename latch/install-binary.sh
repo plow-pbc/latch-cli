@@ -42,7 +42,8 @@
 # is removed once the rest of the install is done, so only one app has latch's
 # bundle id; "Start when you log in", if it was on for that copy, is turned
 # on again for the new one, and a window open from it is quit first and the
-# new one opened in its place. $LATCH_APPLICATIONS names a folder to use in place of
+# new one opened in its place. A copy under the app's name through build 217,
+# Plow Latch.app, goes the same way. $LATCH_APPLICATIONS names a folder to use in place of
 # /Applications (tests and dev installs, which never touch the real one).
 #
 # It also installs gog, the Google CLI a host runs for `latch google`: the
@@ -248,6 +249,9 @@ fi
 # wherever a link to it is (or none is), since the app is what gets
 # replaced; elsewhere $dest.
 old=$dest
+other=""
+legacy_shared=""
+legacy_own=""
 if [ -n "$app" ]; then
   name=$(basename "$app")
   shared=${LATCH_APPLICATIONS:-/Applications}
@@ -284,10 +288,17 @@ if [ -n "$app" ]; then
       die "$staged is not latch's app, so nothing was installed; move it out of $(dirname "$staged"), then install again"
     fi
   done
+  # The app was Plow Latch.app through build 217. This user's copies under
+  # that name go as the copy in the other folder does, which lets such an
+  # install update itself. Delete this once no build 217 or older is left.
+  ours_at "$shared/Plow Latch.app" && legacy_shared="$shared/Plow Latch.app"
+  [ "$own" -ef "$shared" ] || ! ours_at "$own/Plow Latch.app" || legacy_own="$own/Plow Latch.app"
   old="$installed/Contents/MacOS/$(basename "$inner")"
-  if [ ! -x "$old" ] && [ -n "$other" ]; then
-    old="$other/Contents/MacOS/$(basename "$inner")"
-  fi
+  for copy in "$other" "$legacy_shared" "$legacy_own"; do
+    if [ ! -x "$old" ] && [ -n "$copy" ]; then
+      old="$copy/Contents/MacOS/$(basename "$inner")"
+    fi
+  done
 fi
 # Whether the install replaces the latch there. On macOS the whole app
 # counts: a new window with the same latch is a new app. cksum, unlike cmp,
@@ -297,7 +308,7 @@ replace=1
 # stopped first, as for a replaced one.
 moving=""
 if [ -n "$app" ]; then
-  if [ -n "$other" ] && [ -d "$other" ]; then
+  if [ -n "$other" ] && [ -d "$other" ] || [ -n "$legacy_shared$legacy_own" ]; then
     moving=1
   fi
   if [ -d "$installed" ] && diff -rq "$app" "$installed" >/dev/null 2>&1; then
@@ -305,6 +316,12 @@ if [ -n "$app" ]; then
   fi
 elif [ -f "$dest" ] && [ ! -L "$dest" ] && [ "$(cksum < "$src")" = "$(cksum < "$dest")" ]; then
   replace=""
+fi
+# A --client-only install replaces or removes an app only as `latch update`
+# would: the new latch knows every app a host on this Mac may run from, on
+# any state folder, which the latch that started this install may not.
+if [ -n "$app" ] && [ -n "$client_only" ] && { [ -d "$installed" ] && [ -n "$replace" ] || [ -n "$moving" ]; }; then
+  "$src" --state-dir "$state_dir" may-update > /dev/null || die "nothing was installed (see above)"
 fi
 
 # 0. A host running the latch being replaced is stopped first; only a stop
@@ -646,31 +663,40 @@ fi
 # would start the host step 7 then finds running. A window open from that copy
 # runs its latch by path, which would be gone: it is quit first, and the new
 # copy's window opened in its place (step 9).
-if [ -n "$app" ] && [ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; }; then
+[ -n "$other" ] && { [ -e "$other" ] || [ -e "$other.new" ] || [ -e "$other.old" ]; } || other=""
+if [ -n "$other$legacy_shared$legacy_own" ]; then
   login_item=$("$link" login-item 2>/dev/null) || login_item=""
-  unrelated=""
-  for copy in "$other" "$other.new" "$other.old"; do
-    if unrelated_at "$copy"; then unrelated=$copy; fi
+  removed=""
+  for copy in "$other" "$legacy_shared" "$legacy_own"; do
+    [ -n "$copy" ] || continue
+    # What a run cut short left beside it goes only for the copy named Plow.app.
+    set -- "$copy"
+    [ "$copy" != "$other" ] || set -- "$copy" "$copy.new" "$copy.old"
+    unrelated=""
+    for entry in "$@"; do
+      if unrelated_at "$entry"; then unrelated=$entry; fi
+    done
+    if [ -n "$left_running" ]; then
+      say "left $copy in place, since a host from another latch version may run from it; remove it once that host is stopped"
+    elif [ -n "$unrelated" ]; then
+      say "skipped removing $copy, since $unrelated is not latch's app; move $unrelated out, then install again"
+    elif ! quit_windows "$copy"; then
+      say "left $copy in place, since ${name%.app}'s window from it did not quit; quit it, then remove $copy"
+    elif rm -rf "$@" 2>/dev/null; then
+      say "removed $copy; $installed replaces it (relink any link to latch other than $dest)"
+      removed=1
+    else
+      say "could not remove $copy; remove it, so only one $name is left"
+    fi
   done
-  if [ -n "$left_running" ]; then
-    say "left $other in place, since a host from another latch version may run from it; remove it once that host is stopped"
-  elif [ -n "$unrelated" ]; then
-    say "$unrelated is not latch's app, so nothing in $(dirname "$other") was removed; if an older copy of latch's app is there too, move $unrelated out, then install again"
-  elif ! quit_windows "$other"; then
-    say "left $other in place, since ${name%.app}'s window from it did not quit; quit it, then remove $other"
-  elif rm -rf "$other" "$other.new" "$other.old" 2>/dev/null; then
-    say "removed $other; $installed replaces it (relink any link to latch other than $dest)"
-    case "$login_item" in
-      *'"login_item":"enabled"'*)
-        case "$("$link" login-item --again 2>/dev/null)" in
-          *'"login_item":"enabled"'*) say "Start when you log in now starts latch from $installed" ;;
-          *) say "could not turn Start when you log in on again for $installed; turn it on in ${name%.app}'s window" ;;
-        esac
-        ;;
-    esac
-  else
-    say "could not remove $other; remove it, so only one $name is left"
-  fi
+  case "$removed/$login_item" in
+    1/*'"login_item":"enabled"'*)
+      case "$("$link" login-item --again 2>/dev/null)" in
+        *'"login_item":"enabled"'*) say "Start when you log in now starts latch from $installed" ;;
+        *) say "could not turn Start when you log in on again for $installed; turn it on in ${name%.app}'s window" ;;
+      esac
+      ;;
+  esac
 fi
 
 # 9. A window quit in step 1 or 8, opened again from the new app. With no

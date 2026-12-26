@@ -1,10 +1,12 @@
 import SwiftUI
 
 /// latch's way in (src/gui.rs): called on the main thread with the path of
-/// the bundle's own latch, the state folder, and which folder the launch
-/// named (`LaunchedOn`); returns when the app quits.
+/// the bundle's own latch, the state folder, which folder the launch named
+/// (`LaunchedOn`), and what reads a login's password (none if this latch
+/// isn't signed to keep its key in the Keychain); returns when the app quits.
 @_cdecl("latch_gui_main")
-nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ stateDir: UnsafePointer<CChar>, _ launched: Int32) -> Int32 {
+nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ stateDir: UnsafePointer<CChar>, _ launched: Int32,
+                                     _ password: (@convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?)?) -> Int32 {
     let latch = URL(filePath: String(cString: executable)), given = String(cString: stateDir)
     MainActor.assumeIsolated {
         guard !InstallPlace.mustMove(Bundle.main.bundleURL) else { return InstallPlace.askToMove() }
@@ -12,12 +14,19 @@ nonisolated public func latchGUIMain(_ executable: UnsafePointer<CChar>, _ state
             StateFolder.choose(given: given, launched: $0, defaults: .standard)
         } ?? (given, false)
         let client = LiveLatchClient(executable: latch, stateDir: state)
-        var kitchen = Kitchen.live
+        var kitchen = Kitchen.live(latch: (latch, URL(filePath: state)))
         kitchen.missing = { try await client.teamsMissing() }
         // A dev build (`just app`) keeps its teams' credentials in its state
         // folder, under the checkout's .dev, never in the installed app's.
         if Bundle.main.bundleIdentifier == "co.plow.latch.dev" { kitchen.credentials = URL(filePath: state).appending(path: "team-credentials") }
         PlowLatchApp.model = AppModel(client: client, kitchen: kitchen, loginItemOffered: isDefault)
+        if let password {
+            PlowLatchApp.model.passwords = PasswordReader { item in
+                guard let value = password(state, item) else { return nil }
+                defer { free(value) }
+                return String(cString: value)
+            }
+        }
         #if LATCH_TEST_HOOKS
         if let fixture = TestHooks.fixture(stateDir: state) { PlowLatchApp.model = fixture }
         TestHooks.install(PlowLatchApp.model)

@@ -13,8 +13,9 @@ import type { On } from 'claude-code'
 // in there, but never acts as the owner.
 
 export function giveLatch(on: On): void {
-  // Once per session: every Bash call waits on the first one's setup.
-  let setUp: Promise<void> | undefined
+  // Once per session: every Bash call waits on the first one's setup, which
+  // answers why plow refused the latch folder, if it did.
+  let setUp: Promise<string | undefined> | undefined
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     setUp ??= (async () => {
       const home = await $.env.get('HOME')
@@ -41,7 +42,12 @@ export function giveLatch(on: On): void {
       // `latch-NAME`, is the agent's own: replacing it would put a second key on
       // the agent's login, and Plow keeps one key a login.
       const dir = await $.env.get('LATCH_STATE_DIR')
-      if (!dir?.startsWith(`${plow}/latch-`) || dir.includes('/', plow.length + 1)) await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
+      if (!dir?.startsWith(`${plow}/latch-`) || dir.includes('/', plow.length + 1)) {
+        // Only plow's own refusal stops Bash, not a plow that's missing, older or stuck.
+        const check = await $.process.run(['plow', 'check-latch', plow], { timeoutMs: 5_000 }).catch(() => undefined)
+        if (check?.exitCode === 1 && check.stderr) return check.stderr.trim()
+        await $.env.set('LATCH_STATE_DIR', `${plow}/latch`)
+      }
       // As plow resolves it: the file's token goes with the file's base, and
       // not at all where the environment sets another base.
       const bare = (url?: string) => url?.replace(/\/+$/, '')
@@ -54,7 +60,10 @@ export function giveLatch(on: On): void {
       const bin = `${home}/.local/bin`
       if (!path.split(':').includes(bin)) await $.env.set('PATH', path ? `${path}:${bin}` : bin)
     })()
-    await setUp
-    return next(e)
+    const deny = await setUp
+    if (deny === undefined) return next(e)
+    // Checked again on the next command: the person may have fixed it.
+    setUp = undefined
+    return { deny }
   })
 }

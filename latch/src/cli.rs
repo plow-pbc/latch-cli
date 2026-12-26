@@ -305,6 +305,11 @@ pub enum Command {
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]
     StateDir,
+    /// Internal: refuses as `latch update` does when this state folder's
+    /// login may not replace the latch a host runs; the installer runs it
+    /// before a --client-only install replaces or removes an app
+    #[command(hide = true)]
+    MayUpdate,
     /// Internal: the app's check that a program its teams run on is
     /// installed and current, or (`check`) of what a team still lacks
     #[command(hide = true)]
@@ -400,6 +405,8 @@ pub struct BrowserArgs {
     pub command: BrowserCommand,
 }
 
+pub const BROWSER_NEEDS: [&str; 4] = ["sign-in", "upload", "downloads", "fill"];
+
 #[derive(Subcommand, Debug)]
 pub enum BrowserCommand {
     /// Start a new browser session and load URL
@@ -417,6 +424,9 @@ pub enum BrowserCommand {
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
+        /// Choose a browser for all these needs, separated by commas
+        #[arg(long, value_delimiter = ',', value_parser = BROWSER_NEEDS, conflicts_with = "engine")]
+        needs: Vec<String>,
         /// A label for the session, shown in listings and the audit
         #[arg(long)]
         task: Option<String>,
@@ -635,7 +645,7 @@ pub enum BrowserCommand {
     /// One of the owner's own machines may name any session by the hash the
     /// host's dashboard shows
     Close,
-    /// Install Chrome or Camoufox, or show how to set up terminal-browser
+    /// Install Chrome or Camoufox, or configure Safari or terminal-browser
     ///
     /// Owner only, on the host itself. Get optional terminal-browser separately
     /// at https://terminal-browser.sh and run `terminal-browser open` in a pane.
@@ -643,6 +653,9 @@ pub enum BrowserCommand {
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
+        /// Allow trusted agents to use signed-in Safari on this Mac
+        #[arg(long)]
+        agent_sign_ins: Option<OnOff>,
     },
 }
 
@@ -1368,7 +1381,9 @@ pub struct NewAgentArgs {
     /// Names this create, so repeating it (same key, same request, its line
     /// still listed) within 24 hours, before the agent's credential is used,
     /// gives the same agent (an own agent with a fresh credential) and sends
-    /// no second greeting. Retry with a free credential path: once no create
+    /// no second greeting. With --own, latch repeats it by itself for about
+    /// two minutes while Plow's answer is lost or not ready. Retry with a free
+    /// credential path: once no create
     /// is running, move aside the temporary file an interrupted create left
     /// beside it (`.agent.env.latch-new` beside `agent.env`)
     #[arg(long, value_name = "KEY")]

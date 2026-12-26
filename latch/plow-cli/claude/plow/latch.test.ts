@@ -4,7 +4,8 @@ type Hooks = Parameters<Parameters<typeof test>[1]>[1]
 
 // A session whose environment is `env` and whose `~/.plow/agent.env` holds
 // `agentEnv` (none when undefined); what it set and ran, in order.
-const session = (on: Hooks, env: Record<string, string>, agentEnv?: string, clientOnly = false) => {
+// `check` is how `plow check-latch` ends; it can't start when undefined.
+const session = (on: Hooks, env: Record<string, string>, agentEnv?: string, clientOnly = false, check?: () => number) => {
   const seen: string[] = []
   const vars: Record<string, string> = { HOME: '/h', PATH: '/usr/bin', ...env }
   on('env.get', (_, e) => ({ value: vars[e.name] }))
@@ -12,6 +13,11 @@ const session = (on: Hooks, env: Record<string, string>, agentEnv?: string, clie
   on('fs.read', (_, e) => {
     if (e.path !== '/h/.plow/agent.env' || agentEnv === undefined) throw new Error('ENOENT')
     return { value: agentEnv }
+  })
+  on('process.run', (_, e) => {
+    if (!check) throw new Error('ENOENT')
+    seen.push(e.argv.join(' '))
+    return { value: { exitCode: check(), stdout: '', stderr: 'latch is a link\n' } }
   })
   on('env.set', (_, e) => {
     seen.push(`set ${e.name}=${e.value}`)
@@ -36,6 +42,19 @@ test("on a Mac the session's first Bash command runs latch as the agent, set up 
     'run latch status',
     'run ls',
   ])
+})
+
+// An older plow, without check-latch, exits 2: a usage error.
+for (const ended of [0, 2]) test(`a latch folder plow refuses stops Bash until its check ends with ${ended}`, async ($, on) => {
+  let exitCode = 1
+  const seen = session(on, installed, undefined, false, () => exitCode)
+  const refused = await $.tool.call({ tool: 'Bash', command: 'latch status' })
+  expect(refused.deny).toBe('latch is a link')
+  exitCode = ended
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  const check = 'plow check-latch /h/.plow'
+  expect(seen).toEqual([check, check, ...isolated, 'run ls'])
 })
 
 // One Bash command in a session of each shape: its environment, its

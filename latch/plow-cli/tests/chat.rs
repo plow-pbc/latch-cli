@@ -50,6 +50,52 @@ fn error(out: Output) -> Value {
     line["error"].clone()
 }
 
+fn token_env(stub: &Stub) -> [(&str, &str); 2] {
+    [
+        ("PLOW_API_BASE", stub.base.as_str()),
+        ("PLOW_AGENT_TOKEN", "tok"),
+    ]
+}
+
+#[test]
+fn read_through_checks_inbound_history_across_pages() {
+    let stub = Stub::start("");
+    let token = token_env(&stub);
+    let first = stub.inbound("Start");
+    for _ in 0..100 {
+        stub.inbound("Change");
+    }
+    let last = stub.inbound("Wait");
+    let send = |id, body| {
+        plow(
+            &token,
+            &["chat", "send", CHAT, body, "--read-through", id],
+            "",
+        )
+    };
+    let refused = answer(send(first["uid"].as_str().unwrap(), "Reply"));
+    assert_eq!(refused["sent"], false);
+    assert_eq!(refused["newer"].as_array().unwrap().len(), 101);
+    assert_eq!(refused["newer"][100]["uid"], last["uid"]);
+    assert_eq!(
+        error(send("msg_missing", "Reply"))["code"],
+        "no_such_message"
+    );
+    let current = last["uid"].as_str().unwrap();
+    for body in ["Reply", "Follow up"] {
+        assert_eq!(answer(send(current, body))["message"]["body"], body);
+    }
+    stub.answer("GET", &format!("/v1/chats/{CHAT}/messages"), 503, json!({}));
+    assert_eq!(error(send(current, "Blocked"))["code"], "plow_unreachable");
+    let posts: Vec<_> = stub
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path.ends_with("/messages"))
+        .collect();
+    assert_eq!(posts.len(), 2);
+    assert!(posts.iter().all(|r| r.body.get("read_through").is_none()));
+}
+
 #[test]
 fn a_token_agent_lists_reads_and_sends() {
     let stub = Stub::start("");
@@ -57,10 +103,7 @@ fn a_token_agent_lists_reads_and_sends() {
     let code = "CODE_1#STATE_2 then a_";
     let link = "https://plow.example/sign_in?code=CODE_1#STATE_2";
     stub.inbound(code);
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
 
     let chats = answer(plow(&token, &["chat", "list"], ""));
     assert_eq!(chats["chats"][0]["uid"], CHAT);
@@ -165,10 +208,7 @@ fn the_credential_goes_with_a_file_link_only_to_plows_own_origin() {
         200,
         page(json!([message, home_message])),
     );
-    let vars = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let vars = token_env(&stub);
     let folder = tempfile::tempdir().unwrap();
     let to = folder.path().to_str().unwrap();
 
@@ -203,10 +243,7 @@ fn the_credential_goes_with_a_file_link_only_to_plows_own_origin() {
 #[test]
 fn a_file_plow_has_no_link_to_is_an_error() {
     let stub = Stub::start("");
-    let vars = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let vars = token_env(&stub);
     let folder = tempfile::tempdir().unwrap();
     let to = folder.path().to_str().unwrap();
     let download = |uid: &str| plow(&vars, &["chat", "download", CHAT, uid, "--to", to], "");
@@ -233,10 +270,7 @@ fn a_file_plow_has_no_link_to_is_an_error() {
 fn react_puts_an_emoji_on_a_message_and_takes_it_off() {
     let stub = Stub::start("");
     let uid = stub.inbound("Lunch?")["uid"].as_str().unwrap().to_string();
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
     let react = |args: &[&str]| {
         let mut all = vec!["chat", "react", CHAT, uid.as_str()];
         all.extend_from_slice(args);
@@ -349,10 +383,7 @@ fn each_failure_is_one_error_line_with_its_code_and_exit() {
     assert!(!malformed["message"].as_str().unwrap().contains("lines"));
 
     let stub = Stub::start("");
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
     let unknown = error(plow(&token, &["chat", "read", "cht_nope"], ""));
     assert_eq!(
         (unknown["code"].as_str(), unknown["exit"].as_u64()),
@@ -426,10 +457,7 @@ fn only_an_agent_with_a_line_is_an_agent() {
         json!({"agent": {"uid": "agt_2", "name": "L"}}),
     );
     for stub in [owner, portal, latch_only] {
-        let token = [
-            ("PLOW_API_BASE", stub.base.as_str()),
-            ("PLOW_AGENT_TOKEN", "tok"),
-        ];
+        let token = token_env(&stub);
         let refused = error(plow(&token, &["chat", "list"], ""));
         assert_eq!(
             (refused["code"].as_str(), refused["exit"].as_u64()),
@@ -447,10 +475,7 @@ fn sources(stub: &Stub) -> Sources {
 #[test]
 fn chat_create_texts_the_members_from_the_agents_line_and_prints_the_chat() {
     let stub = Stub::start("");
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
     let args = [
         "chat",
         "create",
@@ -649,10 +674,7 @@ async fn a_refused_credential_ends_receiving() {
 #[test]
 fn send_uploads_each_file_then_sends_them_with_the_text() {
     let stub = Stub::start("/plow");
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
     let folder = tempfile::tempdir().unwrap();
     let photo = folder.path().join("View.JPG");
     std::fs::write(&photo, [0xff, 0xd8, 0xff, 0x00]).unwrap();
@@ -690,10 +712,7 @@ fn send_uploads_each_file_then_sends_them_with_the_text() {
 #[test]
 fn a_file_plow_cant_take_or_cant_upload_sends_nothing() {
     let stub = Stub::start("");
-    let token = [
-        ("PLOW_API_BASE", stub.base.as_str()),
-        ("PLOW_AGENT_TOKEN", "tok"),
-    ];
+    let token = token_env(&stub);
     let folder = tempfile::tempdir().unwrap();
     let file = |name: &str| {
         let path = folder.path().join(name);

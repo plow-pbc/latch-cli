@@ -40,6 +40,8 @@ final class AppModel {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(text, forType: .string)
     }
+    /// Reads this Mac's saved passwords; only the signed app has it.
+    var passwords: PasswordReader?
     /// Floats the Full Disk Access helper under System Settings, with this
     /// app to drag into the list.
     var guideGrant: (URL) -> any GrantGuide = { GrantHelper.show(dragging: $0) }
@@ -186,20 +188,19 @@ final class AppModel {
 
     /// What a screen's reads depend on, which the window keys them by: a
     /// host's screen, its host and whether Plow counts it online; Agents,
-    /// every host it can ask, and whether setup or Claude's sign-in runs, as
-    /// either ending changes what teams lack; Connections, no host.
+    /// every host it can ask, and whether setup runs, as its ending changes
+    /// what teams lack; Connections, no host.
     struct Entry: Hashable {
         var place: Place
         var hosts: [String] = []
         var online: Bool?
         var settingUp = false
-        var signingIn = false
     }
 
     var entry: Entry {
         switch route {
         case .account(.agents):
-            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil, signingIn: claudeSignIn != nil)
+            Entry(place: place, hosts: reachableHosts.map(\.name), settingUp: setup != nil && setup?.error == nil)
         case .account(.activity): Entry(place: place, hosts: reachableHosts.map(\.name))
         case .account: Entry(place: place)
         case let .host(_, host): Entry(place: place, hosts: host.map { [$0.name] } ?? [], online: host?.online)
@@ -891,6 +892,8 @@ final class AppModel {
     /// This Mac's teams (`kitchen ls`), and why the last read failed.
     private(set) var teams: [Team]?
     private(set) var teamsError: LatchError?
+    /// Whether this Mac may have teams not listed here.
+    var teamsUnknown: Bool { kitchen != nil && teams == nil }
     /// The teams a start or stop is running for, by id.
     private(set) var teamsBusy: Set<String> = []
     /// The last start, stop or Open in Terminal that failed, until it's
@@ -907,14 +910,33 @@ final class AppModel {
         }
     }
 
+    var teamsStarting: Bool { teams?.contains { [.starting, .waiting].contains($0.lead) } == true }
+
+    /// Reads the teams again until none is starting or waiting, as Agent
+    /// Teams does while it shows.
+    func watchStarts(every wait: Duration = .seconds(5)) async {
+        while teamsStarting {
+            guard (try? await Task.sleep(for: wait)) != nil else { return }
+            await refreshTeams()
+        }
+    }
+
     /// Starts a stopped team, or stops a running one; then the teams are
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
+            guard running else { return try await kitchen.stop(team) }
             // What's missing shows in the page's bar instead.
-            if running, await self.teamNeeds() != nil { return }
-            running ? try await kitchen.start(team) : try await kitchen.stop(team)
+            if await self.teamNeeds() == nil { _ = try await self.start(team, with: kitchen) }
         }
+    }
+
+    /// Starts `team` in the background or, with Claude signed out, in
+    /// Terminal, which signs in first; whether it's Terminal.
+    private func start(_ team: Team, with kitchen: Kitchen) async throws -> Bool {
+        let inTerminal = lastCheck == .claudeSignIn
+        if inTerminal { open(try kitchen.terminalScript(team, signingIn: true)) } else { try await kitchen.start(team) }
+        return inTerminal
     }
 
     /// Runs a start, stop or close of `team`, one at a time, saying why it
@@ -932,51 +954,30 @@ final class AppModel {
     func openInTerminal(_ team: Team) {
         guard let kitchen else { return }
         do {
-            open(try kitchen.terminalScript(team: team.id))
+            open(try kitchen.terminalScript(team))
         } catch {
-            teamFailure = TeamFailure(title: "Couldn't open \(team.name) in Terminal", error: .from(error))
+            teamFailure = TeamFailure(title: "Couldn't open Terminal for \(team.name).", error: .from(error))
         }
     }
 
     /// For snapshots: as `kitchen ls` said.
-    func stage(teams: [Team], missing: Kitchen.Missing? = nil, signingIn: Bool = false) {
+    func stage(teams: [Team], missing: Kitchen.Missing? = nil) {
         self.teams = teams
-        claudeSignIn = signingIn ? Task {} : nil
-        teamsMissing = missing
+        lastCheck = missing
     }
 
     /// The lines a new agent of yours can take.
     func freeLines() async throws -> [AgentLine] { try await client.agentLines().filter(\.available) }
 
-    /// A team in `folder`, made if it isn't there, its lead on `line` if one
-    /// is given, else prepared to act as no one; then Terminal shows the
-    /// lead, for whatever Claude asks.
-    func newTeam(in folder: String, line: AgentLine?) async throws {
-        guard let kitchen else { return }
-        if teams?.contains(where: { $0.cwd == folder }) == true {
-            throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+    /// The team in `folder`, as last listed: the same folder on disk, however
+    /// kitchen and the person each spell it.
+    func team(in folder: String) -> Team? {
+        func file(_ path: String) -> [Int64]? {
+            var found = stat()
+            return stat(path, &found) == 0 ? [Int64(found.st_dev), Int64(bitPattern: found.st_ino)] : nil
         }
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        if let line {
-            try await giveAgent(on: line, in: folder, using: kitchen)
-        } else {
-            try clearCredential(in: folder, store: kitchen.credentials)
-            try await kitchen.prepare(folder)
-        }
-        do {
-            try await kitchen.open(folder)
-        } catch {
-            let cause = LatchError.from(error)
-            let name = URL(filePath: folder).lastPathComponent
-            await refreshTeams()
-            throw LatchError.unreachable(line == nil ? "\(name) couldn't start. Its folder is ready." : "\(name) has its line, but couldn't start.",
-                                         detail: cause.details ?? cause.message)
-        }
-        await refreshTeams()
-        guard let team = teams?.first(where: { $0.cwd == folder }) else {
-            throw LatchError.unreachable("Plow couldn't find \(URL(filePath: folder).lastPathComponent) in the team list. Check Agent Teams before trying again.")
-        }
-        openInTerminal(team)
+        guard let folder = file(folder) else { return nil }
+        return teams?.first { file($0.cwd) == folder }
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
@@ -987,54 +988,37 @@ final class AppModel {
         try await giveAgent(on: line, in: team.cwd, using: kitchen)
         await refreshTeams()
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
-        let restarted = await Self.result({ try await kitchen.stop(team); try await kitchen.start(team) })
+        let restarted = await Self.result({ try await kitchen.stop(team); return try await self.start(team, with: kitchen) })
         await refreshTeams()
-        if case let .failure(error)? = restarted {
+        switch restarted {
+        case let .failure(error)?:
             throw LatchError.unreachable("\(team.name) has its line, but couldn't restart to use it.", detail: error.details ?? error.message)
+        case .success(true)?: break
+        default: openInTerminal(team)
         }
-        openInTerminal(team)
     }
 
     /// Where New Team and Give It a Line say what went wrong, for Console.
     static let teamsLog = Logger(subsystem: "co.plow.latch", category: "teams")
 
-    /// What this Mac lacks for a team to start, as last checked: Agent Teams
-    /// says so and dims Start.
-    private(set) var teamsMissing: Kitchen.Missing?
+    /// What the last check found this Mac lacks for teams.
+    private var lastCheck: Kitchen.Missing?
+    /// What of that stops a team, as a signed-out Claude doesn't (`start`).
+    var teamsMissing: Kitchen.Missing? { lastCheck == .claudeSignIn ? nil : lastCheck }
 
-    /// What this Mac lacks for kitchen to start a team, if anything, checked
-    /// again. A check that fails counts as not set up; one that's cancelled
-    /// changes nothing.
+    /// What this Mac lacks for a team to start, if anything, checked again. A
+    /// check that fails counts as not set up; one that's cancelled changes
+    /// nothing.
     func teamNeeds() async -> Kitchen.Missing? {
         guard let kitchen, let found = await Self.result({ try await kitchen.missing() }) else { return teamsMissing }
         switch found {
-        case let .success(missing): teamsMissing = missing
-        case .failure: teamsMissing = .tools
+        case let .success(missing): lastCheck = missing
+        case .failure: lastCheck = .tools
         }
-        if teamsMissing != .claudeSignIn { claudeSignInFailed = false }
         if let teamsMissing {
             Self.teamsLog.notice("A team can't start here: \(teamsMissing.rawValue, privacy: .public) is missing")
         }
         return teamsMissing
-    }
-
-    /// Claude's own sign-in, while it waits on the person's browser.
-    private(set) var claudeSignIn: Task<Void, Never>?
-    /// Claude's last sign-in failed (not cancelled), until it's tried again.
-    private(set) var claudeSignInFailed = false
-
-    /// However it ends, what shows is whether Claude is signed in: checked
-    /// again by Agent Teams as it does.
-    func signInToClaude() {
-        guard let kitchen, claudeSignIn == nil else { return }
-        claudeSignInFailed = false
-        claudeSignIn = Task {
-            if case let .failure(error)? = await Self.result({ try await kitchen.signIn() }) {
-                Self.teamsLog.error("Claude's sign-in failed: \(error.message, privacy: .private) \(error.details ?? "", privacy: .private)")
-                claudeSignInFailed = true
-            }
-            claudeSignIn = nil
-        }
     }
 
     /// A new agent of yours on `line`, named after the folder, with its
@@ -1044,9 +1028,9 @@ final class AppModel {
         // Checked first: kitchen missing, or plow missing or too old
         // (`Kitchen.prepare`), stops this before a line is claimed.
         let home = "\(folder)/.plow"
-        try clearCredential(in: folder, store: kitchen.credentials)
-        _ = try kitchen.program()
+        _ = try kitchen.program("kitchen")
         try await kitchen.prepare(folder, check: true)
+        try clearCredential(in: folder, store: kitchen.credentials)
         try FileManager.default.createDirectory(atPath: home, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The folder may be a git checkout: nothing in `.plow` is committed,
         // unless the owner wrote ignore rules of their own there.
@@ -1057,8 +1041,16 @@ final class AppModel {
         // Kept in the app's private folder, which a release host's workers
         // can't read (a dev build's sits under the checkout's .dev); the
         // team's folder links to it, where kitchen and plow look.
-        let kept = kitchen.credentials.appending(path: "\(UUID().uuidString)/agent.env").path
-        _ = try await client.newOwnAgent(name: name, line: line.uid, credentialFile: kept)
+        let key = UUID().uuidString
+        let kept = kitchen.credentials.appending(path: "\(key)/agent.env").path
+        // As plow setup's agent greets: Plow texts it to the owner from the line.
+        let greeting = "Hey! I'm \(name), your new agent. You can text me here anytime."
+        do {
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: greeting, key: key, credentialFile: kept)
+        } catch let error as LatchError where error.code == "no_text_handle" {
+            // Nowhere to text the owner, and no agent made: made without it.
+            _ = try await client.newOwnAgent(name: name, line: line.uid, greeting: nil, key: key, credentialFile: kept)
+        }
         // Listed whatever follows, so it can be found and removed.
         await refreshAgents()
         do {
@@ -1078,7 +1070,8 @@ final class AppModel {
         guard (try? FileManager.default.attributesOfItem(atPath: link)) != nil else { return }
         guard let kept = try? FileManager.default.destinationOfSymbolicLink(atPath: link),
               URL(filePath: kept).standardizedFileURL.path.hasPrefix(store.standardizedFileURL.path + "/"),
-              !FileManager.default.fileExists(atPath: kept),
+              // Gone, not just unreadable now.
+              Darwin.access(kept, F_OK) == -1, errno == ENOENT,
               // unlink(2) removes only the link, never a folder.
               unlink(link) == 0 else {
             throw LatchError.unreachable("The credential path \(link) is already in use.")
@@ -1094,6 +1087,13 @@ final class AppModel {
             if agentsError != nil { return }
         }
         ask(.closeTeam(team, agent: rows.first { $0.team?.id == team.id }?.agent))
+    }
+
+    /// Asks to remove `agent`: with a team on this Mac, as Close asks, so
+    /// the team never runs on without it.
+    func askRemove(_ agent: AgentsList.Agent) async {
+        guard let team = rows.first(where: { $0.agent?.uid == agent.uid })?.team else { return ask(.removeAgent(agent)) }
+        await askClose(team)
     }
 
     /// Closes a team (`kitchen close`; its folder and wiki stay) and

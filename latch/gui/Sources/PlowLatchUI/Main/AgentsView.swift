@@ -30,7 +30,7 @@ enum AgentsPage: Equatable {
         if let row = app.shownRow { self = .rows(row) }
         // Its notices say what failed, each with Try Again.
         else if app.agentsError != nil || app.teamsError != nil { self = .failed }
-        else if app.agents == nil || (app.kitchen != nil && app.teams == nil) { self = .listing }
+        else if app.agents == nil || app.teamsUnknown { self = .listing }
         else { self = .empty }
     }
 }
@@ -54,13 +54,13 @@ struct AgentsView: View {
             // The page's own buttons, above it: the window's toolbar is the
             // same on every page.
             HStack {
-                if let missing = app.teamsMissing {
-                    if missing == .claudeSignIn ? app.claudeSignIn != nil : app.setup != nil && app.setup?.error == nil {
+                if app.teamsMissing != nil {
+                    if app.setup != nil, app.setup?.error == nil {
                         ProgressView().controlSize(.small).accessibilityHidden(true)
                     } else {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
                     }
-                    MissingNotice(missing: missing)
+                    MissingNotice()
                 }
                 Spacer()
                 Button("New Team", systemImage: "plus") { app.sheet = .team(TeamSheet()) }
@@ -93,6 +93,7 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .task(id: app.teamsStarting) { if !app.still { await app.watchStarts() } }
     }
 }
 
@@ -213,11 +214,12 @@ private struct TeamSection: View {
                 TeamActions(team: team)
             } label: {
                 TeamState(team: team)
-                switch team.problem {
-                case nil: EmptyView()
-                case .neverStarted?: Text("Its lead never started.")
-                case .exited?: Text("Its lead exited.")
-                case let .unchecked(error)?: ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
+                switch team.lead {
+                case .ready, .starting: EmptyView()
+                case .waiting: Text("It may have a question in Terminal.")
+                case .neverStarted: Text("Its lead never started.")
+                case .exited: Text("Its lead exited.")
+                case let .unchecked(error): ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
                 }
             }
             HStack {
@@ -264,9 +266,14 @@ private struct TeamState: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Circle().fill(team.leadLive ? Color.green : team.problem == nil ? Color.secondary : Color.orange).frame(width: 7, height: 7)
+            Circle().fill(color).frame(width: 7, height: 7)
             Text(team.state).foregroundStyle(.secondary)
         }
+    }
+
+    private var color: Color {
+        guard team.running, team.lead != .starting else { return .secondary }
+        return team.lead == .ready ? .green : .orange
     }
 }
 
@@ -350,7 +357,9 @@ struct AgentMenuItems: View {
             Button("Copy Phone Number") { app.copy(number) }
         }
         Divider()
-        Button("Remove \(agent.name)…", role: .destructive) { app.ask(.removeAgent(agent)) }
+        Button("Remove \(agent.name)…", role: .destructive) { Task { await app.askRemove(agent) } }
+            // Its team, if it leads one here, is to be closed with it.
+            .disabled(app.teamsUnknown)
     }
 }
 

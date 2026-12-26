@@ -99,6 +99,9 @@ are welcome.
   refuses the agent's scripts while one may be there. A page that repeats
   the value (a confirmation with the whole card number) shows it to the
   agent as it would to a person.
+- **A password shown in the Mac app is on the screen.** macOS asks for its
+  owner first, and it hides after 10 seconds, but a program allowed to
+  record the screen can capture it meanwhile.
 - **On macOS, the browser engine runs outside Latch's sandbox**, in its own
   sandbox. A compromised engine could read the host's state folder.
 - **Outside the signed macOS app, secrets are files** that only the OS user

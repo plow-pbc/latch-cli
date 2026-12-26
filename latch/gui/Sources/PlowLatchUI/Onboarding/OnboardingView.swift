@@ -205,7 +205,9 @@ struct OnboardingPrimaryButton: View {
         Button { flow.primary() } label: {
             HStack(spacing: 8) {
                 Text(flow.primaryTitle)
-                if flow.step != .start {
+                if flow.starting {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                } else if flow.step != .start {
                     PhosphorIcon(.arrowRight, size: 14)
                 }
             }

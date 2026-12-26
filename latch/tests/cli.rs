@@ -2245,14 +2245,60 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
     let (dir, token, server) = logged_in_agent(vec![]);
     server.join().unwrap();
     let state = dir.path().join("state");
-    for engine in ["chrome", "camoufox"] {
-        let args = ["browser", "setup", "--engine", engine];
+    for engine in ["chrome", "camoufox", "safari"] {
+        let mut args = vec!["browser", "setup", "--engine", engine];
+        if engine == "safari" {
+            args.extend(["--agent-sign-ins", "on"]);
+        }
         let output = latch(&state, &args, &[("PLOW_TOKEN_FILE", token.as_path())]);
         assert_eq!(output.status.code(), Some(4), "{engine}: {output:?}");
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["error"]["code"], "owner_only");
     }
     assert!(!state.join("plugins").exists());
+}
+
+#[test]
+fn only_a_mac_owner_can_enable_agent_safari() {
+    let dir = test_dir();
+    let args = ["browser", "setup", "--engine", "safari"];
+    let setup = |state: &Path, choice| {
+        latch(
+            state,
+            &[&args[..], &["--agent-sign-ins", choice]].concat(),
+            &[],
+        )
+    };
+    assert!(!setup(dir.path(), "on").status.success());
+    let state = owner_host_on(&LivePlow::start(), dir.path());
+    let path = state.join("host.json");
+    assert!(latch(&state, &args, &[]).status.success());
+    assert!(!path.exists());
+    if !cfg!(target_os = "macos") {
+        assert!(!setup(&state, "on").status.success());
+        return;
+    }
+    for (lan, expected) in [
+        (json!(true), json!(true)),
+        (json!(["chrome"]), json!(["chrome", "safari"])),
+    ] {
+        let mut settings = json!({"browser_engine":"unknown","other":1,"allow_local_browsing":lan});
+        fs::write(&path, settings.to_string()).unwrap();
+        settings["allow_local_browsing"] = expected;
+        for choice in ["on", "on", "off"] {
+            let (status, out) = answered(&setup(&state, choice));
+            assert_eq!(status, Some(0), "{out}");
+            if choice == "off" {
+                let message = out.to_string();
+                assert!(message.contains("Open sessions continue until closed"));
+            }
+            settings["agent_safari"] = json!(choice == "on");
+            let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved, settings);
+        }
+    }
+    fs::write(&path, r#"{"allow_local_browsing":1}"#).unwrap();
+    assert!(!setup(&state, "on").status.success());
 }
 
 /// An agent's login updates only its own computer, where latch is installed
@@ -2262,7 +2308,7 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
 /// that host's latch too. The agent runs its own copy of this build, which
 /// no other test's host runs; a local build, so on its own computer the
 /// update stops at `local_build`, past the agent's check and before any
-/// download.
+/// download. `may-update`, the installer's ask, answers as the check does.
 #[test]
 fn an_agent_updates_only_its_own_client_only_computer() {
     let (dir, token, server) = logged_in_agent(vec![]);
@@ -2292,6 +2338,7 @@ fn an_agent_updates_only_its_own_client_only_computer() {
         &["update"][..],
         &["update", "--check"],
         &["update", "v0.1.0-1"],
+        &["may-update"],
     ] {
         assert_eq!(update(args), (Some(4), json!("owner_only")), "{args:?}");
     }
@@ -2302,18 +2349,33 @@ fn an_agent_updates_only_its_own_client_only_computer() {
     for args in [&["update"][..], &["update", "v0.1.0-1"]] {
         assert_eq!(update(args), (Some(1), json!("local_build")), "{args:?}");
     }
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
 
-    // A host on another state folder, from the same latch.
+    // A host on another state folder, from the same latch: on a Mac, from
+    // Plow Latch.app, which this updater knows only by its name.
+    let served = match cfg!(target_os = "macos") {
+        true => dir
+            .path()
+            .join("Applications/Plow Latch.app/Contents/MacOS/latch"),
+        false => installed.clone(),
+    };
+    fs::create_dir_all(served.parent().unwrap()).unwrap();
+    fs::copy(latch_bin(), &served).unwrap();
     let plow = LivePlow::start();
     let host = owner_host_on(&plow, dir.path());
     let (_relay, relay) = local_relay();
-    let mut command = Command::new(&installed);
+    let mut command = Command::new(&served);
     command.env("LATCH_TEST_LOOPBACK", "1");
     let (serving, log, _) = serving_with(configure_serve_command(command, &host, &relay));
     thread::spawn(move || log.lines().for_each(drop));
     until_serving(&host, &serving);
     assert_eq!(update(&["update"]), (Some(4), json!("owner_only")));
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
+    // No login yet, as for a first --client-only install: the same.
+    fs::remove_file(state.join("config.json")).unwrap();
+    assert_eq!(update(&["may-update"]), (Some(4), json!("owner_only")));
     drop(serving);
+    assert_eq!(update(&["may-update"]), (Some(0), Value::Null));
     assert_eq!(update(&["update"]), (Some(1), json!("local_build")));
 }
 
@@ -2796,7 +2858,7 @@ impl LivePlow {
             }
             ("POST", "/v1/agents") if kind == "device" => {
                 let sent: Value = serde_json::from_slice(&request.body).unwrap();
-                state.last_create = Some(sent.clone());
+                let last = state.last_create.replace(sent.clone());
                 // Plow's refusals of the owner, a line or a key, by the name
                 // asked for: the lines listed don't change.
                 let refused = |code| (409, json!({"detail": {"code": code, "message": "No."}}));
@@ -2804,6 +2866,8 @@ impl LivePlow {
                 match sent["line_uid"].as_str().unwrap() {
                     _ if sent["name"] == "Nohandle" && greeted => refused("TEXT_HANDLE_REQUIRED"),
                     _ if sent["name"] == "Restricted" => refused("LINE_RESTRICTED"),
+                    // Its create repeated exactly is answered; the first is still greeting.
+                    _ if sent["name"] == "Slow" && last.as_ref() != Some(&sent) => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     _ if sent["name"] == "Inflight" => refused("IDEMPOTENCY_KEY_IN_FLIGHT"),
                     _ if sent["name"] == "Used" => refused("IDEMPOTENCY_KEY_USED"),
                     _ if sent["name"] == "Mismatch" => (422, json!({"detail": {"code": "IDEMPOTENCY_KEY_MISMATCH"}})),
@@ -5104,8 +5168,21 @@ fn agents_are_shown_created_and_removed_by_their_owner() {
         );
         assert!(!taken.exists());
     }
-    // A lost answer is sent once, never resent, and for a keyed create the
-    // way on is the same create again; an unknown kind or line is refused
+    // An own agent's keyed create is asked for again, alone, until Plow
+    // answers it: the lines are read once.
+    let slow = dir.path().join("slow.env");
+    let asked = plow.seen().len();
+    let file = slow.to_str().unwrap();
+    let args = ["agents", "new", "--own", "--credential-file", file];
+    let named = ["--name", "Slow", "--line", "ln_free", "--greeting", "Hi"];
+    let (code, made, _) = run(&[&args[..], &named, &["--idempotency-key", "k4"]].concat());
+    assert_eq!(code, Some(0), "{made}");
+    assert!(slow.exists());
+    let seen = plow.seen()[asked..].to_vec();
+    let count = |start: &str| seen.iter().filter(|(l, _)| l.starts_with(start)).count();
+    assert_eq!((count("GET /v1/lines"), count("POST /v1/agents ")), (1, 2));
+    // A cloud agent's lost answer is sent once, never resent, and for a keyed
+    // create the way on is the same create again; an unknown kind or line is refused
     // before anything is sent.
     for (kind, line, key, exit, code, sent, next) in [
         (
@@ -9309,6 +9386,25 @@ fn a_program_stops_soon_after_its_time_limit_even_while_its_host_is_frozen() {
     let records = bench.exec_records();
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["outcome"], "timed_out", "{records:?}");
+}
+
+#[test]
+fn exec_distinguishes_a_signal_from_its_shell_exit_code() {
+    let bench = Bench::new();
+    let _serve = bench.serve();
+    for (script, code, signal) in [
+        ("kill -KILL $$", Value::Null, json!("SIGKILL")),
+        ("exit 137", json!(137), Value::Null),
+    ] {
+        let output = bench
+            .exec(&bench.owner, "10", script)
+            .wait_with_output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["exit_code"], code, "{result}");
+        assert_eq!(result["signal"], signal, "{result}");
+    }
 }
 
 #[test]

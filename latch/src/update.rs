@@ -54,6 +54,10 @@ const APP_SIGNER: Signer = Signer {
     identifier: "co.plow.latch.cli",
 };
 
+/// The app's name through build 217, which the installer replaces with
+/// `crate::app::APP`. Delete this once no build 217 or older is left.
+const LEGACY_APP: &str = "Plow Latch.app";
+
 /// How often a host looks for a newer build, whether the last look worked
 /// or not.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -302,7 +306,7 @@ pub fn current() -> Option<u64> {
 
 /// `latch update [--check] [TAG]`.
 pub async fn run(state: &StateDir, args: UpdateArgs) -> Result<Value, Failure> {
-    may_update(state, &installations())?;
+    may_update_here(state)?;
     let source = Source::releases();
     let bin = bin_dir();
     let tag = args.tag.as_deref();
@@ -377,16 +381,13 @@ async fn update(
 /// from the latch the update replaces, whatever its state folder. No host
 /// operation starts an update, so no caller reaches one through a host.
 fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure> {
-    let Some(config) = state.load_config()? else {
-        return Ok(());
+    // No login yet counts as an agent's latch installed alone.
+    let alone = match state.load_config()? {
+        Some(config) if config.peer.kind == "device" => return Ok(()),
+        Some(_) => state.path.join("plugins/client-only").is_file(),
+        None => true,
     };
-    if config.peer.kind == "device" {
-        return Ok(());
-    }
-    let client_only = state.path.join("plugins/client-only").is_file();
-    if client_only
-        && !crate::status::local(state)?.this_machine.hosting.running
-        && !host_runs_this_latch(installations)
+    if alone && !crate::lifecycle::now(&state.path).running && !host_runs_this_latch(installations)
     {
         return Ok(());
     }
@@ -395,28 +396,39 @@ fn may_update(state: &StateDir, installations: &[PathBuf]) -> Result<(), Failure
     Err(Failure::new(code::owner_only, message.into()))
 }
 
-/// The latch an update replaces: this one, and on macOS the app in each
-/// folder the installer puts it in, which it moves this one into: the
-/// shared one (`$LATCH_APPLICATIONS`, as the installer reads it, else
-/// /Applications) and the user's own.
-fn installations() -> Vec<PathBuf> {
-    let mut found: Vec<PathBuf> = std::env::current_exe().into_iter().collect();
-    if cfg!(target_os = "macos") {
-        let shared = std::env::var_os("LATCH_APPLICATIONS").unwrap_or("/Applications".into());
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        let folders = [
-            Some(PathBuf::from(shared)),
-            home.map(|home| home.join("Applications")),
-        ];
-        found.extend(
-            folders
-                .into_iter()
-                .flatten()
-                .map(|folder| folder.join(crate::app::APP).join("Contents/MacOS/latch")),
-        );
+/// `latch may-update`: `latch update`'s refusal alone. The installer asks
+/// the latch it installs, which knows every app name a host may run from.
+pub fn may_update_here(state: &StateDir) -> Result<Value, Failure> {
+    let apps = [crate::app::APP, LEGACY_APP];
+    let exe = std::env::current_exe().ok();
+    may_update(state, &installations_in(exe, &app_folders(), &apps))?;
+    Ok(json!({"may_update": true}))
+}
+
+/// The folders the installer puts the app in, on macOS, and moves this
+/// latch's app into: the shared one (`$LATCH_APPLICATIONS`, as the installer
+/// reads it, else /Applications) and the user's own.
+fn app_folders() -> Vec<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
     }
-    found
+    let shared = std::env::var_os("LATCH_APPLICATIONS").unwrap_or("/Applications".into());
+    let own = std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Applications"));
+    [Some(PathBuf::from(shared)), own]
         .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// The latch an update replaces: `exe`, and the latch of each of `apps` in
+/// each of `folders`, those that exist.
+fn installations_in(exe: Option<PathBuf>, folders: &[PathBuf], apps: &[&str]) -> Vec<PathBuf> {
+    let apps = folders.iter().flat_map(|folder| {
+        apps.iter()
+            .map(move |app| folder.join(app).join("Contents/MacOS/latch"))
+    });
+    exe.into_iter()
+        .chain(apps)
         .filter_map(|path| path.canonicalize().ok())
         .collect()
 }
@@ -669,16 +681,16 @@ fn missing_helpers(state: &Path) -> Vec<&'static str> {
 
 /// What the installer puts in beside a release's app that this Mac lacks:
 /// all of it for an app copied into place from the disk image, which no
-/// installer ran for. Only with no other install here: no other app in the
-/// installer's folders, and no `~/.local/bin/latch` leading to another
-/// latch. An app copy opened beside an install, perhaps an older build,
+/// installer ran for. Only with no other install here: no other Plow.app in
+/// the installer's folders, and no `~/.local/bin/latch` leading to another
+/// latch but Plow Latch.app's. An app copy opened beside an install, perhaps an older build,
 /// must not install itself over it. `latch update TAG`, this build's own tag, installs
 /// this build again, which puts them in; install-binary.sh keeps an app
 /// identical to the one it installs where it is, its window open.
 #[derive(Serialize, Debug, PartialEq)]
 pub struct Unfinished {
     pub tag: String,
-    /// `latch` (no `~/.local/bin/latch`), `gog` and `messages` (the
+    /// `latch` (no `~/.local/bin/latch`, or one into Plow Latch.app), `gog` and `messages` (the
     /// reader this latch runs).
     pub missing: Vec<&'static str>,
 }
@@ -693,17 +705,21 @@ pub fn unfinished(state: &Path) -> Option<Unfinished> {
     let exe = std::env::current_exe().ok()?;
     crate::app::bundle_of(&exe)?;
     let home = PathBuf::from(std::env::var_os("HOME")?);
-    unfinished_in(state, &home, &exe, &installations(), tag)
+    unfinished_in(state, &home, &exe, &app_folders(), tag)
 }
 
-/// `installed`: the latch of each app in the installer's folders, and this one.
+/// `folders`: the installer's. Another Plow.app there is an install to
+/// keep; Plow Latch.app is not, as the installer replaces it, so a
+/// `~/.local/bin/latch` leading into one is a link still to make.
 fn unfinished_in(
     state: &Path,
     home: &Path,
     exe: &Path,
-    installed: &[PathBuf],
+    folders: &[PathBuf],
     tag: &str,
 ) -> Option<Unfinished> {
+    let installed = installations_in(None, folders, &[crate::app::APP]);
+    let replaced = installations_in(None, folders, &[LEGACY_APP]);
     let me = exe.canonicalize().ok();
     if state.join("plugins/client-only").is_file()
         || installed.iter().any(|latch| Some(latch) != me.as_ref())
@@ -713,6 +729,7 @@ fn unfinished_in(
     let mut missing = Vec::new();
     match home.join(".local/bin/latch").canonicalize() {
         Err(_) => missing.push("latch"),
+        Ok(linked) if replaced.contains(&linked) => missing.push("latch"),
         Ok(linked) if me.as_ref() != Some(&linked) => return None,
         Ok(_) => {}
     }

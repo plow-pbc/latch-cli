@@ -45,6 +45,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use super::OWN_SAFARI;
 use super::host::{Browsers, Entry, paused, take_audit};
 use super::plan::Op;
 use super::session::Session;
@@ -163,7 +164,7 @@ async fn saved_here(browsers: &Browsers, entry: &Entry) -> Result<String, Failur
         [] => Err(Failure::new(
             code::no_such_item,
             format!(
-                "no login in the vault is saved for {site}: {LISTED}; open the sign-in page of a site one is saved for, or name the item with --item and its id. A card is never picked for you: at a checkout, `observe` lists the cards under `fill.items`; fill one with --item"
+                "no login in the vault is saved for {site}: {LISTED}; open the sign-in page of a site one is saved for, or name the item with --item and its id. {OWN_SAFARI}. A card is never picked for you: at a checkout, `observe` lists the cards under `fill.items`; fill one with --item"
             ),
         )),
         several => {
@@ -905,13 +906,11 @@ async fn next_stage(
         .filter(|c| c.form.is_some() && c.form == password.form)
         .collect();
     if password.form.is_none()
-        || form
-            .iter()
-            .any(|c| c.hint.field.as_deref() == Some("new-password"))
+        || !suggest::login_form(&controls, &password.group())
         || form.iter().filter(|c| c.kind == "password").count() > 1
     {
         return Ok(Stage::Ended(
-            "the next stage's password field is in no form, or in one that looks like a registration".into(),
+            "the next stage has no complete, unambiguous sign-in form".into(),
         ));
     }
     let submits: Vec<&&Control> = form

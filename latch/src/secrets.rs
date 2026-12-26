@@ -77,6 +77,12 @@ pub struct Secrets {
     keychain: Option<Box<dyn Store>>,
 }
 
+/// Whether this latch is signed to keep its secrets in the Keychain; no if
+/// macOS can't say.
+pub fn uses_keychain() -> bool {
+    matches!(platform::keychain(), Ok(Some(_)))
+}
+
 impl Secrets {
     /// The secrets of the state folder `dir`, where this build keeps them.
     pub fn open(dir: &Path) -> Result<Secrets, Failure> {

@@ -250,7 +250,7 @@ impl Harness {
         browsers.screen = Some(true);
         browsers.provider = provider;
         let browsers = Arc::new(browsers);
-        let (id, entry) = browsers.open(engine, CALLER, CALLER, None).await.unwrap();
+        let (id, entry) = browsers.open(engine, CALLER.into(), None).await.unwrap();
         Harness {
             browsers,
             entry,

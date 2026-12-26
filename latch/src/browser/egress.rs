@@ -40,7 +40,7 @@ pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     let path = state_dir.join(SETTINGS);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(serde_json::json!({})),
         Err(err) => {
             return Err(Failure::new(
                 code::bad_host_settings,
@@ -48,19 +48,34 @@ pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
             ));
         }
     };
-    serde_json::from_str(&text).map_err(|err| {
+    let settings: Value = serde_json::from_str(&text).map_err(|err| {
         Failure::new(
             code::bad_host_settings,
             format!("{}: {err}", path.display()),
         )
-    })
+    })?;
+    if !settings.is_object()
+        || settings
+            .get("agent_safari")
+            .is_some_and(|v| !v.is_boolean())
+    {
+        return Err(Failure::new(
+            code::bad_host_settings,
+            "expected host.json object with optional boolean agent_safari".into(),
+        ));
+    }
+    Ok(settings)
 }
 
 /// Whether the owner lets `engine` (`cft`, `camoufox`, `safari`; `None`:
 /// any engine) reach local addresses: `allow_local_browsing` is true,
 /// false, or the engines it holds for, as the commands name them.
 pub fn local_allowed(state_dir: &Path, engine: Option<&str>) -> Result<bool, Failure> {
-    match &host_settings(state_dir)?["allow_local_browsing"] {
+    local(&host_settings(state_dir)?, engine)
+}
+
+pub(super) fn local(settings: &Value, engine: Option<&str>) -> Result<bool, Failure> {
+    match &settings["allow_local_browsing"] {
         Value::Null => Ok(false),
         Value::Bool(allowed) => Ok(*allowed),
         Value::Array(engines) if engines.iter().all(Value::is_string) => Ok(match engine {
@@ -71,10 +86,7 @@ pub fn local_allowed(state_dir: &Path, engine: Option<&str>) -> Result<bool, Fai
         }),
         _ => Err(Failure::new(
             code::bad_host_settings,
-            format!(
-                "{}: allow_local_browsing is true, false or a list of engines",
-                state_dir.join(SETTINGS).display()
-            ),
+            "host.json: allow_local_browsing is true, false or a list of engines".into(),
         )),
     }
 }

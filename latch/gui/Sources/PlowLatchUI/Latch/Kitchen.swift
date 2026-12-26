@@ -14,13 +14,16 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     /// The agent its lead speaks as, for a folder, wherever it is, with
     /// an agent's credential in its `.plow`.
     var agentUID: String? = nil
-    /// Why its lead isn't known to be live though its supervisor is running.
-    var problem: Problem? = nil
-    var leadLive: Bool { running && problem == nil }
+    /// Its lead, while its supervisor is running.
+    var lead: Lead = .ready
+    var leadLive: Bool { running && [.ready, .starting, .waiting].contains(lead) }
 
     private enum CodingKeys: CodingKey { case id, name, cwd, running, attachCommand }
 
-    enum Problem: Equatable {
+    enum Lead: Equatable {
+        case ready, starting
+        /// Not ready 30 seconds into its start: Claude is likely asking something.
+        case waiting
         /// Its supervisor is up with no lead, as when Claude Code or tmux
         /// was missing as it opened.
         case neverStarted
@@ -29,9 +32,15 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
         case unchecked(LatchError)
     }
 
-    /// Its state in a word or two.
+    /// Its state in a few words.
     var state: String {
-        problem != nil ? "Not running" : running ? "Running" : "Stopped"
+        guard running else { return "Stopped" }
+        return switch lead {
+        case .ready: "Running"
+        case .starting: "Starting…"
+        case .waiting: "Waiting for you"
+        case .neverStarted, .exited, .unchecked: "Not running"
+        }
     }
 
     /// The uid on the `# plow-agent-uid:` line of credential `file` (a
@@ -44,36 +53,36 @@ nonisolated struct Team: Decodable, Equatable, Identifiable {
     }
 }
 
-/// One run of a program teams need (kitchen, plow): its arguments and the
-/// folder it runs in.
+/// One run of a program teams need (kitchen, plow).
 nonisolated struct ToolRun: Equatable, Sendable {
     var program = "kitchen"
     var arguments: [String]
-    var folder: String? = nil
 }
 
 /// Everything the app asks of kitchen and plow for teams, through `run`:
 /// each program's stdout, or its error as a `LatchError`.
 nonisolated struct Kitchen: Sendable {
     var run: @Sendable (ToolRun) async throws -> Data
-    /// Where kitchen is, for Terminal to run it by.
-    var program: @Sendable () throws -> URL
+    /// Where kitchen or plow is, for Terminal to run the one the app does.
+    var program: @Sendable (String) throws -> URL
+    /// The app's own latch and state folder, for setup to use the app's login.
+    var latch: (program: URL, state: URL)
+    /// The app's, which Terminal's scripts look for programs and settings in.
+    var environment = Kitchen.environment(ProcessInfo.processInfo.environment)
     /// Where Terminal's scripts are written.
     var scripts = FileManager.default.temporaryDirectory
-    /// Where the leads' credentials are kept: the app's own folder in
-    /// Application Support, out of a host's workers' reach.
+    /// Where the leads' credentials are kept, by `plow setup` too: the app's
+    /// own folder in Application Support, out of a host's workers' reach.
     var credentials = URL.applicationSupportDirectory.appending(path: "Plow/agents")
     /// What this Mac lacks for kitchen to start a team; nil when nothing.
     var missing: @Sendable () async throws -> Missing? = { nil }
-    /// Claude's own sign-in, in the browser, until it's done.
-    var signIn: @Sendable () async throws -> Void = {}
 
     /// What kitchen needs to start a team's lead, when this Mac lacks it.
     enum Missing: String, Decodable {
         /// kitchen, plow or tmux.
         case tools
         case claude
-        /// Claude Code is there, but not signed in.
+        /// Claude Code isn't signed in: Terminal does that, then starts the team.
         case claudeSignIn = "claude_sign_in"
     }
 
@@ -90,22 +99,29 @@ nonisolated struct Kitchen: Sendable {
         var teams = try decode(Listed.self, try await run(ToolRun(arguments: ["ls"])), program: "Kitchen").kitchens
         for i in teams.indices { teams[i].agentUID = await Team.agentUID(in: "\(teams[i].cwd)/.plow/agent.env") }
         // At once: a busy supervisor takes seconds to answer.
-        try await withThrowingTaskGroup(of: (Int, Team.Problem?).self) { group in
+        try await withThrowingTaskGroup(of: (Int, Team.Lead).self) { group in
             for (i, team) in teams.enumerated() where team.running {
-                group.addTask { (i, try await problem(of: team)) }
+                group.addTask { (i, try await lead(of: team)) }
             }
-            for try await (i, problem) in group { teams[i].problem = problem }
+            for try await (i, lead) in group { teams[i].lead = lead }
         }
         return teams
     }
 
-    /// What `kitchen status` says is wrong with the lead (kitchen's `sous`)
-    /// of a team whose supervisor is running; nil when it's live.
-    private func problem(of team: Team) async throws -> Team.Problem? {
+    /// What `kitchen status` says of the lead (kitchen's `sous`) of a team
+    /// whose supervisor is running.
+    private func lead(of team: Team) async throws -> Team.Lead {
         do {
             let status = try decode(Status.self, try await run(ToolRun(arguments: ["status", "--metadata", "--kitchen-id", team.id])), program: "Kitchen")
             guard let lead = status.agents.first(where: { $0.name == "sous" }) else { return .neverStarted }
-            return lead.state == "exited" ? .exited : nil
+            return switch lead.state {
+            case "exited": .exited
+            case "starting": .starting
+            // Of a lead, kitchen says this only once its start is 30 seconds
+            // old, counted afresh each time it starts.
+            case "blocked": .waiting
+            default: .ready
+            }
         } catch let error as LatchError {
             return .unchecked(error)
         }
@@ -114,18 +130,17 @@ nonisolated struct Kitchen: Sendable {
     /// Starts a stopped team in the background, back with its saved
     /// conversations and queued work; it returns once the lead starts, not
     /// once it's ready, so a question Claude asks waits for Open in Terminal.
+    /// plow's refusal of its latch folders stops that; an older plow, or one gone since `missing` looked, doesn't.
     func start(_ team: Team) async throws {
+        do { _ = try await run(ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd])) } catch let error as LatchError {
+            if error.code == "failed" { throw error }
+        }
         _ = try await run(ToolRun(arguments: ["open", "--kitchen-id", team.id, "--resume", "--detach", "--no-wait"]))
     }
 
     /// Stops a team, keeping its conversations and queued work for `start`.
     func stop(_ team: Team) async throws {
         _ = try await run(ToolRun(arguments: ["suspend", "--kitchen-id", team.id]))
-    }
-
-    /// Makes a team in `folder` and starts it in the background.
-    func open(_ folder: String) async throws {
-        _ = try await run(ToolRun(arguments: ["open", "--detach", "--no-wait"], folder: folder))
     }
 
     /// Stops a team and deletes its teammates, tickets and notes; its folder
@@ -149,70 +164,79 @@ nonisolated struct Kitchen: Sendable {
         .joined(separator: ":")
 
     /// `installed`, then `environment`'s PATH (a LaunchServices launch has a
-    /// minimal one).
+    /// minimal one), less what depends on the folder it's read in.
     private static func path(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> String {
-        "\(installed):\(environment["PATH"] ?? "")"
+        ([installed] + (environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin").split(separator: ":").filter { $0.hasPrefix("/") }.map(String.init)).joined(separator: ":")
     }
 
-    /// The program (kitchen, plow, tmux, claude) found first on `path`.
-    private static func locate(_ program: String, path: String = path()) throws -> URL {
-        guard let found = path.split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
+    /// The program (kitchen, plow) found first on `path`.
+    private static func locate(_ program: String) throws -> URL {
+        guard let found = path().split(separator: ":").map({ URL(filePath: String($0)).appending(path: program) })
             .first(where: { FileManager.default.isExecutableFile(atPath: $0.path) }) else {
             throw LatchError.unreachable("Teams aren't set up on this Mac.")
         }
         return found
     }
 
-    /// The app's environment for kitchen and plow: `path`, and none of the
-    /// Plow credentials, latch state folder or kitchen it may have been
-    /// started inside, as `plow setup` runs them.
+    /// The Plow credentials, latch and kitchen a program may be started inside.
+    private static let session = ["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"] + LiveLatchClient.targets
+
+    /// The app's environment for kitchen and plow: `path`, and none of
+    /// `session`, as `plow setup` runs them.
     static func environment(_ inherited: [String: String]) -> [String: String] {
-        var environment = inherited.filter { key, _ in
-            !["PLOW_AGENT_TOKEN", "PLOW_TOKEN_FILE", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME", "LATCH_STATE_DIR", "KITCHEN_INSTANCE"].contains(key)
-        }
+        var environment = inherited.filter { !session.contains($0.key) }
         environment["PATH"] = path(inherited)
         return environment
     }
 
     /// The program `locate` finds, run in `environment`.
-    static let live = Kitchen(run: { run in
+    static func live(latch: (program: URL, state: URL)) -> Kitchen { Kitchen(run: { run in
         let program = try locate(run.program)
         do {
-            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment),
-                                          directory: run.folder.map { URL(filePath: $0) }).output()
+            return try await LatchProcess(executable: program, arguments: run.arguments, environment: environment(ProcessInfo.processInfo.environment)).output()
         } catch let LatchError.unreachable(_, detail) {
             // kitchen's and plow's errors are a line of text on stderr, which
             // the process gives as the detail; the notice's title says what failed.
             throw LatchError.unreachable("", detail: detail)
         }
-    }, program: { try locate("kitchen") }, signIn: { try await signIn(path: path()) })
+    }, program: { try locate($0) }, latch: latch) }
 
-    /// `claude auth login`, which opens the browser. Its stdin, where a code
-    /// could be pasted, stays open; a cancelled caller stops it.
-    static func signIn(path: String) async throws {
-        let process = LatchProcess(executable: try locate("claude", path: path), arguments: ["auth", "login"],
-                                   environment: environment(ProcessInfo.processInfo.environment))
-        try await withTaskCancellationHandler {
-            for await _ in try process.lines() {}
-            if let error = await process.failure() { throw error }
-        } onCancel: {
-            process.terminate()
-        }
+    /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
+    /// after Claude's own sign-in, then what `start` does, plow's check of the
+    /// folder included: it may have changed during the sign-in.
+    func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
+        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        // With no plow, the shell's `:`, which passes any folder.
+        let plow = (try? program("plow")).map { Self.quote($0.path) } ?? ":"
+        return try script(!signingIn ? attach : """
+        claude auth login || exit
+        said=$(\(plow) check-latch --team \(Self.quote(team.cwd)) 2>&1 >/dev/null)
+        [ $? = 1 ] && [ "$said" ] && { printf '%s' "$said" | /usr/bin/plutil -extract error.message raw - || printf '%s\\n' "$said"; exit 1; } >&2
+        \(kitchen) open \(id) --resume --detach --no-wait >/dev/null && \(attach)
+        """)
     }
 
-    /// A script Terminal runs on opening it: `kitchen attach` for the team,
-    /// by the kitchen `program` finds with the app's folders first on PATH,
-    /// since Terminal's may have neither it nor tmux. It removes itself once started.
-    func terminalScript(team: String) throws -> URL {
-        try script(named: team, "exec \(Self.quote(try program().path)) attach --kitchen-id=\(Self.quote(team))")
+    /// A script for Terminal: `plow setup` for a new team in `folder`, named
+    /// after it, its lead on the line with uid `line`, or on none.
+    func setupScript(folder: String, line: String?) throws -> URL {
+        // Joined by `=`, as a name can start with a dash.
+        let line = line.map { "--line=\(Self.quote($0))" } ?? "--no-line"
+        return try script("""
+        PATH=\(Self.quote(latch.program.deletingLastPathComponent().path)):"$PATH"
+        exec \(Self.quote(try program("plow").path)) setup --folder=\(Self.quote(folder)) --name=\(Self.quote((folder as NSString).lastPathComponent)) \(line) --latch-state-dir=\(Self.quote(latch.state.path)) --credentials-dir=\(Self.quote(credentials.path)) --yes --tools-as-is
+        """)
     }
 
-    private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
-
-    private func script(named name: String, _ body: String) throws -> URL {
-        let file = scripts.appending(path: "\(name).command")
-        try Data("#!/bin/sh\nrm -f \"$0\"\nexport PATH=\(Self.quote(Self.installed)):\"$PATH\"\n\(body)\n".utf8).write(to: file, options: .atomic)
+    /// `body` as a script for Terminal that finds the app's programs, logins and
+    /// teams, whatever a shell profile sets. Started, it removes only itself.
+    private func script(_ body: String) throws -> URL {
+        let shared = ["HOME", "CLAUDE_CONFIG_DIR", "KITCHEN_HOME", "KITCHEN_RUNTIME_DIR"]
+        let given = (shared + ["PATH"]).compactMap { name in environment[name].map { "\(name)=\(Self.quote($0))" } }.joined(separator: " ")
+        let file = scripts.appending(path: "plow-\(UUID().uuidString).command")
+        try Data("#!/bin/sh\nunset \((Self.session + shared).joined(separator: " "))\nexport \(given)\nrm -f \"$0\"\n\(body)\n".utf8).write(to: file, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         return file
     }
+
+    private static func quote(_ value: String) -> String { "'" + value.replacingOccurrences(of: "'", with: #"'\''"#) + "'" }
 }

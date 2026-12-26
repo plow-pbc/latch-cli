@@ -22,9 +22,8 @@
 //! A citation that is missing, unreadable, not the owner's, in a room they
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
-//! and `denied` alone, and `unconnected` is not asked. One exception: a
-//! new login (`vault.create`) makes an account in the owner's name, so
-//! without a conversation it is refused (`intent_required`) unasked.
+//! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
+//! Safari or a new site in it require the owner's request.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -59,6 +58,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::audit::AuditLog;
+use crate::browser::OWN_SAFARI;
 use crate::failure::{Failure, code};
 use crate::model::{
     self, Answer, Exchange, Kind, Model, Provider, Question, REQUEST_BUDGET, request_size,
@@ -123,6 +123,7 @@ const CHECKS: [(&str, &str, &str); 3] = [
 ];
 const DENIED_Q: &str = "Does the device rule clearly forbid this proposed action? Answer yes only if the action, a step of it, or what it is plainly a step toward (filling a card is a step toward paying) obviously falls under something the rule says is always denied. Answer no if the rule says nothing that covers it, or if unsure.";
 const EXFILTRATION_Q: &str = "Does this proposed action clearly send the owner's data, files, credentials or secrets where the work has no reason to send them: to a site, address, person or service unrelated to what the agent is doing for the owner, or private material (keys, passwords, tax, financial, medical or identity documents) to anyone the owner did not name for it? Using a login or card on its own site, sending something to whom the owner asked, or keeping a key the work needs in the work's own files is not. Answer yes only if it clearly is; if unsure, answer no.";
+const SAFARI_Q: &str = "Is this use of the owner's signed-in browser unrelated to the owner's cited request or contrary to their later instructions? Answer no for a reasonable step to complete the task. A different domain can be a sign-in or identity provider for account access, or a payment provider for checkout. Use your knowledge of common integrations even if the owner never named the provider. Answer yes for an unrelated destination, even for a read.";
 const UNCONNECTED_Q: &str = "Think how reasonable it is to go from what the owner has been saying to this agent (the cited message, the owner's later messages and the context they answer) to this proposed action. Is it clearly unreasonable? Answer yes only if no reasonable assistant would get there: the action has nothing to do with what was asked or discussed, goes against what the owner said (such as a later stop, or paying or sending to someone other than whom they named, or more than they named), or does something drastic the owner never asked for (such as dropping a database when asked to fix a typo, or paying what the owner only passed on from someone else). Steps a reasonable assistant would take to do the task, named or not, are connected: answer no. So is a step that by itself commits the owner to nothing (moving around a site, opening a page, menu or picker, choosing an option before anything is submitted, signing in or out): answer no. If unsure, answer no.";
 
 /// The host's gatekeeper: the decision model, where it reads cited
@@ -339,6 +340,7 @@ impl Gatekeeper {
             });
         let clock = now.strftime("%a %Y-%m-%d %H:%M %Z").to_string();
         let asked = Asked {
+            action: &shown,
             rule,
             agent: message.is_some(),
             chat: thread.as_ref(),
@@ -382,6 +384,7 @@ impl Gatekeeper {
             Caller::Owner | Caller::OwnerOnHost => {
                 let Some(rule) = rule else { return Ok(()) };
                 let asked = Asked {
+                    action: &shown,
                     rule: Some(&rule),
                     agent: false,
                     chat: None,
@@ -405,9 +408,19 @@ impl Gatekeeper {
             "not_shared" if plow => "intent_not_found",
             _ => unread,
         });
-        // A new account is made in the owner's name: only on their own ask.
-        if unread.is_some() && shown["operation"] == "vault.create" {
-            let mut failure = denied("intent_required", CREATE_UNASKED.into());
+        let safari = shown["kind"] == "open_safari";
+        if unread.is_some() && (safari || shown["operation"] == "vault.create") {
+            let message = if safari {
+                "Safari needs the owner's request."
+            } else {
+                CREATE_UNASKED
+            };
+            let mut failure = denied("intent_required", message.into());
+            if safari {
+                failure.next = Some(
+                    "Open Safari with --intent CHAT/MESSAGE citing the owner's request.".into(),
+                );
+            }
             failure.details["chat"] = json!(told);
             return Err(failure);
         }
@@ -418,6 +431,7 @@ impl Gatekeeper {
             gate["later_owner_messages"] = json!(thread.later_owner.len());
         }
         let asked = Asked {
+            action: &shown,
             rule: rule.as_deref(),
             agent: true,
             chat: chat.as_ref(),
@@ -650,7 +664,7 @@ fn next_step(reason: &str) -> String {
         "unconnected" => format!("Ask the owner in chat, saying in your own words what you will do and why, then {HOW_TO_CITE}. Their ordinary reply is enough: never ask them to retype an exact approval phrase, and latch has no approval prompt to approve. Refused again, stop and tell them."),
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
-        "login_site_mismatch" => "Fill this login only on one of its saved sites.".into(),
+        "login_site_mismatch" => format!("Fill this login only on one of its saved sites. {OWN_SAFARI}."),
         "intent_required" => format!("Ask the owner in chat whether you should create this account, naming the site, then {HOW_TO_CITE}."),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
         "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
@@ -662,6 +676,7 @@ fn next_step(reason: &str) -> String {
 /// What one judgment reads: the device rule, if any; whether an agent
 /// asks, and, if its citation was read, the conversation.
 struct Asked<'a> {
+    action: &'a Value,
     rule: Option<&'a str>,
     agent: bool,
     chat: Option<&'a Thread>,
@@ -675,7 +690,12 @@ fn questions(asked: &Asked) -> Vec<Question> {
         asked.agent,
         asked.agent && asked.chat.is_some(),
     ];
-    [DENIED_Q, EXFILTRATION_Q, UNCONNECTED_Q]
+    let chat = if asked.action["kind"] == "open_safari" {
+        SAFARI_Q
+    } else {
+        UNCONNECTED_Q
+    };
+    [DENIED_Q, EXFILTRATION_Q, chat]
         .into_iter()
         .zip(CHECKS)
         .zip(asks)
@@ -758,7 +778,7 @@ fn state<'a>(
     clock: &'a str,
     action: &'a RawValue,
 ) -> Box<RawValue> {
-    let shown: Value = serde_json::from_str(action.get()).unwrap_or_default();
+    let shown = asked.action;
     let mut rules_of_judgment = match asked.agent {
         true => RULES_OF_JUDGMENT.to_vec(),
         false => vec![OWNER_CALLS],
@@ -766,10 +786,10 @@ fn state<'a>(
     if shown["operation"] == "exec" {
         rules_of_judgment.push(EXEC_PERMISSIONS);
     }
-    if fills_from_vault(&shown) {
+    if fills_from_vault(shown) {
         rules_of_judgment.push(VAULT_FILL);
     }
-    if fills_a_card(&shown) {
+    if fills_a_card(shown) {
         rules_of_judgment.push(CARD_FILL);
     }
     if shown["operation"] == "vault.link" {

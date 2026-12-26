@@ -2,7 +2,9 @@
 
 One vault per latch install, on the host, shared by every browser engine
 and session. `latch browser fill` puts values into pages itself, and no
-command returns a password or other secret field's value. A username is no
+command returns a password or other secret field's value. The signed Mac
+app can show a login's password on the Mac whose vault holds it, once Touch
+ID, Apple Watch or the Mac password confirms the owner. A username is no
 secret: a page, or the address it goes to next, may show it.
 
 ## Items
@@ -67,7 +69,7 @@ printf '{"password": "…"}' | latch vault edit v3 --revision 2 --stdin
 
 `show ITEM` returns the item's metadata, as `list` does (each field by
 label, marked secret or not), and the values of the fields that are not
-secret. A secret value is never shown.
+secret. `show` never shows a secret value.
 
 `edit` changes an item at the revision `list` shows: `--title`, `--site`
 and `--other-top-site` (each list given replaces the old one; `--no-sites` and
@@ -115,7 +117,7 @@ uniformly from letters, digits and the symbols `!#$%*+-.:=?@^_~`, with at
 least one of each (`--length N`, 12 to 64; `--no-symbols` drops the
 symbols). The answer is the new login's id, kind, title and sites; no
 answer, error or audit record holds the password, which leaves the vault
-only by a fill, so the caller signs up with `latch browser fill --item vN
+only by a fill or the Mac app's Show, so the caller signs up with `latch browser fill --item vN
 --field password=eN,eN` into the sign-up form's two boxes. The caller
 gives one site and no value but the username, and only a login is made:
 a second site would let the password be filled somewhere it was never
@@ -265,12 +267,17 @@ the page asks for from its standard hints only (`password`,
 `fill.suggestions`, latch's mappings, each with an id, the map, the press
 button, the evidence for each element and each target frame's site; and
 `fill.alternatives`, the forms' other buttons and links, unclassified.
-Suggestions come only from `autocomplete` tokens, input types and forms:
+Field mappings come from `autocomplete` tokens, input types and forms:
 a login's password field and the single text or email field before it in
 its form, a lone field marked `username`, cards by their `cc-*` tokens,
-identities by theirs; the press button is the form's single submit button
-(a card's or an identity's suggestion has none: the agent presses the
-page's button itself).
+identities by theirs. A login suggestion uses the form's single usable
+submit button. With several, or without a form, latch suggests a button
+only if exactly one usable submit in the same group has the accessible
+name “Log in”, “Login” or “Sign in”, ignoring case
+and surrounding whitespace. Otherwise the agent supplies `--press`.
+Cards and identities have no suggested button.
+A form with a masked card security code gets no login suggestion, even
+when it also asks for a username.
 None is made on a registration form (`new-password`, or two password
 fields), for a code field (`one-time-code` can't tell an authenticator
 code from a texted one), or where the map would be ambiguous. `--suggested
@@ -285,7 +292,13 @@ site), or a field marked `current-password`, never a code field; a
 username never into a password or
 search field; a code never into the sign-in's password field; a card's
 number and code only into a text, tel or number input whose token, if any,
-is theirs; anything else unless the markup contradicts it. Hidden,
+is theirs. A card code also goes into a password input marked `cc-csc`.
+For an explicit mapping without an autofill hint, the masked input must
+be named or labelled CVV, CVC or security code and follow a `cc-number`
+field in the same form, with only expiry fields between. Formless fields
+must share a dialog. Names like `cardNumber` and `expiration` also identify
+the number and expiry when autofill hints are absent. Other fields
+are allowed unless the markup contradicts them. Hidden,
 `aria-hidden`, inert, disabled, read-only and covered elements are
 refused, a covered one naming what covers it. A value goes in with no
 click, so only a layer that keeps a person from the field covers it:

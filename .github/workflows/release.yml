@@ -224,6 +224,15 @@ jobs:
           # Gatekeeper rejects any bare program as "not an app" under
           # --type execute, so the reader is assessed by its own signature.
           sh scripts/macos-notarized.sh --type open --context context:primary-signature "dist/$NAME/latch-messages"
+          # Through build 217 the app was Plow Latch.app, and `latch update`
+          # checks the app under that name: a link to the app lets those
+          # builds update. Only the archives hold it: not the notarized zip,
+          # not the disk image. Delete this once no build 217 or older is left.
+          ln -s "$LATCH_APP_NAME.app" "dist/$NAME/Plow Latch.app"
+          codesign --verify --deep --strict --verbose=2 \
+            "-R=anchor apple generic and identifier \"$LATCH_BUNDLE_ID\" and certificate leaf[subject.OU] = \"$LATCH_TEAM_ID\"" \
+            "dist/$NAME/Plow Latch.app"
+          sh scripts/macos-notarized.sh --type execute "dist/$NAME/Plow Latch.app"
           tar -czf "dist/$NAME.tar.gz" -C dist "$NAME"
           # The Intel archive: the same signed, stapled files, file for file.
           intel="latch-$VERSION-x86_64-apple-darwin"

@@ -145,7 +145,7 @@ struct ErrorDetails: View {
                 Text(details)
                     .font(.caption)
                     .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(idealWidth: 340, maxWidth: .infinity, alignment: .leading)
             }
             .font(.caption)
         }

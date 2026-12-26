@@ -278,7 +278,8 @@ fn with_installed(state_dir: &Path, mut failure: Failure) -> Failure {
         return failure;
     }
     let installed = installed(state_dir);
-    let default = configured(state_dir)
+    let default = super::egress::host_settings(state_dir)
+        .and_then(|s| configured(&s))
         .ok()
         .flatten()
         .map(named)
@@ -294,8 +295,7 @@ fn with_installed(state_dir: &Path, mut failure: Failure) -> Failure {
     failure
 }
 
-fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
-    let settings = super::egress::host_settings(state_dir)?;
+pub(super) fn configured(settings: &serde_json::Value) -> Result<Option<&'static str>, Failure> {
     if settings["browser_engine"].is_null() {
         return Ok(None);
     }
@@ -312,11 +312,8 @@ fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
         })
 }
 
-/// The owner's choice, or Camoufox when its build checks out, then Chrome.
+/// Camoufox when its build checks out, then Chrome.
 pub fn default(state_dir: &Path) -> Result<&'static str, Failure> {
-    if let Some(engine) = configured(state_dir)? {
-        return Ok(engine);
-    }
     let fox = match CAMOUFOX.verified(state_dir) {
         Ok(_) => return Ok("camoufox"),
         Err(failure) => failure,
@@ -528,7 +525,7 @@ fn walk(root: &Path, dir: &Path, entries: &mut Vec<(Vec<u8>, PathBuf)>) -> io::R
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::failure::Exit;
 
@@ -623,7 +620,7 @@ mod tests {
     /// Stands in an installed `engine` (`cft` or `camoufox`) in `state`: stub
     /// folders, and a receipt for the pinned hashes over them, which a check
     /// takes at its word until anything in them changes.
-    fn fake_install(state: &Path, engine: &str) {
+    pub(in crate::browser) fn fake_install(state: &Path, engine: &str) {
         let key = platform().unwrap();
         let (folder, parts) = if engine == "cft" {
             let build = &CFT.builds[key];

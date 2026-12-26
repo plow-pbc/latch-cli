@@ -414,7 +414,7 @@ struct Harness {
 impl Harness {
     async fn start(browsers: Browsers, engine: &str) -> Harness {
         let browsers = Arc::new(browsers);
-        let (id, entry) = browsers.open(engine, CALLER, CALLER, None).await.unwrap();
+        let (id, entry) = browsers.open(engine, CALLER.into(), None).await.unwrap();
         Harness {
             browsers,
             engine: engine.to_string(),
@@ -431,7 +431,7 @@ impl Harness {
         self.browsers.settled().await;
         let (id, entry) = self
             .browsers
-            .open(&self.engine, CALLER, CALLER, None)
+            .open(&self.engine, CALLER.into(), None)
             .await
             .unwrap();
         self.id = id;
@@ -631,6 +631,17 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(h.text().await.contains("password accepted"));
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
+
+    // Only the password login navigates. All three buttons lack a form.
+    h.call(
+        "open",
+        json!({"url": format!("{local}/formless-login.html")}),
+    )
+    .await
+    .unwrap();
+    let (signed_in, _) = h.login(&login.item).await;
+    assert_eq!(signed_in.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("Next page"));
 
     // Refused, with nothing written: a lookalike site, and a sandboxed frame.
     // The login doesn't fit the lookalike, so latch suggests nothing there;
@@ -1910,6 +1921,12 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     h.new_session().await;
     let observed = open(&mut h, "plain-checkout.html").await;
     assert!(suggested_for(&observed, &card.item).is_empty());
+    // A security code outside the card form could be for sign-in.
+    let unrelated = find(&observed, "textbox", "Security code");
+    let (refused, _) = h
+        .gated_fill(json!({"item": card.item, "fields": [["cvv", [unrelated]]]}))
+        .await;
+    assert_eq!(refused.unwrap_err().code, "bad_target");
     let (filled, _) = h
         .gated_fill(json!({"item": card.item,
                            "fields": [["number", [find(&observed, "textbox", "Card number")]],
@@ -1920,6 +1937,22 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     println!("unmarked card fields: {}", filled["fields"]);
     assert_eq!(filled["fields"][0]["field"], "number");
     assert_eq!(filled["fields"][0]["outcome"], "filled");
+
+    let dialog = open(&mut h, "card-dialog.html").await;
+    for label in ["Security code", "Account Password"] {
+        let target = find(&dialog, "textbox", label);
+        let (refused, _) = h
+            .gated_fill(json!({"item": card.item, "fields": [["code", [target]]]}))
+            .await;
+        assert_eq!(refused.unwrap_err().code, "bad_target");
+    }
+    for label in ["CVV", "CVC"] {
+        let target = find(&dialog, "textbox", label);
+        let (filled, _) = h
+            .gated_fill(json!({"item": card.item, "fields": [["code", [target]]]}))
+            .await;
+        assert_eq!(filled.unwrap()["fields"][0]["outcome"], "filled");
+    }
 
     // A suggestion that no longer comes out the same: a moved field, or a
     // changed item. Refused, with fresh suggestions, nothing released.

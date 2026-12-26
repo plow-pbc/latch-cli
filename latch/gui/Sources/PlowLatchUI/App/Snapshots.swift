@@ -95,7 +95,7 @@ nonisolated struct FakeLatchClient: LatchClient {
     func agentCard(_ uid: String) async throws -> Data { throw LatchError.unreachable("a still") }
     func removeAgent(_ uid: String) async throws {}
     func agentLines() async throws -> [AgentLine] { [] }
-    func newOwnAgent(name: String, line: String, credentialFile: String) async throws -> AgentsList.Agent {
+    func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
         throw LatchError.unreachable("not here")
     }
 }
@@ -352,7 +352,13 @@ nonisolated enum Fixtures {
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
     /// As a New Team leaves it when Claude Code or tmux is missing.
-    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, problem: .neverStarted)
+    static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
+    /// The same team with a lead that isn't ready yet.
+    static func starting(_ lead: Team.Lead) -> Team {
+        var team = leadless
+        (team.lead, team.attachCommand) = (lead, "kitchen attach --kitchen-id='\(team.id)'")
+        return team
+    }
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
     /// Setup couldn't download what it installs.
     static let setupOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
@@ -841,22 +847,21 @@ package enum SnapshotRunner {
                     app.stage(teams: Fixtures.teams, missing: .claude)
                     app.selectedRow = Fixtures.teams.first { !$0.running }?.id
                 }),
-                ("15-teams-claude-signed-out", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
-                ("15-teams-claude-signing-in", Fixtures.trio, { app in
-                    app.stage(teams: Fixtures.teams, missing: .claudeSignIn, signingIn: true)
-                    app.selectedRow = Fixtures.teams.first { !$0.running }?.id
-                }),
                 ("15-teams-lead-not-running", Fixtures.trio, { app in
                     app.stage(teams: Fixtures.teams + [Fixtures.leadless]); app.selectedRow = Fixtures.leadless.id
+                }),
+                // A new team's first seconds, then past them.
+                ("15-teams-starting", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.starting)]); app.selectedRow = Fixtures.leadless.id
+                }),
+                ("15-teams-waiting-for-you", Fixtures.trio, { app in
+                    app.stage(teams: Fixtures.teams + [Fixtures.starting(.waiting)]); app.selectedRow = Fixtures.leadless.id
                 }),
                 // grok-bot's team is on another Mac; kitchen can't say whether
                 // the picked team's lead is live.
                 ("15-teams-by-place", Fixtures.trio, { app in
                     var unchecked = Fixtures.leadless
-                    unchecked.problem = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
+                    unchecked.lead = .unchecked(.unreachable("", detail: "exit 1: ERR_KITCHEN tmux not found"))
                     app.stage(teams: Fixtures.teams.prefix(2) + [unchecked]); app.selectedRow = unchecked.id
                 }),
                 ("15-teams-start-failed", Fixtures.trio, { app in
@@ -870,23 +875,31 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, with no line free, and with
-            // Claude Code signed out; and a line for a running team.
+            // New Team with a line picked, or none free; a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
-            let sheets: [(String, TeamSheet, [AgentLine], Kitchen.Missing?)] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar], nil),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), [], nil),
-                ("15-teams-new-claude-signed-out", TeamSheet(home: "/Users/morgan"), [maple, cedar], .claudeSignIn),
-                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar], nil),
+            let sheets: [(String, TeamSheet, [AgentLine])] = [
+                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
-            for (name, sheet, lines, missing) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
+            for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
                 let app = try await app(Fixtures.trio)
-                app.stage(teams: [], missing: missing)
+                app.stage(teams: [])
                 sheet.name = sheet.team == nil ? "research" : ""
                 sheet.wantsLine = true
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
                 try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
+                                 file: output.appending(path: "\(name)-\(mode).png"))
+            }
+            // New Team while Terminal sets the team up, or couldn't open.
+            let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
+            for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
+            where wanted(output.appending(path: "\(name)-\(mode).png")) {
+                let sheet = TeamSheet(home: NSHomeDirectory())
+                sheet.settingUp = ("\(sheet.parent)/samson", nil)
+                sheet.error = error
+                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 280), dark: dark,
                                  file: output.appending(path: "\(name)-\(mode).png"))
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
@@ -1001,6 +1014,13 @@ package enum SnapshotRunner {
                     try await render(Inspector(route: app.route).environment(app), size: CGSize(width: 320, height: 600), dark: dark,
                                      file: output.appending(path: "\(name)-inspector-\(dark ? "dark" : "light").png"))
                 }
+            }
+            let shop = (try Fixtures.decode(Fixtures.vaultShows["v1"]!) as VaultShow).item
+            for (name, state) in [("hidden", .hidden), ("cancelled", .failed("Couldn't confirm it's you.")),
+                                  ("shown", .shown("made-up-Pass-81f2"))] as [(String, PasswordReveal.State)] {
+                let row = Form { LabeledContent("Password") { PasswordValue(item: shop, reader: PasswordReader { _ in nil }, reveal: PasswordReveal(state)) } }
+                try await render(row.formStyle(.grouped), size: CGSize(width: 320, height: 120), dark: dark,
+                                 file: output.appending(path: "17-vault-password-\(name)-\(dark ? "dark" : "light").png"))
             }
             let app = AppModel(client: FakeLatchClient(), still: true)
             app.stage(status: try Fixtures.decode(Fixtures.serving))

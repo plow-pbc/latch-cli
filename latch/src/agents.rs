@@ -8,11 +8,13 @@
 //! `show`, `catalog`, `lines`, `new`, `move` and `remove` read and change
 //! the account through Plow, which runs and assigns everything: latch never
 //! waits for a cloud agent to start, never picks a line itself and never
-//! resends a change whose answer was lost.
+//! resends a change whose answer was lost, but for an own agent's create
+//! with a key, which Plow answers with the agent it made.
 
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -477,27 +479,20 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
         Some(path) => Some(CredentialFile::reserve(path)?),
         None => None,
     };
-    let created = match plow
-        .create_agent(
-            &line_uid,
-            name,
-            &provider,
-            greeting.as_deref(),
-            idempotency_key.as_deref(),
-        )
-        .await
-    {
+    let keyed = idempotency_key.is_some();
+    let create = async || {
+        let (greeting, key) = (greeting.as_deref(), idempotency_key.as_deref());
+        let created = plow.create_agent(&line_uid, name, &provider, greeting, key);
+        let image = matches!(target, Target::Image(_));
+        (created.await).map_err(|failure| not_created(failure, &line, image, keyed))
+    };
+    let created = match answered(keyed && matches!(target, Target::Own), create).await {
         Ok(created) => created,
         Err(failure) => {
             if let Some(reserved) = reserved {
                 reserved.abandon();
             }
-            return Err(not_created(
-                failure,
-                &line,
-                matches!(target, Target::Image(_)),
-                idempotency_key.is_some(),
-            ));
+            return Err(failure);
         }
     };
     let uid = created.agent.uid.clone();
@@ -528,6 +523,28 @@ async fn new(plow: &Plow, api_url: &str, args: NewAgentArgs) -> Result<Value, Fa
         shown["next"] = json!(OWN_NEXT);
     }
     Ok(shown)
+}
+
+/// `create`'s answer. With `again`, one that was lost or isn't ready is asked
+/// for every 10 seconds, the last time within 100 seconds of the first: Plow
+/// answers once its texts are sent, which can outlast one request.
+async fn answered<T>(
+    again: bool,
+    create: impl AsyncFn() -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let begun = tokio::time::Instant::now();
+    loop {
+        match create().await {
+            Err(failure)
+                if again
+                    && ["outcome_unknown", "create_in_flight"].contains(&failure.code.as_str())
+                    && begun.elapsed() < Duration::from_secs(90) =>
+            {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+            }
+            answer => return answer,
+        }
+    }
 }
 
 /// How an own agent starts answering texts, as Claude Code on this computer.
@@ -907,5 +924,51 @@ mod tests {
             assert_eq!(error.code, "bad_host_answer", "{rules}");
             assert!(error.message.contains("studio"), "{error:?}");
         }
+    }
+
+    /// What `answered` gives, how often it asked and the seconds it took, when
+    /// Plow answers with `codes` in turn, the last for good (none: made), each
+    /// lost answer after 30 seconds.
+    async fn asked(again: bool, codes: &[Option<&'static str>]) -> (Option<String>, usize, u64) {
+        let (begun, tries) = (tokio::time::Instant::now(), std::cell::Cell::new(0));
+        let answer = answered(again, async || {
+            let code = codes[tries.replace(tries.get() + 1).min(codes.len() - 1)];
+            if code == Some("outcome_unknown") {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
+            match code {
+                None => Ok(()),
+                Some("outcome_unknown") => Err(Failure::new(code::outcome_unknown, "".into())),
+                Some("create_in_flight") => Err(Failure::new(code::create_in_flight, "".into())),
+                Some(_) => Err(Failure::new(code::line_taken, "".into())),
+            }
+        });
+        let code = answer.await.err().map(|failure| failure.code.to_string());
+        (code, tries.get(), begun.elapsed().as_secs())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_keyed_creates_answer_is_asked_for_again_but_not_forever() {
+        let (lost, busy) = (Some("outcome_unknown"), Some("create_in_flight"));
+        assert_eq!(asked(true, &[lost, busy, None]).await, (None, 3, 50));
+        // Plow never answers, or never finishes.
+        let gave_up = |code: &str| Some(code.to_string());
+        assert_eq!(
+            asked(true, &[lost]).await,
+            (gave_up("outcome_unknown"), 3, 110)
+        );
+        assert_eq!(
+            asked(true, &[busy]).await,
+            (gave_up("create_in_flight"), 10, 90)
+        );
+        // Refused, or with no key, it's asked once.
+        assert_eq!(
+            asked(true, &[Some("line_taken"), None]).await,
+            (gave_up("line_taken"), 1, 0)
+        );
+        assert_eq!(
+            asked(false, &[lost, None]).await,
+            (gave_up("outcome_unknown"), 1, 30)
+        );
     }
 }

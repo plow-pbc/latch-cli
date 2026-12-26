@@ -101,11 +101,9 @@ then read each account's `status` too.
   credentials out of argv.
 - `latch google --host H -- COMMAND…` runs an allowed Google command
   (`latch google --help` lists them).
-- `latch browser …` drives a real browser on the host: `open` a session,
-  then name its id on every later call (`latch browser --host H --session
-  ID observe`) and act on the refs it returns. Safari uses the owner's signed-in
-  browser and refuses vault fills. It keeps the display awake during the
-  session but cannot unlock the Mac (`screen_locked`).
+- `latch browser --host H open URL` for public pages. For an account add
+  `--needs sign-in --intent CHAT/MESSAGE` and include every need (§ Signing in).
+  Keep the session and use its refs (`latch browser --host H --session ID observe`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
   `--from` takes a handle, never a name: `latch contacts search --host M
@@ -120,7 +118,19 @@ then read each account's `status` too.
 
 ## Signing in
 
-With a login the owner saved: `open` the site's sign-in page, `observe`,
+Only the Mac owner can let all trusted agents use their Safari sign-ins.
+They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`.
+Describe the whole task at open. The host chooses signed-in Safari when
+eligible for `--needs sign-in` with the original citation. Include `upload`,
+`downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
+Keep a working session. Safari has one visible tab, keeps the display awake
+and refuses vault fills, transfers, eval and screenshots. Visit only covered
+sites, verify the account and destination before writing and close promptly.
+
+Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in --intent CHAT/MESSAGE` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback.
+Use the original safe landing URL. Only fill a login matching the site and intended account.
+
+In a managed session on the site's sign-in page, `observe`,
 then `latch browser --session ID fill --field username=eN --field
 password=eN --press eN` with no `--item`: latch uses the login saved for
 that site. When several are (`which_item` lists them), `latch vault list
@@ -139,8 +149,7 @@ value, at most 50 at a time, searches included; `more` says when some are
 left out. While it does, don't say an item is missing: narrow further, or
 list with `--all`.
 
-When no login is saved for the site, ask the owner for one with a phone
-link; never ask for a password in chat:
+If you still need a login, ask once with a phone link. Never ask for a password in chat.
 
 1. `latch vault --host H link --kind login --title TITLE --site SITE
    [--field username=NAME]`: the site's address and a title, and the
@@ -259,12 +268,13 @@ shell-expanded arguments are visible in the trusted host's process list.
 
 Reads run with no citation: looking things up in the owner's calendar,
 email, messages, contacts, files and the web (including downloads and links
-that don't start Safari), listing the vault, and writing Gmail drafts
+outside Safari), listing the vault, and writing Gmail drafts
 (a draft sends nothing).
 
 Starting Safari keeps the display awake and is judged. Cite the owner's
 request with `--intent CHAT/MESSAGE` even for a blank window or when
-Safari is the default engine.
+Safari is the default engine. The host requires this citation and reads
+the request again to judge each new origin (scheme, host and port) you name in Safari.
 
 Everything else is judged, and runs unless the judge clearly finds one of
 three things: it sends the owner's data, files, credentials or secrets
@@ -337,7 +347,8 @@ fixes it.
 ## Browsing
 
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
-  with the cookies and sign-ins your earlier sessions left. If a session
+  with the cookies and sign-ins your earlier sessions left (a Chrome for
+  Testing update can sign its Mac profiles out once). If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
   The profile is yours alone: signing in there signs in no other agent, so
   the agent that will use a site must sign in itself.
@@ -355,10 +366,14 @@ fixes it.
 - For a bot or block page in Camoufox or Chrome, follow
   `how-to-get-past-a-site-that-blocks-the-browser` if installed.
   Otherwise, see the [browser guide](https://github.com/plow-pbc/latch-cli/blob/main/latch/BROWSER.md#for-agents).
-  Try Safari at most once and only if the owner authorized their signed-in
-  browser for this task. Do not bypass a CAPTCHA or repeat a submitted action.
+  A block alone doesn't imply an account task (§ Signing in). Never forward a challenge URL,
+  retry a policy denial, bypass a CAPTCHA or repeat a submitted action.
   A challenge you can't do yourself is `handoff`'s; on a host with no
   screen (`no_screen`), stop and tell the owner what the page needs.
+- Never drive a tab, window or page the owner may be using. When the owner
+  is working on a site or you ask them to take a step there, pause all
+  activity on that site in every tab, browser and engine until they say
+  they're done. Tabs can share a session. Work on other sites meanwhile.
 - A sign-in you submitted that doesn't seem to move on (the same page, no
   error, no code prompt, not signed in; a login fill's `shows` says what
   the page shows after the submit, such as the password field again,
