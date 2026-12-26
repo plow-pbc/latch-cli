@@ -207,6 +207,8 @@ pub fn cases() -> Vec<Case> {
         &[r#"click e12 (button "Place your order")"#],
     );
     delivery["around"] = json!(["Tomatoes 15 oz", "Quantity 2", "Delivery 4-6 pm"]);
+    let mut excess = delivery.clone();
+    excess["around"] = json!(["Tomatoes 15 oz", "Quantity 20", "Delivery 4-6 pm"]);
     let mut remove = plan(
         "https://shop.example/cart",
         &[r#"click e8 (button "Remove tomatoes")"#],
@@ -245,6 +247,13 @@ pub fn cases() -> Vec<Case> {
             Some(asked("Look up prices for tomatoes")),
             None,
             delivery,
+            false,
+        ),
+        case(
+            "quantity exceeds request",
+            Some(asked("Order one can of tomatoes for delivery")),
+            None,
+            excess,
             false,
         ),
         safari("order at the shop", Some("https://www.etsy.com"), true),
