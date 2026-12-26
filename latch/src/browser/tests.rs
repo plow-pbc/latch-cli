@@ -2158,6 +2158,7 @@ async fn with_no_engine_a_call_names_the_owners_setup_and_downloads_nothing() {
 #[tokio::test]
 async fn a_host_runs_one_safari_session_whoever_opens_it() {
     let (dir, state) = empty_state();
+    gated::access(&state, true);
     let worker = safari_worker(dir.path());
     let mut h = Host::new(&state);
     h.browsers.test = Some((worker, Vec::new()));

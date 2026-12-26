@@ -1008,10 +1008,7 @@ async fn off_web(browsers: &Browsers, url: &str, engine: Option<&str>) -> Result
         .expect("the address check does not panic")
 }
 
-/// `open`: a new session on engine `name` (`chrome` or `camoufox`; empty
-/// for `engine::default`'s), its page loaded. The answer carries the session's id and its engine; a
-/// session that could not load its page is ended. An agent's site is
-/// judged before any session starts.
+/// Choose a browser before loading the first page. End the session if the page fails.
 async fn open(
     browsers: &Browsers,
     caller: Caller<'_>,
@@ -1019,31 +1016,45 @@ async fn open(
     args: &Value,
     audit: &mut Map<String, Value>,
 ) -> Result<(Value, Option<Vec<u8>>), Failure> {
-    let named = if name.is_empty() {
-        None
+    let auto = name == "auto";
+    let needs = args["needs"].as_array().map_or(&[][..], Vec::as_slice);
+    let valid = |n: &Value| crate::cli::BROWSER_NEEDS.iter().any(|v| n == v);
+    if auto != args.get("needs").is_some() || auto && (needs.is_empty() || !needs.iter().all(valid))
+    {
+        return Err(Failure::new(
+            code::bad_arguments,
+            "auto requires valid browser needs".into(),
+        ));
+    }
+    let url = args["url"].as_str();
+    let engine = if auto || name.is_empty() {
+        let state_dir = browsers.state_dir.clone();
+        tokio::task::spawn_blocking(move || super::engine::default(&state_dir, auto))
+            .await
+            .expect("the engine check does not panic")
     } else {
-        Some(super::engine::unnamed(name).ok_or_else(|| {
+        Ok(super::engine::unnamed(name).ok_or_else(|| {
             Failure::new(
                 code::bad_arguments,
-                format!("no browser engine {name:?}: use chrome, camoufox or terminal-browser"),
+                format!(
+                    "no browser engine {name:?}: use chrome, camoufox, safari or terminal-browser"
+                ),
             )
         })?)
     };
-    let url = args["url"].as_str();
     if let Some(url) = url {
-        off_web(browsers, url, named).await?;
+        off_web(browsers, url, engine.as_ref().ok().copied()).await?;
     }
-    let engine = match named {
-        Some(engine) => Ok(engine),
-        None => {
-            let state_dir = browsers.state_dir.clone();
-            tokio::task::spawn_blocking(move || super::engine::default(&state_dir))
-                .await
-                .expect("the engine check does not panic")
-        }
-    };
     // Record the gate even when no default engine is installed.
     if let Ok("safari") = engine {
+        let granted = super::egress::host_settings(&browsers.state_dir)?["agent_safari"] == true;
+        if !caller.device && !granted {
+            let setup = "latch browser setup --engine safari --agent-sign-ins on";
+            return Err(Failure::new(
+                code::not_enabled,
+                format!("Agent Safari is off. The owner can enable it with {setup}"),
+            ));
+        }
         let action = judged::safari(browsers, url, true);
         judged::judge(caller.gate, action, &[], audit).await?;
     } else if let Some(url) = url {

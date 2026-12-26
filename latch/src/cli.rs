@@ -405,6 +405,8 @@ pub struct BrowserArgs {
     pub command: BrowserCommand,
 }
 
+pub const BROWSER_NEEDS: [&str; 4] = ["sign-in", "upload", "downloads", "fill"];
+
 #[derive(Subcommand, Debug)]
 pub enum BrowserCommand {
     /// Start a new browser session and load URL
@@ -422,6 +424,9 @@ pub enum BrowserCommand {
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
+        /// Choose a browser for all these needs, separated by commas
+        #[arg(long, value_delimiter = ',', value_parser = BROWSER_NEEDS, conflicts_with = "engine")]
+        needs: Vec<String>,
         /// A label for the session, shown in listings and the audit
         #[arg(long)]
         task: Option<String>,
@@ -640,7 +645,7 @@ pub enum BrowserCommand {
     /// One of the owner's own machines may name any session by the hash the
     /// host's dashboard shows
     Close,
-    /// Install Chrome or Camoufox, or show how to set up terminal-browser
+    /// Install Chrome or Camoufox, or configure Safari or terminal-browser
     ///
     /// Owner only, on the host itself. Get optional terminal-browser separately
     /// at https://terminal-browser.sh and run `terminal-browser open` in a pane.
@@ -648,6 +653,9 @@ pub enum BrowserCommand {
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
+        /// Allow trusted agents to use signed-in Safari on this Mac
+        #[arg(long)]
+        agent_sign_ins: Option<OnOff>,
     },
 }
 

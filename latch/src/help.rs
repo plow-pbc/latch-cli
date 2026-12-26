@@ -597,7 +597,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Host,
         output: "The new session's id (shown only now: keep it), its engine, and the elements on screen.",
         effect: Once(
-            "starts a browser session and loads the page. Chrome and Camoufox use your profile on the host. Optional terminal-browser opens one tab on the owner's own profile",
+            "starts a browser session and loads the page. Chrome and Camoufox use your profile on the host. Use --needs sign-in with --intent for account access. Include fill, upload or downloads for managed sessions. Optional terminal-browser opens one tab on the owner's own profile",
         ),
         owner_only: false,
         connector: None,
@@ -994,7 +994,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Local,
         output: "For Chrome or Camoufox, the installed engine's name, version and folder. For optional terminal-browser, where to install it separately and how to start it. It uses the owner's own browser profile and logins.",
         effect: Repeatable(
-            "downloads and verifies Chrome or Camoufox, or prints terminal-browser setup instructions",
+            "downloads and verifies Chrome or Camoufox, prints terminal-browser instructions or shows Safari setup (--agent-sign-ins on|off changes access)",
         ),
         owner_only: true,
         connector: None,
