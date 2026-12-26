@@ -554,16 +554,16 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
 }
 
 #[tokio::test]
-async fn old_owner_messages_and_replies_without_their_target_are_context_only() {
+async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let mut ask = owner(DM, "msg_ask", "Open the site", 1);
     ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Old task", 3000)});
-    let mut yes = owner(DM, "msg_yes", "yes", 10);
+    let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
     let large = "x".repeat(REQUEST_BUDGET);
     let offer = message(DM, "msg_offer", agent_sender("self"), &large, 20);
     yes["reply_to"] = json!({"message": offer});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
     later["reply_to"] = json!({"message": owner(DM, "msg_embedded", "Earlier reply", 30)});
-    let plain = owner(DM, "msg_plain", "yes please", 5);
+    let plain = owner(DM, "msg_plain", "stop", 5);
     let dm = world(vec![later, ask, plain, yes]);
     let swarm = Err("unused".into());
     let (host, _plow) = plow_host(Judge::new(by_words), dm, swarm, true, None);
@@ -573,9 +573,16 @@ async fn old_owner_messages_and_replies_without_their_target_are_context_only() 
     assert_eq!(shown.len(), 4);
     assert_eq!(shown[0]["text"], "Old task");
     assert_eq!(shown[1]["text"], "Earlier reply");
-    assert_eq!(shown[2]["text"], "yes");
-    assert_eq!(shown[3]["text"], "yes please");
-    assert!(shown.iter().all(|m| m["from"] == "THE OWNER, CONTEXT ONLY"));
+    assert_eq!(shown[2]["text"], "Stop the order");
+    assert!(shown[2].get("replies_to").is_none());
+    assert_eq!(shown[2]["from"], "THE OWNER, BEFORE THE CITED MESSAGE");
+    assert_eq!(shown[3]["text"], "stop");
+    assert_eq!(shown[3]["from"], "THE OWNER, BEFORE THE CITED MESSAGE");
+    assert!(
+        shown[..2]
+            .iter()
+            .all(|m| m["from"] == "THE OWNER, CONTEXT ONLY")
+    );
 }
 
 /// What an owner's message answers is never cut: when it and the owner's
