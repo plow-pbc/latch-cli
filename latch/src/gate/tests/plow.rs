@@ -445,6 +445,12 @@ async fn a_mixed_citation_is_swarms() {
     assert_eq!(plow.saw("/v1/chats/"), 0);
 }
 
+async fn judge_dm(dm: Vec<Value>) -> (Judgment, Arc<Judge>) {
+    let swarm = Err("unused".into());
+    let (host, _plow) = plow_host(Judge::new(by_words), world(dm), swarm, true, None);
+    (host.agent(Some(ASK), send_mail()).await, host.judge)
+}
+
 /// An owner's reply keeps the message it answers in the judge's state,
 /// linked by `replies_to`, however old and however far back it is, even
 /// when the rest of the context is cut to fit.
@@ -472,9 +478,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
     }));
     dm.push(proposal);
     dm.push(owner(DM, "msg_ask", "Send Bob the invoice", 3 * 24 * 60));
-    let swarm = Err("unused".into());
-    let (host, _plow) = plow_host(Judge::new(by_words), world(dm), swarm, true, None);
-    let sent = host.agent(Some(ASK), send_mail()).await;
+    let (sent, judge) = judge_dm(dm).await;
     assert_eq!(reason(&sent), "allow");
     let (shown, of) = (sent.gate["context"]["shown"].as_u64().unwrap(), 51);
     assert_eq!(
@@ -482,7 +486,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
         "the proposal and the newest 50"
     );
     assert!(shown < of, "the context was cut to fit: {shown}");
-    let state = host.judge.state();
+    let state = judge.state();
     let yes = &state["later_owner_messages"][0];
     assert_eq!(yes["text"], "yes");
     let answered = state["context"]
@@ -503,11 +507,11 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let mut goal = owner(DM, "msg_goal", "Code 482913. Send $1,250.00 invoice", 45);
-    let offer = message(DM, "msg_offer", agent_sender("self"), "Send the draft?", 46);
-    goal["reply_to"] = json!({"message": offer});
+    let url = "Open https://user:pass@example.org/?token=sample";
+    goal["reply_to"] = json!({"message": message(DM, "msg_offer", agent_sender("self"), url, 46)});
     let proposal = "Shall I send the invoice to Bob's billing address?";
     let dm = vec![
-        owner(DM, "msg_yes", "yes", 1),
+        owner(DM, "msg_ask", "yes", 1),
         message(DM, "msg_proposal", agent_sender("self"), proposal, 2),
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
         owner(DM, "msg_login", "Sign in first", 6),
@@ -516,19 +520,17 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         goal,
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
     ];
-    let swarm = Err("unused".into());
-    let (host, _plow) = plow_host(Judge::new(by_words), world(dm), swarm, true, None);
-    host.agent(Some("cht_dm/msg_yes"), send_mail()).await;
-    let state = host.judge.state();
+    let state = judge_dm(dm).await.1.state();
     assert_eq!(state["cited_message"]["text"], "yes");
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
+    let redacted = "Open https://[redacted]@example.org/?token=[redacted]";
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
-            (agent, "Send the draft?"),
+            (agent, redacted),
             (owner, "Code ######. Send $1,250.00 invoice"),
             (owner, "###–###"),
             (owner, "Sign in first"),
@@ -546,25 +548,25 @@ fn context_lines(state: &Value) -> Vec<(&str, &str)> {
         .collect()
 }
 
+fn oversized_offer() -> Value {
+    let text = "Shall I send this? ".repeat(4000);
+    message(DM, "msg_offer", agent_sender("self"), &text, 20)
+}
+
 #[tokio::test]
 async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let mut ask = owner(DM, "msg_ask", "Open the site", 1);
     ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Old task", 3000)});
     let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
-    let large = "x".repeat(REQUEST_BUDGET);
-    let offer = message(DM, "msg_offer", agent_sender("self"), &large, 20);
-    yes["reply_to"] = json!({"message": offer});
+    yes["reply_to"] = json!({"message": oversized_offer()});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
     let first = owner(DM, "msg_first", "Place the order", 30);
     later["reply_to"] = json!({"message": first});
     let cancel = owner(DM, "msg_cancel", "Cancel it", 25);
     let chat = message(DM, "msg_chat", agent_sender("self"), "Checking", 12);
     let plain = owner(DM, "msg_plain", "stop", 5);
-    let dm = world(vec![later, ask, plain, yes, chat, cancel, first]);
-    let swarm = Err("unused".into());
-    let (host, _plow) = plow_host(Judge::new(by_words), dm, swarm, true, None);
-    host.agent(Some(ASK), send_mail()).await;
-    let state = host.judge.state();
+    let dm = vec![later, ask, plain, yes, chat, cancel, first];
+    let state = judge_dm(dm).await.1.state();
     assert!(state["context"][3].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
@@ -583,19 +585,10 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
 /// messages can't fit together, nothing is judged.
 #[tokio::test]
 async fn an_owner_reply_whose_target_cant_fit_is_too_large_to_judge() {
-    let proposal = message(
-        DM,
-        "msg_proposal",
-        agent_sender("self"),
-        &"Shall I send this? ".repeat(4000),
-        20,
-    );
     let mut ask = owner(DM, "msg_ask", "yes, send Bob the invoice", 10);
-    ask["reply_to"] = json!({"part_index": null, "message": proposal});
-    let swarm = Err("unused".into());
-    let (host, _plow) = plow_host(Judge::new(by_words), world(vec![ask]), swarm, true, None);
-    let judgment = host.agent(Some(ASK), send_mail()).await;
+    ask["reply_to"] = json!({"part_index": null, "message": oversized_offer()});
+    let (judgment, judge) = judge_dm(vec![ask]).await;
     assert_eq!(reason(&judgment), "too_large");
     assert_eq!(judgment.gate["chat"], "read");
-    assert_eq!(host.judge.calls(), 0);
+    assert_eq!(judge.calls(), 0);
 }

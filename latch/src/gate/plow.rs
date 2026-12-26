@@ -155,32 +155,10 @@ fn said(m: &Message) -> Said {
     }
 }
 
-/// Sign-in codes can appear in sentences or digit groups. Keep currency
-/// amounts, which may be limits on the task, separate from following codes.
-fn history_text(text: &str) -> String {
-    let mut out = String::new();
-    let currency = ['$', '€', '£', '¥'];
-    let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
-    for mut part in text.split_inclusive(separator) {
-        if out.ends_with(currency) {
-            let amount = |c: char| c.is_numeric() || matches!(c, ',' | '.');
-            let rest = part.trim_start_matches(amount);
-            out.push_str(&part[..part.len() - rest.len()]);
-            part = rest;
-        }
-        if part.matches(char::is_numeric).count() >= 4 {
-            out.push_str(&part.replace(char::is_numeric, "#"));
-        } else {
-            out.push_str(part);
-        }
-    }
-    out
-}
-
 fn context(m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
     let mut said = said(m);
     if before && !pinned {
-        said.text = history_text(&said.text);
+        said.text = crate::redact::history_text(&said.text);
     }
     Context {
         role: label(&m.sender, before, embedded),

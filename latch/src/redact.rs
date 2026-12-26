@@ -2,7 +2,8 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command as run (it is encrypted); this is for display only.
+//! keeps each command as run (it is encrypted). Optional chat history also
+//! uses these masks before judgment. The action itself is always judged as sent.
 
 use serde_json::{Value, json};
 
@@ -43,8 +44,35 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
+/// Sign-in codes can appear in sentences or digit groups. Keep currency
+/// amounts, which may be limits on the task, separate from following codes.
+pub(crate) fn history_text(text: &str) -> String {
+    let text = mask(&[text.into()], false).concat();
+    let mut out = String::new();
+    let currency = ['$', '€', '£', '¥'];
+    let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
+    for mut part in text.split_inclusive(separator) {
+        if out.ends_with(currency) {
+            let amount = |c: char| c.is_numeric() || matches!(c, ',' | '.');
+            let rest = part.trim_start_matches(amount);
+            out.push_str(&part[..part.len() - rest.len()]);
+            part = rest;
+        }
+        if part.matches(char::is_numeric).count() >= 4 {
+            out.push_str(&part.replace(char::is_numeric, "#"));
+        } else {
+            out.push_str(part);
+        }
+    }
+    out
+}
+
 /// Credential-looking argv for display only; never use this to run or judge a command.
 pub fn argv(argv: &[String]) -> Vec<String> {
+    mask(argv, true)
+}
+
+fn mask(argv: &[String], keep_paths: bool) -> Vec<String> {
     const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
@@ -152,7 +180,7 @@ pub fn argv(argv: &[String]) -> Vec<String> {
                     run += 1;
                 } else {
                     if run >= 32
-                        && !existing_path(arg, i - run, i)
+                        && !(keep_paths && existing_path(arg, i - run, i))
                         && !spans.iter().any(|&(start, end)| start < i && end > i - run)
                     {
                         spans.push((i - run, i));
