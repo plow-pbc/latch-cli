@@ -193,7 +193,9 @@ async fn pages_back_from_the_oldest_message_read() {
         panic!("not found")
     };
     let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
-    assert_eq!(earlier, ["msg_233", "msg_232", "msg_231"]);
+    assert_eq!(earlier.len(), 19);
+    assert_eq!(earlier[0], "msg_249");
+    assert_eq!(earlier.last(), Some(&"msg_231"));
     assert_eq!(read.len(), 231);
     assert_eq!(read[0].uid, "msg_cited");
     assert_eq!(read[230].uid, "msg_0");
@@ -345,6 +347,8 @@ async fn the_messages_just_before_come_from_the_next_page_when_needed() {
     };
     assert_eq!(from.len(), 100);
     let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
-    assert_eq!(earlier, ["msg_102", "msg_101", "msg_100"]);
+    assert_eq!(earlier.len(), 50);
+    assert_eq!(earlier[0], "msg_149");
+    assert_eq!(earlier.last(), Some(&"msg_100"));
     assert_eq!(pages(&plow).len(), 2);
 }

@@ -166,7 +166,9 @@ thread, or room) and the messages around it. What a Plow message may
 answer is shown with it: up to three messages just before it from the
 past day, when they can be read within the chat-read limits, and what it
 replies to when Plow still has that (a reply to a photo or file
-answers that attachment). A later “stop” wins. Only your own words
+answers that attachment). To connect a step to the task you described,
+the chat check also considers your messages from the past day among the
+50 before the citation in Plow, as space allows. A later “stop” wins. Only your own words
 say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A

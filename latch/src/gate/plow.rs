@@ -8,9 +8,10 @@
 //! owner's role; whatever an agent sends through Plow's API is its own,
 //! never the owner's. The judge is shown the cited message, the owner's
 //! later messages, and others' later messages as context (the past day's,
-//! newest `WINDOW_MESSAGES`); and, pinned, what the cited message may
-//! answer: the messages just before it from the past day (`chat::EARLIER`
-//! at most), and whatever the cited one and each later owner message reply
+//! newest `WINDOW_MESSAGES`), plus the owner's messages from the past day
+//! among the `chat::EARLIER` preceding messages. Pinned are the last three
+//! messages before the citation from that day, whoever sent them, and
+//! whatever the cited one and each later owner message reply
 //! to, however old, so an owner's "yes" is never judged apart from what it
 //! answers. A reply to an attachment answers that attachment, not the
 //! text sent with it.
@@ -188,8 +189,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     // History entries first: deduplication keeps them over a target's
     // embedded copy, which lacks its own reply link. The sort is stable on
     // time alone, so messages sent at the same moment keep Plow's order.
-    let mut before: Vec<&Message> = earlier
+    let (older, adjacent) = earlier.split_at(earlier.len().saturating_sub(3));
+    let mut before: Vec<&Message> = older
         .iter()
+        .filter(|m| is_owner(&m.sender))
+        .chain(adjacent)
         .filter(|m| recent(m))
         .chain(
             targets
@@ -218,7 +222,10 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
             .iter()
-            .map(|m| context(m, m.created_at <= cited.created_at, true))
+            .map(|m| {
+                let keep = pinned(m) || adjacent.iter().any(|a| a.uid == m.uid);
+                context(m, m.created_at <= cited.created_at, keep)
+            })
             .chain(after.map(|m| context(m, false, pinned(m))))
             .collect(),
         is_owner_dm: matches!(

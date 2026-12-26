@@ -499,7 +499,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 }
 
 /// A plain "yes" (no reply link) keeps the past day's few messages just
-/// before it in the judge's state: the proposal it answers among them.
+/// before it, plus the owner's earlier goal across intervening chatter.
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let dm = vec![
@@ -512,6 +512,9 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
             2,
         ),
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
+        owner(DM, "msg_login", "Sign in first", 6),
+        message(DM, "msg_noise", agent_sender("self"), "Working", 10),
+        owner(DM, "msg_goal", "Send Bob the invoice", 45),
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
         owner(DM, "msg_ancient", "older news", 3 * 24 * 60),
     ];
@@ -529,6 +532,11 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     assert_eq!(
         before,
         [
+            (
+                "THE OWNER, BEFORE THE CITED MESSAGE",
+                "Send Bob the invoice"
+            ),
+            ("THE OWNER, BEFORE THE CITED MESSAGE", "Sign in first"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             (
                 "THIS AGENT, BEFORE THE CITED MESSAGE",
