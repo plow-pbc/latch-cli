@@ -46,7 +46,24 @@ pub fn hide_in(value: &mut Value) {
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
 pub(crate) fn history_text(text: &str) -> String {
-    let text = mask(&[text.into()], false).concat();
+    // Keep whitespace inside quoted arguments, including when the opening
+    // quote precedes a flag or header. Apostrophes in prose stay literal.
+    let mut ends = Vec::new();
+    let mut chars = text.char_indices();
+    let mut quote = None;
+    while let Some((i, c)) = chars.next() {
+        match (quote, c) {
+            (None, c) if c.is_whitespace() => ends.push(i),
+            (None, '\'') if text[..i].ends_with(char::is_alphanumeric) => {}
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(q), _) if q == c => quote = None,
+            (None | Some('"'), '\\') => {
+                chars.next();
+            }
+            _ => {}
+        }
+    }
+    let text = mask(&[text.into()], Some(&ends)).concat();
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
@@ -68,10 +85,12 @@ pub(crate) fn history_text(text: &str) -> String {
 
 /// Credential-looking argv for display only; never use this to run or judge a command.
 pub fn argv(argv: &[String]) -> Vec<String> {
-    mask(argv, true)
+    mask(argv, None)
 }
 
-fn mask(argv: &[String], command: bool) -> Vec<String> {
+fn mask(argv: &[String], history_ends: Option<&[usize]>) -> Vec<String> {
+    let command = history_ends.is_none();
+    let ends = history_ends.unwrap_or_default();
     const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
@@ -108,26 +127,10 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                 }
                 return MARK.to_string();
             }
-            // Hide the rest of a command argument. In prose keep instructions
-            // after the credential, even when a quoted value spans lines.
+            // A command value extends through the rest of its argument.
             let value_end = |from: usize| {
-                if command {
-                    return arg.len();
-                }
-                let mut chars = arg[from..].char_indices();
-                let mut quote = None;
-                while let Some((i, c)) = chars.next() {
-                    match (quote, c) {
-                        (None, c) if c.is_whitespace() => return from + i,
-                        (None, '\'' | '"') => quote = Some(c),
-                        (Some(q), _) if q == c => quote = None,
-                        (None | Some('"'), '\\') => {
-                            chars.next();
-                        }
-                        _ => {}
-                    }
-                }
-                arg.len()
+                let i = ends.partition_point(|&end| end <= from);
+                ends.get(i).copied().unwrap_or(arg.len())
             };
             let mut spans = Vec::new();
             for prefix in FLAGS.iter().chain(HEADERS).chain(schemes) {
