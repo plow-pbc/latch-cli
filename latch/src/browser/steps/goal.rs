@@ -1266,10 +1266,19 @@ fn choice_record(decision: &Decision, pick: Option<&Pick>) -> Value {
 /// A refusal made before any input on a target the model chose from a
 /// page that has since moved on: the step goes on, and the action counts.
 fn retried(failure: &Failure) -> bool {
-    matches!(
-        failure.code.as_str(),
-        "stale_snapshot" | "covered_target" | "no_such_target"
-    )
+    failure.details["first_stage"] != "submitted"
+        && matches!(
+            failure.code.as_str(),
+            "stale_snapshot" | "covered_target" | "no_such_target"
+        )
+}
+
+#[test]
+fn a_stale_password_step_does_not_retry_a_submitted_username() {
+    let mut failure = Failure::new(crate::failure::code::stale_snapshot, String::new());
+    assert!(retried(&failure));
+    failure.details["first_stage"] = json!("submitted");
+    assert!(!retried(&failure));
 }
 
 /// An element as the model and the action lines read it.

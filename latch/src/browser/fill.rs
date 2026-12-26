@@ -698,20 +698,19 @@ async fn fill(
             let outcome =
                 next_stage(browsers, session, item, &sites, &mut events, &mut second).await;
             audit.insert("second_stage".into(), Value::Object(second));
-            match outcome {
+            let stopped = match outcome {
                 Ok(Stage::Filled(more, origins)) => {
                     stages = 2;
                     outcomes.extend(more);
                     sites.extend(origins);
+                    None
                 }
-                Ok(Stage::Ended(ended)) => {
-                    let failure = stage_ended(browsers, session, ended, audit).await;
-                    return Err(failure_events(failure, events, &sites));
-                }
-                Err(failure) => {
-                    let failure = stop(session, failure, audit).await;
-                    return Err(failure_events(failure, events, &sites));
-                }
+                Ok(Stage::Ended(ended)) => Some(stage_ended(browsers, session, ended, audit).await),
+                Err(failure) => Some(stop(session, failure, audit).await),
+            };
+            if let Some(mut failure) = stopped {
+                failure.details["first_stage"] = json!("submitted");
+                return Err(failure_events(failure, events, &sites));
             }
         }
         let cleaned = step(session, json!({"op": "fill_cleanup"}), audit).await;
@@ -987,7 +986,7 @@ async fn stage_ended(
         return stopped;
     }
     let page = step(session, json!({"op": "observe"}), &mut Map::new()).await;
-    let mut details = json!({"first_stage": "submitted"});
+    let mut details = json!({});
     if let Ok(page) = page {
         let inventory = step(
             session,
@@ -1123,9 +1122,6 @@ async fn release_and_set(
                 };
                 let mut failure = Failure::new(code::origin_mismatch, format!("{outcome}: {why}"));
                 failure.details = json!({"reason": why});
-                if first.is_some() {
-                    failure.details["first_stage"] = json!("submitted");
-                }
                 failure
             })?;
             // fill_origins lists the page first, followed by each field.
