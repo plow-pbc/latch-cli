@@ -237,7 +237,7 @@ page in the address.
 
 ## Filling
 
-In the Mac app, edit a login and choose **Add custom field**. The name is
+In the Mac app, save a remote login first, then edit it and choose **Add custom field**. The name is
 visible to agents. The value is hidden. Leave a saved value blank to keep
 it or type its replacement. For a field named `PIN`, use
 `latch browser fill --item v1 --field PIN=e2 --press e3` on the login's

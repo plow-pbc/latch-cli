@@ -411,7 +411,7 @@ final class VaultEditor {
     }
 
     var isNew: Bool { original == nil }
-    var canEditSecrets: Bool { kind == .login && (isNew || original?.editableSecrets != nil) }
+    var canEditSecrets: Bool { kind == .login && (isNew ? host.isThisMac : original?.editableSecrets != nil) }
 
     /// Whether a secret field holds a saved value the sheet won't show.
     func saved(_ label: String) -> Bool {
@@ -432,9 +432,8 @@ final class VaultEditor {
                 if field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || field.value.isEmpty {
                     return "Give each custom field a name and a secret value."
                 }
-                if !field.saved, original?.item.fields.contains(where: { $0.label == field.name }) == true {
-                    return "That field already exists."
-                }
+                let exists = original?.item.fields.contains { $0.label == field.name } == true
+                if !field.saved && exists { return "That field already exists." }
                 if !names.insert(field.name).inserted { return "Use distinct names for new fields. Update matching saved fields separately." }
             }
         }
