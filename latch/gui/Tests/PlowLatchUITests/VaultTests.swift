@@ -183,7 +183,8 @@ struct VaultTests {
     @Test func customLoginSecretsAreWrittenOnlyWhenTyped() throws {
         let (_, studio) = try app(VaultClient())
         var show: VaultShow = try Fixtures.decode(Fixtures.vaultShows["v1"]!)
-        #expect(VaultEditor(editing: show, on: studio).secrets.isEmpty)
+        let older = VaultEditor(editing: show, on: studio)
+        #expect(!older.canEditSecrets && older.secrets.isEmpty)
         show.item.fields.append(.init(label: "Access code", hidden: true, custom: true))
         show.item.fields.append(.init(label: "Linked", hidden: true, custom: true))
         show.editableSecrets = ["Access code"]

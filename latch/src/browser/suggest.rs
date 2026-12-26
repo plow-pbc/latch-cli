@@ -754,7 +754,7 @@ pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<Strin
         return Err(format!("{}: {why}", control.reference));
     }
     if control.tag == "select" && item.kind == "login" && secret_field(item, label) {
-        return Err("A login secret cannot fill a dropdown".into());
+        return Err(format!("{} is a dropdown", control.reference));
     }
     let token = control.token();
     let marked = |t: &str| format!("{} is marked autocomplete={t}", control.reference);

@@ -411,6 +411,7 @@ final class VaultEditor {
     }
 
     var isNew: Bool { original == nil }
+    var canEditSecrets: Bool { kind == .login && (isNew || original?.editableSecrets != nil) }
 
     /// Whether a secret field holds a saved value the sheet won't show.
     func saved(_ label: String) -> Bool {
@@ -425,7 +426,7 @@ final class VaultEditor {
     var problem: String? {
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a title." }
         if kind == .login, Self.split(sites).isEmpty { return "A login needs its website, or it can never be filled." }
-        if kind == .login {
+        if canEditSecrets {
             var names = Set<String>()
             for field in secrets where !field.saved || !field.value.isEmpty {
                 if field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || field.value.isEmpty {
@@ -452,10 +453,8 @@ final class VaultEditor {
                 changed[label] = typed
             }
         }
-        if kind == .login {
-            for field in secrets where !field.value.isEmpty {
-                changed["custom:" + field.name] = field.value
-            }
+        for field in secrets where canEditSecrets && !field.value.isEmpty {
+            changed["custom:" + field.name] = field.value
         }
         return VaultDraft(kind: kind.rawValue, title: title.trimmingCharacters(in: .whitespaces), sites: kind == .note ? [] : Self.split(sites),
                           otherTopSites: kind == .login ? Self.split(otherTopSites) : [], values: changed)
@@ -537,7 +536,7 @@ struct VaultItemSheet: View {
                             }
                         }
                     }
-                    if editor.kind == .login {
+                    if editor.canEditSecrets {
                         Section("Custom secrets") {
                             ForEach($editor.secrets) { $field in
                                 if field.saved {
