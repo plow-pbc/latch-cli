@@ -61,6 +61,10 @@ final class Onboarding {
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
+    /// Set up again with Google off on this Mac: the accounts connected in
+    /// Plow, held back so the card offers Connect Google as a new install
+    /// does. Pressing it turns Google on with them, no sign-in.
+    private(set) var googleHeldOff: GoogleAccounts?
     /// Why the last wait for a sign-in ended with no new account, in the
     /// app's words.
     var googleWaitEnded: String?
@@ -397,7 +401,8 @@ final class Onboarding {
 
     /// What latch says of Google now: on arrival, on every return to the
     /// app, and on Try again. An account connected in Plow turns Google on
-    /// here, with no press.
+    /// here, with no press, except when setting up again: then only the
+    /// press does.
     func checkGoogle() async {
         guard !lookingAtGoogle else { return }
         lookingAtGoogle = true
@@ -424,6 +429,25 @@ final class Onboarding {
     /// opens in the browser, and waits (up to 5 minutes, while the screen
     /// shows) for the account, then turns Google on; only ever on a click.
     func connectGoogle() {
+        if let held = googleHeldOff, google == .notConnected {
+            googleHeldOff = nil
+            google = .checking
+            googleTask?.cancel()
+            googleTask = Task {
+                do {
+                    let enabled = try await client.enable("google")
+                    guard !Task.isCancelled else { return }
+                    googleAccounts = enabled.map(GoogleAccounts.init) ?? held
+                    googleHeldOff = nil
+                    google = .connected
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    googleHeldOff = held
+                    google = Self.googleProblem(error)
+                }
+            }
+            return
+        }
         let adding = googleAccounts.addsAccount
         googleWaitEnded = nil
         google = .waiting
@@ -490,10 +514,17 @@ final class Onboarding {
         // Logged in as the owner, Google's step lacks accounts only when
         // Plow couldn't be asked.
         guard let accounts = GoogleAccounts(step) else { return .unreachable }
-        googleAccounts = accounts
-        if step.state == "done" { return .connected }
+        googleHeldOff = nil
+        if step.state == "done" { googleAccounts = accounts; return .connected }
         // While latch waits for a sign-in, turning Google on is its to do.
-        if google == .waiting { return .waiting }
+        if google == .waiting { googleAccounts = accounts; return .waiting }
+        // Setting up again, Google off here looks as on a new install.
+        if progress.rerun, !accounts.accounts.isEmpty {
+            googleAccounts = GoogleAccounts(accounts: [])
+            googleHeldOff = accounts
+            return .notConnected
+        }
+        googleAccounts = accounts
         guard !accounts.accounts.isEmpty else { return .notConnected }
         // Turning Google on is this screen's alone: not once it was left.
         guard !Task.isCancelled, self.step == .access else { return nil }

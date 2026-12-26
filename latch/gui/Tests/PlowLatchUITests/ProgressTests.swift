@@ -595,6 +595,29 @@ struct ClosingTests {
         #expect(disconnected.google == .notConnected)
     }
 
+    /// Setting up again with Google off on this Mac: the card is a new
+    /// install's (Connect Google, no accounts), and nothing turns on until
+    /// the press, which turns Google on with the accounts already in Plow,
+    /// with no sign-in.
+    @Test func settingUpAgainOffersGoogleAsANewInstallDoes() async {
+        let client = ScriptedClient { _ in GoogleEnabled(accounts: ["testuser@plow.test"]) }
+        client.google = Fixtures.googleConnectedOff
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.open = { Issue.record("opened \($0)") }
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        await flow.checkGoogle()
+        #expect(flow.google == .notConnected)
+        #expect(flow.googleAccounts.accounts.isEmpty && !flow.googleAccounts.addsAccount)
+        // Coming back to the app looks again, and still turns nothing on.
+        await flow.checkGoogle()
+        #expect(flow.google == .notConnected && client.enabled.isEmpty)
+        flow.connectGoogle()
+        await waitUntil { flow.google == .connected }
+        #expect(client.enabled == ["google"])
+        #expect(flow.googleAccounts.accounts == ["testuser@plow.test"] && flow.googleAccounts.addsAccount)
+        #expect(!flow.canOpenGoogleSignInAgain)
+    }
+
     @Test func aCheckStillAnsweringWhenGoogleIsSkippedTurnsNothingOn() async {
         let client = ScriptedClient { _ in GoogleEnabled(accounts: ["testuser@plow.test"]) }
         client.google = Fixtures.googleConnectedOff
