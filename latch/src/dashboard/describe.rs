@@ -349,6 +349,12 @@ fn command(op: &str, request: &Value, audit: &Value) -> Option<(String, String)>
             let command = command.as_str().unwrap_or_default();
             line.push(command.to_string());
             match command {
+                "setup" => {
+                    if let Some(on) = audit["agent_sign_ins"].as_bool() {
+                        let choice = if on { "on" } else { "off" };
+                        line.push(format!("--engine safari --agent-sign-ins {choice}"));
+                    }
+                }
                 "open" | "goto" => {
                     let url = pick("url");
                     let place = match url.as_str().and_then(|url| url::Url::parse(url).ok()) {
