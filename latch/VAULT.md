@@ -237,6 +237,14 @@ page in the address.
 
 ## Filling
 
+In the Mac app, edit a login and choose **Add custom field**. The name is
+visible to agents. The value is hidden. Leave a saved value blank to keep
+it or type its replacement. For a field named `PIN`, use
+`latch browser fill --item v1 --field PIN=e2 --press e3` on the login's
+site. Use the exact name. A custom secret can fill a masked input too.
+For `vault add` or `vault edit`, write it on `--stdin` as `{"custom:PIN":"…"}`
+(an empty string clears it). Built-in login names and aliases are reserved.
+
 One command fills every kind: `latch browser fill --item vN` with the
 agent's mapping; with no `--item`, the login saved for the page's site
 (several there: refused `which_item`, listing them). The item is found

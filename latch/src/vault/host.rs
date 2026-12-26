@@ -635,6 +635,47 @@ mod tests {
     use crate::failure::Exit;
 
     #[test]
+    fn a_named_login_secret_is_hidden_and_replaced_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().to_path_buf());
+        let mut audit = Map::new();
+        add(
+            &vault,
+            &json!({"kind":"login","title":"Shop","sites":["shop.example"]}),
+            &mut audit,
+        )
+        .unwrap();
+        for (revision, value) in [(1, "0123"), (2, "4567"), (3, "")] {
+            let edited = edit(
+                &vault,
+                &json!({"item":"v1","revision":revision,
+                "values":{"custom:PIN":value}}),
+                &mut audit,
+            )
+            .unwrap();
+            assert_eq!(edited["changed"], json!(["custom:PIN"]));
+            let shown = show(&vault, &json!({"item":"v1"}), &mut audit).unwrap();
+            assert_eq!(shown["values"], json!({}));
+            if value.is_empty() {
+                assert_eq!(shown["item"]["fields"], json!([]));
+            } else {
+                assert_eq!(shown["item"]["fields"][0]["hidden"], true);
+                assert_eq!(vault.with(|s| s.release("v1", "PIN")).unwrap(), value);
+                assert!(!json!([edited, shown, audit]).to_string().contains(value));
+            }
+        }
+        for name in ["", "otp", "username", "user", "notes", "custom:PIN"] {
+            let label = format!("custom:{name}");
+            let result = edit(
+                &vault,
+                &json!({"item":"v1","revision":4,"values":{label:"1234"}}),
+                &mut audit,
+            );
+            assert_eq!(result.unwrap_err().code, "bad_item");
+        }
+    }
+
+    #[test]
     fn an_edit_changes_what_it_names_at_its_revision_and_audits_only_names() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::new(dir.path().to_path_buf());

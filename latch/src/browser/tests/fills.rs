@@ -632,6 +632,37 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
 
+    let named = vault
+        .with(|s| {
+            s.add(item(
+                LOGIN,
+                "Secondary",
+                &["shop.example"],
+                &[("custom:Access code", PASSWORD)],
+            ))
+        })
+        .unwrap();
+    let custom = |page: &Value| {
+        json!({
+            "item": named.item,
+            "fields": [["Access code", [find(page, "textbox", "Password")]]],
+        })
+    };
+    let page = h
+        .call("open", json!({"url": format!("{local}/login.html")}))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.fill(custom(&page)).await.0.unwrap_err().code,
+        "press_required"
+    );
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    let (answer, audit) = h.fill(mapping).await;
+    assert_eq!(answer.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("password accepted"));
+    assert!(!Value::Object(audit).to_string().contains(PASSWORD));
+
     // Only the password login navigates. All three buttons lack a form.
     h.call(
         "open",
@@ -652,6 +683,9 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
         .unwrap();
     let observed = h.call("observe", json!({})).await.unwrap();
     assert_eq!(observed["fill"]["suggestions"], json!([]));
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    assert_eq!(h.fill(mapping).await.0.unwrap_err().code, "origin_mismatch");
     let mapped = |page: &Value| {
         json!({
             "item": login.item,

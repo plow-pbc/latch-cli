@@ -366,6 +366,13 @@ final class VaultEditor {
     var sites: String
     var otherTopSites: String
     var values: [String: String]
+    struct Secret: Identifiable {
+        let id = UUID()
+        var name = ""
+        var value = ""
+        var saved = false
+    }
+    var secrets: [Secret] = []
     private(set) var saving = false
     var error: LatchError?
 
@@ -389,6 +396,8 @@ final class VaultEditor {
         sites = show.item.sites.joined(separator: ", ")
         otherTopSites = (show.item.otherTopSites ?? []).joined(separator: ", ")
         values = show.values
+        secrets = show.item.fields.filter { $0.custom == true && $0.hidden }
+            .map { Secret(name: $0.label, saved: true) }
     }
 
     init(failed item: VaultList.Item, _ error: LatchError, on host: HostEntry) {
@@ -417,6 +426,15 @@ final class VaultEditor {
     var problem: String? {
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a title." }
         if kind == .login, Self.split(sites).isEmpty { return "A login needs its website, or it can never be filled." }
+        if kind == .login {
+            var names = Set(original?.item.fields.map(\.label) ?? [])
+            for field in secrets where !field.saved {
+                if field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || field.value.isEmpty {
+                    return "Give each custom field a name and a secret value."
+                }
+                if !names.insert(field.name).inserted { return "Choose a different name for each field." }
+            }
+        }
         return nil
     }
 
@@ -430,6 +448,11 @@ final class VaultEditor {
                 if !typed.isEmpty { changed[label] = typed }
             } else if typed != original?.values[label] ?? "" {
                 changed[label] = typed
+            }
+        }
+        if kind == .login {
+            for field in secrets where !field.value.isEmpty {
+                changed["custom:" + field.name] = field.value
             }
         }
         return VaultDraft(kind: kind.rawValue, title: title.trimmingCharacters(in: .whitespaces), sites: kind == .note ? [] : Self.split(sites),
@@ -510,6 +533,24 @@ struct VaultItemSheet: View {
                             ForEach(editor.kind.entries) { entry in
                                 field(entry)
                             }
+                        }
+                    }
+                    if editor.kind == .login {
+                        Section("Custom secrets") {
+                            ForEach($editor.secrets) { $field in
+                                if field.saved {
+                                    SecureField(field.name, text: $field.value, prompt: Text("Saved · type to replace"))
+                                } else {
+                                    HStack {
+                                        TextField("Name", text: $field.name)
+                                        SecureField("Value", text: $field.value)
+                                        Button("Remove", systemImage: "minus.circle") {
+                                            editor.secrets.removeAll { $0.id == field.id }
+                                        }.labelStyle(.iconOnly)
+                                    }
+                                }
+                            }
+                            Button("Add custom field", systemImage: "plus") { editor.secrets.append(.init()) }
                         }
                     }
                     Section(editor.kind == .note ? "Note" : "Notes") {

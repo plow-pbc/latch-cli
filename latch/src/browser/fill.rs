@@ -610,7 +610,7 @@ impl Plan {
         if secret && press.is_none() {
             return Err(Failure::new(
                 code::press_required,
-                "that fill includes the login's password or code, which must leave the page before you are back: add --press eN, the button that submits it".into(),
+                "that fill includes a login secret, which must leave the page before you are back: add --press eN, the button that submits it".into(),
             ));
         }
         Ok(Plan { fields, press })
@@ -840,8 +840,20 @@ fn checked(meta: &Meta, prepared: &Value) -> Result<Vec<Value>, Failure> {
                     ));
                 }
             }
-            let mismatch =
-                suggest::check(meta.kind, label, control).map_err(|why| bad_target(label, &why))?;
+            // A named login secret may also go into a masked input.
+            let target = if meta.kind == "login"
+                && control.password()
+                && meta
+                    .fields
+                    .iter()
+                    .any(|f| f.custom && f.hidden && f.label == label)
+            {
+                classify::PASSWORD
+            } else {
+                label
+            };
+            let mismatch = suggest::check(meta.kind, target, control)
+                .map_err(|why| bad_target(label, &why))?;
             let mut outcome =
                 json!({"field": label, "ref": control.reference, "outcome": "filled"});
             if let Some(token) = mismatch {
@@ -1136,7 +1148,11 @@ async fn release_and_set(
         let label = labels[at];
         let boxes: Vec<Value> = field["boxes"].as_array().cloned().unwrap_or_default();
         let value = release(item, label)?;
-        let value = shaped(label, value, &boxes[0])?;
+        let value = if meta.kind == "login" {
+            value
+        } else {
+            shaped(label, value, &boxes[0])?
+        };
         let pieces = if whole_in_each(&meta, label) {
             Some(vec![value.clone(); boxes.len()])
         } else {

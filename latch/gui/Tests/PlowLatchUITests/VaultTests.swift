@@ -180,6 +180,21 @@ struct VaultTests {
         ])
     }
 
+    @Test func customLoginSecretsAreWrittenOnlyWhenTyped() throws {
+        let (_, studio) = try app(VaultClient())
+        var show: VaultShow = try Fixtures.decode(Fixtures.vaultShows["v1"]!)
+        show.item.fields.append(.init(label: "Access code", hidden: true, custom: true))
+        let editor = VaultEditor(editing: show, on: studio)
+        #expect(editor.draft.values.isEmpty)
+        editor.secrets.append(.init(name: "PIN", value: "0123"))
+        #expect(editor.problem == nil)
+        #expect(editor.draft.values == ["custom:PIN": "0123"])
+        editor.secrets[0].value = "replacement"
+        #expect(editor.draft.values["custom:Access code"] == "replacement")
+        editor.secrets.append(.init(name: "PIN", value: "duplicate"))
+        #expect(editor.problem != nil)
+    }
+
     @Test func aLoginTurnedNoteSendsNoSites() throws {
         let (_, studio) = try app(VaultClient())
         let editor = VaultEditor(on: studio)

@@ -222,6 +222,44 @@ impl Raw {
 
     /// Sets the field `label`; an empty value clears it.
     pub fn set(&mut self, label: &str, value: &str) -> Result<(), String> {
+        use super::classify::{CUSTOM_HIDDEN, CUSTOM_PREFIX, USERNAME_ALIASES};
+        if self.kind == LOGIN
+            && let Some(name) = label.strip_prefix(CUSTOM_PREFIX)
+        {
+            if name.trim().is_empty()
+                || name.trim() != name
+                || name.contains(char::is_control)
+                || name.starts_with(CUSTOM_PREFIX)
+                || self.key(name).is_ok()
+                || USERNAME_ALIASES.contains(&name)
+                || name == "otp"
+            {
+                return Err("Choose a distinct custom field name without surrounding spaces or control characters".into());
+            }
+            let mut matches = self
+                .fields
+                .iter()
+                .enumerate()
+                .filter(|(_, f)| f.name.as_deref() == Some(name));
+            match (matches.next(), matches.next()) {
+                (Some((i, field)), None) if field.kind == CUSTOM_HIDDEN => {
+                    if value.is_empty() {
+                        self.fields.remove(i);
+                    } else {
+                        self.fields[i].value = Some(value.into());
+                    }
+                }
+                (None, _) if !value.is_empty() => self.fields.push(Custom {
+                    name: Some(name.into()),
+                    value: Some(value.into()),
+                    kind: CUSTOM_HIDDEN,
+                    linked_id: None,
+                }),
+                (None, _) => (),
+                _ => return Err("That name already belongs to another field".into()),
+            }
+            return Ok(());
+        }
         let key = self.key(label)?;
         let text = (!value.is_empty()).then(|| value.to_string());
         if key == "notes" {
@@ -251,6 +289,11 @@ impl Raw {
     /// The field `label` as stored, if it holds anything; the vault's own,
     /// to tell what an edit changed.
     pub fn get(&self, label: &str) -> Option<String> {
+        if self.kind == LOGIN
+            && let Some(name) = label.strip_prefix(super::classify::CUSTOM_PREFIX)
+        {
+            return super::classify::read(self, name);
+        }
         let key = self.key(label).ok()?;
         let login = self.login.as_ref();
         let value = match (key, self.kind) {
