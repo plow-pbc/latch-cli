@@ -888,6 +888,11 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
 /// types the password on the phone, and the agent signs in with the item it
 /// learns from the link's state, never seeing the password.
 async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str) {
+    phone_login(engine, "gmail.com", "https://accounts.google.com").await;
+    phone_login(engine, "vrbo.com", "https://accounts.expediagroup.com").await;
+}
+
+async fn phone_login(engine: &str, website: &str, destination: &str) {
     use crate::vault::link;
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
@@ -897,7 +902,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
         relay: Some("https://usw1-1.relay.n0.iroh.link./".parse().unwrap()),
         plow: "https://api.plow.co".into(),
     };
-    let asked = json!({"kind": "login", "title": "Shop", "sites": ["gmail.com"],
+    let asked = json!({"kind": "login", "title": "Shop", "sites": [website],
                        "values": {"username": "ada@shop.example"}});
     let opened = link::open(&vault, &here, &asked, true, &mut Map::new()).unwrap();
     let id = opened["link"].as_str().unwrap();
@@ -910,10 +915,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
-    browsers.test = Some((
-        latch(),
-        vec![(local.clone(), "https://accounts.google.com".into())],
-    ));
+    browsers.test = Some((latch(), vec![(local.clone(), destination.into())]));
     let mut h = Harness::start(browsers, engine).await;
     h.call("open", json!({"url": format!("{local}/login.html")}))
         .await
@@ -921,7 +923,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
     // The active tab changed after judgment, but the new snapshot is valid.
     use crate::browser::{fill, judged};
     let args = h.suggested(item).await;
-    let action = judged::fill(&h.browsers, &args, Some("gmail.com".into()));
+    let action = judged::fill(&h.browsers, &args, Some(website.into()));
     let checking = judged::Checking::for_fill(item, &action);
     let mut audit = Map::new();
     let changed = fill::run(&h.browsers, &h.entry, &args, checking.as_ref(), &mut audit).await;
