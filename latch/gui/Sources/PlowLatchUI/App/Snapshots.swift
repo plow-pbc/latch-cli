@@ -506,7 +506,6 @@ package enum SnapshotRunner {
             ("07-start-error", .start, Fixtures.stopped, Progress(), {
                 $0.startError = LatchError.failed(LatchFailure(code: "serve_failed", message: "the host did not answer within 30 seconds (`latch logs` has its log)"))
             }),
-            ("07-start-login-item-needs-approval", .start, Fixtures.serving, Progress(), { $0.startError = LoginItem.needsApproval }),
         ]
 
         for dark in [false, true] {

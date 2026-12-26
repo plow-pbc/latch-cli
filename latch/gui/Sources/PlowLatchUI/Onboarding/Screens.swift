@@ -743,14 +743,7 @@ struct StartView: View {
         // What the host makes of keep-awake: a failed save, settings it
         // couldn't read, or macOS refusing, as Host Settings says it.
         KeepAwakeSwitch.Said(onboarding: true).foregroundStyle(Brand.muted).font(.callout)
-        if flow.loginItemNeedsApproval {
-            // macOS waiting for the person, not a failure.
-            VStack(alignment: .leading, spacing: 10) {
-                Text(LoginItem.needsApproval(button: flow.readyTitle)).fixedSize(horizontal: false, vertical: true)
-                Button("Open Login Items Settings…") { flow.openLoginItemsSettings() }
-            }
-            .font(.callout)
-        } else if let error = flow.startError {
+        if let error = flow.startError {
             ErrorText(error: error).foregroundStyle(Brand.clay).font(.callout)
         }
     }

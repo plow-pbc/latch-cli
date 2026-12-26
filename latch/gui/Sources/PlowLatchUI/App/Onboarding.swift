@@ -694,14 +694,6 @@ final class Onboarding {
         connectionsRead = Task { [client] in try? await client.setupStatus() }
     }
 
-    /// Start is waiting for the login item to be allowed in Login Items.
-    var loginItemNeedsApproval: Bool { startError == LoginItem.needsApproval }
-
-    /// "Open Login Items Settings…".
-    func openLoginItemsSettings() {
-        app.openLoginItems()
-    }
-
     /// Puts the flow at a given point without running it, for snapshots.
     func stage(_ step: Step) {
         self.step = step
@@ -724,33 +716,20 @@ enum LoginItem {
     }
 
     /// macOS can register the agent but hold it until the person allows it
-    /// in Login Items (`requiresApproval`): then it hasn't started at login,
-    /// so this throws `needsApproval` and leaves it registered, as Login
-    /// Items lists it only while it is.
+    /// in Login Items (`requiresApproval`). That isn't a failure: it stays
+    /// registered, so Login Items lists it for them to allow, and Start goes
+    /// on. Settings shows whether it's on.
     static func set(_ on: Bool, status: () -> SMAppService.Status, register: () throws -> Void,
                     unregister: () throws -> Void) throws {
         switch (on, status()) {
-        case (true, .enabled), (false, .notRegistered), (false, .notFound): return
-        case (true, .requiresApproval): throw needsApproval
+        case (true, .enabled), (true, .requiresApproval), (false, .notRegistered), (false, .notFound): return
         case (true, _):
             do {
                 try register()
             } catch where status() == .requiresApproval {
-                throw needsApproval
+                return
             }
-            if status() == .requiresApproval { throw needsApproval }
         case (false, _): try unregister()
         }
-    }
-
-    static let needsApproval = LatchError.unreachable(needsApproval(button: "Start Plow"))
-
-    /// What to do about it, naming the button that tries again.
-    static func needsApproval(button: String) -> String {
-        "Plow is running now. To start it when you log in, allow \(AppName.shown) in Login Items & Extensions. Then click \(button), or turn off “Start Plow when you log in”."
-    }
-
-    static func openSettings() {
-        SMAppService.openSystemSettingsLoginItems()
     }
 }

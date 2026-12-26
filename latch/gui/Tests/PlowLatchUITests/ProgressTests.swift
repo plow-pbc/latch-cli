@@ -178,10 +178,9 @@ struct OnboardingFlowTests {
     }
 
     /// macOS may register the login item yet hold it for the person to
-    /// allow in Login Items: Start stays on its screen, says so, and offers
-    /// Login Items in System Settings, opened only on that click; once it's
-    /// allowed, Start goes on.
-    @Test func startWaitsForTheLoginItemToBeAllowed() async {
+    /// allow in Login Items: Start still finishes, says nothing about it,
+    /// and leaves it registered so Login Items lists it.
+    @Test func startFinishesWhileTheLoginItemAwaitsApproval() async {
         let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         var status = SMAppService.Status.notRegistered
         var calls: [String] = []
@@ -189,28 +188,16 @@ struct OnboardingFlowTests {
             try LoginItem.set(on, status: { status }, register: { calls.append("register"); status = .requiresApproval },
                               unregister: { calls.append("unregister") })
         }
-        var settingsOpened = 0
-        app.openLoginItems = { settingsOpened += 1 }
         let flow = app.stage(.start)
         flow.startAtLogin = true
         await flow.startLatch(texting: nil)
-        #expect(flow.step == .start)
-        #expect(flow.startError == LoginItem.needsApproval && flow.loginItemNeedsApproval)
-        // Left registered: Login Items lists it only while it is.
-        #expect(calls == ["register"])
-        // Settings opens on the button alone.
-        #expect(settingsOpened == 0)
-        flow.openLoginItemsSettings()
-        #expect(settingsOpened == 1)
-        // Asked again before it's allowed: still waiting, nothing re-registered.
-        await flow.startLatch(texting: nil)
-        #expect(flow.step == .start && calls == ["register"])
-        // Allowed in Login Items.
-        status = .enabled
-        await flow.startLatch(texting: nil)
         #expect(flow.progress.finished)
-        #expect(flow.startError == nil && !flow.loginItemNeedsApproval)
-        #expect(settingsOpened == 1)
+        #expect(flow.startError == nil)
+        // Left registered: Login Items lists it only while it is.
+        #expect(calls == ["register"] && status == .requiresApproval)
+        // Asked again before it's allowed: nothing re-registered.
+        try? LoginItem.set(true, status: { status }, register: { calls.append("register") }, unregister: {})
+        #expect(calls == ["register"])
     }
 
     /// Starting the host can take most of a minute: the button shows a
@@ -227,11 +214,12 @@ struct OnboardingFlowTests {
         await waitUntil(within: .seconds(10)) { !shown() }
     }
 
-    /// Registering can also refuse outright while macOS waits for approval.
-    @Test func aRegistrationRefusedForApprovalIsSaidAsSuch() {
+    /// Registering can also refuse outright while macOS waits for approval:
+    /// that's the same wait, not a failure.
+    @Test func aRegistrationRefusedForApprovalIsNotAFailure() {
         var status = SMAppService.Status.notRegistered
         struct Refused: Error {}
-        #expect(throws: LoginItem.needsApproval) {
+        #expect(throws: Never.self) {
             try LoginItem.set(true, status: { status }, register: { status = .requiresApproval; throw Refused() }, unregister: {})
         }
         status = .notRegistered
