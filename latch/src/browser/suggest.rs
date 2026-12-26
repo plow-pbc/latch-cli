@@ -700,16 +700,13 @@ enum Role {
 }
 
 fn role(item: &Meta, label: &str, control: &Control) -> Role {
+    let named = || {
+        item.fields
+            .iter()
+            .any(|f| f.label == label && f.custom && f.hidden)
+    };
     match (item.kind, label) {
-        ("login", _)
-            if control.password()
-                && item
-                    .fields
-                    .iter()
-                    .any(|f| f.label == label && f.custom && f.hidden) =>
-        {
-            Role::Password
-        }
+        ("login", _) if control.password() && named() => Role::Password,
         ("login", "password") => Role::Password,
         ("login", "username" | "email" | "login" | "user") => Role::Username,
         ("login", "otp") => Role::Otp,
@@ -755,6 +752,9 @@ pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<Strin
     }
     if let Some(why) = &control.unusable {
         return Err(format!("{}: {why}", control.reference));
+    }
+    if control.tag == "select" && item.kind == "login" && secret_field(item, label) {
+        return Err("A login secret cannot fill a dropdown".into());
     }
     let token = control.token();
     let marked = |t: &str| format!("{} is marked autocomplete={t}", control.reference);
@@ -1112,6 +1112,14 @@ mod tests {
 
     #[test]
     fn the_checks_refuse_what_the_markup_contradicts() {
+        let mut item = meta("login", &[("PIN", true), ("username", false)], true);
+        item.fields[0].custom = true;
+        let mut list = input("e1", "select-one", "");
+        list.tag = "select".into();
+        for label in ["PIN", "password", "otp"] {
+            assert!(super::check(&item, label, &list).is_err(), "{label}");
+        }
+        assert!(super::check(&item, "username", &list).is_ok());
         let refused = |kind: &'static str, label: &str, control: Control| {
             check(kind, label, &control).unwrap_err()
         };

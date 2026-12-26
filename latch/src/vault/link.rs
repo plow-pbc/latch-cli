@@ -158,31 +158,24 @@ pub fn open(
 fn fields(kind: &str, given: &Value, ask: &Value) -> Result<Vec<Field>, Failure> {
     let labels = kind_code(kind).map(entry_labels).unwrap_or_default();
     // Only listed, non-secret fields can come prefilled with the request.
-    let refused = given
-        .as_object()
-        .into_iter()
-        .flatten()
-        .find(|(label, _)| !labels.iter().any(|(l, secret)| l == label && !secret));
-    if let Some((label, _)) = refused {
-        return Err(Failure::new(
-            code::secret_in_argv,
-            format!("{label} cannot be prefilled in a phone link"),
-        ));
-    }
-    let mut fields: Vec<Field> = given
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(label, value)| {
-            Some(Field {
+    let mut fields = Vec::new();
+    for (label, value) in given.as_object().into_iter().flatten() {
+        if !labels.iter().any(|(l, secret)| l == label && !secret) {
+            return Err(Failure::new(
+                code::secret_in_argv,
+                format!("{label} cannot be prefilled in a phone link"),
+            ));
+        }
+        if let Some(value) = value.as_str() {
+            fields.push(Field {
                 label: label.clone(),
                 secret: false,
                 required: required(kind, label, false),
                 more: false,
-                value: Some(value.as_str()?.to_string()),
-            })
-        })
-        .collect();
+                value: Some(value.into()),
+            });
+        }
+    }
     let always: &[&str] = match kind {
         "login" => &["username", "password"],
         "card" => &[

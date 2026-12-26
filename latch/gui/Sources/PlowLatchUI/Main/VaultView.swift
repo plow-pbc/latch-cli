@@ -396,7 +396,7 @@ final class VaultEditor {
         sites = show.item.sites.joined(separator: ", ")
         otherTopSites = (show.item.otherTopSites ?? []).joined(separator: ", ")
         values = show.values
-        secrets = show.editableSecrets.map { Secret(name: $0, saved: true) }
+        secrets = (show.editableSecrets ?? []).map { Secret(name: $0, saved: true) }
     }
 
     init(failed item: VaultList.Item, _ error: LatchError, on host: HostEntry) {
