@@ -2282,7 +2282,7 @@ fn only_a_mac_owner_can_enable_agent_safari() {
         (json!(true), json!(true)),
         (json!(["chrome"]), json!(["chrome", "safari"])),
     ] {
-        let mut settings = json!({"browser_engine":"chrome","other":1,"allow_local_browsing":lan});
+        let mut settings = json!({"browser_engine":"unknown","other":1,"allow_local_browsing":lan});
         fs::write(&path, settings.to_string()).unwrap();
         settings["allow_local_browsing"] = expected;
         for choice in ["on", "on", "off"] {

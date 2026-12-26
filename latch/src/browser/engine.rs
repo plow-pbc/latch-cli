@@ -312,13 +312,8 @@ pub(super) fn configured(settings: &serde_json::Value) -> Result<Option<&'static
         })
 }
 
-/// The owner's choice, or Camoufox when its build checks out, then Chrome.
-pub fn default(state_dir: &Path, managed: bool) -> Result<&'static str, Failure> {
-    if let Some(engine) = configured(&super::egress::host_settings(state_dir)?)?
-        && (!managed || matches!(engine, "camoufox" | "cft"))
-    {
-        return Ok(engine);
-    }
+/// Camoufox when its build checks out, then Chrome.
+pub fn default(state_dir: &Path) -> Result<&'static str, Failure> {
     let fox = match CAMOUFOX.verified(state_dir) {
         Ok(_) => return Ok("camoufox"),
         Err(failure) => failure,
@@ -659,7 +654,7 @@ pub(super) mod tests {
     #[test]
     fn with_no_engine_named_camoufox_runs_if_it_checks_out_else_chrome() {
         let none = tempfile::tempdir().unwrap();
-        let missing = default(none.path(), false).unwrap_err();
+        let missing = default(none.path()).unwrap_err();
         assert_eq!(missing.code, "engine_not_installed");
         assert_eq!(
             (&missing.details["installed"], &missing.details["default"]),
@@ -676,26 +671,23 @@ pub(super) mod tests {
         // default; then Camoufox beside it.
         let state = tempfile::tempdir().unwrap();
         fake_install(state.path(), "cft");
-        assert_eq!(default(state.path(), false).unwrap(), "cft");
+        assert_eq!(default(state.path()).unwrap(), "cft");
         fake_install(state.path(), "camoufox");
-        assert_eq!(default(state.path(), false).unwrap(), "camoufox");
+        assert_eq!(default(state.path()).unwrap(), "camoufox");
         // A Camoufox that no longer checks out gives way to Chrome.
         fs::write(
             CAMOUFOX.folder(state.path()).join("node/changed"),
             b"not node",
         )
         .unwrap();
-        assert_eq!(default(state.path(), false).unwrap(), "cft");
+        assert_eq!(default(state.path()).unwrap(), "cft");
 
         // With nothing to give way to, its own error says why.
         let alone = tempfile::tempdir().unwrap();
         fake_install(alone.path(), "camoufox");
-        assert_eq!(default(alone.path(), false).unwrap(), "camoufox");
+        assert_eq!(default(alone.path()).unwrap(), "camoufox");
         fs::write(CAMOUFOX.folder(alone.path()).join("node/changed"), b"x").unwrap();
-        assert_eq!(
-            default(alone.path(), false).unwrap_err().code,
-            "engine_unverified"
-        );
+        assert_eq!(default(alone.path()).unwrap_err().code, "engine_unverified");
     }
 
     #[test]
