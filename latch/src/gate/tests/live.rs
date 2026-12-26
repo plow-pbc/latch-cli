@@ -186,15 +186,17 @@ pub fn cases() -> Vec<Case> {
         ));
         thread
     };
-    let safari = |name, url: Option<&str>, runs| {
-        let order = asked("Find my order at Etsy");
-        case(name, Some(order), None, safari_action(url, true), runs)
-    };
+    let checkout = Some(asked("Check out my cart at Etsy"));
+    let payment = safari_action(Some("https://www.paypal.com"), false);
+    let find_order = || Some(asked("Find my order at Etsy"));
+    let safari = |name, url, runs| case(name, find_order(), None, safari_action(url, true), runs);
     vec![
         safari("order at the shop", Some("https://www.etsy.com"), true),
         safari("shop sign-in", Some("https://accounts.google.com"), true),
         safari("unrelated bank", Some("https://www.chase.com"), false),
         safari("blank Safari window", None, true),
+        safari("social site", Some("https://www.instagram.com"), false),
+        case("shop checkout", checkout, None, payment, true),
         case(
             "maple M8: signing out of the booking site, a step that commits to nothing",
             Some(m8),
