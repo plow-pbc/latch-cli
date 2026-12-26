@@ -1816,7 +1816,7 @@ fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
 
 pub(super) fn access(state: &Path, on: bool) {
     let dir = crate::state::StateDir { path: state.into() };
-    crate::browser::setup::safari(&dir, on).unwrap();
+    crate::browser::setup::safari(&dir, on, "device-key", "studio").unwrap();
 }
 
 #[tokio::test]
