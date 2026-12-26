@@ -815,7 +815,7 @@ fn state<'a>(
     };
     if let Some(thread) = asked.chat {
         const EARLIER_OWNER: &str = "THE OWNER, BEFORE THE CITED MESSAGE";
-        let mut skip = unpinned(thread) - context;
+        let mut skip = unpinned(thread).count() - context;
         let mut shown = Vec::new();
         let mut start = 0;
         let oldest = now.as_second() - WINDOW_S;
@@ -883,8 +883,17 @@ fn fit(
     clock: &str,
     action: &RawValue,
 ) -> Result<(Box<RawValue>, usize), Failure> {
-    let mut shown = asked.chat.map_or(0, unpinned);
-    let pinned = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
+    // A withheld message may have cancelled an earlier request. Apply the
+    // same cutoff as when older context no longer fits the request.
+    let mut shown = asked.chat.map_or(0, |thread| {
+        unpinned(thread)
+            .rev()
+            .take_while(|c| !c.text.is_empty())
+            .count()
+    });
+    let pinned = asked
+        .chat
+        .map_or(0, |thread| thread.context.len() - unpinned(thread).count());
     let rest = request_size(&Value::Null, questions);
     loop {
         let state = state(asked, shown, now, clock, action);
@@ -901,9 +910,9 @@ fn fit(
     }
 }
 
-/// How many of the thread's context messages may be left out.
-fn unpinned(thread: &Thread) -> usize {
-    thread.context.iter().filter(|c| !c.pinned).count()
+/// The thread's context messages that may be left out.
+fn unpinned(thread: &Thread) -> impl DoubleEndedIterator<Item = &thread::Context> {
+    thread.context.iter().filter(|c| !c.pinned)
 }
 
 /// Whether the browser action the judge is shown fills from the vault: a

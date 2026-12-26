@@ -507,8 +507,8 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let mut goal = owner(DM, "msg_goal", "Send basic $1,250.00 bill. Code 482913", 45);
-    let url = "https://u:p@e.test/?token=test --password 'two\nwords' '--password=two words' -H 'Authorization: Bearer example' 12\" --password=part' two words' Cancel\n\nPASSWORD=\nDon't send it.";
-    goal["reply_to"] = json!({"message": message(DM, "msg_offer", agent_sender("self"), url, 46)});
+    let offer = message(DM, "msg_offer", agent_sender("self"), "Which bill?", 46);
+    goal["reply_to"] = json!({"message": offer});
     let proposal = "Shall I send the invoice to Bob's billing address?";
     let dm = vec![
         owner(DM, "msg_ask", "yes", 1),
@@ -518,19 +518,20 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
         owner(DM, "msg_code", "Token expired. Stop. 123–456", 15),
         goal,
+        owner(DM, "msg_stop", "PASSWORD= \"two words\" Don't send it.", 48),
+        owner(DM, "msg_old", "Send the old bill", 50),
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
     ];
     let state = judge_dm(dm).await.1.state();
     assert_eq!(state["cited_message"]["text"], "yes");
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
-    let redacted = "https://[redacted]@e.test/?token=[redacted] --password [redacted] '--password=[redacted] -H 'Authorization: Bearer [redacted] 12\" --password=[redacted] Cancel\n\nPASSWORD=[redacted]\nDon't send it.";
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
-            (agent, redacted),
+            (agent, "Which bill?"),
             (owner, "Send basic $1,250.00 bill. Code ######"),
             (owner, "Token expired. Stop. ###–###"),
             (owner, "Sign in first"),

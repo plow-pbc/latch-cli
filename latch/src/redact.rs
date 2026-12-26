@@ -46,7 +46,10 @@ pub fn hide_in(value: &mut Value) {
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
 pub(crate) fn history_text(text: &str) -> String {
-    let text = mask(&[text.into()], false).concat();
+    // Never pass a partially masked command as an owner instruction.
+    if mask(&[text.into()], false)[0] != text {
+        return String::new();
+    }
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
@@ -109,37 +112,6 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                 return MARK.to_string();
             }
             let mut spans = Vec::new();
-            // In prose, parse just the credential argument. A quote can
-            // enclose the flag itself or any part of the value.
-            let mut hide = |start: usize, from: usize| {
-                if command {
-                    spans.push((from, arg.len()));
-                    return;
-                }
-                if spans.iter().any(|&(a, b)| a <= from && from < b) {
-                    return;
-                }
-                let mut quote = arg[..start]
-                    .chars()
-                    .next_back()
-                    .filter(|c| matches!(c, '\'' | '"'));
-                let mut chars = arg[from..].char_indices();
-                while let Some((i, c)) = chars.next() {
-                    match (quote, c) {
-                        (None, c) if c.is_whitespace() => {
-                            spans.push((from, from + i));
-                            return;
-                        }
-                        (None, '\'' | '"') => quote = Some(c),
-                        (Some(q), _) if q == c => quote = None,
-                        (None | Some('"'), '\\') => {
-                            chars.next();
-                        }
-                        _ => {}
-                    }
-                }
-                spans.push((from, arg.len()));
-            };
             for prefix in FLAGS.iter().chain(HEADERS).chain(schemes) {
                 for (start, _) in lower.match_indices(*prefix) {
                     if start > 0 && !boundary(arg[..start].chars().next_back().unwrap()) {
@@ -155,23 +127,17 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                     {
                         continue;
                     }
-                    if command || !inline {
-                        from = arg.len() - arg[from..].trim_start().len();
-                    }
+                    from += arg[from..].len()
+                        - arg[from..].trim_start_matches(char::is_whitespace).len();
                     if from == arg.len() && !inline {
                         next = Some(HEADERS.contains(prefix));
                     } else if HEADERS.contains(prefix) && SCHEMES.contains(&lower[from..].trim()) {
                         next = Some(false);
                     }
-                    if !command
-                        && HEADERS.contains(prefix)
-                        && let Some(scheme) = lower[from..].split_whitespace().next()
-                        && SCHEMES.contains(&scheme)
-                    {
-                        from = arg.len() - arg[from + scheme.len()..].trim_start().len();
-                    }
+                    // Conservatively hide the rest of this argument, including quoted spaces
+                    // in a shell script. Other argv entries stay readable.
                     if from < arg.len() {
-                        hide(start, from);
+                        spans.push((from, arg.len()));
                     }
                 }
             }
@@ -182,7 +148,7 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                         .iter()
                         .any(|suffix| name.ends_with(suffix))
                 {
-                    hide(equals - name.len(), equals + 1);
+                    spans.push((equals + 1, arg.len()));
                 }
             }
             for (scheme, _) in lower.match_indices("://") {
