@@ -186,6 +186,12 @@ pub fn entry_labels(kind: u8) -> Vec<(&'static str, bool)> {
     labels
 }
 
+pub(super) fn custom_name<'a>(kind: &str, label: &'a str) -> Option<&'a str> {
+    label
+        .strip_prefix(super::classify::CUSTOM_PREFIX)
+        .filter(|_| kind == "login")
+}
+
 impl Raw {
     /// An item of `kind` from values by label (`cvv` for a card's `code`).
     pub fn from_labels(kind: u8, title: &str, values: &[(String, String)]) -> Result<Raw, String> {
@@ -220,21 +226,23 @@ impl Raw {
             .ok_or_else(|| format!("a {} has no field {label:?}", kind_name(self.kind)))
     }
 
+    pub(super) fn custom_allowed(&self, name: &str) -> bool {
+        self.kind == LOGIN
+            && !name.is_empty()
+            && name.trim() == name
+            && !name.contains(char::is_control)
+            && !name.starts_with(super::classify::CUSTOM_PREFIX)
+            && self.key(name).is_err()
+            && !super::classify::USERNAME_ALIASES.contains(&name)
+            && name != "otp"
+    }
+
     /// Sets the field `label`; an empty value clears it.
     pub fn set(&mut self, label: &str, value: &str) -> Result<(), String> {
-        use super::classify::{CUSTOM_HIDDEN, CUSTOM_PREFIX, USERNAME_ALIASES};
-        if self.kind == LOGIN
-            && let Some(name) = label.strip_prefix(CUSTOM_PREFIX)
-        {
-            if name.trim().is_empty()
-                || name.trim() != name
-                || name.contains(char::is_control)
-                || name.starts_with(CUSTOM_PREFIX)
-                || self.key(name).is_ok()
-                || USERNAME_ALIASES.contains(&name)
-                || name == "otp"
-            {
-                return Err("Choose a distinct custom field name without surrounding spaces or control characters".into());
+        use super::classify::CUSTOM_HIDDEN;
+        if let Some(name) = custom_name(kind_name(self.kind), label) {
+            if !self.custom_allowed(name) {
+                return Err("Use a name other than a built-in field or alias, without surrounding spaces, control characters or a custom: prefix.".into());
             }
             let mut matches = self
                 .fields
@@ -289,9 +297,7 @@ impl Raw {
     /// The field `label` as stored, if it holds anything; the vault's own,
     /// to tell what an edit changed.
     pub fn get(&self, label: &str) -> Option<String> {
-        if self.kind == LOGIN
-            && let Some(name) = label.strip_prefix(super::classify::CUSTOM_PREFIX)
-        {
+        if let Some(name) = custom_name(kind_name(self.kind), label) {
             return super::classify::read(self, name);
         }
         let key = self.key(label).ok()?;

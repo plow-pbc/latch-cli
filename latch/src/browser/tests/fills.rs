@@ -632,15 +632,9 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
 
+    let fields = [("custom:Access code", PASSWORD)];
     let named = vault
-        .with(|s| {
-            s.add(item(
-                LOGIN,
-                "Secondary",
-                &["shop.example"],
-                &[("custom:Access code", PASSWORD)],
-            ))
-        })
+        .with(|s| s.add(item(LOGIN, "Secondary", &["shop.example"], &fields)))
         .unwrap();
     let custom = |page: &Value| {
         json!({
@@ -2744,8 +2738,9 @@ async fn a_field_that_formats_its_value_still_holds_it(engine: &str) {
 async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
+    let fields = [("totp", KEY), ("custom:PIN", "123456")];
     let login = vault
-        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &[("totp", KEY)])))
+        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &fields)))
         .unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
@@ -2800,6 +2795,19 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
             page != "?paged" || beacons(pages).0 > before,
             "page=N blocked"
         );
+    }
+    // A named secret sent as a whole or as individual digits must stop the fill.
+    for query in ["beacon", "paged"] {
+        let url = format!("{local}/totp-boxes.html?{query}");
+        let opened = h.call("open", json!({"url": url})).await.unwrap();
+        let refs: Vec<_> = (1..=6)
+            .map(|i| find(&opened, "textbox", &format!("Digit {i}")))
+            .collect();
+        let (filled, _) = h
+            .fill(json!({"item": login.item, "fields": [["PIN", refs]],
+            "press": find(&opened, "button", "Verify")}))
+            .await;
+        assert_eq!(filled.unwrap_err().code, "get_form");
     }
     h.call("close", json!({})).await.ok();
 }

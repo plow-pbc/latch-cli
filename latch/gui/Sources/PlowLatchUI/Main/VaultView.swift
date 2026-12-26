@@ -396,8 +396,7 @@ final class VaultEditor {
         sites = show.item.sites.joined(separator: ", ")
         otherTopSites = (show.item.otherTopSites ?? []).joined(separator: ", ")
         values = show.values
-        secrets = show.item.fields.filter { $0.custom == true && $0.hidden }
-            .map { Secret(name: $0.label, saved: true) }
+        secrets = (show.editableSecrets ?? []).map { Secret(name: $0, saved: true) }
     }
 
     init(failed item: VaultList.Item, _ error: LatchError, on host: HostEntry) {
@@ -542,7 +541,7 @@ struct VaultItemSheet: View {
                                     SecureField(field.name, text: $field.value, prompt: Text("Saved · type to replace"))
                                 } else {
                                     HStack {
-                                        TextField("Name", text: $field.name)
+                                        TextField("Name (visible to agents)", text: $field.name)
                                         SecureField("Value", text: $field.value)
                                         Button("Remove", systemImage: "minus.circle") {
                                             editor.secrets.removeAll { $0.id == field.id }

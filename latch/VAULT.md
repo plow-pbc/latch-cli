@@ -169,7 +169,7 @@ latch vault link --host my-mac --kind login --title Shop --site shop.example \
   other fields are offered under "Optional fields". `--ask LABEL` moves one
   up and, if it is secret, requires it
   (`--kind identity --ask ssn --ask "passport number"`). Custom fields and
-  ssh keys can't be added from a phone: `vault add` doesn't make them either. The
+  ssh keys can't be added from a phone. The
   website, title and username come filled in too, and the owner can change
   them before saving; the vault's own rules apply to what is saved, and a
   site named with a scheme other than `https://` is refused. The audit's

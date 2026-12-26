@@ -699,8 +699,17 @@ enum Role {
     Other(&'static [&'static str]),
 }
 
-fn role(kind: &str, label: &str) -> Role {
-    match (kind, label) {
+fn role(item: &Meta, label: &str, control: &Control) -> Role {
+    match (item.kind, label) {
+        ("login", _)
+            if control.password()
+                && item
+                    .fields
+                    .iter()
+                    .any(|f| f.label == label && f.custom && f.hidden) =>
+        {
+            Role::Password
+        }
         ("login", "password") => Role::Password,
         ("login", "username" | "email" | "login" | "user") => Role::Username,
         ("login", "otp") => Role::Otp,
@@ -737,7 +746,7 @@ fn role(kind: &str, label: &str) -> Role {
 /// Whether item field `label` of an item of `kind` may go into `control`:
 /// `Err` with the reason when the page's own markup contradicts it, else
 /// the token it carries when that is a weak mismatch (`hint_mismatch`).
-pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String>, String> {
+pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<String>, String> {
     if !control.takes_value() {
         return Err(format!(
             "{} is not a field a value goes into",
@@ -751,7 +760,7 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
     let marked = |t: &str| format!("{} is marked autocomplete={t}", control.reference);
     let card_token = token.is_some_and(|t| t.starts_with("cc-"));
     let search = control.kind == "search";
-    match role(kind, label) {
+    match role(item, label, control) {
         Role::Password | Role::Otp if control.masked_card_code() => Err(format!(
             "{} is a card security code field",
             control.reference
@@ -822,7 +831,7 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
             if control.password() {
                 return Err(format!("{} is a password field", control.reference));
             }
-            if card_token && kind != "card" {
+            if card_token && item.kind != "card" {
                 return Err(marked(token.unwrap_or_default()));
             }
             Ok(token
@@ -858,6 +867,10 @@ mod tests {
             fields: fields.iter().map(|(l, h)| field(l, *h)).collect(),
             totp,
         }
+    }
+
+    fn check(kind: &'static str, label: &str, control: &Control) -> Result<Option<String>, String> {
+        super::check(&meta(kind, &[], false), label, control)
     }
 
     fn login() -> Meta {
@@ -1099,8 +1112,9 @@ mod tests {
 
     #[test]
     fn the_checks_refuse_what_the_markup_contradicts() {
-        let refused =
-            |kind: &str, label: &str, control: Control| check(kind, label, &control).unwrap_err();
+        let refused = |kind: &'static str, label: &str, control: Control| {
+            check(kind, label, &control).unwrap_err()
+        };
         refused("login", "password", input("e1", "text", ""));
         // A sign-up's password box takes the login's password.
         assert!(

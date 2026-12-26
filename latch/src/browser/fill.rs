@@ -840,20 +840,8 @@ fn checked(meta: &Meta, prepared: &Value) -> Result<Vec<Value>, Failure> {
                     ));
                 }
             }
-            // A named login secret may also go into a masked input.
-            let target = if meta.kind == "login"
-                && control.password()
-                && meta
-                    .fields
-                    .iter()
-                    .any(|f| f.custom && f.hidden && f.label == label)
-            {
-                classify::PASSWORD
-            } else {
-                label
-            };
-            let mismatch = suggest::check(meta.kind, target, control)
-                .map_err(|why| bad_target(label, &why))?;
+            let mismatch =
+                suggest::check(meta, label, control).map_err(|why| bad_target(label, &why))?;
             let mut outcome =
                 json!({"field": label, "ref": control.reference, "outcome": "filled"});
             if let Some(token) = mismatch {
@@ -901,7 +889,7 @@ async fn next_stage(
     audit.insert("page_offers".into(), json!(offers));
     let passwords: Vec<&Control> = controls
         .iter()
-        .filter(|c| suggest::check("login", "password", c).is_ok())
+        .filter(|c| suggest::check(&meta, "password", c).is_ok())
         .collect();
     let [password] = passwords.as_slice() else {
         return Ok(Stage::Ended(if passwords.is_empty() {
@@ -1170,7 +1158,7 @@ async fn release_and_set(
         })?;
         for (target, piece) in boxes.iter().zip(pieces) {
             let set = json!({"op": "set_value", "target": target["ref"], "value": piece,
-                             "whole": (label == "otp" && boxes.len() > 1).then_some(&value),
+                             "whole": (meta.kind == "login" && boxes.len() > 1 && !whole_in_each(&meta, label)).then_some(&value),
                              "secret": suggest::secret_field(&meta, label),
                              "formatted": formatted(meta.kind, label)});
             let answer = step(session, set, audit).await?;

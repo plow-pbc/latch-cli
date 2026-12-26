@@ -499,7 +499,18 @@ fn show(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<V
             Some((field.label.clone(), json!(value)))
         })
         .collect();
-    Ok(json!({"item": meta, "values": values}))
+    let editable: Vec<_> = item
+        .raw
+        .fields
+        .iter()
+        .filter(|f| f.kind == super::classify::CUSTOM_HIDDEN)
+        .filter_map(|f| f.name.as_deref())
+        .filter(|name| {
+            item.raw.custom_allowed(name)
+                && meta.fields.iter().any(|f| f.label == *name && f.custom)
+        })
+        .collect();
+    Ok(json!({"item": meta, "values": values, "editable_secrets": editable}))
 }
 
 fn remove(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<Value, Failure> {
@@ -639,26 +650,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::new(dir.path().to_path_buf());
         let mut audit = Map::new();
-        add(
-            &vault,
-            &json!({"kind":"login","title":"Shop","sites":["shop.example"]}),
-            &mut audit,
-        )
-        .unwrap();
+        let login = json!({"kind":"login","title":"Shop","sites":["shop.example"]});
+        add(&vault, &login, &mut audit).unwrap();
         for (revision, value) in [(1, "0123"), (2, "4567"), (3, "")] {
-            let edited = edit(
-                &vault,
-                &json!({"item":"v1","revision":revision,
-                "values":{"custom:PIN":value}}),
-                &mut audit,
-            )
-            .unwrap();
+            let args = json!({"item":"v1","revision":revision,"values":{"custom:PIN":value}});
+            let edited = edit(&vault, &args, &mut audit).unwrap();
             assert_eq!(edited["changed"], json!(["custom:PIN"]));
             let shown = show(&vault, &json!({"item":"v1"}), &mut audit).unwrap();
             assert_eq!(shown["values"], json!({}));
             if value.is_empty() {
                 assert_eq!(shown["item"]["fields"], json!([]));
             } else {
+                assert_eq!(shown["editable_secrets"], json!(["PIN"]));
                 assert_eq!(shown["item"]["fields"][0]["hidden"], true);
                 assert_eq!(vault.with(|s| s.release("v1", "PIN")).unwrap(), value);
                 assert!(!json!([edited, shown, audit]).to_string().contains(value));
@@ -666,12 +669,11 @@ mod tests {
         }
         for name in ["", "otp", "username", "user", "notes", "custom:PIN"] {
             let label = format!("custom:{name}");
-            let result = edit(
-                &vault,
-                &json!({"item":"v1","revision":4,"values":{label:"1234"}}),
-                &mut audit,
+            let args = json!({"item":"v1","revision":4,"values":{label:"1234"}});
+            assert_eq!(
+                edit(&vault, &args, &mut audit).unwrap_err().code,
+                "bad_item"
             );
-            assert_eq!(result.unwrap_err().code, "bad_item");
         }
     }
 

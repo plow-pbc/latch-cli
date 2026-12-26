@@ -543,8 +543,7 @@ fn read_values(input: &[u8], kind: &str) -> Result<Map<String, Value>, Failure> 
         if !value.is_string() {
             return Err(bad());
         }
-        if known(&labels, kind, label).is_none()
-            && !(kind == "login" && label.starts_with(super::classify::CUSTOM_PREFIX))
+        if known(&labels, kind, label).is_none() && super::item::custom_name(kind, label).is_none()
         {
             return Err(Failure::new(
                 code::bad_item,
