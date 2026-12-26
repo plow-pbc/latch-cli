@@ -440,12 +440,14 @@ exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
 rule denies. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
-URL` or `tab new URL` on another site) and downloads run unjudged unless
-the call starts Safari. Judged,
+URL` or `tab new URL` on another site) outside Safari and downloads run
+unjudged. Judged,
 each before anything of it reaches the page:
 
 - starting Safari, including its display hold and the initial site origin, even
-  when Safari is the default engine;
+  when Safari is the default engine. For an agent, cite the owner's request
+  with `--intent CHAT/MESSAGE` on open. The host reads that request again
+  for each new site named by `goto` or `tab new` in the session;
 - each plan (`do`) and each `act`: its steps as written with each
   step's values, the page it starts on (URL and title), the sites it
   names and the vault items it may fill (kind, title and saved sites).

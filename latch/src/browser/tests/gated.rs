@@ -277,19 +277,26 @@ impl Host {
         args: Value,
         input: Option<&std::fs::File>,
     ) -> (Result<Value, Failure>, Map<String, Value>) {
-        let caller = Caller {
+        self.run(
+            self.agent_citing(Some(fake::CITED)),
+            command,
+            name,
+            args,
+            input,
+        )
+        .await
+    }
+
+    fn agent_citing<'a>(&'a self, intent: Option<&'a str>) -> Caller<'a> {
+        Caller {
             key: CALLER,
             device: false,
             gate: Some(Gate {
                 keeper: &self.keeper,
-                caller: crate::gate::Caller::Agent {
-                    uid: AGENT,
-                    intent: Some(fake::CITED),
-                },
+                caller: crate::gate::Caller::Agent { uid: AGENT, intent },
                 peer: CALLER,
             }),
-        };
-        self.run(caller, command, name, args, input).await
+        }
     }
 
     /// The same command with no gate: how the test looks at the page.
@@ -1886,4 +1893,73 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
         assert_eq!(result.1["judged"]["kind"], "open_safari");
     }
     assert_eq!(judge.last_action()["url"], "https://shop.example");
+}
+
+#[tokio::test]
+async fn safari_judges_each_new_site_in_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    std::fs::write(
+        state.join("host.json"),
+        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
+    )
+    .unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let mut host = Host::start(state, "http://127.0.0.1", &judge);
+    host.browsers.test = Some((super::safari_worker(state), vec![]));
+    let request = host
+        .run(host.agent_citing(None), "open", "safari", json!({}), None)
+        .await;
+    refused(&request, "intent_required");
+    assert_eq!(judge.judged(), 0);
+    let page = host.agent("open", "", json!({}), None).await.0.unwrap();
+    assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
+    assert_eq!(judge.last_action()["starts_session"], true);
+    let id = page["session"].as_str().unwrap();
+    let destination = json!({"url":"http://localhost:8031/path?test=1"});
+    let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
+    judge.answer(|_| NOT_COVERED);
+    for (command, args) in [
+        ("goto", destination.clone()),
+        ("tab", json!({"action":"new", "url":destination["url"]})),
+    ] {
+        let before = judge.judged();
+        let caller = host.agent_citing(None);
+        let result = host.run(caller, command, id, args, None).await;
+        refused(&result, "unconnected");
+        assert_eq!(judge.judged(), before + 1);
+        assert_eq!(result.1["gate"]["class"], "judged");
+        assert_eq!(result.1["gate"]["cited"], fake::CITED);
+        assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
+        assert_eq!(judge.last_action()["starts_session"], false);
+        assert_eq!(judge.last_action()["url"], "http://localhost:8031");
+    }
+    host.owner.0.lock().unwrap().closed = true;
+    let result = host.agent("goto", id, destination.clone(), None).await;
+    refused(&result, "intent_required");
+    host.owner.0.lock().unwrap().closed = false;
+    judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let failure = host
+        .agent("goto", id, destination.clone(), None)
+        .await
+        .0
+        .unwrap_err();
+    assert_eq!(failure.code, "gatekeeper_unavailable");
+    assert!(!calls().contains("localhost"));
+    judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    judge.answer(|_| COVERED);
+    let before = judge.judged();
+    host.agent("goto", id, destination, None).await.0.unwrap();
+    host.agent(
+        "goto",
+        id,
+        json!({"url":"http://localhost:8031/next"}),
+        None,
+    )
+    .await
+    .0
+    .unwrap();
+    assert_eq!(judge.judged(), before + 1);
+    assert_eq!(calls().matches("localhost").count(), 2);
+    host.look("close", id, json!({})).await;
 }

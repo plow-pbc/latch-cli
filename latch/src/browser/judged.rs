@@ -36,6 +36,8 @@ pub(super) enum Action {
     OpenSafari {
         #[serde(skip_serializing_if = "Option::is_none")]
         url: Option<String>,
+        owners_signed_in_browser: bool,
+        starts_session: bool,
         keeps_display_awake_even_on_battery: bool,
     },
     /// A browser plan, as the agent wrote it.
@@ -193,6 +195,15 @@ fn url_as(browsers: &Browsers, url: &str) -> String {
     match url.strip_prefix(&origin) {
         Some(rest) => browsers.origin_as(&origin) + rest,
         None => url.to_string(),
+    }
+}
+
+pub(super) fn safari(browsers: &Browsers, url: Option<&str>, starts_session: bool) -> Action {
+    Action::OpenSafari {
+        url: url.map(|url| browsers.origin_as(&super::core::audited(url))),
+        owners_signed_in_browser: true,
+        starts_session,
+        keeps_display_awake_even_on_battery: true,
     }
 }
 

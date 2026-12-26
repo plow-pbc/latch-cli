@@ -447,6 +447,28 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
     assert_eq!(reason(&host.agent(None, leak).await), "exfiltration");
 }
 
+#[tokio::test]
+async fn safari_destinations_use_the_owners_request() {
+    let mut other = asked("Visit the shop");
+    other.sender_is_owner = false;
+    for (why, intent, read) in [
+        ("none", None, Ok(None)),
+        ("thread_unreadable", Some(CITED), Err("timeout".into())),
+        ("intent_not_owner", Some(CITED), Ok(Some(other))),
+    ] {
+        let host = host(Judge::new(by_words), read);
+        for starts_session in [true, false] {
+            let action = json!({"kind": "open_safari", "url": "https://shop.example",
+                "owners_signed_in_browser": true, "starts_session": starts_session,
+                "keeps_display_awake_even_on_battery": true});
+            let result = host.agent(intent, action).await;
+            assert_eq!(reason(&result), "intent_required", "{why}");
+            assert_eq!(result.gate["chat"], why);
+            assert_eq!(host.judge.calls(), 0);
+        }
+    }
+}
+
 /// Creating a login is judged like a phone link, on its site, title and
 /// username, and only on an owner's ask the host can read: with none, it
 /// is refused before the model is asked.
