@@ -62,7 +62,7 @@
     // The website and title come filled in, and the owner can change them:
     // check the website before saving.
     $("for").textContent = request.kind === "login"
-      ? "This login will only be used on"
+      ? "Use this login on these sites and known sites that share their login"
       : (/^[aeiou]/.test(request.kind) ? "Add an " : "Add a ") + request.kind + " for";
     $("sites").value = request.sites.join(", ");
     $("sites").placeholder = request.kind === "login" ? "example.com" : "any site";

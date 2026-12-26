@@ -321,7 +321,9 @@ one field takes it, on a form that is no registration, with that form's
 single submit button, and the origins pass again. Anything else (a code, a
 passkey, a method chooser, two submit buttons) ends the fill after cleanup
 with `needs_fields` and the new stage's page, fields and offers; a second
-stage on another site is refused `origin_mismatch`.
+stage on a different allowed registrable domain also needs a fresh fill so
+the gatekeeper can judge that destination. An unauthorized destination
+returns `origin_mismatch`.
 
 While a fill runs, its session is paused: every other call in it answers
 `session_paused`. Each value goes in after the field's element,

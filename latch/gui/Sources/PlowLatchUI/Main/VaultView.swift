@@ -552,7 +552,7 @@ struct VaultItemSheet: View {
 
     private var siteNote: String {
         switch editor.kind {
-        case .login: "Plow fills on these websites and known sites sharing their login. Separate websites with commas."
+        case .login: "Plow fills on sites listed under Website and known sites that share their login. Separate sites with commas."
         case .card, .identity: "Leave empty to let it fill on any site you send an agent to."
         case .note: "A note isn't tied to a site."
         }

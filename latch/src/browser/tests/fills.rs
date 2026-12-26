@@ -1337,19 +1337,25 @@ async fn a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits(en
 async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     let (_dir, state, _area) = test_state_alone(engine);
     let vault = Vault::new(state.clone());
-    let login = vault.with(|s| s.add(shop_login())).unwrap();
-    let (pages, provider, lookalike) = (site(), site(), site());
+    let mut item = shop_login();
+    item.sites = vec!["gmail.com".into()];
+    let login = vault.with(|s| s.add(item)).unwrap();
+    let (pages, provider, lookalike, related) = (site(), site(), site(), site());
     let local = format!("http://127.0.0.1:{pages}");
     let provider_origin = format!("http://localhost:{provider}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
     browsers.test = Some((
         latch(),
         vec![
-            (local.clone(), "https://login.shop.example".into()),
-            (provider_origin.clone(), "https://auth.shop.example".into()),
+            (local.clone(), "https://login.gmail.com".into()),
+            (provider_origin.clone(), "https://auth.gmail.com".into()),
+            (
+                format!("http://localhost:{related}"),
+                "https://accounts.google.com".into(),
+            ),
             (
                 format!("http://localhost:{lookalike}"),
-                "https://shop.example.evil.example".into(),
+                "https://gmail.com.evil.example".into(),
             ),
         ],
     ));
@@ -1428,43 +1434,45 @@ async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     assert_eq!(audit["top_origin"], json!(local));
     assert_eq!(audit["second_stage"]["top_origin"], json!(provider_origin));
 
-    // The second page on a lookalike: nothing goes there, and the agent is
-    // let back in.
-    let page = h
-        .call(
-            "open",
-            json!({"url": format!("{local}/id-first-email.html?next={lookalike}")}),
-        )
-        .await
-        .unwrap();
-    let (refused, _) = h
-        .fill(json!({
-            "item": login.item,
-            "fields": [["username", [find(&page, "textbox", "Email")]]],
-            "press": find(&page, "button", "Next"),
-        }))
-        .await;
-    let refused = refused.unwrap_err();
-    println!(
-        "lookalike second page: {} ({})",
-        refused.code, refused.message
-    );
-    assert_eq!(refused.code, "origin_mismatch");
-    let observed = h.call("observe", json!({})).await.unwrap();
-    assert!(
-        observed["url"]
-            .as_str()
-            .unwrap()
-            .contains("id-first-password.html")
-    );
-    assert!(
-        observed["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|e| e.get("filled").is_none() && e.get("value").is_none()),
-        "nothing filled on the lookalike"
-    );
+    // Redirects to another login site need fresh judgment. Lookalikes stay refused.
+    for (port, expected) in [(related, "needs_fields"), (lookalike, "origin_mismatch")] {
+        let page = h
+            .call(
+                "open",
+                json!({"url": format!("{local}/id-first-email.html?next={port}")}),
+            )
+            .await
+            .unwrap();
+        let (refused, audit) = h
+            .fill(json!({
+                "item": login.item,
+                "fields": [["username", [find(&page, "textbox", "Email")]]],
+                "press": find(&page, "button", "Next"),
+            }))
+            .await;
+        let refused = refused.unwrap_err();
+        println!(
+            "redirected second page: {} ({})",
+            refused.code, refused.message
+        );
+        assert_eq!(refused.code, expected);
+        assert_ne!(audit["second_stage"]["released"], true);
+        let observed = h.call("observe", json!({})).await.unwrap();
+        assert!(
+            observed["url"]
+                .as_str()
+                .unwrap()
+                .contains("id-first-password.html")
+        );
+        assert!(
+            observed["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e.get("filled").is_none() && e.get("value").is_none()),
+            "nothing filled after redirect"
+        );
+    }
 
     // Second stages latch does not fill by itself: a code, a method chooser,
     // a form with two submit buttons, and a password with no form or submit

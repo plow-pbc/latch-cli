@@ -926,8 +926,10 @@ mod tests {
         let mut items: Vec<Value> = (0..1998)
             .map(|i| json!({"item": format!("v{}", i + 1), "kind": "login", "title": format!("Shop {i:04}"), "sites": [format!("shop{i:04}.com")]}))
             .collect();
-        items.push(json!({"item": "v1999", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com"]}));
-        items.push(json!({"item": "v2000", "kind": "card", "title": "Plow card", "sites": []}));
+        items.push(json!({"item": "v1999", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com", "gmail.com"]}));
+        items.push(
+            json!({"item": "v2000", "kind": "card", "title": "Plow card", "sites": ["gmail.com"]}),
+        );
         json!({"items": items, "next": "how to use one"})
     }
 
@@ -967,9 +969,7 @@ mod tests {
         assert_eq!(at("https://www.crateandbarrel.com/cart"), "v1999");
         assert_eq!(at("shop0420.com"), "v421");
         assert_eq!(at("crate.example"), "");
-        let sign_in = Narrow::new(Some("accounts.google.com".into()), None, None, None).unwrap();
-        assert!(sign_in.keeps(&json!({"kind":"login","sites":["gmail.com"]})));
-        assert!(!sign_in.keeps(&json!({"kind":"card","sites":["gmail.com"]})));
+        assert_eq!(at("accounts.google.com"), "v1999");
         assert_eq!(
             ids(&narrow(None, Some("BARREL"), None, Some(50))),
             ["v1999"]

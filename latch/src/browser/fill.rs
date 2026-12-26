@@ -673,7 +673,9 @@ async fn fill(
         Ok(outcomes) => outcomes,
         Err(failure) => return Err(resume_after(session, failure, audit).await),
     };
-    if let Err(failure) = release_and_set(browsers, session, item, &prepared, within, audit).await {
+    if let Err(failure) =
+        release_and_set(browsers, session, item, &prepared, within, None, audit).await
+    {
         return Err(stop(session, failure, audit).await);
     }
     let mut stages = 1;
@@ -692,7 +694,8 @@ async fn fill(
         }
         if plan.identifier_stage(&meta) {
             let mut second = Map::new();
-            let outcome = next_stage(browsers, session, item, &mut events, &mut second).await;
+            let outcome =
+                next_stage(browsers, session, item, &sites[0], &mut events, &mut second).await;
             audit.insert("second_stage".into(), Value::Object(second));
             match outcome {
                 Ok(Stage::Filled(more, origins)) => {
@@ -876,6 +879,7 @@ async fn next_stage(
     browsers: &Browsers,
     session: &mut Session,
     item: &Item,
+    first_top: &str,
     events: &mut Vec<Value>,
     audit: &mut Map<String, Value>,
 ) -> Result<Stage, Failure> {
@@ -930,7 +934,23 @@ async fn next_stage(
     });
     let prepared = step(session, prepare, audit).await?;
     let outcomes = checked(&meta, &prepared)?;
-    release_and_set(browsers, session, item, &prepared, None, audit).await?;
+    if let Err(failure) = release_and_set(
+        browsers,
+        session,
+        item,
+        &prepared,
+        None,
+        Some(first_top),
+        audit,
+    )
+    .await
+    {
+        return if failure.code == "needs_fields" {
+            Ok(Stage::Ended(failure.message))
+        } else {
+            Err(failure)
+        };
+    }
     audit.insert("pressed".into(), json!(submit.reference));
     let pressed = step(
         session,
@@ -1086,6 +1106,7 @@ async fn release_and_set(
     item: &Item,
     prepared: &Value,
     within: Option<&[String]>,
+    first_top: Option<&str>,
     audit: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
     let meta = item.meta();
@@ -1106,6 +1127,15 @@ async fn release_and_set(
                     Failure::new(code::origin_mismatch, format!("nothing was filled: {why}"));
                 failure.details = json!({"reason": why});
                 return Err(failure);
+            }
+            // The first stage's judgment covers only its top-level site.
+            if first_top.is_some_and(|first| {
+                sites::site_of(&browsers.origin_as(first)) != sites::site_of(&page)
+            }) {
+                return Err(Failure::new(
+                    code::needs_fields,
+                    "the password page is on a different site".into(),
+                ));
             }
             if within.is_some_and(|within| !within.iter().any(|o| o == origin)) {
                 return Err(Failure::new(
