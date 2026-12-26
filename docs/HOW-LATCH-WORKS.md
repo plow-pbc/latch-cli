@@ -170,8 +170,9 @@ answers that attachment). To connect a step to the task you described,
 the chat check also considers your messages from the past day among the
 50 before the citation in Plow, as space allows. This extra history stops
 at a message that appears to contain credentials. Before sending earlier
-messages, the host removes detected sign-in codes with their messages and
-masks 4–10 character words containing digits. A later “stop” wins.
+messages, the host replaces flagged pinned text with a placeholder and
+masks digit-bearing words of at least four characters, including hyphens.
+Codes split by spaces can slip through. A later “stop” wins.
 Only your own words say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A

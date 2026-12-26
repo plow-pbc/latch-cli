@@ -43,7 +43,7 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
-/// Withhold credentials and grouped sign-in codes. Mask other short
+/// Withhold credentials and grouped sign-in codes. Mask other
 /// digit-bearing words before sending chat history for judgment.
 pub(crate) fn history_text(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
@@ -68,11 +68,11 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
         }
     }
     let mut out = String::new();
-    let boundary = |c: char| !c.is_alphanumeric();
+    let boundary = |c: char| !c.is_alphanumeric() && c != '-';
     for part in text.split_inclusive(boundary) {
         let word = part.trim_end_matches(boundary);
         let len = word.chars().count();
-        if (4..=10).contains(&len) && word.contains(char::is_numeric) {
+        if len >= 4 && word.contains(char::is_numeric) {
             out.push_str(&"#".repeat(len));
             out.push_str(&part[word.len()..]);
         } else {
@@ -260,14 +260,14 @@ mod tests {
 
     #[test]
     fn history_withholds_sign_in_codes() {
-        let codes = [
-            "123–456",
-            "Sign-in code Ab3d",
-            "Code 482913",
-            "PASSWORD= 123",
-        ];
-        for text in codes {
-            assert_eq!(history_text(text), None);
+        for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
+            assert_eq!(history_text(code), None);
+        }
+        for token in ["X7K-9QP", "abc123def456", "a1bcdefghijklmnopqrstuvw"] {
+            let masked = "#".repeat(token.len());
+            assert_eq!(history_text(token).as_ref(), Some(&masked));
+            let query = format!("?code={token}");
+            assert_eq!(history_text(&query), Some(format!("?code={masked}")));
         }
     }
 

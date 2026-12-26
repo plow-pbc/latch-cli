@@ -564,8 +564,8 @@ fn oversized_offer() -> Value {
 
 #[tokio::test]
 async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
-    let mut ask = owner(DM, "msg_ask", "Open the site", 1);
-    ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Old task", 3000)});
+    let mut ask = owner(DM, "msg_ask", "yes", 1);
+    ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Stop, don't pay 482913", 3000)});
     let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
     yes["reply_to"] = json!({"message": oversized_offer()});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
@@ -576,12 +576,14 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let plain = owner(DM, "msg_plain", "stop", 5);
     let dm = vec![later, ask, plain, yes, chat, cancel, first];
     let state = judge_dm(dm).await.1.state();
+    let target = state["context"][0]["id"].as_str().unwrap();
+    assert_eq!(state["cited_message"]["replies_to"], target);
     assert!(state["context"][3].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
-            ("THE OWNER, CONTEXT ONLY", "Old task"),
+            ("THE OWNER, CONTEXT ONLY", "[withheld: may contain a code]"),
             ("THE OWNER, CONTEXT ONLY", "Place the order"),
             ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),

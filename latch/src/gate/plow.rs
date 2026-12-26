@@ -213,12 +213,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
             m.role = "THE OWNER, CONTEXT ONLY".into();
         }
-        let Some(text) = crate::redact::history_text(&m.text) else {
+        m.text = crate::redact::history_text(&m.text).unwrap_or_else(|| {
             withheld = true;
-            return false;
-        };
-        m.text = text;
-        true
+            "[withheld: may contain a code]".into()
+        });
+        m.pinned || !withheld
     });
     before.reverse();
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
