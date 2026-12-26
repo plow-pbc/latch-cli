@@ -7,7 +7,9 @@
 //! with a real host: plain `http`, an IP address, a local host, a missing
 //! page address and an opaque origin (a sandboxed frame) are all refused.
 
+use std::collections::HashMap;
 use std::net::IpAddr;
+use std::sync::LazyLock;
 
 use url::Url;
 
@@ -88,9 +90,32 @@ pub fn check(origin: &str) -> Result<Checked, String> {
     })
 }
 
+/// Only login recipients share credentials. Keep the actual site for
+/// browsing, audit, embedded-page permissions and other vault item kinds.
+pub fn same_login_site(saved: &str, site: &str) -> bool {
+    static GROUPS: LazyLock<HashMap<&str, usize>> = LazyLock::new(|| {
+        let mut groups = HashMap::new();
+        for (id, line) in include_str!("shared-credentials.txt").lines().enumerate() {
+            if !line.starts_with('#') {
+                for domain in line.split_ascii_whitespace() {
+                    assert!(
+                        groups.insert(domain, id).is_none(),
+                        "duplicate site {domain}"
+                    );
+                }
+            }
+        }
+        groups
+    });
+    saved == site
+        || GROUPS
+            .get(saved)
+            .is_some_and(|id| GROUPS.get(site) == Some(id))
+}
+
 /// Whether `item` may be filled into a field whose frame has origin
 /// `frame` on a page whose top-level origin is `top`:
-/// - a login: both share one of its sites' registrable domains (the top
+/// - a login: both match a saved site or its shared login group (the top
 ///   may instead be one of its other top-level sites);
 /// - a card or identity: any top-level site, or one of its "only on these
 ///   sites"; the frame (a payment processor's, say) may be another site;
@@ -104,13 +129,14 @@ pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked),
     let ours = |domain: &str, list: &[String]| list.iter().any(|site| site == domain);
     match item.kind {
         "login" => {
-            if !ours(&frame.domain, &item.sites) {
+            let matches = |domain: &str| item.sites.iter().any(|s| same_login_site(s, domain));
+            if !matches(&frame.domain) {
                 return Err(format!(
                     "the field is on {}, not on this login's site",
                     frame.domain
                 ));
             }
-            if !ours(&top.domain, &item.sites) && !ours(&top.domain, &item.other_top_sites) {
+            if !matches(&top.domain) && !ours(&top.domain, &item.other_top_sites) {
                 return Err(format!(
                     "the page is on {}, not on this login's site",
                     top.domain
@@ -246,6 +272,27 @@ mod tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn a_login_fills_only_within_its_shared_credential_group() {
+        let login = item(LOGIN, &["gmail.com"], &[]);
+        let page = "https://accounts.google.com";
+        assert!(allows(&login, page, page).is_ok());
+        for other in [
+            "https://icloud.com",
+            "https://google.com.evil.example",
+            "http://google.com",
+        ] {
+            assert!(allows(&login, other, page).is_err());
+            assert!(allows(&login, page, other).is_err());
+        }
+        let embedded = item(LOGIN, &["bank.example"], &["gmail.com"]);
+        assert!(allows(&embedded, page, page).is_err());
+        assert!(allows(&embedded, "https://bank.example", page).is_err());
+        assert!(allows(&item(CARD, &["gmail.com"], &[]), page, page).is_err());
+        let login = item(LOGIN, &["protonmail.com"], &[]);
+        assert!(allows(&login, "https://account.proton.me", "https://proton.me").is_ok());
     }
 
     #[test]

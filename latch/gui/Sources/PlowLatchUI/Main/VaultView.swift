@@ -497,8 +497,8 @@ struct VaultItemSheet: View {
                             .help("A name you and your agents use to find it")
                         if editor.kind == .login {
                             TextField("Website", text: $editor.sites, prompt: Text("github.com"))
-                            TextField("Also inside", text: $editor.otherTopSites, prompt: Text("Optional"))
-                                .help("Other sites that show this sign-in page inside their own")
+                            TextField("Sites embedding this login", text: $editor.otherTopSites, prompt: Text("Optional"))
+                                .help("These sites can embed the sign-in page. Add other sign-in sites under Website.")
                         } else if editor.kind != .note {
                             TextField("Fills only on", text: $editor.sites, prompt: Text("Any site"))
                         }
@@ -552,7 +552,7 @@ struct VaultItemSheet: View {
 
     private var siteNote: String {
         switch editor.kind {
-        case .login: "Plow fills it only on this website (separate several with commas)."
+        case .login: "Plow fills on these websites and known sites sharing their login. Separate websites with commas."
         case .card, .identity: "Leave empty to let it fill on any site you send an agent to."
         case .note: "A note isn't tied to a site."
         }

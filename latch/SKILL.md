@@ -309,8 +309,8 @@ ask them to retype an exact approval phrase. Their own words in the chat
 are what you cite.
 
 An owner's task on a site includes signing in with its saved login there.
-A saved login fills only on its saved sites: a foreign-site login fill is
-refused by code before the model is asked; do not retry it there.
+A login fills only on its saved sites and known sites sharing their login.
+Other sites are refused before the model is asked. Do not retry there.
 
 Owner calls and local modes (such as `browser setup`) refuse `--intent`.
 `messages --chat-id` names an iMessage conversation, separately.

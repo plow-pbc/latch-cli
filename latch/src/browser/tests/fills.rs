@@ -897,7 +897,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
         relay: Some("https://usw1-1.relay.n0.iroh.link./".parse().unwrap()),
         plow: "https://api.plow.co".into(),
     };
-    let asked = json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
+    let asked = json!({"kind": "login", "title": "Shop", "sites": ["gmail.com"],
                        "values": {"username": "ada@shop.example"}});
     let opened = link::open(&vault, &here, &asked, true, &mut Map::new()).unwrap();
     let id = opened["link"].as_str().unwrap();
@@ -912,7 +912,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
     browsers.test = Some((
         latch(),
-        vec![(local.clone(), "https://login.shop.example".into())],
+        vec![(local.clone(), "https://accounts.google.com".into())],
     ));
     let mut h = Harness::start(browsers, engine).await;
     h.call("open", json!({"url": format!("{local}/login.html")}))

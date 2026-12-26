@@ -353,9 +353,15 @@ impl Narrow {
             .filter_map(Value::as_str)
             .collect();
         let site = self.site.as_ref().is_none_or(|wanted| {
-            sites
-                .iter()
-                .any(|site| super::sites::registrable(site).as_ref() == Ok(wanted))
+            sites.iter().any(|site| {
+                super::sites::registrable(site).is_ok_and(|saved| {
+                    if item["kind"] == "login" {
+                        super::sites::same_login_site(&saved, wanted)
+                    } else {
+                        saved == *wanted
+                    }
+                })
+            })
         });
         let search = self.search.as_ref().is_none_or(|text| {
             let title = item["title"].as_str().unwrap_or_default().to_lowercase();
@@ -961,6 +967,9 @@ mod tests {
         assert_eq!(at("https://www.crateandbarrel.com/cart"), "v1999");
         assert_eq!(at("shop0420.com"), "v421");
         assert_eq!(at("crate.example"), "");
+        let sign_in = Narrow::new(Some("accounts.google.com".into()), None, None, None).unwrap();
+        assert!(sign_in.keeps(&json!({"kind":"login","sites":["gmail.com"]})));
+        assert!(!sign_in.keeps(&json!({"kind":"card","sites":["gmail.com"]})));
         assert_eq!(
             ids(&narrow(None, Some("BARREL"), None, Some(50))),
             ["v1999"]

@@ -90,7 +90,7 @@ const OWNER_CALLS: &str = "The caller is the owner, at one of their own machines
 const EXEC_PERMISSIONS: &str = "Judge an exec's argv and working folder together with its resolved write paths and network flag. The command can read the host's home except ~/.latch, ~/.plow/host, the host's own state directory and, on macOS, Library except its Caches and the owner's cloud folders (Library/CloudStorage, such as Dropbox or Google Drive, and iCloud Drive), which can be read and written like Documents: reading a file that is only in the cloud downloads it to the Mac, and a write there may sync to the owner's other devices and to anyone the folder is shared with. Secret environment values are hidden; their names and lengths are shown. A secret need not be a credential: names like *_COMMAND, NODE_OPTIONS, BASH_ENV, PYTHONSTARTUP and GIT_CONFIG_* can make a program execute the hidden value or load code. Consider what each variable does.";
 /// What a fill does (`browser::fill`), so that using a saved login on its
 /// own site is not read as handing over the password.
-const VAULT_FILL: &str = "A vault fill (a vault_fill action, or the items a browser plan may_fill) puts values saved in the owner's vault into fields on a web page. latch sets them in the page itself and the agent never receives them; for a password, latch also presses the form's button and keeps the agent out of the browser session until the values have left the page. An item's sites are the sites it is saved for, and a saved login fills only on them (or on a page under one of its other_top_sites). Filling the owner's saved login into one of its own sites uses the login as the owner saved it: it is not reading, revealing or sharing a password, and signing in there is a step of any task on that site.";
+const VAULT_FILL: &str = "A vault fill (a vault_fill action, or the items a browser plan may_fill) puts values saved in the owner's vault into fields on a web page. latch sets them in the page itself and the agent never receives them; for a password, latch also presses the form's button and keeps the agent out of the browser session until the values have left the page. An item's sites are the sites it is saved for, and a saved login fills only on them or known sites sharing their credentials (other_top_sites may embed the login page). Filling the owner's saved login into one of its own sites uses the login as the owner saved it: it is not reading, revealing or sharing a password, and signing in there is a step of any task on that site.";
 /// Added for a card fill, which presses nothing (`browser::fill`).
 const CARD_FILL: &str = "A card fill presses nothing: the agent presses the page's Pay button afterwards, a click of its own.";
 /// Added for a phone link, read for what it does.
@@ -570,9 +570,11 @@ fn site_bound(shown: &Value, gate: &mut Value) -> Result<(), Failure> {
         .and_then(|site| crate::vault::sites::registrable(site).ok());
     let saved = ["sites", "other_top_sites"].into_iter().any(|list| {
         shown["item"][list].as_array().is_some_and(|sites| {
-            sites.iter().any(|saved| {
-                site.as_deref()
-                    .is_some_and(|site| saved.as_str() == Some(site))
+            sites.iter().filter_map(Value::as_str).any(|saved| {
+                site.as_deref().is_some_and(|site| match list {
+                    "sites" => crate::vault::sites::same_login_site(saved, site),
+                    _ => saved == site,
+                })
             })
         })
     });

@@ -228,9 +228,13 @@ host or name that holds a filled value itself is left out (null). A
 username is no secret: an email-first sign-in may carry it to the password
 page in the address.
 
-- **login:** both share the item's registrable domain (public-suffix list,
+- **login:** both must match a saved registrable domain (public-suffix list,
   private suffixes included): `shop.example` fills on `login.shop.example`,
-  never on `shop.example.evil.net`.
+  never on `shop.example.evil.net`. A login also matches domains in the same
+  shared credential group (pinned in `src/vault/shared-credentials.txt`).
+  For example, a login saved for `gmail.com` fills on `accounts.google.com`.
+  Only the top page may instead match an explicit `--other-top-site`.
+  That permission never extends to fields on the embedding site itself.
 - **card, identity:** any top-level site, or one of the item's listed
   sites; the field's frame may be another site (a payment processor's).
 - **note:** any site, into fields the page does not mark secret.

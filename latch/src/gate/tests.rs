@@ -953,6 +953,9 @@ async fn a_login_is_filled_only_on_its_saved_sites_whoever_asks() {
         "login_site_mismatch"
     );
     assert_eq!(reason(&host.owner(fill).await), "login_site_mismatch");
+    let related = json!({"kind":"vault_fill", "site":"google.com",
+        "item":{"kind":"login","sites":["gmail.com"]}, "fields":["password"]});
+    assert_eq!(reason(&host.owner(related).await), "allow");
     assert_eq!(host.judge.calls(), 0);
 }
 
