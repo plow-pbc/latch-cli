@@ -45,10 +45,10 @@ pub fn hide_in(value: &mut Value) {
 
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
-pub(crate) fn history_text(text: &str) -> String {
+pub(crate) fn history_text(text: &str) -> Option<String> {
     // Never pass a partially masked command as an owner instruction.
     if mask(&[text.into()], false)[0] != text {
-        return String::new();
+        return None;
     }
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
@@ -66,7 +66,7 @@ pub(crate) fn history_text(text: &str) -> String {
             out.push_str(part);
         }
     }
-    out
+    Some(out)
 }
 
 /// Credential-looking argv for display only; never use this to run or judge a command.

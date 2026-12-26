@@ -511,6 +511,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     goal["reply_to"] = json!({"message": offer});
     let proposal = "Shall I send the invoice to Bob's billing address?";
     let dm = vec![
+        message(DM, "msg_photo", agent_sender("self"), "", 0),
         owner(DM, "msg_ask", "yes", 1),
         message(DM, "msg_proposal", agent_sender("self"), proposal, 2),
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
@@ -537,6 +538,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
             (owner, "Sign in first"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             (agent, proposal),
+            ("THIS AGENT", ""),
         ]
     );
 }

@@ -156,10 +156,7 @@ fn said(m: &Message) -> Said {
 }
 
 fn context(m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
-    let mut said = said(m);
-    if before && !pinned {
-        said.text = crate::redact::history_text(&said.text);
-    }
+    let said = said(m);
     Context {
         role: label(&m.sender, before, embedded),
         text: said.text,
@@ -205,6 +202,28 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         }
     }
     before.sort_by_key(|m| m.at);
+    // A withheld correction may supersede even a pinned earlier request.
+    // Walk newest first so only the older history loses authority.
+    before.reverse();
+    let mut withheld = false;
+    before.retain_mut(|m| {
+        if m.pinned {
+            if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
+                m.role = "THE OWNER, CONTEXT ONLY".into();
+            }
+            return true;
+        }
+        if withheld {
+            return false;
+        }
+        let Some(text) = crate::redact::history_text(&m.text) else {
+            withheld = true;
+            return false;
+        };
+        m.text = text;
+        true
+    });
+    before.reverse();
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
     let recent: Vec<&str> = others
         .iter()
