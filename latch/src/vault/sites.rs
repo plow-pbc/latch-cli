@@ -115,8 +115,8 @@ pub fn same_login_site(saved: &str, site: &str) -> bool {
 
 /// Whether `item` may be filled into a field whose frame has origin
 /// `frame` on a page whose top-level origin is `top`:
-/// - a login: both match a saved site or its shared login group (the top
-///   may instead be one of its other top-level sites);
+/// - a login: both match a saved site (the top may instead be an explicit
+///   embedding site). Same-site frames may also use a shared login group;
 /// - a card or identity: any top-level site, or one of its "only on these
 ///   sites"; the frame (a payment processor's, say) may be another site;
 /// - a note: any site.
@@ -129,14 +129,20 @@ pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked),
     let ours = |domain: &str, list: &[String]| list.iter().any(|site| site == domain);
     match item.kind {
         "login" => {
-            let matches = |domain: &str| item.sites.iter().any(|s| same_login_site(s, domain));
-            if !matches(&frame.domain) {
+            // Only the page site is judged. A cross-site frame must have
+            // explicit permission even when the sites share credentials.
+            let shared = frame.domain == top.domain
+                && item.sites.iter().any(|s| same_login_site(s, &top.domain));
+            if !shared && !ours(&frame.domain, &item.sites) {
                 return Err(format!(
                     "the field is on {}, not on this login's site",
                     frame.domain
                 ));
             }
-            if !matches(&top.domain) && !ours(&top.domain, &item.other_top_sites) {
+            if !shared
+                && !ours(&top.domain, &item.sites)
+                && !ours(&top.domain, &item.other_top_sites)
+            {
                 return Err(format!(
                     "the page is on {}, not on this login's site",
                     top.domain
@@ -287,6 +293,12 @@ mod tests {
             assert!(allows(&login, other, page).is_err());
             assert!(allows(&login, page, other).is_err());
         }
+        let portal = "https://portal.example";
+        let hosted = item(LOGIN, &["gmail.com"], &["portal.example"]);
+        assert!(allows(&hosted, "https://gmail.com", portal).is_ok());
+        assert!(allows(&hosted, page, portal).is_err());
+        assert!(allows(&hosted, page, "https://gmail.com").is_err());
+        assert!(allows(&hosted, "https://gmail.com", page).is_err());
         let embedded = item(LOGIN, &["bank.example"], &["gmail.com"]);
         assert!(allows(&embedded, page, page).is_err());
         assert!(allows(&embedded, "https://bank.example", page).is_err());

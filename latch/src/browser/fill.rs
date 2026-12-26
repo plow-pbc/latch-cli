@@ -695,7 +695,7 @@ async fn fill(
         if plan.identifier_stage(&meta) {
             let mut second = Map::new();
             let outcome =
-                next_stage(browsers, session, item, &sites[0], &mut events, &mut second).await;
+                next_stage(browsers, session, item, &sites, &mut events, &mut second).await;
             audit.insert("second_stage".into(), Value::Object(second));
             match outcome {
                 Ok(Stage::Filled(more, origins)) => {
@@ -879,7 +879,7 @@ async fn next_stage(
     browsers: &Browsers,
     session: &mut Session,
     item: &Item,
-    first_top: &str,
+    first: &[String],
     events: &mut Vec<Value>,
     audit: &mut Map<String, Value>,
 ) -> Result<Stage, Failure> {
@@ -934,16 +934,8 @@ async fn next_stage(
     });
     let prepared = step(session, prepare, audit).await?;
     let outcomes = checked(&meta, &prepared)?;
-    if let Err(failure) = release_and_set(
-        browsers,
-        session,
-        item,
-        &prepared,
-        None,
-        Some(first_top),
-        audit,
-    )
-    .await
+    if let Err(failure) =
+        release_and_set(browsers, session, item, &prepared, None, Some(first), audit).await
     {
         return if failure.code == "needs_fields" {
             Ok(Stage::Ended(failure.message))
@@ -1106,7 +1098,7 @@ async fn release_and_set(
     item: &Item,
     prepared: &Value,
     within: Option<&[String]>,
-    first_top: Option<&str>,
+    first: Option<&[String]>,
     audit: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
     let meta = item.meta();
@@ -1122,20 +1114,25 @@ async fn release_and_set(
             }
             audit.insert("frame_origins".into(), json!(frame_origins));
             let (seen, page) = (browsers.origin_as(origin), browsers.origin_as(top));
-            if let Err(why) = sites::allows(&meta, &seen, &page) {
+            let (frame, page) = sites::allows(&meta, &seen, &page).map_err(|why| {
                 let mut failure =
                     Failure::new(code::origin_mismatch, format!("nothing was filled: {why}"));
                 failure.details = json!({"reason": why});
-                return Err(failure);
-            }
-            // The first stage's judgment covers only its top-level site.
-            if first_top.is_some_and(|first| {
-                sites::site_of(&browsers.origin_as(first)) != sites::site_of(&page)
-            }) {
-                return Err(Failure::new(
-                    code::needs_fields,
-                    "the password page is on a different site".into(),
-                ));
+                failure
+            })?;
+            // fill_origins lists the page first, followed by each field.
+            if let Some([top, fields @ ..]) = first {
+                let domain = |origin: &str| sites::site_of(&browsers.origin_as(origin));
+                if domain(top).as_ref() != Some(&page.domain)
+                    || !fields
+                        .iter()
+                        .any(|o| domain(o).as_ref() == Some(&frame.domain))
+                {
+                    return Err(Failure::new(
+                        code::needs_fields,
+                        "the password page is on a different site".into(),
+                    ));
+                }
             }
             if within.is_some_and(|within| !within.iter().any(|o| o == origin)) {
                 return Err(Failure::new(

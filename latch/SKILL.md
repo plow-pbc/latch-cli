@@ -309,7 +309,8 @@ ask them to retype an exact approval phrase. Their own words in the chat
 are what you cite.
 
 An owner's task on a site includes signing in with its saved login there.
-A login fills only on its saved sites and known sites sharing their login.
+A login fills on saved sites. Known sites sharing the login also qualify
+when the page and field share a registrable domain.
 Other sites are refused before the model is asked. Do not retry there.
 
 Owner calls and local modes (such as `browser setup`) refuse `--intent`.

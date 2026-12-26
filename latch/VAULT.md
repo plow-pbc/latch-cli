@@ -233,6 +233,8 @@ page in the address.
   never on `shop.example.evil.net`. A login also matches domains in the same
   shared credential group (pinned in `src/vault/shared-credentials.txt`).
   For example, a login saved for `gmail.com` fills on `accounts.google.com`.
+  Shared groups apply only when the page and field have the same registrable
+  domain. Cross-site frames require an explicitly saved field domain.
   Only the top page may instead match an explicit `--other-top-site`.
   That permission never extends to fields on the embedding site itself.
 - **card, identity:** any top-level site, or one of the item's listed
@@ -321,7 +323,7 @@ one field takes it, on a form that is no registration, with that form's
 single submit button, and the origins pass again. Anything else (a code, a
 passkey, a method chooser, two submit buttons) ends the fill after cleanup
 with `needs_fields` and the new stage's page, fields and offers; a second
-stage on a different allowed registrable domain also needs a fresh fill so
+stage whose page or field moves to a different allowed registrable domain also needs a fresh fill so
 the gatekeeper can judge that destination. An unauthorized destination
 returns `origin_mismatch`.
 
