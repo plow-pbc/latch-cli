@@ -1899,6 +1899,97 @@ async fn safari_judges_each_new_origin_in_the_session() {
     }
 }
 
+async fn safari_session(host: &Host) -> String {
+    let args = json!({"url":"https://start.example"});
+    let page = host.agent("open", "safari", args, None).await.0.unwrap();
+    page["session"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn safari_judges_redirects_during_wait() {
+    for text in ["Account balance", "Missing"] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|_| COVERED);
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        judge.answer(|_| NOT_COVERED);
+        let args = json!({"text":text,"within":0.01});
+        let waited = host.agent("wait", &id, args, None).await;
+        refused(&waited, "unconnected");
+        assert_eq!(judge.last_action()["url"], "https://bank.example");
+        let details = waited.0.unwrap_err().details;
+        assert!(!details.to_string().contains("Account balance"));
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
+    let goto = json!({"url":"https://shop.example/redirect"});
+    let plan = json!({"request":"visit","plan":{"steps":[{"goal":"Find the order"}]}});
+    for (command, args, kind) in [("goto", goto, "open_safari"), ("do", plan, "browser_plan")] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|state| match state["proposed_action"]["url"].as_str() {
+            Some("https://bank.example") => NOT_COVERED,
+            _ => COVERED,
+        });
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        let result = host.agent(command, &id, args, None).await;
+        refused(&result, "unconnected");
+        let checks = &result.1["judgments"];
+        assert_eq!(checks.as_array().unwrap().len(), 2);
+        assert_eq!(checks[0]["judged"]["kind"], kind);
+        assert_eq!(checks[0]["gate"]["verdict"], "allow");
+        assert_eq!(checks[1]["judged"]["url"], "https://bank.example");
+        assert_eq!(checks[1]["gate"], result.1["gate"]);
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_checks_the_page_after_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(dir.path(), &judge);
+    let page = host
+        .agent(
+            "open",
+            "safari",
+            json!({"url":"https://shop.example"}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let entry = host.browsers.session(id, CALLER).await.unwrap();
+    let observe = || host.run(host.agent_citing(None), "observe", id, json!({}), None);
+    judge.answer(|_| NOT_COVERED);
+    for target in ["e1", "e2"] {
+        let click = json!({"op":"act","action":"click","target":target});
+        crate::browser::steps::call(&entry, click, &mut Map::new())
+            .await
+            .unwrap();
+        if target == "e1" {
+            assert_eq!(
+                observe().await.0.unwrap()["url"],
+                "https://shop.example/cart"
+            );
+            assert_eq!(judge.judged(), 1);
+        }
+    }
+    let denied = observe().await;
+    refused(&denied, "unconnected");
+    assert_eq!(denied.1["gate"]["cited"], fake::CITED);
+    assert_eq!(judge.last_action()["url"], "https://pay.example");
+    judge.answer(|_| COVERED);
+    observe().await.0.unwrap();
+    observe().await.0.unwrap();
+    assert_eq!(judge.judged(), 3);
+    host.look("close", id, json!({})).await;
+}
+
 #[tokio::test]
 async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     let (_dir, state) = super::empty_state();

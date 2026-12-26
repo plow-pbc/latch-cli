@@ -129,7 +129,8 @@ pub(super) struct FileShown {
 /// Judges `action` for the caller's gate: no gate (a caller in the
 /// browser's own tests) is never judged. The audit keeps what was judged
 /// as `judged`, without titles, URL paths or a plan's steps and facts, and
-/// the judgment as `gate`.
+/// the judgment as `gate`. Keep each pair in order as well as the latest
+/// pair used by the command summary.
 pub(super) async fn judge(
     gate: Option<Gate<'_>>,
     action: Action,
@@ -140,12 +141,29 @@ pub(super) async fn judge(
         return Ok(());
     };
     let action = shown(&action, filled);
-    audit.insert("judged".into(), audited(action.clone()));
     let judging = std::time::Instant::now();
     let judgment = gate.judge(&action).await;
     super::host::add_time(|phases| &mut phases.gate_ms, judging.elapsed());
+    let judged = audited(action);
+    if let Some(previous) = audit.get("judged") {
+        let first = json!({"judged":previous,"gate":audit["gate"]});
+        audit
+            .entry("judgments")
+            .or_insert_with(|| json!([first]))
+            .as_array_mut()
+            .expect("judgments list")
+            .push(json!({"judged":judged,"gate":judgment.gate}));
+    }
+    audit.insert("judged".into(), judged);
     audit.insert("gate".into(), judgment.gate);
     judgment.verdict
+}
+
+pub(super) fn safari_refused(audit: &Map<String, Value>) -> bool {
+    audit
+        .get("judged")
+        .is_some_and(|action| action["kind"] == "open_safari")
+        && audit["gate"]["verdict"] != "allow"
 }
 
 /// The audit's copy of a judged action: no plan steps or facts, no

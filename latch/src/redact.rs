@@ -21,7 +21,12 @@ pub fn shown(op: &str, args: &Value) -> Value {
         shown["argv"] = json!(argv(&words));
     }
     if op == "browser" {
-        for path in ["/judged", "/fallback/judged"] {
+        for path in [
+            "/judged",
+            "/fallback/judged",
+            "/judgments",
+            "/fallback/judgments",
+        ] {
             if let Some(judged) = shown.pointer_mut(path) {
                 hide_in(judged);
             }
@@ -426,7 +431,8 @@ mod shown_tests {
         assert_eq!(steps[2]["step"], "click e9");
         assert_eq!(display["command"], "do");
         let url = "https://u:site-credential-88@shop.example/";
-        let retry = json!({"fallback":{"judged":{"url":url}}});
+        let retry =
+            json!({"fallback":{"judged":{"url":url}}, "judgments":[{"judged":{"url":url}}]});
         let display = shown("browser", &retry).to_string();
         assert!(!display.contains("site-credential-88"), "{display}");
         // Anything else the judge saw is hidden the same way.
