@@ -356,7 +356,7 @@ nonisolated struct VaultDraft: Equatable, Sendable {
 /// `latch vault show ITEM`: an item and the values of its fields that
 /// aren't secret, by label.
 nonisolated struct VaultShow: Decodable, Equatable {
-    var editableSecrets: [String]?
+    var editableSecrets: [String]
     var item: VaultList.Item
     var values: [String: String]
 }

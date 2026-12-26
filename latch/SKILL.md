@@ -155,8 +155,9 @@ that site. When several are (`which_item` lists them), `latch vault list
 --site SITE` shows each one's username; add `--item vN`.
 `--item` takes an id, never a title. A form that asks for the password
 twice (a sign-up's confirm box) takes both boxes in one field:
-`--field password=eN,eN`. A code asked for a digit a box takes its first
-box: `--field otp=eN`.
+`--field password=eN,eN`. Only an authenticator code takes its first
+box alone with `--field otp=eN`. For a saved custom secret, use its exact
+name and map every box, e.g. `--field PIN=e1,e2,e3,e4 --press e5`.
 
 The vault holds the owner's logins, cards, identities and notes. To find
 one, narrow the list rather than reading all of it: `latch vault list

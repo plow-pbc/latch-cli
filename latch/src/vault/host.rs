@@ -499,16 +499,11 @@ fn show(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<V
             Some((field.label.clone(), json!(value)))
         })
         .collect();
-    let editable: Vec<_> = item
-        .raw
+    let editable: Vec<_> = meta
         .fields
         .iter()
-        .filter(|f| f.kind == super::classify::CUSTOM_HIDDEN)
-        .filter_map(|f| f.name.as_deref())
-        .filter(|name| {
-            item.raw.custom_allowed(name)
-                && meta.fields.iter().any(|f| f.label == *name && f.custom)
-        })
+        .filter(|f| f.custom && f.hidden && matches!(item.raw.custom_index(&f.label), Ok(Some(_))))
+        .map(|f| &f.label)
         .collect();
     Ok(json!({"item": meta, "values": values, "editable_secrets": editable}))
 }
@@ -667,6 +662,16 @@ mod tests {
                 assert!(!json!([edited, shown, audit]).to_string().contains(value));
             }
         }
+        // A null imported text field is absent from metadata but still owns its name.
+        let mut imported = item_from(&login).unwrap();
+        imported.raw.set("custom:PIN", "1234").unwrap();
+        imported.raw.fields.push(super::super::item::Custom {
+            name: Some("PIN".into()),
+            ..Default::default()
+        });
+        vault.with(|s| s.add(imported)).unwrap();
+        let shown = show(&vault, &json!({"item":"v2"}), &mut audit).unwrap();
+        assert_eq!(shown["editable_secrets"], json!([]));
         for name in ["", "otp", "username", "user", "notes", "custom:PIN"] {
             let label = format!("custom:{name}");
             let args = json!({"item":"v1","revision":4,"values":{label:"1234"}});

@@ -254,7 +254,8 @@ vault lacks is refused `no_such_item`. The mapping is
 `password`, `otp` for a login's current authenticator code, computed on
 the host; a card's `number`, `expiry`, `cvv`, …; an identity's or a note's
 fields), `--field number=e4,e5,e6,e7` for a value split across boxes
-(a code in one-character boxes by its first box alone), a login's
+(only `otp` can use the first box alone, a named secret takes every box
+as in `--field PIN=e1,e2,e3,e4 --press e5`), a login's
 password whole into each of its boxes (`--field
 password=e5,e6`, a sign-up's password and confirm boxes, both password
 inputs in one form); or `--suggested S`, a mapping latch suggested. Dates and expiries are

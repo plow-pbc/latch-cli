@@ -2757,23 +2757,27 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     // the fill once it is four digits long, with none of those sent
     // (`beacon`), and keys a box's keydown
     // sends elsewhere stop it before a second digit follows (`steal`).
-    for page in ["", "?formless&stray", "?paged", "?beacon", "?steal"] {
+    // A saved PIN maps every box and guards both combined and separate values.
+    for (page, label, count) in [
+        ("", "otp", 1),
+        ("?formless&stray", "otp", 1),
+        ("?paged", "otp", 1),
+        ("?beacon", "otp", 1),
+        ("?steal", "otp", 1),
+        ("?beacon", "PIN", 6),
+        ("?paged", "PIN", 6),
+    ] {
         let before = beacons(pages).0;
-        let opened = h
-            .call(
-                "open",
-                json!({"url": format!("{local}/totp-boxes.html{page}")}),
-            )
-            .await
-            .unwrap();
+        let url = format!("{local}/totp-boxes.html{page}");
+        let opened = h.call("open", json!({"url": url})).await.unwrap();
+        let refs: Vec<_> = (1..=count)
+            .map(|i| find(&opened, "textbox", &format!("Digit {i}")))
+            .collect();
         let (filled, _) = h
-            .fill(json!({
-                "item": login.item,
-                "fields": [["otp", [find(&opened, "textbox", "Digit 1")]]],
-                "press": find(&opened, "button", "Verify"),
-            }))
+            .fill(json!({"item": login.item, "fields": [[label, refs]],
+            "press": find(&opened, "button", "Verify")}))
             .await;
-        if page == "?beacon" {
+        if page == "?beacon" || label == "PIN" {
             assert_eq!(filled.unwrap_err().code, "get_form");
             assert_eq!(beacons(pages).1, 0);
             continue;
@@ -2795,19 +2799,6 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
             page != "?paged" || beacons(pages).0 > before,
             "page=N blocked"
         );
-    }
-    // A named secret sent as a whole or as individual digits must stop the fill.
-    for query in ["beacon", "paged"] {
-        let url = format!("{local}/totp-boxes.html?{query}");
-        let opened = h.call("open", json!({"url": url})).await.unwrap();
-        let refs: Vec<_> = (1..=6)
-            .map(|i| find(&opened, "textbox", &format!("Digit {i}")))
-            .collect();
-        let (filled, _) = h
-            .fill(json!({"item": login.item, "fields": [["PIN", refs]],
-            "press": find(&opened, "button", "Verify")}))
-            .await;
-        assert_eq!(filled.unwrap_err().code, "get_form");
     }
     h.call("close", json!({})).await.ok();
 }
