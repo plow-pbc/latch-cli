@@ -59,6 +59,7 @@ function run() {
   let out = null;
   switch (op) {
     case 'page': out = {url: tab.url() || '', title: tab.name() || ''}; break;
+    case 'document': out = [s.doJavaScript(arg, {in: tab}), tab.url()]; break;
     case 'navigate': tab.url = arg; break;
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
@@ -192,6 +193,18 @@ impl Safari {
         }
     }
 
+    /// Bind the page's document token to the origin Safari itself reports.
+    fn document(&self) -> Result<String, Failure> {
+        let script = "globalThis.__latchDocument ??= Math.random().toString(36).slice(2)";
+        let pair = self.safari("document", json!(script))?;
+        let (Some(token), Some(url)) = (pair[0].as_str(), pair[1].as_str()) else {
+            return Err(failed(
+                "Safari could not identify the active document".into(),
+            ));
+        };
+        Ok(format!("{} {token}", super::core::audited(url)))
+    }
+
     /// Waits out the pace before an input, and counts it.
     fn act(&mut self, loads: bool) -> Result<(), Failure> {
         let wait = self.pace.next(Instant::now(), loads)?;
@@ -297,12 +310,10 @@ impl Driver for Safari {
     }
 
     fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
-        let document =
-            self.js("globalThis.__latchDocument ??= Math.random().toString(36).slice(2)")?;
         Ok(vec![Frame {
             id: "main".into(),
             parent: None,
-            document: document.as_str().unwrap_or_default().into(),
+            document: self.document()?,
         }])
     }
 
@@ -332,10 +343,14 @@ impl Driver for Safari {
         Ok((0.0, 0.0))
     }
 
+    fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+        self.act(false)?;
+        self.document().map(Some)
+    }
+
     /// Presses the element at the point, focused first as a click would;
     /// only an element of the session's page.
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
-        self.act(false)?;
         let (element, _) = self.element_at(x, y)?;
         // SAFETY: `element` is a live AXUIElement.
         let pressed = unsafe {
@@ -355,7 +370,6 @@ impl Driver for Safari {
     }
 
     fn type_text(&mut self, text: &str) -> Result<(), Failure> {
-        self.act(false)?;
         let window = self.raise()?;
         for ch in text.chars() {
             let (key, shift) = key_of(ch).unwrap_or((0, false));
@@ -375,7 +389,6 @@ impl Driver for Safari {
                 format!("unknown key {key:?}; keys: {}", KEY_NAMES.join(", ")),
             )
         })?;
-        self.act(false)?;
         self.key(&self.raise()?, code, 0, None)
     }
 

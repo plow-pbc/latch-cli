@@ -249,6 +249,21 @@ impl Entry {
         Ok(())
     }
 
+    /// Check the captured page and the live one, since a read can span navigation.
+    pub(super) async fn check_read(
+        &self,
+        browsers: &Browsers,
+        gate: Option<Gate<'_>>,
+        read: &Value,
+        audit: &mut Map<String, Value>,
+    ) -> Result<(), Failure> {
+        let page = read.get("page").unwrap_or(read);
+        if let Some(url) = page["url"].as_str().or_else(|| page["origin"].as_str()) {
+            self.check_safari(browsers, gate, Some(url), audit).await?;
+        }
+        self.check_safari(browsers, gate, None, audit).await
+    }
+
     /// The session's part of a call's audit record: its id hash, its task
     /// label and its engine.
     fn note(&self, audit: &mut Map<String, Value>) {
@@ -940,6 +955,11 @@ async fn answer(
     if let Some(gate) = caller.gate
         && let Some(action) = judged_action(browsers, &entry, command, args).await?
     {
+        if let judged::Action::BrowserPlan { page, .. } = &action {
+            entry
+                .check_safari(browsers, Some(gate), Some(&page.url), audit)
+                .await?;
+        }
         judged::judge(Some(gate), action, &entry.filled(), audit).await?;
     }
     let result = match command {
@@ -961,6 +981,15 @@ async fn answer(
             .map(|result| (result, None)),
         _ => worker(browsers, &entry, caller.gate, command, args, input, audit).await,
     };
+    if command != "close" && (result.is_ok() || !judged::safari_refused(audit)) {
+        let answer = match &result {
+            Ok((value, _)) => value,
+            Err(failure) => &failure.details,
+        };
+        entry
+            .check_read(browsers, caller.gate, answer, audit)
+            .await?;
+    }
     if result.is_ok() {
         last_site(&entry, audit);
     }

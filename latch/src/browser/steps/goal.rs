@@ -143,7 +143,7 @@ impl Run<'_> {
         let (Some(check), Err(failure)) = (typed, &outcome) else {
             return outcome;
         };
-        if acted == 0 || failure.exit == Exit::Unknown {
+        if acted == 0 || failure.exit == Exit::Unknown || judged::safari_refused(self.audit) {
             return outcome;
         }
         let besides = match check.kind {
@@ -875,12 +875,9 @@ impl Run<'_> {
         values: &[(String, String)],
         context: &Context,
     ) -> Result<Seen, Failure> {
-        let (view, _) = call(
-            self.entry,
-            json!({"op": "view", "step": mark.0, "begin": mark.1}),
-            self.audit,
-        )
-        .await?;
+        let view = self
+            .model_read(json!({"op": "view", "step": mark.0, "begin": mark.1}))
+            .await?;
         let elements: Vec<&Value> = view["elements"].as_array().into_iter().flatten().collect();
         let usable = |e: &&&Value| {
             e["disabled"] != true

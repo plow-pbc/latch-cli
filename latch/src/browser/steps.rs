@@ -521,15 +521,11 @@ pub async fn run(
             && failure.details.get("field").is_none()
     });
     // A refused destination ends the plan before its final page read.
-    if audit
-        .get("judged")
-        .is_some_and(|action| action["kind"] == "open_safari")
-        && audit["gate"]["verdict"] != "allow"
+    if judged::safari_refused(audit)
         && let Some((_, failure)) = stop
     {
         return Err(failure);
     }
-    entry.check_safari(browsers, gate, None, audit).await?;
     let page = if untouched {
         call(entry, json!({"op": "page"}), audit)
             .await
@@ -812,15 +808,18 @@ impl Run<'_> {
         Err(failure)
     }
 
+    /// Check the page that supplied a model input before sharing its contents.
+    async fn model_read(&mut self, request: Value) -> Result<Value, Failure> {
+        let (read, _) = call(self.entry, request, self.audit).await?;
+        self.entry
+            .check_read(self.browsers, self.gate, &read, self.audit)
+            .await?;
+        Ok(read)
+    }
+
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
-        let (reviewed, _) = call(
-            self.entry,
-            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
-                   "fields": true}),
-            self.audit,
-        )
-        .await?;
-        Ok(reviewed)
+        self.model_read(json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
+                   "fields": true})).await
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
@@ -1275,7 +1274,7 @@ impl Run<'_> {
         }
         let deadline = Instant::now() + within;
         let verdict = loop {
-            let (seen, _) = call(self.entry, json!({"op": "lines"}), self.audit).await?;
+            let seen = self.model_read(json!({"op": "lines"})).await?;
             let lines: Vec<String> = strings(&seen["lines"])
                 .into_iter()
                 .chain(strings(&seen["fields"]))
