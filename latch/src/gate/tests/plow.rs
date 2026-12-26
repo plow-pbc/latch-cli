@@ -563,16 +563,18 @@ async fn old_owner_messages_and_replies_without_their_target_are_context_only() 
     yes["reply_to"] = json!({"message": offer});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
     later["reply_to"] = json!({"message": owner(DM, "msg_embedded", "Earlier reply", 30)});
-    let dm = world(vec![later, ask, yes]);
+    let plain = owner(DM, "msg_plain", "yes please", 5);
+    let dm = world(vec![later, ask, plain, yes]);
     let swarm = Err("unused".into());
     let (host, _plow) = plow_host(Judge::new(by_words), dm, swarm, true, None);
     host.agent(Some(ASK), send_mail()).await;
     let state = host.judge.state();
     let shown = state["context"].as_array().unwrap();
-    assert_eq!(shown.len(), 3);
+    assert_eq!(shown.len(), 4);
     assert_eq!(shown[0]["text"], "Old task");
     assert_eq!(shown[1]["text"], "Earlier reply");
     assert_eq!(shown[2]["text"], "yes");
+    assert_eq!(shown[3]["text"], "yes please");
     assert!(shown.iter().all(|m| m["from"] == "THE OWNER, CONTEXT ONLY"));
 }
 

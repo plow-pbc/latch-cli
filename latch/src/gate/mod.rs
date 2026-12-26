@@ -814,7 +814,8 @@ fn state<'a>(
         proposed_action: action,
     };
     if let Some(thread) = asked.chat {
-        let mut skip = unpinned(thread) - context;
+        let trimmed = unpinned(thread) - context;
+        let mut skip = trimmed;
         let shown: Vec<&thread::Context> = thread
             .context
             .iter()
@@ -852,12 +853,13 @@ fn state<'a>(
                 .into_iter()
                 .map(|c| {
                     let replies_to = short(c.replies_to.as_ref());
-                    // Both readers can include older history. A reply whose
-                    // target was trimmed cannot establish a task on its own.
+                    // Once context is cut, only an explicit link to a shown
+                    // target tells us what an earlier reply answers.
                     let from = match c.role.as_str() {
                         "THE OWNER, BEFORE THE CITED MESSAGE"
                             if now.as_second() - c.at.as_second() > WINDOW_S
-                                || (c.replies_to.is_some() && replies_to.is_none()) =>
+                                || ((trimmed > 0 || c.replies_to.is_some())
+                                    && replies_to.is_none()) =>
                         {
                             "THE OWNER, CONTEXT ONLY"
                         }
