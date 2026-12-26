@@ -47,6 +47,7 @@ use serde_json::{Map, Value, json};
 
 use super::OWN_SAFARI;
 use super::host::{Browsers, Entry, paused, take_audit};
+use super::judged::Checking;
 use super::plan::Op;
 use super::session::Session;
 use super::shown::Filled;
@@ -435,12 +436,12 @@ fn incomplete(meta: &Meta, lacks: &[&str], asked: &[&str]) -> Result<(), Failure
     Err(failure)
 }
 
-/// `within`: the only frame origins its values may go to (a checkout's).
+/// `checking` binds the release to the judged site or checkout frames.
 pub async fn run(
     browsers: &Browsers,
     entry: &Entry,
     args: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
     audit: &mut Map<String, Value>,
 ) -> Result<Value, Failure> {
     let args = &resolve(browsers, entry, args).await?;
@@ -478,7 +479,7 @@ pub async fn run(
             return Err(failure);
         }
     };
-    let result = fill(browsers, &mut session, &item, &plan, args, within, audit).await;
+    let result = fill(browsers, &mut session, &item, &plan, args, checking, audit).await;
     // A card or an identity secret whose values went toward the page: the
     // gatekeeper is shown the card's number by its last four digits from
     // now on, and the secret not at all.
@@ -655,7 +656,7 @@ async fn fill(
     item: &Item,
     plan: &Plan,
     args: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
     audit: &mut Map<String, Value>,
 ) -> Result<Value, Failure> {
     let meta = item.meta();
@@ -674,7 +675,7 @@ async fn fill(
         Err(failure) => return Err(resume_after(session, failure, audit).await),
     };
     if let Err(failure) =
-        release_and_set(browsers, session, item, &prepared, within, None, audit).await
+        release_and_set(browsers, session, item, &prepared, checking, None, audit).await
     {
         return Err(stop(session, failure, audit).await);
     }
@@ -1097,7 +1098,7 @@ async fn release_and_set(
     session: &mut Session,
     item: &Item,
     prepared: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
     first: Option<&[String]>,
     audit: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
@@ -1115,9 +1116,16 @@ async fn release_and_set(
             audit.insert("frame_origins".into(), json!(frame_origins));
             let (seen, page) = (browsers.origin_as(origin), browsers.origin_as(top));
             let (frame, page) = sites::allows(&meta, &seen, &page).map_err(|why| {
-                let mut failure =
-                    Failure::new(code::origin_mismatch, format!("nothing was filled: {why}"));
+                let outcome = if first.is_some() {
+                    "first stage submitted, password withheld"
+                } else {
+                    "nothing was filled"
+                };
+                let mut failure = Failure::new(code::origin_mismatch, format!("{outcome}: {why}"));
                 failure.details = json!({"reason": why});
+                if first.is_some() {
+                    failure.details["first_stage"] = json!("submitted");
+                }
                 failure
             })?;
             // fill_origins lists the page first, followed by each field.
@@ -1130,11 +1138,21 @@ async fn release_and_set(
                 {
                     return Err(Failure::new(
                         code::needs_fields,
-                        "the password page is on a different site".into(),
+                        "the page or password field changed sites".into(),
                     ));
                 }
             }
-            if within.is_some_and(|within| !within.iter().any(|o| o == origin)) {
+            if let Some(Checking::Login(site)) = checking
+                && *site != page.domain
+            {
+                return Err(Failure::new(
+                    code::origin_mismatch,
+                    "nothing was filled: the page changed sites after judgment".into(),
+                ));
+            }
+            if let Some(Checking::Covered(within)) = checking
+                && !within.iter().any(|o| o == origin)
+            {
                 return Err(Failure::new(
                     code::origin_mismatch,
                     "nothing was filled: a field is in a frame the checkout's card did not fill, so the checkout is closed; fill again to have it judged".into(),

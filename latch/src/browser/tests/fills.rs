@@ -918,6 +918,15 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
     h.call("open", json!({"url": format!("{local}/login.html")}))
         .await
         .unwrap();
+    // The active tab changed after judgment, but the new snapshot is valid.
+    use crate::browser::{fill, judged};
+    let args = h.suggested(item).await;
+    let action = judged::fill(&h.browsers, &args, Some("gmail.com".into()));
+    let checking = judged::Checking::for_fill(item, &action);
+    let mut audit = Map::new();
+    let changed = fill::run(&h.browsers, &h.entry, &args, checking.as_ref(), &mut audit).await;
+    assert_eq!(changed.unwrap_err().code, "origin_mismatch");
+    assert!(!audit.contains_key("released"));
     let (signed_in, _) = h.login(item).await;
     assert_eq!(signed_in.unwrap()["submitted"], true);
     assert!(h.text().await.contains("password accepted"));
@@ -1456,6 +1465,7 @@ async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
             refused.code, refused.message
         );
         assert_eq!(refused.code, expected);
+        assert_eq!(refused.details["first_stage"], "submitted");
         assert_ne!(audit["second_stage"]["released"], true);
         let observed = h.call("observe", json!({})).await.unwrap();
         assert!(
