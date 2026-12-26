@@ -1836,7 +1836,7 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
 }
 
 #[tokio::test]
-async fn safari_judges_each_new_site_in_the_session() {
+async fn safari_judges_each_new_origin_in_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let judge = Judge::new(|_| COVERED);
@@ -1846,14 +1846,21 @@ async fn safari_judges_each_new_site_in_the_session() {
         .await;
     refused(&request, "intent_required");
     assert_eq!(judge.judged(), 0);
-    let page = host.agent("open", "", json!({}), None).await.0.unwrap();
+    let login = json!({"url":"https://accounts.google.com"});
+    let page = host.agent("open", "", login, None).await.0.unwrap();
     assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
     assert_eq!(judge.last_action()["starts_session"], true);
     let id = page["session"].as_str().unwrap();
     access(state, false);
-    let destination = json!({"url":"http://localhost:8031/path?test=1"});
+    let destination = json!({"url":"https://mail.google.com/path?test=1"});
     let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
+    let goto = |args| host.agent("goto", id, args, None);
     judge.answer(|_| NOT_COVERED);
+    let next = json!({"url":"https://accounts.google.com/next"});
+    goto(next).await.0.unwrap();
+    assert_eq!(judge.judged(), 1);
+    let other_port = json!({"url":"https://accounts.google.com:8443"});
+    refused(&goto(other_port).await, "unconnected");
     for (command, args) in [
         ("goto", destination.clone()),
         ("tab", json!({"action":"new", "url":destination["url"]})),
@@ -1867,25 +1874,24 @@ async fn safari_judges_each_new_site_in_the_session() {
         assert_eq!(result.1["gate"]["cited"], fake::CITED);
         assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
         assert_eq!(judge.last_action()["starts_session"], false);
-        assert_eq!(judge.last_action()["url"], "http://localhost:8031");
+        assert_eq!(judge.last_action()["url"], "https://mail.google.com");
     }
     host.owner.0.lock().unwrap().closed = true;
-    let goto = |args| host.agent("goto", id, args, None);
     let result = goto(destination.clone()).await;
     refused(&result, "intent_required");
     host.owner.0.lock().unwrap().closed = false;
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let failure = goto(destination.clone()).await.0.unwrap_err();
     assert_eq!(failure.code, "gatekeeper_unavailable");
-    assert!(!calls().contains("localhost"));
+    assert!(!calls().contains("mail.google.com"));
     judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
     judge.answer(|_| COVERED);
     let before = judge.judged();
     goto(destination).await.0.unwrap();
-    let next = json!({"url":"http://localhost:8031/next"});
+    let next = json!({"url":"https://mail.google.com/next"});
     goto(next).await.0.unwrap();
     assert_eq!(judge.judged(), before + 1);
-    assert_eq!(calls().matches("localhost").count(), 2);
+    assert_eq!(calls().matches("mail.google.com").count(), 2);
     host.look("close", id, json!({})).await;
     for name in ["", "safari"] {
         let result = host.agent("open", name, json!({}), None).await;
@@ -1940,6 +1946,11 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     assert_eq!(audit["fallback"]["reason"], "profile_in_use");
     assert_eq!(audit["fallback"]["gate"]["class"], "free");
     assert_eq!(busy["engine"], "chrome");
+    let id = busy["session"].as_str().unwrap();
+    let sibling = json!({"url":"https://id.shop.example"});
+    let (page, audit) = host.agent("goto", id, sibling, None).await;
+    page.unwrap();
+    assert!(!audit.contains_key("gate"));
     for session in [held, busy] {
         host.look("close", session["session"].as_str().unwrap(), json!({}))
             .await;
@@ -1972,5 +1983,5 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     }
     assert_eq!(log("starts").matches("safari").count(), 3);
     assert_eq!(log("calls").matches("safari").count(), 2);
-    assert_eq!(log("calls").lines().count(), 10);
+    assert_eq!(log("calls").lines().count(), 11);
 }

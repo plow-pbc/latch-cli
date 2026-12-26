@@ -178,9 +178,9 @@ pub(super) struct Entry {
     pub(super) confirmations: std::sync::Mutex<Vec<super::steps::Confirmation>>,
     /// The owner has the session (`handoff`): its other calls wait outside.
     handing: std::sync::atomic::AtomicBool,
-    /// Re-read the opening request for each new Safari site.
+    /// Re-read the opening request for each new Safari origin.
     safari_intent: Option<String>,
-    /// The sites the gatekeeper let this session go to.
+    /// Approved Safari origins or, for managed browsers, registrable sites.
     judged_sites: std::sync::Mutex<HashSet<String>>,
     /// The checkout an allowed card fill opened (`judged::Checkout`).
     pub(super) checkout: std::sync::Mutex<Option<judged::Checkout>>,
@@ -204,6 +204,15 @@ impl Drop for InUse {
 }
 
 impl Entry {
+    fn judgment_key(&self, url: &str) -> Option<String> {
+        if self.runtime.ready["engine"] == "safari" {
+            let url = url::Url::parse(url).ok()?;
+            url.has_host().then(|| url.origin().ascii_serialization())
+        } else {
+            sites::site_of(url)
+        }
+    }
+
     /// The session's part of a call's audit record: its id hash, its task
     /// label and its engine.
     fn note(&self, audit: &mut Map<String, Value>) {
@@ -912,16 +921,6 @@ async fn answer(
             .map(|result| (result, None)),
         _ => worker(browsers, &entry, command, args, input, audit).await,
     };
-    if matches!(command, "tab" | "goto")
-        && result.is_ok()
-        && let Some(site) = args["url"].as_str().and_then(sites::site_of)
-    {
-        entry
-            .judged_sites
-            .lock()
-            .expect("judged sites lock")
-            .insert(site);
-    }
     if result.is_ok() {
         last_site(&entry, audit);
     }
@@ -929,9 +928,8 @@ async fn answer(
 }
 
 /// What the gatekeeper judges of a session command before it runs, if
-/// anything: a tab opened or a `goto` on a site the session has not been
-/// judged for,
-/// a plan, and every `eval`, upload and download. A `fill` is judged
+/// anything: a tab opened or a `goto` to a new destination, a plan,
+/// and every `eval`, upload and download. A `fill` is judged
 /// once its suggestion is resolved (`fill`).
 async fn judged_action(
     browsers: &Browsers,
@@ -944,7 +942,7 @@ async fn judged_action(
             let Some(url) = args["url"].as_str() else {
                 return Ok(None);
             };
-            let known = sites::site_of(url).is_some_and(|site| {
+            let known = entry.judgment_key(url).is_some_and(|site| {
                 entry
                     .judged_sites
                     .lock()
@@ -1108,13 +1106,6 @@ async fn open(
     match loaded {
         Ok((mut result, bytes)) => {
             last_site(&entry, audit);
-            if let Some(site) = args["url"].as_str().and_then(sites::site_of) {
-                entry
-                    .judged_sites
-                    .lock()
-                    .expect("judged sites lock")
-                    .insert(site);
-            }
             if let Some(object) = result.as_object_mut() {
                 object.insert("session".into(), json!(id));
                 object.insert("engine".into(), json!(super::engine::named(engine)));
@@ -1151,19 +1142,25 @@ async fn worker(
         return Err(paused());
     }
     let mut session = entry.agent_session().await?;
-    let reply = match session.call_with(call, input).await {
-        Ok(reply) => {
-            if let Some(worker) = reply.audit.as_object() {
-                audit.extend(worker.clone());
-            }
-            Ok(reply)
-        }
-        Err(mut failure) => {
+    let reply = session
+        .call_with(call, input)
+        .await
+        .map_err(|mut failure| {
             take_audit(&mut failure, audit);
-            Err(failure)
-        }
-    };
-    let reply = reply?;
+            failure
+        })?;
+    if let Value::Object(worker) = reply.audit {
+        audit.extend(worker);
+    }
+    if matches!(command, "open" | "goto" | "tab")
+        && let Some(key) = args["url"].as_str().and_then(|url| entry.judgment_key(url))
+    {
+        entry
+            .judged_sites
+            .lock()
+            .expect("judged sites lock")
+            .insert(key);
+    }
     let mut result = reply.result;
     if command == "observe" {
         let inventory = session

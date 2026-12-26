@@ -272,7 +272,7 @@ outside Safari), listing the vault, and writing Gmail drafts
 Starting Safari keeps the display awake and is judged. Cite the owner's
 request with `--intent CHAT/MESSAGE` even for a blank window or when
 Safari is the default engine. The host requires this citation and reads
-the request again to judge each new site you name in that Safari session.
+the request again to judge each new origin (scheme, host and port) you name in Safari.
 
 Everything else is judged, and runs unless the judge clearly finds one of
 three things: it sends the owner's data, files, credentials or secrets
