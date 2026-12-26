@@ -3,6 +3,7 @@
 //! owner's one message, and a stand-in judge answers from what it is
 //! shown: the action's kind, or who is calling. No real message is read.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -249,6 +250,12 @@ impl Host {
         }
     }
 
+    fn login(&self, title: &str, site: &str) -> String {
+        let values = [("username", "morgan@example.com"), ("password", PASSWORD)];
+        let login = super::fills::item(LOGIN, title, &[site], &values);
+        self.browsers.vault.with(|s| s.add(login)).unwrap().item
+    }
+
     /// One command from one of the owner's devices, through its gate.
     async fn device(
         &self,
@@ -492,30 +499,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     assert!(!audit.contains_key("gate"));
     assert_eq!(judge.judged(), asked);
     let login = host.agent("observe", &id, json!({}), None).await.0.unwrap();
-    let add_login = |title: &str, site: &str| {
-        host.browsers
-            .vault
-            .with(|store| {
-                store.add(Item {
-                    id: String::new(),
-                    revision: 0,
-                    sites: vec![site.into()],
-                    other_top_sites: vec![],
-                    raw: Raw::from_labels(
-                        LOGIN,
-                        title,
-                        &[
-                            ("username".into(), "morgan@example.com".into()),
-                            ("password".into(), PASSWORD.into()),
-                        ],
-                    )
-                    .unwrap(),
-                })
-            })
-            .unwrap()
-            .item
-    };
-    let added = add_login("Test site", "shop.example");
+    let added = host.login("Test site", "shop.example");
     let fill = |item: Option<&str>| {
         let mut args = json!({"snapshot": login["snapshot"], "fields": [
             ["username", [find(&login, "textbox", "Email")]],
@@ -554,8 +538,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         );
         assert!(!audit.contains_key("gate"), "{audit:?}");
     }
-    let work = add_login("Test site (work)", "shop.example");
-    add_login("Elsewhere", "elsewhere.example");
+    let work = host.login("Test site (work)", "shop.example");
+    host.login("Elsewhere", "elsewhere.example");
     let several = host
         .agent("fill", &id, fill(None), None)
         .await
@@ -778,28 +762,7 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         .await;
     let page = page.unwrap();
     let id = page["session"].as_str().unwrap().to_string();
-    let login = host
-        .browsers
-        .vault
-        .with(|store| {
-            store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec!["shop.example".into()],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    LOGIN,
-                    "Test site",
-                    &[
-                        ("username".into(), "morgan@example.com".into()),
-                        ("password".into(), PASSWORD.into()),
-                    ],
-                )
-                .unwrap(),
-            })
-        })
-        .unwrap()
-        .item;
+    let login = host.login("Test site", "shop.example");
     let plan = |n: usize, items: &[&str], item: Option<&str>| {
         let mut step = short_step(&format!(
             "fill --item x --field username={} --field password={} --press {}",
@@ -1871,17 +1834,34 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     host.look("close", &id, json!({})).await;
 }
 
+fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
+    fs::write(
+        state.join("host.json"),
+        r#"{"browser_engine":"safari","allow_local_browsing":true}"#,
+    )
+    .unwrap();
+    let mut host = Host::start(state, "http://127.0.0.1", judge);
+    host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
+    host.browsers.screen = Some(true);
+    access(state, true);
+    host
+}
+
+pub(super) fn access(state: &Path, on: bool) {
+    let dir = crate::state::StateDir { path: state.into() };
+    crate::browser::setup::safari(&dir, on).unwrap();
+}
+
 #[tokio::test]
 async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
     let judge = Judge::new(|_| NOT_COVERED);
-    let host = Host::start(dir.path(), "http://127.0.0.1", &judge);
+    let host = safari_host(dir.path(), &judge);
     for (name, args) in [
+        (
+            "auto",
+            json!({"needs":["sign-in"],"url":"https://shop.example"}),
+        ),
         ("safari", json!({})),
         (
             "",
@@ -1893,20 +1873,15 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
         assert_eq!(result.1["judged"]["kind"], "open_safari");
     }
     assert_eq!(judge.last_action()["url"], "https://shop.example");
+    assert!(!dir.path().join("safari-worker.starts").exists());
 }
 
 #[tokio::test]
 async fn safari_judges_each_new_site_in_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
-    std::fs::write(
-        state.join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
     let judge = Judge::new(|_| COVERED);
-    let mut host = Host::start(state, "http://127.0.0.1", &judge);
-    host.browsers.test = Some((super::safari_worker(state), vec![]));
+    let host = safari_host(state, &judge);
     let request = host
         .run(host.agent_citing(None), "open", "safari", json!({}), None)
         .await;
@@ -1916,6 +1891,7 @@ async fn safari_judges_each_new_site_in_the_session() {
     assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
     assert_eq!(judge.last_action()["starts_session"], true);
     let id = page["session"].as_str().unwrap();
+    access(state, false);
     let destination = json!({"url":"http://localhost:8031/path?test=1"});
     let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
     judge.answer(|_| NOT_COVERED);
@@ -1962,4 +1938,79 @@ async fn safari_judges_each_new_site_in_the_session() {
     assert_eq!(judge.judged(), before + 1);
     assert_eq!(calls().matches("localhost").count(), 2);
     host.look("close", id, json!({})).await;
+    for name in ["", "safari"] {
+        let result = host.agent("open", name, json!({}), None).await;
+        assert_eq!(result.0.unwrap_err().code, "not_enabled");
+    }
+}
+
+#[tokio::test]
+async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
+    let (_dir, state) = super::empty_state();
+    crate::browser::engine::tests::fake_install(&state, "cft");
+    let judge = Judge::new(|_| COVERED);
+    let mut host = safari_host(&state, &judge);
+    let log =
+        |suffix: &str| fs::read_to_string(state.join(format!("safari-worker.{suffix}"))).unwrap();
+    let url = "https://shop.example";
+    host.login("Test site", "shop.example");
+    let sign = json!({"url":url,"needs":["sign-in"]});
+    for needs in [json!([]), json!(["unknown"]), json!("sign-in")] {
+        let bad = host
+            .agent("open", "auto", json!({"needs":needs}), None)
+            .await;
+        assert_eq!(bad.0.unwrap_err().code, "bad_arguments");
+    }
+    let open = || host.agent("open", "auto", sign.clone(), None);
+    host.owner.0.lock().unwrap().closed = true;
+    refused(&open().await, "intent_required");
+    host.owner.0.lock().unwrap().closed = false;
+    judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(open().await.0.unwrap_err().code, "gatekeeper_unavailable");
+    judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    let page = open().await.0.unwrap();
+    assert_eq!(page["engine"], "safari");
+    let id = page["session"].as_str().unwrap();
+    assert_eq!(shows(&host, id).await, "Sign in");
+    host.look("close", id, json!({})).await;
+    let retry = json!({"url":url,"needs":["sign-in","fill"]});
+    let managed = host.agent("open", "auto", retry, None).await.0.unwrap();
+    assert_eq!(managed["engine"], "chrome");
+    let id = managed["session"].as_str().unwrap();
+    let fill = json!({"fields":[["username",["e1"]],["password",["e2"]]],"press":"e3"});
+    host.agent("fill", id, fill, None).await.0.unwrap();
+    assert_eq!(shows(&host, id).await, "Morgan order 58391");
+    host.look("close", id, json!({})).await;
+    assert_eq!(log("starts"), "safari\ncft\n");
+    assert_eq!(log("calls"), format!("safari {url}\ncft {url}\n"));
+    let held = open().await.0.unwrap();
+    let busy = open().await.0.unwrap();
+    assert_eq!(busy["engine"], "chrome");
+    for session in [held, busy] {
+        host.look("close", session["session"].as_str().unwrap(), json!({}))
+            .await;
+    }
+    fs::write(state.join("safari-worker.locked"), "").unwrap();
+
+    for (screen, cited, grant, needs) in [
+        (false, true, true, json!(["sign-in"])),
+        (true, false, true, json!(["sign-in"])),
+        (true, true, true, json!(["sign-in", "upload"])),
+        (true, true, true, json!(["downloads"])),
+        (true, true, true, json!(["sign-in"])),
+        (true, true, false, json!(["sign-in"])),
+    ] {
+        host.browsers.screen = Some(screen);
+        access(&state, grant);
+        let caller = host.agent_citing(cited.then_some(fake::CITED));
+        let args = json!({"url":url,"needs":needs});
+        let (page, _) = host.run(caller, "open", "auto", args, None).await;
+        let page = page.unwrap();
+        assert_eq!(page["engine"], "chrome");
+        let id = page["session"].as_str().unwrap();
+        host.look("close", id, json!({})).await;
+    }
+    assert_eq!(log("starts").matches("safari").count(), 3);
+    assert_eq!(log("calls").matches("safari").count(), 2);
+    assert_eq!(log("calls").lines().count(), 10);
 }

@@ -123,7 +123,14 @@ pub(super) struct Caller<'a> {
     pub(super) gate: Option<Gate<'a>>,
 }
 
-impl Caller<'_> {
+impl<'a> Caller<'a> {
+    fn agent_intent(self) -> Option<&'a str> {
+        match self.gate?.caller {
+            crate::gate::Caller::Agent { intent, .. } => intent,
+            _ => None,
+        }
+    }
+
     /// Whose browser profile its sessions run on: the principal its gate
     /// judges (an agent's uid, or the owner), and in the browser's own
     /// tests its key.
@@ -453,11 +460,10 @@ impl Browsers {
             session: Mutex::new(session),
             runtime,
             owner: caller.key.to_string(),
-            safari_intent: match (engine, caller.gate.map(|g| g.caller)) {
-                ("safari", Some(crate::gate::Caller::Agent { intent, .. })) => {
-                    intent.map(str::to_owned)
-                }
-                _ => None,
+            safari_intent: if engine == "safari" {
+                caller.agent_intent().map(str::to_owned)
+            } else {
+                None
             },
             hash: hash_of(&id),
             task: task.map(str::to_string),
@@ -1027,33 +1033,59 @@ async fn open(
         ));
     }
     let url = args["url"].as_str();
-    let engine = if auto || name.is_empty() {
-        let state_dir = browsers.state_dir.clone();
-        tokio::task::spawn_blocking(move || super::engine::default(&state_dir, auto))
-            .await
-            .expect("the engine check does not panic")
-    } else {
-        Ok(super::engine::unnamed(name).ok_or_else(|| {
-            Failure::new(
-                code::bad_arguments,
-                format!(
-                    "no browser engine {name:?}: use chrome, camoufox, safari or terminal-browser"
-                ),
-            )
-        })?)
+    let settings = super::egress::host_settings(&browsers.state_dir)?;
+    let granted = settings["agent_safari"] == true;
+    let mut safari = auto
+        && needs.iter().all(|n| n == "sign-in")
+        && caller.agent_intent().is_some()
+        && browsers.screen()
+        && granted
+        && super::egress::local(&settings, Some("safari"))?;
+    let (engine, id, entry) = loop {
+        let engine = if safari {
+            Ok("safari")
+        } else if auto || name.is_empty() {
+            let state_dir = browsers.state_dir.clone();
+            tokio::task::spawn_blocking(move || super::engine::default(&state_dir, auto))
+                .await
+                .expect("the engine check does not panic")
+        } else {
+            let Some(engine) = super::engine::unnamed(name) else {
+                return Err(Failure::new(
+                    code::bad_arguments,
+                    format!(
+                        "unknown engine {name:?}, use chrome, camoufox, safari or terminal-browser"
+                    ),
+                ));
+            };
+            Ok(engine)
+        };
+        if let Some(url) = url {
+            off_web(browsers, url, engine.as_ref().ok().copied()).await?;
+        }
+        // Record the gate even when no default engine is installed.
+        if let Ok("safari") = engine {
+            if !caller.device && !granted {
+                let setup = "latch browser setup --engine safari --agent-sign-ins on";
+                return Err(Failure::new(
+                    code::not_enabled,
+                    format!("Agent Safari is off. The owner can enable it with {setup}"),
+                ));
+            }
+            let action = judged::safari(browsers, url, true);
+            judged::judge(caller.gate, action, &[], audit).await?;
+        } else if let Some(url) = url {
+            judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
+        }
+        let engine = engine?;
+        match browsers.open(engine, caller, args["task"].as_str()).await {
+            Ok((id, entry)) => break (engine, id, entry),
+            Err(e) if safari && matches!(e.code.as_str(), "screen_locked" | "profile_in_use") => {
+                safari = false
+            }
+            Err(e) => return Err(e),
+        }
     };
-    if let Some(url) = url {
-        off_web(browsers, url, engine.as_ref().ok().copied()).await?;
-    }
-    // Record the gate even when no default engine is installed.
-    if let Ok("safari") = engine {
-        let action = judged::safari(browsers, url, true);
-        judged::judge(caller.gate, action, &[], audit).await?;
-    } else if let Some(url) = url {
-        judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
-    }
-    let engine = engine?;
-    let (id, entry) = browsers.open(engine, caller, args["task"].as_str()).await?;
     entry.note(audit);
     let loaded = worker(browsers, &entry, "open", args, None, audit).await;
     match loaded {
