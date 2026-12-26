@@ -434,7 +434,7 @@ final class VaultEditor {
                 if !field.saved, original?.item.fields.contains(where: { $0.label == field.name }) == true {
                     return "That field already exists."
                 }
-                if !names.insert(field.name).inserted { return "Save only one value per field name at a time." }
+                if !names.insert(field.name).inserted { return "Use distinct names for new fields. Update matching saved fields separately." }
             }
         }
         return nil

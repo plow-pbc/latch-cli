@@ -157,16 +157,16 @@ pub fn open(
 /// phone; and the rest of the kind's fields, for the owner to fill or skip.
 fn fields(kind: &str, given: &Value, ask: &Value) -> Result<Vec<Field>, Failure> {
     let labels = kind_code(kind).map(entry_labels).unwrap_or_default();
-    // A secret is typed on the phone only, never given with the request.
-    let given_secret = given
+    // Only listed, non-secret fields can come prefilled with the request.
+    let refused = given
         .as_object()
         .into_iter()
         .flatten()
-        .find(|(label, _)| labels.iter().any(|(l, secret)| l == label && *secret));
-    if let Some((label, _)) = given_secret {
+        .find(|(label, _)| !labels.iter().any(|(l, secret)| l == label && !secret));
+    if let Some((label, _)) = refused {
         return Err(Failure::new(
             code::secret_in_argv,
-            format!("{label} is secret: it is typed on the phone, never sent with the link"),
+            format!("{label} cannot be prefilled in a phone link"),
         ));
     }
     let mut fields: Vec<Field> = given
@@ -968,25 +968,25 @@ mod tests {
     fn rejected_link_requests_open_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let vault = Vault::new(dir.path().into());
-        for (args, code) in [
-            // A field the kind lacks.
+        let prefilled = |label: &str| {
+            json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
+                   "values": {label: "made-up-pass-90ab"}})
+        };
+        for (args, agent, code) in [
+            (prefilled("password"), false, "secret_in_argv"),
+            (prefilled("custom:PIN"), true, "secret_in_argv"),
             (
                 json!({"kind": "identity", "title": "Me", "ask": ["cvv"]}),
+                false,
                 "bad_item",
             ),
-            // A secret given with the link, by whoever opens it.
-            (
-                json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
-                       "values": {"password": "made-up-pass-90ab"}}),
-                "secret_in_argv",
-            ),
-            // A login with no site.
             (
                 json!({"kind": "login", "title": "Shop", "sites": []}),
+                false,
                 "bad_item",
             ),
         ] {
-            let refused = open(&vault, &here(), &args, false, &mut Map::new()).unwrap_err();
+            let refused = open(&vault, &here(), &args, agent, &mut Map::new()).unwrap_err();
             assert_eq!(refused.code, code, "{args}");
             assert!(!refused.message.contains("made-up-pass-90ab"));
         }
