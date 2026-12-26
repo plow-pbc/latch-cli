@@ -197,17 +197,13 @@ async fn pages_back_from_the_oldest_message_read() {
         assert_eq!(from[0].uid, "msg_cited");
         assert_eq!(from[at].uid, "msg_0");
         let first = format!("GET /v1/chats/{CHAT}/messages?limit=100&format=text_decorations");
-        let cursors = if at == 99 {
-            vec!["msg_cited"]
-        } else {
-            vec!["msg_99", "msg_199"]
-        };
+        let page = |id| format!("{first}&starting_after={id}");
         let mut expected = vec![first.clone()];
-        expected.extend(
-            cursors
-                .iter()
-                .map(|id| format!("{first}&starting_after={id}")),
-        );
+        if at == 99 {
+            expected.push(page("msg_cited"));
+        } else {
+            expected.extend([page("msg_99"), page("msg_199")]);
+        }
         assert_eq!(pages(&plow), expected);
     }
 }

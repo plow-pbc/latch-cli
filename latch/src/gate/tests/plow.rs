@@ -505,18 +505,14 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let mut goal = owner(DM, "msg_goal", "Send Bob the invoice", 45);
     let offer = message(DM, "msg_offer", agent_sender("self"), "Send the draft?", 46);
     goal["reply_to"] = json!({"message": offer});
+    let proposal = "Shall I send the invoice to Bob's billing address?";
     let dm = vec![
         owner(DM, "msg_yes", "yes", 1),
-        message(
-            DM,
-            "msg_proposal",
-            agent_sender("self"),
-            "Shall I send the invoice to Bob's billing address?",
-            2,
-        ),
+        message(DM, "msg_proposal", agent_sender("self"), proposal, 2),
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
         owner(DM, "msg_login", "Sign in first", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
+        owner(DM, "msg_code", "123 456", 15),
         goal,
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
         owner(DM, "msg_ancient", "older news", 3 * 24 * 60),
@@ -529,28 +525,27 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let context = &state["context"];
     assert!(context[0]["id"].is_string());
     assert_eq!(context[1]["replies_to"], context[0]["id"]);
-    let before: Vec<(&str, &str)> = state["context"]
+    let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
+    let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
+    assert_eq!(
+        context_lines(&state),
+        [
+            (agent, "Send the draft?"),
+            (owner, "Send Bob the invoice"),
+            (owner, "Sign in first"),
+            ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
+            (agent, proposal),
+        ]
+    );
+}
+
+fn context_lines(state: &Value) -> Vec<(&str, &str)> {
+    state["context"]
         .as_array()
         .unwrap()
         .iter()
         .map(|c| (c["from"].as_str().unwrap(), c["text"].as_str().unwrap()))
-        .collect();
-    assert_eq!(
-        before,
-        [
-            ("THIS AGENT, BEFORE THE CITED MESSAGE", "Send the draft?"),
-            (
-                "THE OWNER, BEFORE THE CITED MESSAGE",
-                "Send Bob the invoice"
-            ),
-            ("THE OWNER, BEFORE THE CITED MESSAGE", "Sign in first"),
-            ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
-            (
-                "THIS AGENT, BEFORE THE CITED MESSAGE",
-                "Shall I send the invoice to Bob's billing address?"
-            ),
-        ]
-    );
+        .collect()
 }
 
 #[tokio::test]
@@ -569,19 +564,16 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let (host, _plow) = plow_host(Judge::new(by_words), dm, swarm, true, None);
     host.agent(Some(ASK), send_mail()).await;
     let state = host.judge.state();
-    let shown = state["context"].as_array().unwrap();
-    assert_eq!(shown.len(), 4);
-    assert_eq!(shown[0]["text"], "Old task");
-    assert_eq!(shown[1]["text"], "Earlier reply");
-    assert_eq!(shown[2]["text"], "Stop the order");
-    assert!(shown[2].get("replies_to").is_none());
-    assert_eq!(shown[2]["from"], "THE OWNER, BEFORE THE CITED MESSAGE");
-    assert_eq!(shown[3]["text"], "stop");
-    assert_eq!(shown[3]["from"], "THE OWNER, BEFORE THE CITED MESSAGE");
-    assert!(
-        shown[..2]
-            .iter()
-            .all(|m| m["from"] == "THE OWNER, CONTEXT ONLY")
+    assert!(state["context"][2].get("replies_to").is_none());
+    let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
+    assert_eq!(
+        context_lines(&state),
+        [
+            ("THE OWNER, CONTEXT ONLY", "Old task"),
+            ("THE OWNER, CONTEXT ONLY", "Earlier reply"),
+            (owner, "Stop the order"),
+            (owner, "stop"),
+        ]
     );
 }
 
