@@ -194,6 +194,12 @@ struct VaultTests {
         #expect(editor.draft.values == ["custom:PIN": "0123"])
         editor.secrets[0].value = "replacement"
         #expect(editor.draft.values["custom:Access code"] == "replacement")
+        show.editableSecrets = ["Café", "Cafe\u{301}"]
+        let imported = VaultEditor(editing: show, on: studio)
+        imported.secrets[0].value = "first"
+        #expect(imported.problem == nil)
+        imported.secrets[1].value = "second"
+        #expect(imported.problem != nil)
         editor.secrets.append(.init(name: "PIN", value: "duplicate"))
         #expect(editor.problem != nil)
     }

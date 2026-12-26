@@ -2779,7 +2779,11 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
             .await;
         if page == "?beacon" || label == "PIN" {
             assert_eq!(filled.unwrap_err().code, "get_form");
-            assert_eq!(beacons(pages).1, 0);
+            if page == "?paged" {
+                assert_eq!(beacons(pages).0, before);
+            } else {
+                assert_eq!(beacons(pages).1, 0);
+            }
             continue;
         }
         let answer = h.text().await;

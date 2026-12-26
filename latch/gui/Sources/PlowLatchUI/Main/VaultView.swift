@@ -426,12 +426,15 @@ final class VaultEditor {
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a title." }
         if kind == .login, Self.split(sites).isEmpty { return "A login needs its website, or it can never be filled." }
         if kind == .login {
-            var names = Set(original?.item.fields.map(\.label) ?? [])
-            for field in secrets where !field.saved {
+            var names = Set<String>()
+            for field in secrets where !field.saved || !field.value.isEmpty {
                 if field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || field.value.isEmpty {
                     return "Give each custom field a name and a secret value."
                 }
-                if !names.insert(field.name).inserted { return "Choose a different name for each field." }
+                if !field.saved, original?.item.fields.contains(where: { $0.label == field.name }) == true {
+                    return "That field already exists."
+                }
+                if !names.insert(field.name).inserted { return "Save only one value per field name at a time." }
             }
         }
         return nil
