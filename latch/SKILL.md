@@ -119,7 +119,7 @@ then read each account's `status` too.
 ## Signing in
 
 Only the Mac owner can let all trusted agents use their Safari sign-ins.
-They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`.
+They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
 Describe the whole task at open. The host chooses signed-in Safari when
 eligible for `--needs sign-in` with the original citation. Include `upload`,
 `downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).

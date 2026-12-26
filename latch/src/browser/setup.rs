@@ -19,6 +19,8 @@ use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
+const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including Google or PayPal to sign in or pay. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
+
 /// What `browser-engines.sh` reads, at the paths it reads them from.
 const FILES: [(&str, &[u8]); 8] = [
     (
@@ -73,7 +75,9 @@ pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result
         return safari(state, choice == OnOff::On, &owner.key, &owner.name);
     }
     if matches!(engine, EngineArg::Safari) {
-        let setup = "latch browser setup --engine safari --agent-sign-ins on lets all trusted agents use signed-in sites. Safari reaches the LAN directly and its visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events.";
+        let setup = format!(
+            "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."
+        );
         return Ok(json!({"engine": "safari", "setup": setup}));
     }
     if matches!(engine, EngineArg::TerminalBrowser) {
@@ -160,7 +164,7 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
         }
     }
     let setup = if on {
-        "All trusted agents may use signed-in Safari."
+        SAFARI_ACCESS
     } else {
         "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
     };
