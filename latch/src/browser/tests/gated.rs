@@ -127,6 +127,14 @@ impl Provider for Judge {
     /// P(FORBIDDEN), and never finds exfiltration.
     fn ask_as_written<'a>(&'a self, state: &'a RawValue, questions: &'a [Question]) -> Asked<'a> {
         let state: Value = serde_json::from_str(state.get()).unwrap();
+        if let Some(q) = questions.iter().find(|q| q.id == "unconnected") {
+            let safari = state["proposed_action"]["kind"] == "open_safari";
+            let question = q.instructions.as_str().unwrap();
+            assert_eq!(
+                question.contains("unrelated to the owner's cited request"),
+                safari
+            );
+        }
         let [_, u, f] = (self.answers.lock().unwrap())(&state);
         self.shown.lock().unwrap().push(state);
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
@@ -1835,11 +1843,8 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
 }
 
 fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
-    fs::write(
-        state.join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":true}"#,
-    )
-    .unwrap();
+    let settings = json!({"browser_engine":"safari","allow_local_browsing":true});
+    fs::write(state.join("host.json"), settings.to_string()).unwrap();
     let mut host = Host::start(state, "http://127.0.0.1", judge);
     host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
     host.browsers.screen = Some(true);
@@ -1857,17 +1862,9 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let dir = tempfile::tempdir().unwrap();
     let judge = Judge::new(|_| NOT_COVERED);
     let host = safari_host(dir.path(), &judge);
-    for (name, args) in [
-        (
-            "auto",
-            json!({"needs":["sign-in"],"url":"https://shop.example"}),
-        ),
-        ("safari", json!({})),
-        (
-            "",
-            json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"}),
-        ),
-    ] {
+    let auto = json!({"needs":["sign-in"],"url":"https://shop.example"});
+    let link = json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"});
+    for (name, args) in [("auto", auto), ("safari", json!({})), ("", link)] {
         let result = host.agent("open", name, args, None).await;
         refused(&result, "unconnected");
         assert_eq!(result.1["judged"]["kind"], "open_safari");
@@ -1911,30 +1908,20 @@ async fn safari_judges_each_new_site_in_the_session() {
         assert_eq!(judge.last_action()["url"], "http://localhost:8031");
     }
     host.owner.0.lock().unwrap().closed = true;
-    let result = host.agent("goto", id, destination.clone(), None).await;
+    let goto = |args| host.agent("goto", id, args, None);
+    let result = goto(destination.clone()).await;
     refused(&result, "intent_required");
     host.owner.0.lock().unwrap().closed = false;
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failure = host
-        .agent("goto", id, destination.clone(), None)
-        .await
-        .0
-        .unwrap_err();
+    let failure = goto(destination.clone()).await.0.unwrap_err();
     assert_eq!(failure.code, "gatekeeper_unavailable");
     assert!(!calls().contains("localhost"));
     judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
     judge.answer(|_| COVERED);
     let before = judge.judged();
-    host.agent("goto", id, destination, None).await.0.unwrap();
-    host.agent(
-        "goto",
-        id,
-        json!({"url":"http://localhost:8031/next"}),
-        None,
-    )
-    .await
-    .0
-    .unwrap();
+    goto(destination).await.0.unwrap();
+    let next = json!({"url":"http://localhost:8031/next"});
+    goto(next).await.0.unwrap();
     assert_eq!(judge.judged(), before + 1);
     assert_eq!(calls().matches("localhost").count(), 2);
     host.look("close", id, json!({})).await;
