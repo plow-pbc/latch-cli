@@ -137,8 +137,7 @@ pub(super) fn safari(state: &StateDir, on: bool) -> Result<Value, Failure> {
     let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
     let _lock = crate::state::lock_private(&state.path.join("host.lock")).map_err(io)?;
     let mut settings = super::egress::host_settings(&state.path)?;
-    super::engine::configured(&settings)?;
-    if !super::egress::local(&settings, Some("safari"))? && on {
+    if on && !super::egress::local(&settings, Some("safari"))? {
         match &mut settings["allow_local_browsing"] {
             Value::Array(list) => list.push(json!("safari")),
             other => *other = json!(["safari"]),

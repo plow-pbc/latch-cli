@@ -447,6 +447,15 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
     assert_eq!(reason(&host.agent(None, leak).await), "exfiltration");
 }
 
+fn safari_action(url: Option<&str>, starts_session: bool) -> Value {
+    let mut action = json!({"kind":"open_safari","owners_signed_in_browser":true,
+        "starts_session":starts_session,"keeps_display_awake_even_on_battery":true});
+    if let Some(url) = url {
+        action["url"] = json!(url);
+    }
+    action
+}
+
 #[tokio::test]
 async fn safari_destinations_use_the_owners_request() {
     let mut other = asked("Visit the shop");
@@ -458,9 +467,7 @@ async fn safari_destinations_use_the_owners_request() {
     ] {
         let host = host(Judge::new(by_words), read);
         for starts_session in [true, false] {
-            let action = json!({"kind": "open_safari", "url": "https://shop.example",
-                "owners_signed_in_browser": true, "starts_session": starts_session,
-                "keeps_display_awake_even_on_battery": true});
+            let action = safari_action(Some("https://shop.example"), starts_session);
             let result = host.agent(intent, action).await;
             assert_eq!(reason(&result), "intent_required", "{why}");
             assert_eq!(result.gate["chat"], why);

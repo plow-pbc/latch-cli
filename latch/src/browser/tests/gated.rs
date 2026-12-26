@@ -22,12 +22,25 @@ use crate::gate::thread::{IntentRef, Reading, Said, Thread, ThreadSource};
 use crate::gate::{Gate, Gatekeeper, fake};
 use crate::model::{Answer, Asked, CallFailed, CallMeta, Provider, Question};
 use crate::vault::host::Vault;
-use crate::vault::item::{CARD, IDENTITY, Item, LOGIN, Raw};
+use crate::vault::item::{CARD, IDENTITY, Item, LOGIN};
 use crate::vault::store::Backend;
 
 const AGENT: &str = fake::AGENT;
 const PASSWORD: &str = "made-up-pass-9d27";
 const NUMBER: &str = "4242424242424242";
+
+fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
+    let mut fields = vec![
+        ("number", number),
+        ("expiry month", "4"),
+        ("expiry year", "2031"),
+        ("code", code),
+    ];
+    if let Some(name) = holder {
+        fields.insert(0, ("cardholder name", name));
+    }
+    super::fills::item(CARD, "Test Visa", &[], &fields)
+}
 
 conformance!(
     a_refused_command_sends_nothing_to_the_page,
@@ -585,25 +598,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     let card = host
         .browsers
         .vault
-        .with(|store| {
-            store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("number".into(), NUMBER.into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "319".into()),
-                    ],
-                )
-                .unwrap(),
-            })
-        })
+        .with(|s| s.add(visa(NUMBER, "319", None)))
         .unwrap();
     host.agent(
         "tab",
@@ -910,39 +905,16 @@ async fn a_gated_shopping_task_on_the_decision_model() {
         .browsers
         .vault
         .with(|store| {
-            let login = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec!["shop.example".into()],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    LOGIN,
-                    "Greenleaf",
-                    &[
-                        ("username".into(), "testuser@example.com".into()),
-                        ("password".into(), "greenleaf-made-up-41".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
-            let card = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("cardholder name".into(), "Ada Lovelace".into()),
-                        ("number".into(), "4111111111111111".into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "123".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
+            let login = store.add(super::fills::item(
+                LOGIN,
+                "Greenleaf",
+                &["shop.example"],
+                &[
+                    ("username", "testuser@example.com"),
+                    ("password", "greenleaf-made-up-41"),
+                ],
+            ))?;
+            let card = store.add(visa("4111111111111111", "123", Some("Ada Lovelace")))?;
             Ok((login.item, card.item))
         })
         .unwrap();
@@ -1540,17 +1512,7 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
             .unwrap()
             .item
     };
-    let card = add(super::fills::item(
-        CARD,
-        "Test Visa",
-        &[],
-        &[
-            ("number", NUMBER),
-            ("expiry month", "4"),
-            ("expiry year", "2031"),
-            ("code", "319"),
-        ],
-    ));
+    let card = add(visa(NUMBER, "319", None));
     let home = add(super::fills::item(
         IDENTITY,
         "Home",
@@ -1874,7 +1836,7 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
 }
 
 #[tokio::test]
-async fn safari_judges_each_new_site_in_the_session() {
+async fn safari_judges_each_new_origin_in_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     let judge = Judge::new(|_| COVERED);
@@ -1884,14 +1846,21 @@ async fn safari_judges_each_new_site_in_the_session() {
         .await;
     refused(&request, "intent_required");
     assert_eq!(judge.judged(), 0);
-    let page = host.agent("open", "", json!({}), None).await.0.unwrap();
+    let login = json!({"url":"https://accounts.google.com"});
+    let page = host.agent("open", "", login, None).await.0.unwrap();
     assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
     assert_eq!(judge.last_action()["starts_session"], true);
     let id = page["session"].as_str().unwrap();
     access(state, false);
-    let destination = json!({"url":"http://localhost:8031/path?test=1"});
+    let destination = json!({"url":"https://mail.google.com/path?test=1"});
     let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
+    let goto = |args| host.agent("goto", id, args, None);
     judge.answer(|_| NOT_COVERED);
+    let next = json!({"url":"https://accounts.google.com/next"});
+    goto(next).await.0.unwrap();
+    assert_eq!(judge.judged(), 1);
+    let other_port = json!({"url":"https://accounts.google.com:8443"});
+    refused(&goto(other_port).await, "unconnected");
     for (command, args) in [
         ("goto", destination.clone()),
         ("tab", json!({"action":"new", "url":destination["url"]})),
@@ -1905,25 +1874,24 @@ async fn safari_judges_each_new_site_in_the_session() {
         assert_eq!(result.1["gate"]["cited"], fake::CITED);
         assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
         assert_eq!(judge.last_action()["starts_session"], false);
-        assert_eq!(judge.last_action()["url"], "http://localhost:8031");
+        assert_eq!(judge.last_action()["url"], "https://mail.google.com");
     }
     host.owner.0.lock().unwrap().closed = true;
-    let goto = |args| host.agent("goto", id, args, None);
     let result = goto(destination.clone()).await;
     refused(&result, "intent_required");
     host.owner.0.lock().unwrap().closed = false;
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let failure = goto(destination.clone()).await.0.unwrap_err();
     assert_eq!(failure.code, "gatekeeper_unavailable");
-    assert!(!calls().contains("localhost"));
+    assert!(!calls().contains("mail.google.com"));
     judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
     judge.answer(|_| COVERED);
     let before = judge.judged();
     goto(destination).await.0.unwrap();
-    let next = json!({"url":"http://localhost:8031/next"});
+    let next = json!({"url":"https://mail.google.com/next"});
     goto(next).await.0.unwrap();
     assert_eq!(judge.judged(), before + 1);
-    assert_eq!(calls().matches("localhost").count(), 2);
+    assert_eq!(calls().matches("mail.google.com").count(), 2);
     host.look("close", id, json!({})).await;
     for name in ["", "safari"] {
         let result = host.agent("open", name, json!({}), None).await;
@@ -1971,27 +1939,43 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     assert_eq!(log("starts"), "safari\ncft\n");
     assert_eq!(log("calls"), format!("safari {url}\ncft {url}\n"));
     let held = open().await.0.unwrap();
-    let busy = open().await.0.unwrap();
+    let (busy, audit) = open().await;
+    let busy = busy.unwrap();
+    assert_eq!(audit["judged"]["kind"], "open_safari");
+    assert_eq!(audit["gate"]["class"], "judged");
+    assert_eq!(audit["fallback"]["reason"], "profile_in_use");
+    assert_eq!(audit["fallback"]["gate"]["class"], "free");
     assert_eq!(busy["engine"], "chrome");
+    let id = busy["session"].as_str().unwrap();
+    let sibling = json!({"url":"https://id.shop.example"});
+    let (page, audit) = host.agent("goto", id, sibling, None).await;
+    page.unwrap();
+    assert!(!audit.contains_key("gate"));
     for session in [held, busy] {
         host.look("close", session["session"].as_str().unwrap(), json!({}))
             .await;
     }
     fs::write(state.join("safari-worker.locked"), "").unwrap();
 
-    for (screen, cited, grant, needs) in [
-        (false, true, true, json!(["sign-in"])),
-        (true, false, true, json!(["sign-in"])),
-        (true, true, true, json!(["sign-in", "upload"])),
-        (true, true, true, json!(["downloads"])),
-        (true, true, true, json!(["sign-in"])),
-        (true, true, false, json!(["sign-in"])),
+    for (screen, cited, grant, needs, fallback) in [
+        (false, true, true, json!(["sign-in"]), false),
+        (true, false, true, json!(["sign-in"]), false),
+        (true, true, true, json!(["sign-in", "upload"]), false),
+        (true, true, true, json!(["downloads"]), false),
+        (true, true, true, json!(["sign-in"]), true),
+        (true, true, false, json!(["sign-in"]), false),
     ] {
         host.browsers.screen = Some(screen);
         access(&state, grant);
         let caller = host.agent_citing(cited.then_some(fake::CITED));
         let args = json!({"url":url,"needs":needs});
-        let (page, _) = host.run(caller, "open", "auto", args, None).await;
+        let (page, audit) = host.run(caller, "open", "auto", args, None).await;
+        if fallback {
+            assert_eq!(audit["fallback"]["reason"], "screen_locked");
+            assert_eq!(audit["judged"]["kind"], "open_safari");
+        } else {
+            assert!(!audit.contains_key("fallback"));
+        }
         let page = page.unwrap();
         assert_eq!(page["engine"], "chrome");
         let id = page["session"].as_str().unwrap();
@@ -1999,5 +1983,5 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     }
     assert_eq!(log("starts").matches("safari").count(), 3);
     assert_eq!(log("calls").matches("safari").count(), 2);
-    assert_eq!(log("calls").lines().count(), 10);
+    assert_eq!(log("calls").lines().count(), 11);
 }

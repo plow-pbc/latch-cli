@@ -178,9 +178,9 @@ pub(super) struct Entry {
     pub(super) confirmations: std::sync::Mutex<Vec<super::steps::Confirmation>>,
     /// The owner has the session (`handoff`): its other calls wait outside.
     handing: std::sync::atomic::AtomicBool,
-    /// Re-read the opening request for each new Safari site.
+    /// Re-read the opening request for each new Safari origin.
     safari_intent: Option<String>,
-    /// The sites the gatekeeper let this session go to.
+    /// Approved Safari origins or, for managed browsers, registrable sites.
     judged_sites: std::sync::Mutex<HashSet<String>>,
     /// The checkout an allowed card fill opened (`judged::Checkout`).
     pub(super) checkout: std::sync::Mutex<Option<judged::Checkout>>,
@@ -204,6 +204,15 @@ impl Drop for InUse {
 }
 
 impl Entry {
+    fn judgment_key(&self, url: &str) -> Option<String> {
+        if self.runtime.ready["engine"] == "safari" {
+            let url = url::Url::parse(url).ok()?;
+            url.has_host().then(|| url.origin().ascii_serialization())
+        } else {
+            sites::site_of(url)
+        }
+    }
+
     /// The session's part of a call's audit record: its id hash, its task
     /// label and its engine.
     fn note(&self, audit: &mut Map<String, Value>) {
@@ -871,7 +880,8 @@ async fn answer(
     if matches!(command, "goto" | "tab")
         && let Some(url) = args["url"].as_str()
     {
-        off_web(browsers, url, entry.runtime.ready["engine"].as_str()).await?;
+        let settings = super::egress::host_settings(&browsers.state_dir)?;
+        off_web(&settings, url, entry.runtime.ready["engine"].as_str()).await?;
     }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
@@ -911,16 +921,6 @@ async fn answer(
             .map(|result| (result, None)),
         _ => worker(browsers, &entry, command, args, input, audit).await,
     };
-    if matches!(command, "tab" | "goto")
-        && result.is_ok()
-        && let Some(site) = args["url"].as_str().and_then(sites::site_of)
-    {
-        entry
-            .judged_sites
-            .lock()
-            .expect("judged sites lock")
-            .insert(site);
-    }
     if result.is_ok() {
         last_site(&entry, audit);
     }
@@ -928,9 +928,8 @@ async fn answer(
 }
 
 /// What the gatekeeper judges of a session command before it runs, if
-/// anything: a tab opened or a `goto` on a site the session has not been
-/// judged for,
-/// a plan, and every `eval`, upload and download. A `fill` is judged
+/// anything: a tab opened or a `goto` to a new destination, a plan,
+/// and every `eval`, upload and download. A `fill` is judged
 /// once its suggestion is resolved (`fill`).
 async fn judged_action(
     browsers: &Browsers,
@@ -943,7 +942,7 @@ async fn judged_action(
             let Some(url) = args["url"].as_str() else {
                 return Ok(None);
             };
-            let known = sites::site_of(url).is_some_and(|site| {
+            let known = entry.judgment_key(url).is_some_and(|site| {
                 entry
                     .judged_sites
                     .lock()
@@ -1006,8 +1005,8 @@ async fn judged_action(
 /// or a local address the owner has not allowed `engine`, or any engine
 /// when it is not known yet) before a session, an engine or the
 /// gatekeeper is involved. The worker checks it again, for its own engine.
-async fn off_web(browsers: &Browsers, url: &str, engine: Option<&str>) -> Result<(), Failure> {
-    let local = super::egress::local_allowed(&browsers.state_dir, engine)?;
+async fn off_web(settings: &Value, url: &str, engine: Option<&str>) -> Result<(), Failure> {
+    let local = super::egress::local(settings, engine)?;
     let url = url.to_string();
     tokio::task::spawn_blocking(move || super::egress::requested(&url, local))
         .await
@@ -1041,14 +1040,21 @@ async fn open(
         && browsers.screen()
         && granted
         && super::egress::local(&settings, Some("safari"))?;
+    let mut check = &mut *audit;
     let (engine, id, entry) = loop {
         let engine = if safari {
             Ok("safari")
         } else if auto || name.is_empty() {
-            let state_dir = browsers.state_dir.clone();
-            tokio::task::spawn_blocking(move || super::engine::default(&state_dir, auto))
-                .await
-                .expect("the engine check does not panic")
+            match super::engine::configured(&settings) {
+                Ok(Some(engine)) if !auto || matches!(engine, "camoufox" | "cft") => Ok(engine),
+                Err(err) => Err(err),
+                _ => {
+                    let dir = browsers.state_dir.clone();
+                    tokio::task::spawn_blocking(move || super::engine::default(&dir))
+                        .await
+                        .expect("the engine check does not panic")
+                }
+            }
         } else {
             let Some(engine) = super::engine::unnamed(name) else {
                 return Err(Failure::new(
@@ -1061,7 +1067,7 @@ async fn open(
             Ok(engine)
         };
         if let Some(url) = url {
-            off_web(browsers, url, engine.as_ref().ok().copied()).await?;
+            off_web(&settings, url, engine.as_ref().ok().copied()).await?;
         }
         // Record the gate even when no default engine is installed.
         if let Ok("safari") = engine {
@@ -1073,14 +1079,23 @@ async fn open(
                 ));
             }
             let action = judged::safari(browsers, url, true);
-            judged::judge(caller.gate, action, &[], audit).await?;
+            judged::judge(caller.gate, action, &[], check).await?;
         } else if let Some(url) = url {
-            judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
+            judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }
         let engine = engine?;
         match browsers.open(engine, caller, args["task"].as_str()).await {
             Ok((id, entry)) => break (engine, id, entry),
-            Err(e) if safari && matches!(e.code.as_str(), "screen_locked" | "profile_in_use") => {
+            Err(e)
+                if safari
+                    && (e.code == code::screen_locked.name
+                        || e.code == code::profile_in_use.name) =>
+            {
+                check = check
+                    .entry("fallback")
+                    .or_insert_with(|| json!({"reason":e.code}))
+                    .as_object_mut()
+                    .unwrap();
                 safari = false
             }
             Err(e) => return Err(e),
@@ -1091,13 +1106,6 @@ async fn open(
     match loaded {
         Ok((mut result, bytes)) => {
             last_site(&entry, audit);
-            if let Some(site) = args["url"].as_str().and_then(sites::site_of) {
-                entry
-                    .judged_sites
-                    .lock()
-                    .expect("judged sites lock")
-                    .insert(site);
-            }
             if let Some(object) = result.as_object_mut() {
                 object.insert("session".into(), json!(id));
                 object.insert("engine".into(), json!(super::engine::named(engine)));
@@ -1134,19 +1142,25 @@ async fn worker(
         return Err(paused());
     }
     let mut session = entry.agent_session().await?;
-    let reply = match session.call_with(call, input).await {
-        Ok(reply) => {
-            if let Some(worker) = reply.audit.as_object() {
-                audit.extend(worker.clone());
-            }
-            Ok(reply)
-        }
-        Err(mut failure) => {
+    let reply = session
+        .call_with(call, input)
+        .await
+        .map_err(|mut failure| {
             take_audit(&mut failure, audit);
-            Err(failure)
-        }
-    };
-    let reply = reply?;
+            failure
+        })?;
+    if let Value::Object(worker) = reply.audit {
+        audit.extend(worker);
+    }
+    if matches!(command, "open" | "goto" | "tab")
+        && let Some(key) = args["url"].as_str().and_then(|url| entry.judgment_key(url))
+    {
+        entry
+            .judged_sites
+            .lock()
+            .expect("judged sites lock")
+            .insert(key);
+    }
     let mut result = reply.result;
     if command == "observe" {
         let inventory = session

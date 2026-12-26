@@ -3087,7 +3087,7 @@ values, text = {}, "Sign in"
 for line in sys.stdin:
     call = json.loads(line)
     op = call["op"]
-    if op == "open":
+    if op in ("open", "tab"):
         with open(worker+".calls","a") as log: print(engine,call.get("url"),file=log)
     result = dict(url=origin,text=text)
     if op == "prepare_fill":
