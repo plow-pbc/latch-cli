@@ -22,9 +22,8 @@
 //! A citation that is missing, unreadable, not the owner's, in a room they
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
-//! and `denied` alone, and `unconnected` is not asked. One exception: a
-//! new login (`vault.create`) makes an account in the owner's name, so
-//! without a conversation it is refused (`intent_required`) unasked.
+//! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
+//! Safari or a new site in it require the owner's request.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -405,9 +404,19 @@ impl Gatekeeper {
             "not_shared" if plow => "intent_not_found",
             _ => unread,
         });
-        // A new account is made in the owner's name: only on their own ask.
-        if unread.is_some() && shown["operation"] == "vault.create" {
-            let mut failure = denied("intent_required", CREATE_UNASKED.into());
+        let safari = shown["kind"] == "open_safari";
+        if unread.is_some() && (safari || shown["operation"] == "vault.create") {
+            let message = if safari {
+                "Safari needs the owner's request."
+            } else {
+                CREATE_UNASKED
+            };
+            let mut failure = denied("intent_required", message.into());
+            if safari {
+                failure.next = Some(
+                    "Open Safari with --intent CHAT/MESSAGE citing the owner's request.".into(),
+                );
+            }
             failure.details["chat"] = json!(told);
             return Err(failure);
         }

@@ -171,6 +171,8 @@ pub(super) struct Entry {
     pub(super) confirmations: std::sync::Mutex<Vec<super::steps::Confirmation>>,
     /// The owner has the session (`handoff`): its other calls wait outside.
     handing: std::sync::atomic::AtomicBool,
+    /// Re-read the opening request for each new Safari site.
+    safari_intent: Option<String>,
     /// The sites the gatekeeper let this session go to.
     judged_sites: std::sync::Mutex<HashSet<String>>,
     /// The checkout an allowed card fill opened (`judged::Checkout`).
@@ -400,14 +402,13 @@ impl Browsers {
     }
 
     /// A new session on `engine` (`cft` or `camoufox`) for `caller`, in a
-    /// runtime of its own on `principal`'s profile for the engine, unless a
+    /// runtime of its own on the caller's profile for the engine, unless a
     /// session already runs on it. Answers the session's id, its only copy
     /// outside this map, and the session.
     pub(super) async fn open(
         &self,
         engine: &str,
-        caller: &str,
-        principal: &str,
+        caller: Caller<'_>,
         task: Option<&str>,
     ) -> Result<(String, Arc<Entry>), Failure> {
         // A session that idled out leaves its profile now, not at the sweep.
@@ -419,7 +420,7 @@ impl Browsers {
             terminal_browser::ENGINE => (None, None),
             _ => {
                 // Made only once the engine checks out (`start`).
-                let profile = super::profile::of(&self.state_dir, principal, engine)?;
+                let profile = super::profile::of(&self.state_dir, &caller.principal(), engine)?;
                 (Some(profile.clone()), Some(profile))
             }
         };
@@ -444,14 +445,20 @@ impl Browsers {
         let runtime = Arc::new(started?);
         let session = Session::new(runtime.clone());
         let id = format!("s{}", letters(&rand::random::<[u8; 16]>()));
-        if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller) {
+        if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller.key) {
             let _ = close_runtime(&runtime).await;
             return Err(failure);
         }
         let entry = Arc::new(Entry {
             session: Mutex::new(session),
             runtime,
-            owner: caller.to_string(),
+            owner: caller.key.to_string(),
+            safari_intent: match (engine, caller.gate.map(|g| g.caller)) {
+                ("safari", Some(crate::gate::Caller::Agent { intent, .. })) => {
+                    intent.map(str::to_owned)
+                }
+                _ => None,
+            },
             hash: hash_of(&id),
             task: task.map(str::to_string),
             seen: std::sync::Mutex::new((Instant::now(), None)),
@@ -869,10 +876,15 @@ async fn answer(
         }
         _ => args,
     };
-    if caller.gate.is_some()
+    if let Some(mut gate) = caller.gate
         && let Some(action) = judged_action(browsers, &entry, command, args).await?
     {
-        judged::judge(caller.gate, action, &entry.filled(), audit).await?;
+        if matches!(action, judged::Action::OpenSafari { .. })
+            && let crate::gate::Caller::Agent { intent, .. } = &mut gate.caller
+        {
+            *intent = entry.safari_intent.as_deref();
+        }
+        judged::judge(Some(gate), action, &entry.filled(), audit).await?;
     }
     let result = match command {
         "close" => browsers.close(name, key).await.map(|closed| (closed, None)),
@@ -935,7 +947,11 @@ async fn judged_action(
             if known {
                 return Ok(None);
             }
-            judged::open_site(browsers, url)
+            if entry.runtime.ready["engine"] == "safari" {
+                judged::safari(browsers, Some(url), false)
+            } else {
+                judged::open_site(browsers, url)
+            }
         }
         "do" => {
             // A malformed plan is refused before anything runs: there is
@@ -1028,23 +1044,13 @@ async fn open(
     };
     // Record the gate even when no default engine is installed.
     if let Ok("safari") = engine {
-        let action = judged::Action::OpenSafari {
-            url: url.map(|url| browsers.origin_as(&super::core::audited(url))),
-            keeps_display_awake_even_on_battery: true,
-        };
+        let action = judged::safari(browsers, url, true);
         judged::judge(caller.gate, action, &[], audit).await?;
     } else if let Some(url) = url {
         judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
     }
     let engine = engine?;
-    let (id, entry) = browsers
-        .open(
-            engine,
-            caller.key,
-            &caller.principal(),
-            args["task"].as_str(),
-        )
-        .await?;
+    let (id, entry) = browsers.open(engine, caller, args["task"].as_str()).await?;
     entry.note(audit);
     let loaded = worker(browsers, &entry, "open", args, None, audit).await;
     match loaded {

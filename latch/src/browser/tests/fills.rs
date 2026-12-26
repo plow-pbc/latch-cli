@@ -414,7 +414,7 @@ struct Harness {
 impl Harness {
     async fn start(browsers: Browsers, engine: &str) -> Harness {
         let browsers = Arc::new(browsers);
-        let (id, entry) = browsers.open(engine, CALLER, CALLER, None).await.unwrap();
+        let (id, entry) = browsers.open(engine, CALLER.into(), None).await.unwrap();
         Harness {
             browsers,
             engine: engine.to_string(),
@@ -431,7 +431,7 @@ impl Harness {
         self.browsers.settled().await;
         let (id, entry) = self
             .browsers
-            .open(&self.engine, CALLER, CALLER, None)
+            .open(&self.engine, CALLER.into(), None)
             .await
             .unwrap();
         self.id = id;
