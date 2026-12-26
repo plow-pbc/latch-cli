@@ -9,8 +9,9 @@
 //! never the owner's. The judge is shown the cited message, the owner's
 //! later messages, and others' later messages as context (the past day's,
 //! newest `WINDOW_MESSAGES`), plus the owner's messages from the past day
-//! among the `chat::EARLIER` preceding messages. Pinned are the last three
-//! messages before the citation from that day, whoever sent them, and
+//! among the `chat::EARLIER` preceding messages and what they answer.
+//! Pinned are the last three messages before the citation from that day,
+//! whoever sent them, and
 //! whatever the cited one and each later owner message reply
 //! to, however old, so an owner's "yes" is never judged apart from what it
 //! answers. A reply to an attachment answers that attachment, not the
@@ -21,6 +22,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 
+use super::WINDOW_S;
 use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::plow::Plow;
 use crate::plow::chat::{
@@ -29,9 +31,7 @@ use crate::plow::chat::{
 
 /// The longest a whole read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-/// How far back others' messages after the cited one are context, and
-/// how many of the newest.
-const WINDOW_S: i64 = 24 * 60 * 60;
+/// How many recent messages from others to keep after the citation.
 const WINDOW_MESSAGES: usize = 50;
 
 /// The host's Plow chat reader, on the host's own Plow client.
@@ -186,6 +186,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .collect();
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
     let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
+    let earlier_targets = earlier
+        .iter()
+        .filter(|m| recent(m) && is_owner(&m.sender))
+        .filter_map(|m| m.reply_to.as_ref().map(answered))
+        .collect::<Vec<_>>();
     // History entries first: deduplication keeps them over a target's
     // embedded copy, which lacks its own reply link. The sort is stable on
     // time alone, so messages sent at the same moment keep Plow's order.
@@ -198,6 +203,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .chain(
             targets
                 .iter()
+                .chain(&earlier_targets)
                 .filter(|t| !messages.iter().any(|m| m.uid == t.uid)),
         )
         .collect();
