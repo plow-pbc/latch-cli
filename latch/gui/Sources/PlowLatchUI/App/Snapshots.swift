@@ -482,6 +482,20 @@ package enum SnapshotRunner {
             ("05-grant-access-terminal-host", .access, Fixtures.servingAttached, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
             }),
+            // Full Disk Access granted: Messages & contacts shows as on, also
+            // where Contacts can't turn on (no address book) ...
+            ("05-grant-access-granted-no-address-book", .access, Fixtures.stopped, Progress(), {
+                $0.fullDiskAccess = "granted"; $0.messages = .done
+                $0.contacts = .failed(LatchError.failed(LatchFailure(code: "needs_setup", message: "contacts: no address book on this Mac")))
+            }),
+            // ... but not while the host must restart to use it.
+            ("05-grant-access-granted-restart-needed", .access, Fixtures.serving, Progress(), {
+                $0.fullDiskAccess = "granted"
+                $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
+            }),
+            ("05-grant-access-granted-both-on", .access, Fixtures.stopped, Progress(), {
+                $0.fullDiskAccess = "granted"; $0.messages = .done; $0.contacts = .done
+            }),
             ("05-grant-access-unavailable", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .failed(LatchError.failed(LatchFailure(code: "messages_not_installed", message: "the Messages reader is not installed at /Users/me/.latch/plugins/messages/0.1.0/latch-messages; run install.sh")))
                 $0.contacts = .done

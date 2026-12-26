@@ -266,14 +266,15 @@ final class Onboarding {
 
     /// The starter for what is connected now, as latch said at Keep Plow
     /// ready: Google on here with an account that works, Messages and
-    /// Contacts both on. Without that answer, as the cards show it.
+    /// Contacts both on, or shown on at Connect (`accessOn`). Without that
+    /// answer, as the cards show it.
     var starter: String {
         guard let connected else {
-            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessDone)
+            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessOn)
         }
         let google = connected.step("google")
         return Self.starter(google: google?.state == "done" && GoogleAccounts(google)?.addsAccount == true,
-                            messages: ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
+                            messages: accessOn || ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
     }
 
     static func smsLink(to number: String, body: String) -> URL {
@@ -291,9 +292,17 @@ final class Onboarding {
     /// on needs no trip to System Settings.
     var accessGranted: Bool { fullDiskAccess == "granted" }
 
+    /// Messages & contacts shows as on: both are, or Full Disk Access is
+    /// granted, all they need, even where one can't turn on yet (a Mac
+    /// with no address book). Not while the host must restart to use it,
+    /// or couldn't: the restart is the way on then.
+    var accessOn: Bool {
+        accessDone || (accessGranted && !backgroundHostNeedsRestart && !terminalHostNeedsRestart && restartError == nil)
+    }
+
     /// Connect has both connections on: leaving it is continuing, not
     /// skipping.
-    var stepDone: Bool { accessDone && google == .connected }
+    var stepDone: Bool { accessOn && google == .connected }
 
     /// A connector failed for a reason other than access: System Settings
     /// won't help.

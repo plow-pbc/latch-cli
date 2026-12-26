@@ -521,10 +521,10 @@ struct GrantAccessView: View {
 
     private var messagesCard: some View {
         ConnectCard(title: "Messages & contacts", detail: "Search conversations and find people on this Mac.",
-                    status: messagesStatus, ready: flow.accessDone) {
+                    status: messagesStatus, ready: flow.accessOn) {
             PhosphorIcon(.chatCircle, size: 24).foregroundStyle(Brand.volt)
         } content: {
-            if !flow.accessDone {
+            if !flow.accessOn {
                 HStack(spacing: 12) {
                     PhosphorIcon(flow.accessGranted ? .checkCircle : .lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
                     Text(flow.accessGranted ? "Full Disk Access granted" : "Full Disk Access required").font(Brand.font(13))
@@ -549,7 +549,7 @@ struct GrantAccessView: View {
     }
 
     private var messagesStatus: String {
-        if flow.accessDone { return "Enabled" }
+        if flow.accessOn { return "Enabled" }
         if flow.waitingForAccess { return "Waiting for access" }
         return "Not enabled"
     }

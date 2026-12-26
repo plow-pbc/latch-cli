@@ -87,6 +87,23 @@ struct TextAgentTests {
         #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
     }
 
+    /// Full Disk Access granted counts as Messages & contacts, as the card
+    /// shows it, even where latch has only Messages on (no address book).
+    @Test func grantedAccessCountsAsMessagesAndContacts() async throws {
+        var client = FakeLatchClient()
+        client.google = Fixtures.googleConnectedOff
+        client.connectorsOn = ["messages"]
+        let (flow, opened) = try start([Self.scout], client: client)
+        flow.messages = .done
+        #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
+        flow.fullDiskAccess = "granted"
+        #expect(flow.starter == "What did I miss in my texts today?")
+        flow.readConnections()
+        _ = await flow.connectionsRead?.value
+        await press(flow)
+        #expect(opened().first?.absoluteString.removingPercentEncoding?.hasSuffix("body=What did I miss in my texts today?") == true)
+    }
+
     /// Keep Plow ready counts what latch says is connected, whatever the
     /// cards show (a relaunch resumes here with none read): Google on here
     /// with a working account, and Messages and Contacts both on. Accounts

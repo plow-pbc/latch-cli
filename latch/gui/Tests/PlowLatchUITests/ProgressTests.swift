@@ -684,6 +684,37 @@ struct ClosingTests {
         #expect(client.enabled == ["messages", "contacts"])
     }
 
+    /// Full Disk Access granted is all Messages & contacts needs: the card
+    /// shows as on even where Contacts can't turn on (no address book), and
+    /// leaving Connect with Google on is continuing.
+    @Test func grantedAccessShowsAsOnWithoutAnAddressBook() async {
+        let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), still: true)
+        await app.refreshStatus()
+        let flow = app.stage(.access)
+        flow.messages = .done
+        flow.contacts = .failed(LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac")))
+        #expect(!flow.accessOn)
+        flow.fullDiskAccess = "granted"
+        #expect(flow.accessOn && !flow.accessDone)
+        flow.google = .connected
+        #expect(flow.stepDone)
+    }
+
+    /// Granted, but the host must restart to use it: not on, so the card
+    /// keeps its Restart Plow; nor after a restart that failed.
+    @Test(arguments: [false, true])
+    func grantedAccessIsntOnWhileTheHostMustRestart(attached: Bool) async throws {
+        let (_, _, flow) = await accessFlow(attached: attached)
+        flow.fullDiskAccess = "granted"
+        #expect(flow.backgroundHostNeedsRestart != attached && flow.terminalHostNeedsRestart == attached)
+        #expect(!flow.accessOn)
+        flow.messages = .done; flow.contacts = .done
+        #expect(flow.accessOn)
+        flow.messages = .unknown; flow.contacts = .unknown
+        flow.restartError = LatchError.failed(LatchFailure(code: "serve_failed", message: "the host did not answer"))
+        #expect(!flow.accessOn)
+    }
+
     @Test func arrivingAtAccessOnlyReadsWhatsOn() async throws {
         let client = ScriptedClient { _ in nil }
         client.connectorsOn = ["messages"]
