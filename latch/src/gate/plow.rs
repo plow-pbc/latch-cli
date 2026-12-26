@@ -4,18 +4,12 @@
 //! from the newest back to the cited one, within `PAGES` pages and one
 //! deadline (`crate::plow::chat`).
 //!
-//! A message is the owner's when Plow names its sender a member with the
-//! owner's role; whatever an agent sends through Plow's API is its own,
-//! never the owner's. The judge is shown the cited message, the owner's
-//! later messages, and others' later messages as context (the past day's,
-//! newest `WINDOW_MESSAGES`), plus the owner's messages from the past day
-//! among the `chat::EARLIER` preceding messages and what they answer.
-//! Pinned are the last three messages before the citation from that day,
-//! whoever sent them, and
-//! whatever the cited one and each later owner message reply
-//! to, however old, so an owner's "yes" is never judged apart from what it
-//! answers. A reply to an attachment answers that attachment, not the
-//! text sent with it.
+//! Plow identifies the owner by member role. The judge reads the citation,
+//! every later owner message, and the past day's context: up to 50 later
+//! messages from others and owner messages among the preceding `chat::EARLIER`.
+//! Keep the three adjacent messages from that day and what the citation
+//! and later owner messages answer, however old. An attachment reply answers
+//! that attachment alone.
 
 use std::collections::HashSet;
 use std::time::Duration;
@@ -165,9 +159,10 @@ fn said(m: &Message) -> Said {
 /// amounts, which may be limits on the task, separate from following codes.
 fn history_text(text: &str) -> String {
     let mut out = String::new();
-    let separator = |c: char| !(c.is_numeric() || c.is_whitespace() || c == '-');
+    let currency = ['$', '€', '£', '¥'];
+    let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
     for mut part in text.split_inclusive(separator) {
-        if out.ends_with(['$', '€', '£', '¥']) {
+        if out.ends_with(currency) {
             let rest = part.trim_start_matches(char::is_numeric);
             out.push_str(&part[..part.len() - rest.len()]);
             part = rest;

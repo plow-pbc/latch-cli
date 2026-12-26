@@ -814,6 +814,8 @@ fn state<'a>(
         proposed_action: action,
     };
     if let Some(thread) = asked.chat {
+        const EARLIER_OWNER: &str = "THE OWNER, BEFORE THE CITED MESSAGE";
+        let mut since = now.as_second() - WINDOW_S;
         let mut skip = unpinned(thread) - context;
         let shown: Vec<&thread::Context> = thread
             .context
@@ -821,6 +823,10 @@ fn state<'a>(
             .filter(|c| match c.pinned || skip == 0 {
                 true => true,
                 false => {
+                    // A missing correction can supersede a pinned earlier request.
+                    if c.role == EARLIER_OWNER {
+                        since = since.max(c.at.as_second() + 1);
+                    }
                     skip -= 1;
                     false
                 }
@@ -853,11 +859,7 @@ fn state<'a>(
                 .map(|c| ContextShown {
                     id: short(c.id.as_ref()),
                     from: match c.role.as_str() {
-                        "THE OWNER, BEFORE THE CITED MESSAGE"
-                            if now.as_second() - c.at.as_second() > WINDOW_S =>
-                        {
-                            "THE OWNER, CONTEXT ONLY"
-                        }
+                        EARLIER_OWNER if c.at.as_second() < since => "THE OWNER, CONTEXT ONLY",
                         role => role,
                     },
                     when: ago(now, c.at),

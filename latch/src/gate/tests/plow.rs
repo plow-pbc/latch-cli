@@ -512,7 +512,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
         owner(DM, "msg_login", "Sign in first", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
-        owner(DM, "msg_code", "123 456", 15),
+        owner(DM, "msg_code", "123–456", 15),
         goal,
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
         owner(DM, "msg_ancient", "older news", 3 * 24 * 60),
@@ -531,7 +531,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         [
             (agent, "Send the draft?"),
             (owner, "Code ######. Send $1250 invoice"),
-            (owner, "### ###"),
+            (owner, "###–###"),
             (owner, "Sign in first"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             (agent, proposal),
@@ -540,9 +540,8 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
 }
 
 fn context_lines(state: &Value) -> Vec<(&str, &str)> {
-    state["context"]
-        .as_array()
-        .unwrap()
+    let messages = state["context"].as_array().unwrap();
+    messages
         .iter()
         .map(|c| (c["from"].as_str().unwrap(), c["text"].as_str().unwrap()))
         .collect()
@@ -557,20 +556,24 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let offer = message(DM, "msg_offer", agent_sender("self"), &large, 20);
     yes["reply_to"] = json!({"message": offer});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
-    later["reply_to"] = json!({"message": owner(DM, "msg_embedded", "Earlier reply", 30)});
+    let first = owner(DM, "msg_first", "Place the order", 30);
+    later["reply_to"] = json!({"message": first});
+    let cancel = owner(DM, "msg_cancel", "Cancel it", 25);
+    let chat = message(DM, "msg_chat", agent_sender("self"), "Checking", 12);
     let plain = owner(DM, "msg_plain", "stop", 5);
-    let dm = world(vec![later, ask, plain, yes]);
+    let dm = world(vec![later, ask, plain, yes, chat, cancel, first]);
     let swarm = Err("unused".into());
     let (host, _plow) = plow_host(Judge::new(by_words), dm, swarm, true, None);
     host.agent(Some(ASK), send_mail()).await;
     let state = host.judge.state();
-    assert!(state["context"][2].get("replies_to").is_none());
+    assert!(state["context"][3].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
             ("THE OWNER, CONTEXT ONLY", "Old task"),
-            ("THE OWNER, CONTEXT ONLY", "Earlier reply"),
+            ("THE OWNER, CONTEXT ONLY", "Place the order"),
+            ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),
             (owner, "stop"),
         ]
