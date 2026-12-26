@@ -1900,6 +1900,49 @@ async fn safari_judges_each_new_origin_in_the_session() {
 }
 
 #[tokio::test]
+async fn safari_checks_the_page_after_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(dir.path(), &judge);
+    let page = host
+        .agent(
+            "open",
+            "safari",
+            json!({"url":"https://shop.example"}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let entry = host.browsers.session(id, CALLER).await.unwrap();
+    let observe = || host.run(host.agent_citing(None), "observe", id, json!({}), None);
+    judge.answer(|_| NOT_COVERED);
+    for target in ["e1", "e2"] {
+        let click = json!({"op":"act","action":"click","target":target});
+        crate::browser::steps::call(&entry, click, &mut Map::new())
+            .await
+            .unwrap();
+        if target == "e1" {
+            assert_eq!(
+                observe().await.0.unwrap()["url"],
+                "https://shop.example/cart"
+            );
+            assert_eq!(judge.judged(), 1);
+        }
+    }
+    let denied = observe().await;
+    refused(&denied, "unconnected");
+    assert_eq!(denied.1["gate"]["cited"], fake::CITED);
+    assert_eq!(judge.last_action()["url"], "https://pay.example");
+    judge.answer(|_| COVERED);
+    observe().await.0.unwrap();
+    observe().await.0.unwrap();
+    assert_eq!(judge.judged(), 3);
+    host.look("close", id, json!({})).await;
+}
+
+#[tokio::test]
 async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     let (_dir, state) = super::empty_state();
     crate::browser::engine::tests::fake_install(&state, "cft");

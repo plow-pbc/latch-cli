@@ -520,6 +520,16 @@ pub async fn run(
             && failure.details.get("candidates").is_none()
             && failure.details.get("field").is_none()
     });
+    // A refused destination ends the plan before its final page read.
+    if audit
+        .get("judged")
+        .is_some_and(|action| action["kind"] == "open_safari")
+        && audit["gate"]["verdict"] != "allow"
+        && let Some((_, failure)) = stop
+    {
+        return Err(failure);
+    }
+    entry.check_safari(browsers, gate, None, audit).await?;
     let page = if untouched {
         call(entry, json!({"op": "page"}), audit)
             .await
@@ -960,6 +970,9 @@ impl Run<'_> {
         confirmation: Option<&str>,
         guard: Option<Guard>,
     ) -> Result<(), Failure> {
+        self.entry
+            .check_safari(self.browsers, self.gate, None, self.audit)
+            .await?;
         let action = self.begin(n, literal.op, json!({"ref": literal.target}))?;
         let mut act = json!({
             "op": "act", "action": action_of(literal.op), "quiet": true,
@@ -1060,7 +1073,10 @@ impl Run<'_> {
         }
         self.records.push(record);
         self.trail.push(shown);
-        outcome
+        outcome?;
+        self.entry
+            .check_safari(self.browsers, self.gate, None, self.audit)
+            .await
     }
 
     /// A screenshot after action `action`, for the trail: its handle in the

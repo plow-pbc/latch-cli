@@ -3089,6 +3089,9 @@ for line in sys.stdin:
     op = call["op"]
     if op in ("open", "tab"):
         with open(worker+".calls","a") as log: print(engine,call.get("url"),file=log)
+        if engine == "safari": origin = call.get("url") or "about:blank"
+    if op == "act" and call["action"] == "click":
+        origin = {"e1":"https://shop.example/cart","e2":"https://pay.example/checkout"}[call["target"]]
     result = dict(url=origin,text=text)
     if op == "prepare_fill":
         def box(label,ref):

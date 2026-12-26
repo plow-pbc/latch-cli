@@ -1205,6 +1205,9 @@ impl Run<'_> {
 
     /// Goes to one of the step's URLs, journaled as an action.
     async fn navigate(&mut self, n: usize, url: &str) -> Result<(), Failure> {
+        self.entry
+            .check_safari(self.browsers, self.gate, Some(url), self.audit)
+            .await?;
         let action = self.begin_named(n, json!("navigate"), json!({"url": url}))?;
         let reply = call(self.entry, json!({"op": "open", "url": url}), self.audit).await;
         let result = match &reply {
@@ -1228,7 +1231,10 @@ impl Run<'_> {
         }
         self.records.push(record);
         self.trail.push(shown);
-        reply.map(|_| ())
+        reply?;
+        self.entry
+            .check_safari(self.browsers, self.gate, None, self.audit)
+            .await
     }
 }
 
