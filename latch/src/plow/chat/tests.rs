@@ -178,34 +178,30 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
 
 #[tokio::test]
 async fn pages_back_from_the_oldest_message_read() {
-    let mut messages = filler(250);
-    messages[230] = message(CHAT, "msg_cited", member("Patrick", true), "go", 5);
-    let plow = plow_with(messages);
-    let client = plow.client();
-    let History::Found {
-        earlier,
-        from: read,
-    } = Read::new(&client, WITHIN)
-        .back_to(CHAT, "msg_cited")
-        .await
-        .unwrap()
-    else {
-        panic!("not found")
-    };
-    let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
-    assert_eq!(earlier, ["msg_233", "msg_232", "msg_231"]);
-    assert_eq!(read.len(), 231);
-    assert_eq!(read[0].uid, "msg_cited");
-    assert_eq!(read[230].uid, "msg_0");
+    // A citation inside a page, and one at its end requiring a further read.
     let first = format!("GET /v1/chats/{CHAT}/messages?limit=100&format=text_decorations");
-    assert_eq!(
-        pages(&plow),
-        [
-            first.clone(),
-            format!("{first}&starting_after=msg_99"),
-            format!("{first}&starting_after=msg_199"),
-        ]
-    );
+    let page = |id| format!("{first}&starting_after={id}");
+    let inside = vec![first.clone(), page("msg_99"), page("msg_199")];
+    let edge = vec![first.clone(), page("msg_cited")];
+    for (at, oldest, count, expected) in [(230, 249, 19, inside), (99, 149, 50, edge)] {
+        let mut messages = filler(250);
+        messages[at] = message(CHAT, "msg_cited", member("Patrick", true), "go", 5);
+        let plow = plow_with(messages);
+        let History::Found { earlier, from } = Read::new(&plow.client(), WITHIN)
+            .back_to(CHAT, "msg_cited")
+            .await
+            .unwrap()
+        else {
+            panic!("not found")
+        };
+        assert_eq!(earlier.len(), count);
+        assert_eq!(earlier[0].uid, format!("msg_{oldest}"));
+        assert_eq!(earlier.last().unwrap().uid, format!("msg_{}", at + 1));
+        assert_eq!(from.len(), at + 1);
+        assert_eq!(from[0].uid, "msg_cited");
+        assert_eq!(from[at].uid, "msg_0");
+        assert_eq!(pages(&plow), expected);
+    }
 }
 
 /// A message not in the chat is looked for to the end of its history, or
@@ -326,25 +322,4 @@ async fn a_uid_with_more_than_letters_digits_and_dashes_is_never_asked() {
         );
     }
     assert!(plow.seen.lock().unwrap().is_empty());
-}
-
-/// A message last on its page still gets the messages just before it,
-/// from the next page.
-#[tokio::test]
-async fn the_messages_just_before_come_from_the_next_page_when_needed() {
-    let mut messages = filler(250);
-    messages[99] = message(CHAT, "msg_cited", member("Patrick", true), "yes", 5);
-    let plow = plow_with(messages);
-    let client = plow.client();
-    let History::Found { earlier, from } = Read::new(&client, WITHIN)
-        .back_to(CHAT, "msg_cited")
-        .await
-        .unwrap()
-    else {
-        panic!("not found")
-    };
-    assert_eq!(from.len(), 100);
-    let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
-    assert_eq!(earlier, ["msg_102", "msg_101", "msg_100"]);
-    assert_eq!(pages(&plow).len(), 2);
 }

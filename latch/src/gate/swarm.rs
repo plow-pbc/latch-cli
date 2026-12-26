@@ -28,16 +28,14 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::WINDOW_S;
 use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
 /// The longest a read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-/// How far back others' messages in an unthreaded room are read as
-/// context, before a cited message (`swarm read` gives the last three) and
-/// after it, and how many after it.
-const ROOM_WINDOW_S: i64 = 24 * 60 * 60;
+/// How many recent messages from others to keep after an unthreaded citation.
 const ROOM_WINDOW_MESSAGES: usize = 50;
 /// The reactions that close a thread, when the owner puts them on its root.
 const CLOSED: [&str; 2] = ["✅", "❌"];
@@ -318,7 +316,7 @@ fn thread(
     let mut context: Vec<&Message> = after
         .iter()
         .copied()
-        .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= ROOM_WINDOW_S))
+        .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= WINDOW_S))
         .collect();
     if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
         context.drain(..context.len() - ROOM_WINDOW_MESSAGES);
@@ -340,7 +338,7 @@ fn thread(
         None if !in_thread => read
             .before
             .iter()
-            .filter(|m| now.as_second() - m.created_at <= ROOM_WINDOW_S)
+            .filter(|m| now.as_second() - m.created_at <= WINDOW_S)
             .collect(),
         None => vec![],
     };

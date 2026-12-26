@@ -4,22 +4,19 @@
 //! from the newest back to the cited one, within `PAGES` pages and one
 //! deadline (`crate::plow::chat`).
 //!
-//! A message is the owner's when Plow names its sender a member with the
-//! owner's role; whatever an agent sends through Plow's API is its own,
-//! never the owner's. The judge is shown the cited message, the owner's
-//! later messages, and others' later messages as context (the past day's,
-//! newest `WINDOW_MESSAGES`); and, pinned, what the cited message may
-//! answer: the messages just before it from the past day (`chat::EARLIER`
-//! at most), and whatever the cited one and each later owner message reply
-//! to, however old, so an owner's "yes" is never judged apart from what it
-//! answers. A reply to an attachment answers that attachment, not the
-//! text sent with it.
+//! Plow identifies the owner by member role. The judge reads the citation,
+//! every later owner message, and the past day's context: up to 50 later
+//! messages from others and owner messages among the preceding `chat::EARLIER`.
+//! Keep the three adjacent messages from that day and what the citation
+//! and later owner messages answer, however old. An attachment reply answers
+//! that attachment alone.
 
 use std::collections::HashSet;
 use std::time::Duration;
 
 use jiff::Timestamp;
 
+use super::WINDOW_S;
 use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::plow::Plow;
 use crate::plow::chat::{
@@ -28,9 +25,7 @@ use crate::plow::chat::{
 
 /// The longest a whole read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-/// How far back others' messages after the cited one are context, and
-/// how many of the newest.
-const WINDOW_S: i64 = 24 * 60 * 60;
+/// How many recent messages from others to keep after the citation.
 const WINDOW_MESSAGES: usize = 50;
 
 /// The host's Plow chat reader, on the host's own Plow client.
@@ -107,8 +102,9 @@ fn is_owner(sender: &Sender) -> bool {
 }
 
 /// Who sent `sender`'s message, as the judge reads it.
-fn label(sender: &Sender, before: bool) -> String {
+fn label(sender: &Sender, before: bool, embedded: bool) -> String {
     let who = match sender {
+        sender if embedded && is_owner(sender) => return "THE OWNER, CONTEXT ONLY".into(),
         Sender::Member {
             role: Role::Owner, ..
         } => "THE OWNER".into(),
@@ -159,10 +155,10 @@ fn said(m: &Message) -> Said {
     }
 }
 
-fn context(m: &Message, before: bool, pinned: bool) -> Context {
+fn context(m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
     let said = said(m);
     Context {
-        role: label(&m.sender, before),
+        role: label(&m.sender, before, embedded),
         text: said.text,
         at: said.at,
         id: said.id,
@@ -185,21 +181,45 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .collect();
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
     let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
-    // History entries first: deduplication keeps them over a target's
-    // embedded copy, which lacks its own reply link. The sort is stable on
-    // time alone, so messages sent at the same moment keep Plow's order.
-    let mut before: Vec<&Message> = earlier
-        .iter()
-        .filter(|m| recent(m))
-        .chain(
-            targets
-                .iter()
-                .filter(|t| !messages.iter().any(|m| m.uid == t.uid)),
-        )
-        .collect();
-    let mut seen = HashSet::new();
-    before.retain(|m| seen.insert(m.uid.as_str()));
-    before.sort_by_key(|m| m.created_at);
+    // Prefer history over embedded targets, which lack their own reply
+    // links. Stable sorting keeps Plow's order for simultaneous messages.
+    let mut seen: HashSet<_> = messages.iter().map(|m| &m.uid).collect();
+    let mut before = Vec::new();
+    let mut earlier_targets = Vec::new();
+    for (i, m) in earlier.iter().enumerate() {
+        let adjacent = i + 3 >= earlier.len();
+        if recent(m) && (adjacent || is_owner(&m.sender)) && seen.insert(&m.uid) {
+            before.push(context(m, true, adjacent || pinned(m), false));
+            if is_owner(&m.sender) {
+                earlier_targets.extend(m.reply_to.as_ref().map(answered));
+            }
+        }
+    }
+    for m in targets.iter().chain(&earlier_targets) {
+        if seen.insert(&m.uid) {
+            let prior = m.created_at <= cited.created_at;
+            before.push(context(m, prior, pinned(m), true));
+        }
+    }
+    before.sort_by_key(|m| m.at);
+    // A withheld correction may supersede even a pinned earlier request.
+    // Walk newest first so only the older history loses authority.
+    before.reverse();
+    let mut withheld = false;
+    before.retain_mut(|m| {
+        if withheld && !m.pinned {
+            return false;
+        }
+        if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
+            m.role = "THE OWNER, CONTEXT ONLY".into();
+        }
+        m.text = crate::redact::history_text(&m.text).unwrap_or_else(|| {
+            withheld = true;
+            "[withheld: may contain a code]".into()
+        });
+        m.pinned || !withheld
+    });
+    before.reverse();
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
     let recent: Vec<&str> = others
         .iter()
@@ -217,9 +237,8 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         sender_is_owner: is_owner(&cited.sender),
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
-            .iter()
-            .map(|m| context(m, m.created_at <= cited.created_at, true))
-            .chain(after.map(|m| context(m, false, pinned(m))))
+            .into_iter()
+            .chain(after.map(|m| context(m, false, pinned(m), false)))
             .collect(),
         is_owner_dm: matches!(
             chat.participants.as_slice(),
