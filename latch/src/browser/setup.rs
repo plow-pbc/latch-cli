@@ -133,7 +133,7 @@ fn install(state: &StateDir, engine: &str) -> Result<(), Failure> {
     Ok(())
 }
 
-fn safari(state: &StateDir, on: bool) -> Result<Value, Failure> {
+pub(super) fn safari(state: &StateDir, on: bool) -> Result<Value, Failure> {
     let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
     let _lock = crate::state::lock_private(&state.path.join("host.lock")).map_err(io)?;
     let mut settings = super::egress::host_settings(&state.path)?;

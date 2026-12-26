@@ -3,6 +3,7 @@
 //! owner's one message, and a stand-in judge answers from what it is
 //! shown: the action's kind, or who is calling. No real message is read.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -1871,16 +1872,25 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     host.look("close", &id, json!({})).await;
 }
 
+fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
+    let settings = json!({"browser_engine":"safari","allow_local_browsing":true});
+    fs::write(state.join("host.json"), settings.to_string()).unwrap();
+    let mut host = Host::start(state, "http://127.0.0.1", judge);
+    host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
+    access(state, true);
+    host
+}
+
+pub(super) fn access(state: &Path, on: bool) {
+    let dir = crate::state::StateDir { path: state.into() };
+    crate::browser::setup::safari(&dir, on).unwrap();
+}
+
 #[tokio::test]
 async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
     let judge = Judge::new(|_| NOT_COVERED);
-    let host = Host::start(dir.path(), "http://127.0.0.1", &judge);
+    let host = safari_host(dir.path(), &judge);
     for (name, args) in [
         ("safari", json!({})),
         (
@@ -1899,14 +1909,8 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
 async fn safari_judges_each_new_site_in_the_session() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
-    std::fs::write(
-        state.join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
     let judge = Judge::new(|_| COVERED);
-    let mut host = Host::start(state, "http://127.0.0.1", &judge);
-    host.browsers.test = Some((super::safari_worker(state), vec![]));
+    let host = safari_host(state, &judge);
     let request = host
         .run(host.agent_citing(None), "open", "safari", json!({}), None)
         .await;
@@ -1916,6 +1920,7 @@ async fn safari_judges_each_new_site_in_the_session() {
     assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
     assert_eq!(judge.last_action()["starts_session"], true);
     let id = page["session"].as_str().unwrap();
+    access(state, false);
     let destination = json!({"url":"http://localhost:8031/path?test=1"});
     let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
     judge.answer(|_| NOT_COVERED);
@@ -1935,31 +1940,25 @@ async fn safari_judges_each_new_site_in_the_session() {
         assert_eq!(judge.last_action()["url"], "http://localhost:8031");
     }
     host.owner.0.lock().unwrap().closed = true;
-    let result = host.agent("goto", id, destination.clone(), None).await;
+    let goto = |args| host.agent("goto", id, args, None);
+    let result = goto(destination.clone()).await;
     refused(&result, "intent_required");
     host.owner.0.lock().unwrap().closed = false;
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    let failure = host
-        .agent("goto", id, destination.clone(), None)
-        .await
-        .0
-        .unwrap_err();
+    let failure = goto(destination.clone()).await.0.unwrap_err();
     assert_eq!(failure.code, "gatekeeper_unavailable");
     assert!(!calls().contains("localhost"));
     judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
     judge.answer(|_| COVERED);
     let before = judge.judged();
-    host.agent("goto", id, destination, None).await.0.unwrap();
-    host.agent(
-        "goto",
-        id,
-        json!({"url":"http://localhost:8031/next"}),
-        None,
-    )
-    .await
-    .0
-    .unwrap();
+    goto(destination).await.0.unwrap();
+    let next = json!({"url":"http://localhost:8031/next"});
+    goto(next).await.0.unwrap();
     assert_eq!(judge.judged(), before + 1);
     assert_eq!(calls().matches("localhost").count(), 2);
     host.look("close", id, json!({})).await;
+    for name in ["", "safari"] {
+        let result = host.agent("open", name, json!({}), None).await;
+        assert_eq!(result.0.unwrap_err().code, "not_enabled");
+    }
 }

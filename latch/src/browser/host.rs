@@ -1047,6 +1047,14 @@ async fn open(
     }
     // Record the gate even when no default engine is installed.
     if let Ok("safari") = engine {
+        let granted = super::egress::host_settings(&browsers.state_dir)?["agent_safari"] == true;
+        if !caller.device && !granted {
+            let setup = "latch browser setup --engine safari --agent-sign-ins on";
+            return Err(Failure::new(
+                code::not_enabled,
+                format!("Agent Safari is off. The owner can enable it with {setup}"),
+            ));
+        }
         let action = judged::safari(browsers, url, true);
         judged::judge(caller.gate, action, &[], audit).await?;
     } else if let Some(url) = url {
