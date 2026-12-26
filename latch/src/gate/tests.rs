@@ -949,6 +949,7 @@ fn every_refusal_teaches_its_next_step() {
     }
     assert!(next_step("unconnected").contains("never ask them to retype an exact approval phrase"));
     assert!(next_step("denied_by_rule").starts_with("Don't retry"));
+    assert!(next_step("login_site_mismatch").contains("--engine safari"));
     for failing in ["model_failed", "judge_malformed"] {
         assert!(next_step(failing).starts_with("Retry"), "{failing}");
     }

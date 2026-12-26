@@ -48,10 +48,10 @@ use std::collections::{BTreeMap, HashSet};
 use serde_json::{Value, json};
 
 use super::*;
-use crate::browser::handoff;
 use crate::browser::model::{Decision, Offer, Pass, Pick};
 use crate::browser::plan::Step;
 use crate::browser::suggest;
+use crate::browser::{OWN_SAFARI, handoff};
 use crate::model::REQUEST_BUDGET;
 use crate::vault::sites;
 
@@ -564,7 +564,7 @@ impl Run<'_> {
                     let mut failure = stopped(
                         code::needs_login,
                         format!(
-                            "step {n} reached a sign-in form; the rest of the plan did not run. Name the saved login in a new plan (`--item vN`), or send `fill --item vN --suggested S` or your own mapping"
+                            "step {n} reached a sign-in form; the rest of the plan did not run. Name the saved login in a new plan (`--item vN`), or send `fill --item vN --suggested S` or your own mapping. {OWN_SAFARI}"
                         ),
                     );
                     failure.details = json!({
