@@ -228,20 +228,27 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
             .iter()
-            .filter_map(|m| {
+            .map(|m| {
                 let keep = pinned(m) || adjacent.iter().any(|a| a.uid == m.uid);
-                // A bare number in sign-in history may be a one-time code.
-                let digit = |c: char| c.is_numeric() || c.is_whitespace() || c == '-';
-                if !keep && m.body.chars().all(digit) {
-                    return None;
-                }
                 let mut entry = context(m, m.created_at <= cited.created_at, keep);
+                // Sign-in codes can appear inside a sentence or in digit groups.
+                if !keep {
+                    let separator = |c: char| !(c.is_numeric() || c.is_whitespace() || c == '-');
+                    entry.text.clear();
+                    for part in m.body.split_inclusive(separator) {
+                        if part.matches(char::is_numeric).count() >= 4 {
+                            entry.text.push_str(&part.replace(char::is_numeric, "#"));
+                        } else {
+                            entry.text.push_str(part);
+                        }
+                    }
+                }
                 // Embedded targets lack their own reply links. Only history
                 // can establish what an earlier owner message answered.
                 if is_owner(&m.sender) && !earlier.iter().any(|a| a.uid == m.uid) {
                     entry.role = "THE OWNER, CONTEXT ONLY".into();
                 }
-                Some(entry)
+                entry
             })
             .chain(after.map(|m| context(m, false, pinned(m))))
             .collect(),

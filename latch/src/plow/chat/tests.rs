@@ -179,7 +179,11 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
 #[tokio::test]
 async fn pages_back_from_the_oldest_message_read() {
     // A citation inside a page, and one at its end requiring a further read.
-    for (at, oldest, count) in [(230, 249, 19), (99, 149, 50)] {
+    let first = format!("GET /v1/chats/{CHAT}/messages?limit=100&format=text_decorations");
+    let page = |id| format!("{first}&starting_after={id}");
+    let inside = vec![first.clone(), page("msg_99"), page("msg_199")];
+    let edge = vec![first.clone(), page("msg_cited")];
+    for (at, oldest, count, expected) in [(230, 249, 19, inside), (99, 149, 50, edge)] {
         let mut messages = filler(250);
         messages[at] = message(CHAT, "msg_cited", member("Patrick", true), "go", 5);
         let plow = plow_with(messages);
@@ -196,14 +200,6 @@ async fn pages_back_from_the_oldest_message_read() {
         assert_eq!(from.len(), at + 1);
         assert_eq!(from[0].uid, "msg_cited");
         assert_eq!(from[at].uid, "msg_0");
-        let first = format!("GET /v1/chats/{CHAT}/messages?limit=100&format=text_decorations");
-        let page = |id| format!("{first}&starting_after={id}");
-        let mut expected = vec![first.clone()];
-        if at == 99 {
-            expected.push(page("msg_cited"));
-        } else {
-            expected.extend([page("msg_99"), page("msg_199")]);
-        }
         assert_eq!(pages(&plow), expected);
     }
 }
