@@ -543,7 +543,8 @@ fn read_values(input: &[u8], kind: &str) -> Result<Map<String, Value>, Failure> 
         if !value.is_string() {
             return Err(bad());
         }
-        if known(&labels, kind, label).is_none() {
+        if known(&labels, kind, label).is_none() && super::item::custom_name(kind, label).is_none()
+        {
             return Err(Failure::new(
                 code::bad_item,
                 format!("a {kind} has no field {label:?}"),
@@ -868,6 +869,8 @@ mod tests {
         let values = read(r#"{"password": "made-up-9f3k", "totp": ""}"#, "login").unwrap();
         assert_eq!(values["password"], "made-up-9f3k");
         assert_eq!(values["totp"], "");
+        assert!(read(r#"{"custom:PIN":"0123"}"#, "login").is_ok());
+        assert!(given("login", &["custom:PIN=0123".into()]).is_err());
         assert_eq!(read(r#"{"cvv": "737"}"#, "card").unwrap()["cvv"], "737");
         for (text, code) in [
             (r#"{"password": 41551}"#, "bad_values"),

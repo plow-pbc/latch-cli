@@ -169,7 +169,7 @@ latch vault link --host my-mac --kind login --title Shop --site shop.example \
   other fields are offered under "Optional fields". `--ask LABEL` moves one
   up and, if it is secret, requires it
   (`--kind identity --ask ssn --ask "passport number"`). Custom fields and
-  ssh keys can't be added from a phone: `vault add` doesn't make them either. The
+  ssh keys can't be added from a phone. The
   website, title and username come filled in too, and the owner can change
   them before saving; the vault's own rules apply to what is saved, and a
   site named with a scheme other than `https://` is refused. The audit's
@@ -237,6 +237,14 @@ page in the address.
 
 ## Filling
 
+In the Mac app, save a remote login first, then edit it and choose **Add custom field**. The name is
+visible to agents. The value is hidden. Leave a saved value blank to keep
+it or type its replacement. For a field named `PIN`, use
+`latch browser fill --item v1 --field PIN=e2 --press e3` on the login's
+site. Use the exact name. A custom secret can fill a masked input too.
+For `vault add` or `vault edit`, write it on `--stdin` as `{"custom:PIN":"…"}`
+(an empty string clears it). Built-in login names and aliases are reserved.
+
 One command fills every kind: `latch browser fill --item vN` with the
 agent's mapping; with no `--item`, the login saved for the page's site
 (several there: refused `which_item`, listing them). The item is found
@@ -246,7 +254,8 @@ vault lacks is refused `no_such_item`. The mapping is
 `password`, `otp` for a login's current authenticator code, computed on
 the host; a card's `number`, `expiry`, `cvv`, …; an identity's or a note's
 fields), `--field number=e4,e5,e6,e7` for a value split across boxes
-(a code in one-character boxes by its first box alone), a login's
+(only `otp` can use the first box alone, a named secret takes every box
+as in `--field PIN=e1,e2,e3,e4 --press e5`), a login's
 password whole into each of its boxes (`--field
 password=e5,e6`, a sign-up's password and confirm boxes, both password
 inputs in one form); or `--suggested S`, a mapping latch suggested. Dates and expiries are

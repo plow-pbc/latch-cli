@@ -610,7 +610,7 @@ impl Plan {
         if secret && press.is_none() {
             return Err(Failure::new(
                 code::press_required,
-                "that fill includes the login's password or code, which must leave the page before you are back: add --press eN, the button that submits it".into(),
+                "that fill includes a login secret, which must leave the page before you are back: add --press eN, the button that submits it".into(),
             ));
         }
         Ok(Plan { fields, press })
@@ -841,7 +841,7 @@ fn checked(meta: &Meta, prepared: &Value) -> Result<Vec<Value>, Failure> {
                 }
             }
             let mismatch =
-                suggest::check(meta.kind, label, control).map_err(|why| bad_target(label, &why))?;
+                suggest::check(meta, label, control).map_err(|why| bad_target(label, &why))?;
             let mut outcome =
                 json!({"field": label, "ref": control.reference, "outcome": "filled"});
             if let Some(token) = mismatch {
@@ -889,7 +889,7 @@ async fn next_stage(
     audit.insert("page_offers".into(), json!(offers));
     let passwords: Vec<&Control> = controls
         .iter()
-        .filter(|c| suggest::check("login", "password", c).is_ok())
+        .filter(|c| suggest::check(&meta, "password", c).is_ok())
         .collect();
     let [password] = passwords.as_slice() else {
         return Ok(Stage::Ended(if passwords.is_empty() {
@@ -1136,7 +1136,11 @@ async fn release_and_set(
         let label = labels[at];
         let boxes: Vec<Value> = field["boxes"].as_array().cloned().unwrap_or_default();
         let value = release(item, label)?;
-        let value = shaped(label, value, &boxes[0])?;
+        let value = if meta.kind == "login" {
+            value
+        } else {
+            shaped(label, value, &boxes[0])?
+        };
         let pieces = if whole_in_each(&meta, label) {
             Some(vec![value.clone(); boxes.len()])
         } else {
@@ -1154,7 +1158,7 @@ async fn release_and_set(
         })?;
         for (target, piece) in boxes.iter().zip(pieces) {
             let set = json!({"op": "set_value", "target": target["ref"], "value": piece,
-                             "whole": (label == "otp" && boxes.len() > 1).then_some(&value),
+                             "whole": (meta.kind == "login" && boxes.len() > 1 && !whole_in_each(&meta, label)).then_some(&value),
                              "secret": suggest::secret_field(&meta, label),
                              "formatted": formatted(meta.kind, label)});
             let answer = step(session, set, audit).await?;

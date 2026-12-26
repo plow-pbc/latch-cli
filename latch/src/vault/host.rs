@@ -499,7 +499,13 @@ fn show(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<V
             Some((field.label.clone(), json!(value)))
         })
         .collect();
-    Ok(json!({"item": meta, "values": values}))
+    let editable: Vec<_> = meta
+        .fields
+        .iter()
+        .filter(|f| f.custom && f.hidden && matches!(item.raw.custom_index(&f.label), Ok(Some(_))))
+        .map(|f| &f.label)
+        .collect();
+    Ok(json!({"item": meta, "values": values, "editable_secrets": editable}))
 }
 
 fn remove(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<Value, Failure> {
@@ -633,6 +639,48 @@ async fn import(
 mod tests {
     use super::*;
     use crate::failure::Exit;
+
+    #[test]
+    fn a_named_login_secret_is_hidden_and_replaced_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().to_path_buf());
+        let mut audit = Map::new();
+        let login = json!({"kind":"login","title":"Shop","sites":["shop.example"]});
+        add(&vault, &login, &mut audit).unwrap();
+        for (revision, value) in [(1, "0123"), (2, "4567"), (3, "")] {
+            let args = json!({"item":"v1","revision":revision,"values":{"custom:PIN":value}});
+            let edited = edit(&vault, &args, &mut audit).unwrap();
+            assert_eq!(edited["changed"], json!(["custom:PIN"]));
+            let shown = show(&vault, &json!({"item":"v1"}), &mut audit).unwrap();
+            assert_eq!(shown["values"], json!({}));
+            if value.is_empty() {
+                assert_eq!(shown["item"]["fields"], json!([]));
+            } else {
+                assert_eq!(shown["editable_secrets"], json!(["PIN"]));
+                assert_eq!(shown["item"]["fields"][0]["hidden"], true);
+                assert_eq!(vault.with(|s| s.release("v1", "PIN")).unwrap(), value);
+                assert!(!json!([edited, shown, audit]).to_string().contains(value));
+            }
+        }
+        // A null imported text field is absent from metadata but still owns its name.
+        let mut imported = item_from(&login).unwrap();
+        imported.raw.set("custom:PIN", "1234").unwrap();
+        imported.raw.fields.push(super::super::item::Custom {
+            name: Some("PIN".into()),
+            ..Default::default()
+        });
+        vault.with(|s| s.add(imported)).unwrap();
+        let shown = show(&vault, &json!({"item":"v2"}), &mut audit).unwrap();
+        assert_eq!(shown["editable_secrets"], json!([]));
+        for name in ["", "otp", "username", "user", "notes", "custom:PIN"] {
+            let label = format!("custom:{name}");
+            let args = json!({"item":"v1","revision":4,"values":{label:"1234"}});
+            assert_eq!(
+                edit(&vault, &args, &mut audit).unwrap_err().code,
+                "bad_item"
+            );
+        }
+    }
 
     #[test]
     fn an_edit_changes_what_it_names_at_its_revision_and_audits_only_names() {

@@ -180,6 +180,33 @@ struct VaultTests {
         ])
     }
 
+    @Test func customLoginSecretsAreWrittenOnlyWhenTyped() throws {
+        let (_, studio) = try app(VaultClient())
+        var show: VaultShow = try Fixtures.decode(Fixtures.vaultShows["v1"]!)
+        let older = VaultEditor(editing: show, on: studio)
+        #expect(!VaultEditor(on: HostEntry(name: "remote", isThisMac: false)).canEditSecrets)
+        #expect(!older.canEditSecrets && older.secrets.isEmpty)
+        show.item.fields.append(.init(label: "Access code", hidden: true, custom: true))
+        show.item.fields.append(.init(label: "Linked", hidden: true, custom: true))
+        show.editableSecrets = ["Access code"]
+        let editor = VaultEditor(editing: show, on: studio)
+        #expect(editor.secrets.map(\.name) == ["Access code"])
+        #expect(editor.draft.values.isEmpty)
+        editor.secrets.append(.init(name: "PIN", value: "0123"))
+        #expect(editor.problem == nil)
+        #expect(editor.draft.values == ["custom:PIN": "0123"])
+        editor.secrets[0].value = "replacement"
+        #expect(editor.draft.values["custom:Access code"] == "replacement")
+        show.editableSecrets = ["Café", "Cafe\u{301}"]
+        let imported = VaultEditor(editing: show, on: studio)
+        imported.secrets[0].value = "first"
+        #expect(imported.problem == nil)
+        imported.secrets[1].value = "second"
+        #expect(imported.problem != nil)
+        editor.secrets.append(.init(name: "PIN", value: "duplicate"))
+        #expect(editor.problem != nil)
+    }
+
     @Test func aLoginTurnedNoteSendsNoSites() throws {
         let (_, studio) = try app(VaultClient())
         let editor = VaultEditor(on: studio)

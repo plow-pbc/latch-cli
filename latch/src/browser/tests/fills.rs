@@ -632,6 +632,31 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
 
+    let fields = [("custom:Access code", PASSWORD)];
+    let named = vault
+        .with(|s| s.add(item(LOGIN, "Secondary", &["shop.example"], &fields)))
+        .unwrap();
+    let custom = |page: &Value| {
+        json!({
+            "item": named.item,
+            "fields": [["Access code", [find(page, "textbox", "Password")]]],
+        })
+    };
+    let page = h
+        .call("open", json!({"url": format!("{local}/login.html")}))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.fill(custom(&page)).await.0.unwrap_err().code,
+        "press_required"
+    );
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    let (answer, audit) = h.fill(mapping).await;
+    assert_eq!(answer.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("password accepted"));
+    assert!(!Value::Object(audit).to_string().contains(PASSWORD));
+
     // Only the password login navigates. All three buttons lack a form.
     h.call(
         "open",
@@ -652,6 +677,9 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
         .unwrap();
     let observed = h.call("observe", json!({})).await.unwrap();
     assert_eq!(observed["fill"]["suggestions"], json!([]));
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    assert_eq!(h.fill(mapping).await.0.unwrap_err().code, "origin_mismatch");
     let mapped = |page: &Value| {
         json!({
             "item": login.item,
@@ -2710,8 +2738,9 @@ async fn a_field_that_formats_its_value_still_holds_it(engine: &str) {
 async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
+    let fields = [("totp", KEY), ("custom:PIN", "123456")];
     let login = vault
-        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &[("totp", KEY)])))
+        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &fields)))
         .unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
@@ -2728,25 +2757,33 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     // the fill once it is four digits long, with none of those sent
     // (`beacon`), and keys a box's keydown
     // sends elsewhere stop it before a second digit follows (`steal`).
-    for page in ["", "?formless&stray", "?paged", "?beacon", "?steal"] {
+    // A saved PIN maps every box and guards both combined and separate values.
+    for (page, label, count) in [
+        ("", "otp", 1),
+        ("?formless&stray", "otp", 1),
+        ("?paged", "otp", 1),
+        ("?beacon", "otp", 1),
+        ("?steal", "otp", 1),
+        ("?beacon", "PIN", 6),
+        ("?paged", "PIN", 6),
+    ] {
         let before = beacons(pages).0;
-        let opened = h
-            .call(
-                "open",
-                json!({"url": format!("{local}/totp-boxes.html{page}")}),
-            )
-            .await
-            .unwrap();
+        let url = format!("{local}/totp-boxes.html{page}");
+        let opened = h.call("open", json!({"url": url})).await.unwrap();
+        let refs: Vec<_> = (1..=count)
+            .map(|i| find(&opened, "textbox", &format!("Digit {i}")))
+            .collect();
         let (filled, _) = h
-            .fill(json!({
-                "item": login.item,
-                "fields": [["otp", [find(&opened, "textbox", "Digit 1")]]],
-                "press": find(&opened, "button", "Verify"),
-            }))
+            .fill(json!({"item": login.item, "fields": [[label, refs]],
+            "press": find(&opened, "button", "Verify")}))
             .await;
-        if page == "?beacon" {
+        if page == "?beacon" || label == "PIN" {
             assert_eq!(filled.unwrap_err().code, "get_form");
-            assert_eq!(beacons(pages).1, 0);
+            if page == "?paged" {
+                assert_eq!(beacons(pages).0, before);
+            } else {
+                assert_eq!(beacons(pages).1, 0);
+            }
             continue;
         }
         let answer = h.text().await;

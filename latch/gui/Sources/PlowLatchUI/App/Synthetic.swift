@@ -172,7 +172,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
 
     func vaultShow(_ item: String, host: String?) async throws -> VaultShow {
         guard let index = Int(item.dropFirst()), (0..<spec.vault).contains(index) else { throw LatchError.unreachable("no such item") }
-        return try await read(#"{"item":\#(Self.vaultItem(index)),"values":{"username":"user\#(index)@example.com"}}"#)
+        return try await read(#"{"item":\#(Self.vaultItem(index)),"editable_secrets":[],"values":{"username":"user\#(index)@example.com"}}"#)
     }
 
     /// Logins, cards and notes, in turn; no values, so no secrets.
