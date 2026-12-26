@@ -46,8 +46,8 @@ pub fn hide_in(value: &mut Value) {
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
 pub(crate) fn history_text(text: &str) -> String {
-    let words: Vec<_> = text.split_whitespace().map(String::from).collect();
-    let text = mask(&words, false).join(" ");
+    let lines: Vec<_> = text.split('\n').map(String::from).collect();
+    let text = mask(&lines, false).join("\n");
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
