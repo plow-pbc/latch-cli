@@ -3067,17 +3067,41 @@ while read -r ignored; do :; done
 }
 
 fn safari_worker(dir: &Path) -> PathBuf {
-    // A worker that says it drives Safari and answers every call.
+    // Simulate the selected engine and a shop that checks both login fields.
     let worker = dir.join("safari-worker");
     fs::write(
         &worker,
-        r#"#!/bin/sh
-echo '{"ok": {"engine": "safari", "pid": null, "groups": []}}'
-while read -r call; do
-  echo "$call" >> "$0.calls"
-  echo '{"ok": {"result": {}, "audit": {}}}'
-  case $call in *'"close"'*) exit ;; esac
-done
+        r#"#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+worker, engine = sys.argv[0], sys.argv[sys.argv.index("--engine") + 1]
+def reply(**data):
+    print(json.dumps(data), flush=True)
+with open(worker+".starts","a") as log: print(engine,file=log)
+if engine=="safari" and Path(worker+".locked").exists():
+    reply(error=dict(exit=1,code="screen_locked",message="locked",details={}))
+    sys.exit()
+reply(ok=dict(engine=engine,pid=None,groups=[]))
+origin = "https://shop.example"
+values, text = {}, "Sign in"
+for line in sys.stdin:
+    call = json.loads(line)
+    op = call["op"]
+    if op == "open":
+        with open(worker+".calls","a") as log: print(engine,call.get("url"),file=log)
+    result = dict(url=origin,text=text)
+    if op == "prepare_fill":
+        def box(label,ref):
+            return dict(origin=origin,ref=ref,kind="text",tag="input",type="password" if label=="password" else "email")
+        result = dict(top_origin=origin,fields=[dict(field=k,boxes=[box(k,r)]) for k,[r] in call["fields"]])
+    if op == "set_value":
+        values[call["target"]] = call["value"]
+        result = dict(held=True)
+    if op == "fill_submit" and values == {"e1":"morgan@example.com","e2":"made-up-pass-9d27"}:
+        text = "Morgan order 58391"
+    if op == "fill_cleanup": result = dict(clean=True)
+    reply(ok=dict(result=result,audit={}))
+    if op == "close": break
 "#,
     )
     .unwrap();

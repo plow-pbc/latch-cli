@@ -530,7 +530,7 @@ fn walk(root: &Path, dir: &Path, entries: &mut Vec<(Vec<u8>, PathBuf)>) -> io::R
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::failure::Exit;
 
@@ -625,7 +625,7 @@ mod tests {
     /// Stands in an installed `engine` (`cft` or `camoufox`) in `state`: stub
     /// folders, and a receipt for the pinned hashes over them, which a check
     /// takes at its word until anything in them changes.
-    fn fake_install(state: &Path, engine: &str) {
+    pub(in crate::browser) fn fake_install(state: &Path, engine: &str) {
         let key = platform().unwrap();
         let (folder, parts) = if engine == "cft" {
             let build = &CFT.builds[key];
