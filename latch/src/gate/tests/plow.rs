@@ -507,7 +507,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let mut goal = owner(DM, "msg_goal", "Send basic $1,250.00 bill. Code 482913", 45);
-    let url = "https://u:p@e.test/?token=test --password 'two\nwords' '--password=two words' -H 'Authorization: Bearer example' Cancel\n\nStop.";
+    let url = "https://u:p@e.test/?token=test --password 'two\nwords' '--password=two words' -H 'Authorization: Bearer example' 12\" --password=part' two words' Cancel\n\nPASSWORD=\nDon't send it.";
     goal["reply_to"] = json!({"message": message(DM, "msg_offer", agent_sender("self"), url, 46)});
     let proposal = "Shall I send the invoice to Bob's billing address?";
     let dm = vec![
@@ -524,7 +524,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     assert_eq!(state["cited_message"]["text"], "yes");
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
-    let redacted = "https://[redacted]@e.test/?token=[redacted] --password [redacted] '--password=[redacted] -H 'Authorization: Bearer [redacted] Cancel\n\nStop.";
+    let redacted = "https://[redacted]@e.test/?token=[redacted] --password [redacted] '--password=[redacted] -H 'Authorization: Bearer [redacted] 12\" --password=[redacted] Cancel\n\nPASSWORD=[redacted]\nDon't send it.";
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
