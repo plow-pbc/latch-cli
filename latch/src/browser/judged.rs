@@ -44,6 +44,8 @@ pub(super) enum Action {
     BrowserPlan {
         page: Page,
         steps: Vec<StepShown>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        around: Vec<String>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         facts: BTreeMap<String, String>,
         /// Every site the plan names.
@@ -456,7 +458,7 @@ pub(super) fn fill(browsers: &Browsers, args: &Value, site: Option<String>) -> A
 /// out, and shown bare.
 pub(super) type Names = BTreeMap<(Option<String>, String), (String, String)>;
 
-pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
+pub(super) async fn names(entry: &Entry, plan: &Plan) -> (Names, Vec<String>) {
     let mut targets: Vec<(Option<String>, String)> = Vec::new();
     for literal in plan.steps.iter().filter_map(|step| step.literal.as_ref()) {
         let refs = literal
@@ -472,7 +474,7 @@ pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
         }
     }
     if targets.is_empty() {
-        return Names::new();
+        return Default::default();
     }
     let asked: Vec<Value> = targets
         .iter()
@@ -481,9 +483,22 @@ pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
     let mut audit = Map::new();
     let call = json!({"op": "named", "targets": asked});
     let Ok((answer, _)) = super::steps::call(entry, call, &mut audit).await else {
-        return Names::new();
+        return Default::default();
     };
-    named(targets, &answer, &entry.filled())
+    let filled = entry.filled();
+    let around = answer["around"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|text| {
+            super::shown::masked(text, &filled)
+                .chars()
+                .take(100)
+                .collect()
+        })
+        .collect();
+    (named(targets, &answer, &filled), around)
 }
 
 /// The worker's `named` answer for `targets`, each name with the session's
@@ -537,7 +552,12 @@ pub(super) fn labelled(target: &str, named: Option<&(String, String)>) -> String
 
 /// A plan on `page`, its steps written out as the agent wrote them, each
 /// ref with its role and name from `names`.
-pub(super) fn plan(browsers: &Browsers, plan: &Plan, page: Page, names: &Names) -> Action {
+pub(super) fn plan(
+    browsers: &Browsers,
+    plan: &Plan,
+    page: Page,
+    (names, around): (Names, Vec<String>),
+) -> Action {
     let mut items: BTreeSet<String> = plan.items.iter().cloned().collect();
     let mut named = BTreeSet::new();
     for step in &plan.steps {
@@ -553,11 +573,12 @@ pub(super) fn plan(browsers: &Browsers, plan: &Plan, page: Page, names: &Names) 
     }
     Action::BrowserPlan {
         page,
+        around,
         steps: plan
             .steps
             .iter()
             .map(|step| StepShown {
-                step: written(step, names),
+                step: written(step, &names),
                 values: step.values.clone(),
             })
             .collect(),
@@ -815,7 +836,7 @@ mod tests {
     }
 
     fn plan_action(browsers: &Browsers, plan: &Plan, page: Page) -> Action {
-        super::plan(browsers, plan, page, &Names::new())
+        super::plan(browsers, plan, page, Default::default())
     }
 
     /// The names the session's reading gave these refs, in its latest

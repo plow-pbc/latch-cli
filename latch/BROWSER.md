@@ -444,7 +444,8 @@ each before anything of it reaches the page:
   with `--intent CHAT/MESSAGE` on open. The host reads that request again
   for each new origin (scheme, host and port) named by `goto` or `tab new`;
 - each plan (`do`) and each `act`: its steps as written with each
-  step's values, the page it starts on (URL and title), the sites it
+  step's values, the page it starts on (URL and title), up to 12 nearby control names
+  of up to 100 characters each, the sites it
   names and the vault items it may fill (kind, title and saved sites).
   Every click, typing, choice, keypress and fill is judged, one step on
   its own too; only a plan that just scrolls or goes back is not;

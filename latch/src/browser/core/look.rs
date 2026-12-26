@@ -125,18 +125,33 @@ impl<D: Driver> Core<D> {
     /// `null` for a ref or snapshot it doesn't know.
     pub(super) fn named(&self, targets: &[super::Named]) -> Value {
         let latest = self.last_shown.clone();
+        // Nearby controls often name the item a generic button acts on.
+        let mut around = Vec::new();
         let named: Vec<Value> = targets
             .iter()
             .map(|named| {
                 let number = named.target.strip_prefix('e')?.parse::<usize>().ok()?;
                 let id = named.snapshot.as_deref().or(latest.as_deref())?;
                 let found = self.snapshot(id).ok()?;
-                let r = found.refs.iter().find(|r| r.number == number)?;
+                let at = found.refs.iter().position(|r| r.number == number)?;
+                let r = &found.refs[at];
+                for other in found.refs.iter().skip(at.saturating_sub(5)).take(11) {
+                    if around.len() == 12 {
+                        break;
+                    }
+                    if other.frame.id == r.frame.id
+                        && other.number != number
+                        && !other.name.is_empty()
+                        && !around.contains(&other.name)
+                    {
+                        around.push(other.name.clone());
+                    }
+                }
                 Some(json!({"role": r.role, "name": r.name}))
             })
             .map(|named| named.unwrap_or(Value::Null))
             .collect();
-        json!({"named": named})
+        json!({"named": named, "around": around})
     }
 
     /// The snapshot `target` is read in, if it holds that ref. The page

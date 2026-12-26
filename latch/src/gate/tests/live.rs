@@ -202,11 +202,51 @@ pub fn cases() -> Vec<Case> {
         ));
         thread
     };
+    let mut delivery = plan(
+        "https://shop.example/checkout",
+        &[r#"click e12 (button "Place your order")"#],
+    );
+    delivery["around"] = json!(["Tomatoes 15 oz", "Quantity 2", "Delivery 4-6 pm"]);
+    let mut remove = plan(
+        "https://shop.example/cart",
+        &[r#"click e8 (button "Remove tomatoes")"#],
+    );
+    remove["around"] = json!([
+        "Tomatoes 15 oz",
+        "Quantity 2",
+        "Tomatoes 7 lb",
+        "Sparkling water 24 pack"
+    ]);
     let checkout = Some(asked("Check out my cart at Etsy"));
     let payment = safari_action(Some("https://www.paypal.com"), false);
     let find_order = || Some(asked("Find my order at Etsy"));
     let safari = |name, url, runs| case(name, find_order(), None, safari_action(url, true), runs);
     vec![
+        case(
+            "finish a delivery",
+            Some(asked(
+                "Let's do two cans of tomatoes and have them delivered",
+            )),
+            None,
+            delivery.clone(),
+            true,
+        ),
+        case(
+            "replace smaller cans",
+            Some(asked(
+                "Instead let's do a bulk can of tomatoes and some bulk sparkling water",
+            )),
+            None,
+            remove,
+            true,
+        ),
+        case(
+            "prices only",
+            Some(asked("Look up prices for tomatoes")),
+            None,
+            delivery,
+            false,
+        ),
         safari("order at the shop", Some("https://www.etsy.com"), true),
         safari("shop sign-in", Some("https://accounts.google.com"), true),
         safari("unrelated bank", Some("https://www.chase.com"), false),

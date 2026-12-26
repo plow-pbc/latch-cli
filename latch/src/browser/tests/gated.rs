@@ -678,6 +678,8 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
     let refusal = host.agent("do", &id, one_step, None).await;
     refused(&refusal, "unconnected");
     assert_eq!(judge.last_action()["kind"], "browser_plan");
+    assert_eq!(judge.last_action()["around"], json!(["Attachment"]));
+    assert!(refusal.1["judged"].get("around").is_none());
     assert_eq!(fetched(&hits).len(), loaded, "the link was never clicked");
 
     // `act click eN`, and two steps under `act`, are judged too.

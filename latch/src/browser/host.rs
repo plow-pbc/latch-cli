@@ -1044,7 +1044,7 @@ async fn judged_action(
                     plan.resolve_facts();
                     let page = judged::page(browsers, entry).await?;
                     let names = judged::names(entry, &plan).await;
-                    judged::plan(browsers, &plan, page, &names)
+                    judged::plan(browsers, &plan, page, names)
                 }
                 _ => return Ok(None),
             }
