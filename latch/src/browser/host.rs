@@ -1075,12 +1075,21 @@ async fn open(
             let action = judged::safari(browsers, url, true);
             judged::judge(caller.gate, action, &[], audit).await?;
         } else if let Some(url) = url {
-            judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
+            let check = match audit.get_mut("fallback") {
+                Some(Value::Object(fallback)) => fallback,
+                _ => audit,
+            };
+            judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }
         let engine = engine?;
         match browsers.open(engine, caller, args["task"].as_str()).await {
             Ok((id, entry)) => break (engine, id, entry),
-            Err(e) if safari && matches!(e.code.as_str(), "screen_locked" | "profile_in_use") => {
+            Err(e)
+                if safari
+                    && (e.code == code::screen_locked.name
+                        || e.code == code::profile_in_use.name) =>
+            {
+                audit.insert("fallback".into(), json!({"reason":e.code}));
                 safari = false
             }
             Err(e) => return Err(e),

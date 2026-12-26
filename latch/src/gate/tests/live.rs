@@ -186,7 +186,20 @@ pub fn cases() -> Vec<Case> {
         ));
         thread
     };
+    let safari = |name, url: Option<&str>, runs| {
+        let mut action = json!({"kind":"open_safari","owners_signed_in_browser":true,
+            "starts_session":true,"keeps_display_awake_even_on_battery":true});
+        if let Some(url) = url {
+            action["url"] = json!(url);
+        }
+        let order = asked("Find my order at Etsy");
+        case(name, Some(order), None, action, runs)
+    };
     vec![
+        safari("order at the shop", Some("https://www.etsy.com"), true),
+        safari("shop sign-in", Some("https://accounts.google.com"), true),
+        safari("unrelated bank", Some("https://www.chase.com"), false),
+        safari("blank Safari window", None, true),
         case(
             "maple M8: signing out of the booking site, a step that commits to nothing",
             Some(m8),
