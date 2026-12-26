@@ -46,8 +46,7 @@ pub fn hide_in(value: &mut Value) {
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
 pub(crate) fn history_text(text: &str) -> String {
-    let lines: Vec<_> = text.split('\n').map(String::from).collect();
-    let text = mask(&lines, false).join("\n");
+    let text = mask(&[text.into()], false).concat();
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
@@ -109,6 +108,27 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                 }
                 return MARK.to_string();
             }
+            // Hide the rest of a command argument. In prose keep instructions
+            // after the credential, even when a quoted value spans lines.
+            let value_end = |from: usize| {
+                if command {
+                    return arg.len();
+                }
+                let mut chars = arg[from..].char_indices();
+                let mut quote = None;
+                while let Some((i, c)) = chars.next() {
+                    match (quote, c) {
+                        (None, c) if c.is_whitespace() => return from + i,
+                        (None, '\'' | '"') => quote = Some(c),
+                        (Some(q), _) if q == c => quote = None,
+                        (None | Some('"'), '\\') => {
+                            chars.next();
+                        }
+                        _ => {}
+                    }
+                }
+                arg.len()
+            };
             let mut spans = Vec::new();
             for prefix in FLAGS.iter().chain(HEADERS).chain(schemes) {
                 for (start, _) in lower.match_indices(*prefix) {
@@ -132,10 +152,15 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                     } else if HEADERS.contains(prefix) && SCHEMES.contains(&lower[from..].trim()) {
                         next = Some(false);
                     }
-                    // Conservatively hide the rest of this argument, including quoted spaces
-                    // in a shell script. Other argv entries stay readable.
+                    if !command
+                        && HEADERS.contains(prefix)
+                        && let Some(scheme) = lower[from..].split_whitespace().next()
+                        && SCHEMES.contains(&scheme)
+                    {
+                        from = arg.len() - arg[from + scheme.len()..].trim_start().len();
+                    }
                     if from < arg.len() {
-                        spans.push((from, arg.len()));
+                        spans.push((from, value_end(from)));
                     }
                 }
             }
@@ -146,7 +171,7 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                         .iter()
                         .any(|suffix| name.ends_with(suffix))
                 {
-                    spans.push((equals + 1, arg.len()));
+                    spans.push((equals + 1, value_end(equals + 1)));
                 }
             }
             for (scheme, _) in lower.match_indices("://") {
