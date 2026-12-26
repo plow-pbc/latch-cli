@@ -108,8 +108,9 @@ fn is_owner(sender: &Sender) -> bool {
 }
 
 /// Who sent `sender`'s message, as the judge reads it.
-fn label(sender: &Sender, before: bool) -> String {
+fn label(sender: &Sender, before: bool, embedded: bool) -> String {
     let who = match sender {
+        sender if embedded && is_owner(sender) => return "THE OWNER, CONTEXT ONLY".into(),
         Sender::Member {
             role: Role::Owner, ..
         } => "THE OWNER".into(),
@@ -160,10 +161,33 @@ fn said(m: &Message) -> Said {
     }
 }
 
-fn context(m: &Message, before: bool, pinned: bool) -> Context {
-    let said = said(m);
+/// Sign-in codes can appear in sentences or digit groups. Keep currency
+/// amounts, which may be limits on the task, separate from following codes.
+fn history_text(text: &str) -> String {
+    let mut out = String::new();
+    let separator = |c: char| !(c.is_numeric() || c.is_whitespace() || c == '-');
+    for mut part in text.split_inclusive(separator) {
+        if out.ends_with(['$', '€', '£', '¥']) {
+            let rest = part.trim_start_matches(char::is_numeric);
+            out.push_str(&part[..part.len() - rest.len()]);
+            part = rest;
+        }
+        if part.matches(char::is_numeric).count() >= 4 {
+            out.push_str(&part.replace(char::is_numeric, "#"));
+        } else {
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn context(m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
+    let mut said = said(m);
+    if before && !pinned {
+        said.text = history_text(&said.text);
+    }
     Context {
-        role: label(&m.sender, before),
+        role: label(&m.sender, before, embedded),
         text: said.text,
         at: said.at,
         id: said.id,
@@ -186,30 +210,27 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .collect();
     let pinned = |m: &Message| targets.iter().any(|t| t.uid == m.uid);
     let recent = |m: &Message| now.as_second() - m.created_at.as_second() <= WINDOW_S;
-    let earlier_targets = earlier
-        .iter()
-        .filter(|m| recent(m) && is_owner(&m.sender))
-        .filter_map(|m| m.reply_to.as_ref().map(answered))
-        .collect::<Vec<_>>();
-    // History entries first: deduplication keeps them over a target's
-    // embedded copy, which lacks its own reply link. The sort is stable on
-    // time alone, so messages sent at the same moment keep Plow's order.
-    let (older, adjacent) = earlier.split_at(earlier.len().saturating_sub(3));
-    let mut before: Vec<&Message> = older
-        .iter()
-        .filter(|m| is_owner(&m.sender))
-        .chain(adjacent)
-        .filter(|m| recent(m))
-        .chain(
-            targets
-                .iter()
-                .chain(&earlier_targets)
-                .filter(|t| !messages.iter().any(|m| m.uid == t.uid)),
-        )
-        .collect();
-    let mut seen = HashSet::new();
-    before.retain(|m| seen.insert(m.uid.as_str()));
-    before.sort_by_key(|m| m.created_at);
+    // Prefer history over embedded targets, which lack their own reply
+    // links. Stable sorting keeps Plow's order for simultaneous messages.
+    let mut seen: HashSet<_> = messages.iter().map(|m| &m.uid).collect();
+    let mut before = Vec::new();
+    let mut earlier_targets = Vec::new();
+    for (i, m) in earlier.iter().enumerate() {
+        let adjacent = i + 3 >= earlier.len();
+        if recent(m) && (adjacent || is_owner(&m.sender)) && seen.insert(&m.uid) {
+            before.push(context(m, true, adjacent || pinned(m), false));
+            if is_owner(&m.sender) {
+                earlier_targets.extend(m.reply_to.as_ref().map(answered));
+            }
+        }
+    }
+    for m in targets.iter().chain(&earlier_targets) {
+        if seen.insert(&m.uid) {
+            let prior = m.created_at <= cited.created_at;
+            before.push(context(m, prior, pinned(m), true));
+        }
+    }
+    before.sort_by_key(|m| m.at);
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
     let recent: Vec<&str> = others
         .iter()
@@ -227,30 +248,8 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         sender_is_owner: is_owner(&cited.sender),
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
-            .iter()
-            .map(|m| {
-                let keep = pinned(m) || adjacent.iter().any(|a| a.uid == m.uid);
-                let mut entry = context(m, m.created_at <= cited.created_at, keep);
-                // Sign-in codes can appear inside a sentence or in digit groups.
-                if !keep {
-                    let separator = |c: char| !(c.is_numeric() || c.is_whitespace() || c == '-');
-                    entry.text.clear();
-                    for part in m.body.split_inclusive(separator) {
-                        if part.matches(char::is_numeric).count() >= 4 {
-                            entry.text.push_str(&part.replace(char::is_numeric, "#"));
-                        } else {
-                            entry.text.push_str(part);
-                        }
-                    }
-                }
-                // Embedded targets lack their own reply links. Only history
-                // can establish what an earlier owner message answered.
-                if is_owner(&m.sender) && !earlier.iter().any(|a| a.uid == m.uid) {
-                    entry.role = "THE OWNER, CONTEXT ONLY".into();
-                }
-                entry
-            })
-            .chain(after.map(|m| context(m, false, pinned(m))))
+            .into_iter()
+            .chain(after.map(|m| context(m, false, pinned(m), false)))
             .collect(),
         is_owner_dm: matches!(
             chat.participants.as_slice(),

@@ -502,7 +502,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 /// before it, plus the owner's earlier goal across intervening chatter.
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
-    let mut goal = owner(DM, "msg_goal", "Code 482913. Send $250 invoice", 45);
+    let mut goal = owner(DM, "msg_goal", "Code 482913. Send $1250 invoice", 45);
     let offer = message(DM, "msg_offer", agent_sender("self"), "Send the draft?", 46);
     goal["reply_to"] = json!({"message": offer});
     let proposal = "Shall I send the invoice to Bob's billing address?";
@@ -530,7 +530,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         context_lines(&state),
         [
             (agent, "Send the draft?"),
-            (owner, "Code ######. Send $250 invoice"),
+            (owner, "Code ######. Send $1250 invoice"),
             (owner, "### ###"),
             (owner, "Sign in first"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
