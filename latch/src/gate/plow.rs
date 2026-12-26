@@ -163,7 +163,8 @@ fn history_text(text: &str) -> String {
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
     for mut part in text.split_inclusive(separator) {
         if out.ends_with(currency) {
-            let rest = part.trim_start_matches(char::is_numeric);
+            let amount = |c: char| c.is_numeric() || matches!(c, ',' | '.');
+            let rest = part.trim_start_matches(amount);
             out.push_str(&part[..part.len() - rest.len()]);
             part = rest;
         }

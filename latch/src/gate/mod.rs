@@ -815,23 +815,21 @@ fn state<'a>(
     };
     if let Some(thread) = asked.chat {
         const EARLIER_OWNER: &str = "THE OWNER, BEFORE THE CITED MESSAGE";
-        let mut since = now.as_second() - WINDOW_S;
         let mut skip = unpinned(thread) - context;
-        let shown: Vec<&thread::Context> = thread
-            .context
-            .iter()
-            .filter(|c| match c.pinned || skip == 0 {
-                true => true,
-                false => {
-                    // A missing correction can supersede a pinned earlier request.
-                    if c.role == EARLIER_OWNER {
-                        since = since.max(c.at.as_second() + 1);
-                    }
-                    skip -= 1;
-                    false
+        let mut shown = Vec::new();
+        let mut start = 0;
+        let oldest = now.as_second() - WINDOW_S;
+        for c in &thread.context {
+            if c.pinned || skip == 0 {
+                shown.push(c);
+            } else {
+                // A missing correction can supersede a pinned earlier request.
+                if c.role == EARLIER_OWNER {
+                    start = shown.len();
                 }
-            })
-            .collect();
+                skip -= 1;
+            }
+        }
         // Each shown message with a uid is named m1, m2, … in the order
         // shown; a reply names its target only when that is shown too.
         let ids: Vec<&str> = std::iter::once(&thread.cited)
@@ -856,10 +854,13 @@ fn state<'a>(
         state.context = Some(
             shown
                 .into_iter()
-                .map(|c| ContextShown {
+                .enumerate()
+                .map(|(i, c)| ContextShown {
                     id: short(c.id.as_ref()),
                     from: match c.role.as_str() {
-                        EARLIER_OWNER if c.at.as_second() < since => "THE OWNER, CONTEXT ONLY",
+                        EARLIER_OWNER if i < start || c.at.as_second() < oldest => {
+                            "THE OWNER, CONTEXT ONLY"
+                        }
                         role => role,
                     },
                     when: ago(now, c.at),
