@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::engine::{CAMOUFOX, CFT};
 use super::terminal_browser;
-use crate::cli::EngineArg;
+use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
@@ -48,19 +48,30 @@ const FILES: [(&str, &[u8]); 8] = [
     ),
 ];
 
-pub fn run(state: &StateDir, engine: EngineArg) -> Result<Value, Failure> {
-    if let Some(config) = state.load_config()?
-        && config.peer.kind == "agent"
-    {
+pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result<Value, Failure> {
+    if state.load_config()?.is_some_and(|c| c.peer.kind == "agent") {
         return Err(Failure::new(
             code::owner_only,
-            "only the host's owner installs a browser engine, on the host: this latch is \
-             logged in as an agent"
-                .to_string(),
+            "only the host's owner can set up browsers".into(),
         ));
     }
+    if let Some(choice) = choice {
+        if !matches!(engine, EngineArg::Safari) {
+            return Err(Failure::new(
+                code::bad_arguments,
+                "--agent-sign-ins requires --engine safari".into(),
+            ));
+        }
+        if state.require_login()?.peer.kind != "device" || !cfg!(target_os = "macos") {
+            return Err(Failure::new(
+                code::owner_only,
+                "only a logged-in Mac owner can configure Safari".into(),
+            ));
+        }
+        return safari(state, choice == OnOff::On);
+    }
     if matches!(engine, EngineArg::Safari) {
-        let setup = "Safari: Develop > Allow JavaScript from Apple Events; macOS asks for the rest";
+        let setup = "latch browser setup --engine safari --agent-sign-ins on lets all trusted agents use signed-in sites. Safari reaches the LAN directly and its visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events.";
         return Ok(json!({"engine": "safari", "setup": setup}));
     }
     if matches!(engine, EngineArg::TerminalBrowser) {
@@ -120,4 +131,26 @@ fn install(state: &StateDir, engine: &str) -> Result<(), Failure> {
         ));
     }
     Ok(())
+}
+
+fn safari(state: &StateDir, on: bool) -> Result<Value, Failure> {
+    let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
+    let _lock = crate::state::lock_private(&state.path.join("host.lock")).map_err(io)?;
+    let mut settings = super::egress::host_settings(&state.path)?;
+    super::engine::configured(&settings)?;
+    if !super::egress::local(&settings, Some("safari"))? && on {
+        match &mut settings["allow_local_browsing"] {
+            Value::Array(list) => list.push(json!("safari")),
+            other => *other = json!(["safari"]),
+        }
+    }
+    settings["agent_safari"] = json!(on);
+    let path = state.path.join("host.json");
+    crate::state::write_private(&path, settings.to_string().as_bytes()).map_err(io)?;
+    let setup = if on {
+        "All trusted agents may use signed-in Safari."
+    } else {
+        "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
+    };
+    Ok(json!({"engine":"safari","setup":setup}))
 }

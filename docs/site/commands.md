@@ -114,7 +114,7 @@ latch browser open --host my-mac https://example.com
 | `latch browser fill` | Agent | Fill a page's fields from a vault item.<br>Sign in with the login saved for the page's site: `latch browser --host mac fill --field username=e4 --field password=e5 --press e6` |
 | `latch browser sessions` | Agent | Your open sessions, without their ids.<br>List your sessions: `latch browser --host mac sessions` |
 | `latch browser close` | Agent | End the session and close its browser or terminal-browser tab.<br>End this session: `latch browser --host mac close` |
-| `latch browser setup` | Host | Install Chrome or Camoufox, or show how to set up terminal-browser. Owner only. |
+| `latch browser setup` | Host | Install Chrome or Camoufox, or configure Safari or terminal-browser. Owner only. |
 
 ## Vault
 
