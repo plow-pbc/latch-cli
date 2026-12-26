@@ -1041,6 +1041,7 @@ async fn open(
         && browsers.screen()
         && granted
         && super::egress::local(&settings, Some("safari"))?;
+    let mut check = &mut *audit;
     let (engine, id, entry) = loop {
         let engine = if safari {
             Ok("safari")
@@ -1073,14 +1074,23 @@ async fn open(
                 ));
             }
             let action = judged::safari(browsers, url, true);
-            judged::judge(caller.gate, action, &[], audit).await?;
+            judged::judge(caller.gate, action, &[], check).await?;
         } else if let Some(url) = url {
-            judged::judge(caller.gate, judged::open_site(browsers, url), &[], audit).await?;
+            judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }
         let engine = engine?;
         match browsers.open(engine, caller, args["task"].as_str()).await {
             Ok((id, entry)) => break (engine, id, entry),
-            Err(e) if safari && matches!(e.code.as_str(), "screen_locked" | "profile_in_use") => {
+            Err(e)
+                if safari
+                    && (e.code == code::screen_locked.name
+                        || e.code == code::profile_in_use.name) =>
+            {
+                check = check
+                    .entry("fallback")
+                    .or_insert_with(|| json!({"reason":e.code}))
+                    .as_object_mut()
+                    .unwrap();
                 safari = false
             }
             Err(e) => return Err(e),

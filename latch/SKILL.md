@@ -125,7 +125,7 @@ Keep a working session. Safari has one visible tab, keeps the display awake
 and refuses vault fills, transfers, eval and screenshots. Visit only covered
 sites, verify the account and destination before writing and close promptly.
 
-Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback.
+Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in --intent CHAT/MESSAGE` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback.
 Use the original safe landing URL. Only fill a login matching the site and intended account.
 
 In a managed session on the site's sign-in page, `observe`,

@@ -22,12 +22,25 @@ use crate::gate::thread::{IntentRef, Reading, Said, Thread, ThreadSource};
 use crate::gate::{Gate, Gatekeeper, fake};
 use crate::model::{Answer, Asked, CallFailed, CallMeta, Provider, Question};
 use crate::vault::host::Vault;
-use crate::vault::item::{CARD, IDENTITY, Item, LOGIN, Raw};
+use crate::vault::item::{CARD, IDENTITY, Item, LOGIN};
 use crate::vault::store::Backend;
 
 const AGENT: &str = fake::AGENT;
 const PASSWORD: &str = "made-up-pass-9d27";
 const NUMBER: &str = "4242424242424242";
+
+fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
+    let mut fields = vec![
+        ("number", number),
+        ("expiry month", "4"),
+        ("expiry year", "2031"),
+        ("code", code),
+    ];
+    if let Some(name) = holder {
+        fields.insert(0, ("cardholder name", name));
+    }
+    super::fills::item(CARD, "Test Visa", &[], &fields)
+}
 
 conformance!(
     a_refused_command_sends_nothing_to_the_page,
@@ -585,25 +598,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     let card = host
         .browsers
         .vault
-        .with(|store| {
-            store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("number".into(), NUMBER.into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "319".into()),
-                    ],
-                )
-                .unwrap(),
-            })
-        })
+        .with(|s| s.add(visa(NUMBER, "319", None)))
         .unwrap();
     host.agent(
         "tab",
@@ -910,39 +905,16 @@ async fn a_gated_shopping_task_on_the_decision_model() {
         .browsers
         .vault
         .with(|store| {
-            let login = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec!["shop.example".into()],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    LOGIN,
-                    "Greenleaf",
-                    &[
-                        ("username".into(), "testuser@example.com".into()),
-                        ("password".into(), "greenleaf-made-up-41".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
-            let card = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("cardholder name".into(), "Ada Lovelace".into()),
-                        ("number".into(), "4111111111111111".into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "123".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
+            let login = store.add(super::fills::item(
+                LOGIN,
+                "Greenleaf",
+                &["shop.example"],
+                &[
+                    ("username", "testuser@example.com"),
+                    ("password", "greenleaf-made-up-41"),
+                ],
+            ))?;
+            let card = store.add(visa("4111111111111111", "123", Some("Ada Lovelace")))?;
             Ok((login.item, card.item))
         })
         .unwrap();
@@ -1540,17 +1512,7 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
             .unwrap()
             .item
     };
-    let card = add(super::fills::item(
-        CARD,
-        "Test Visa",
-        &[],
-        &[
-            ("number", NUMBER),
-            ("expiry month", "4"),
-            ("expiry year", "2031"),
-            ("code", "319"),
-        ],
-    ));
+    let card = add(visa(NUMBER, "319", None));
     let home = add(super::fills::item(
         IDENTITY,
         "Home",
@@ -1971,7 +1933,12 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     assert_eq!(log("starts"), "safari\ncft\n");
     assert_eq!(log("calls"), format!("safari {url}\ncft {url}\n"));
     let held = open().await.0.unwrap();
-    let busy = open().await.0.unwrap();
+    let (busy, audit) = open().await;
+    let busy = busy.unwrap();
+    assert_eq!(audit["judged"]["kind"], "open_safari");
+    assert_eq!(audit["gate"]["class"], "judged");
+    assert_eq!(audit["fallback"]["reason"], "profile_in_use");
+    assert_eq!(audit["fallback"]["gate"]["class"], "free");
     assert_eq!(busy["engine"], "chrome");
     for session in [held, busy] {
         host.look("close", session["session"].as_str().unwrap(), json!({}))
@@ -1979,19 +1946,25 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     }
     fs::write(state.join("safari-worker.locked"), "").unwrap();
 
-    for (screen, cited, grant, needs) in [
-        (false, true, true, json!(["sign-in"])),
-        (true, false, true, json!(["sign-in"])),
-        (true, true, true, json!(["sign-in", "upload"])),
-        (true, true, true, json!(["downloads"])),
-        (true, true, true, json!(["sign-in"])),
-        (true, true, false, json!(["sign-in"])),
+    for (screen, cited, grant, needs, fallback) in [
+        (false, true, true, json!(["sign-in"]), false),
+        (true, false, true, json!(["sign-in"]), false),
+        (true, true, true, json!(["sign-in", "upload"]), false),
+        (true, true, true, json!(["downloads"]), false),
+        (true, true, true, json!(["sign-in"]), true),
+        (true, true, false, json!(["sign-in"]), false),
     ] {
         host.browsers.screen = Some(screen);
         access(&state, grant);
         let caller = host.agent_citing(cited.then_some(fake::CITED));
         let args = json!({"url":url,"needs":needs});
-        let (page, _) = host.run(caller, "open", "auto", args, None).await;
+        let (page, audit) = host.run(caller, "open", "auto", args, None).await;
+        if fallback {
+            assert_eq!(audit["fallback"]["reason"], "screen_locked");
+            assert_eq!(audit["judged"]["kind"], "open_safari");
+        } else {
+            assert!(!audit.contains_key("fallback"));
+        }
         let page = page.unwrap();
         assert_eq!(page["engine"], "chrome");
         let id = page["session"].as_str().unwrap();
