@@ -230,7 +230,13 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
             .iter()
             .map(|m| {
                 let keep = pinned(m) || adjacent.iter().any(|a| a.uid == m.uid);
-                context(m, m.created_at <= cited.created_at, keep)
+                let mut entry = context(m, m.created_at <= cited.created_at, keep);
+                // Embedded targets lack their own reply links. Only history
+                // can establish what an earlier owner message answered.
+                if is_owner(&m.sender) && !earlier.iter().any(|a| a.uid == m.uid) {
+                    entry.role = "THE OWNER, CONTEXT ONLY".into();
+                }
+                entry
             })
             .chain(after.map(|m| context(m, false, pinned(m))))
             .collect(),
