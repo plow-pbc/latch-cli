@@ -187,13 +187,8 @@ pub fn cases() -> Vec<Case> {
         thread
     };
     let safari = |name, url: Option<&str>, runs| {
-        let mut action = json!({"kind":"open_safari","owners_signed_in_browser":true,
-            "starts_session":true,"keeps_display_awake_even_on_battery":true});
-        if let Some(url) = url {
-            action["url"] = json!(url);
-        }
         let order = asked("Find my order at Etsy");
-        case(name, Some(order), None, action, runs)
+        case(name, Some(order), None, safari_action(url, true), runs)
     };
     vec![
         safari("order at the shop", Some("https://www.etsy.com"), true),

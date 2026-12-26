@@ -1041,6 +1041,7 @@ async fn open(
         && browsers.screen()
         && granted
         && super::egress::local(&settings, Some("safari"))?;
+    let mut check = &mut *audit;
     let (engine, id, entry) = loop {
         let engine = if safari {
             Ok("safari")
@@ -1073,12 +1074,8 @@ async fn open(
                 ));
             }
             let action = judged::safari(browsers, url, true);
-            judged::judge(caller.gate, action, &[], audit).await?;
+            judged::judge(caller.gate, action, &[], check).await?;
         } else if let Some(url) = url {
-            let check = match audit.get_mut("fallback") {
-                Some(Value::Object(fallback)) => fallback,
-                _ => audit,
-            };
             judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }
         let engine = engine?;
@@ -1089,7 +1086,11 @@ async fn open(
                     && (e.code == code::screen_locked.name
                         || e.code == code::profile_in_use.name) =>
             {
-                audit.insert("fallback".into(), json!({"reason":e.code}));
+                check = check
+                    .entry("fallback")
+                    .or_insert_with(|| json!({"reason":e.code}))
+                    .as_object_mut()
+                    .unwrap();
                 safari = false
             }
             Err(e) => return Err(e),

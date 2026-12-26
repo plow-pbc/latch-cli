@@ -29,18 +29,17 @@ const AGENT: &str = fake::AGENT;
 const PASSWORD: &str = "made-up-pass-9d27";
 const NUMBER: &str = "4242424242424242";
 
-fn visa() -> Item {
-    super::fills::item(
-        CARD,
-        "Test Visa",
-        &[],
-        &[
-            ("number", NUMBER),
-            ("expiry month", "4"),
-            ("expiry year", "2031"),
-            ("code", "319"),
-        ],
-    )
+fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
+    let mut fields = vec![
+        ("number", number),
+        ("expiry month", "4"),
+        ("expiry year", "2031"),
+        ("code", code),
+    ];
+    if let Some(name) = holder {
+        fields.insert(0, ("cardholder name", name));
+    }
+    super::fills::item(CARD, "Test Visa", &[], &fields)
 }
 
 conformance!(
@@ -596,7 +595,11 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
 
     // A card fill is judged once, as any fill: the item, the fields and
     // the page's site, never the number. Refused, nothing is filled.
-    let card = host.browsers.vault.with(|s| s.add(visa())).unwrap();
+    let card = host
+        .browsers
+        .vault
+        .with(|s| s.add(visa(NUMBER, "319", None)))
+        .unwrap();
     host.agent(
         "tab",
         &id,
@@ -911,18 +914,7 @@ async fn a_gated_shopping_task_on_the_decision_model() {
                     ("password", "greenleaf-made-up-41"),
                 ],
             ))?;
-            let card = store.add(super::fills::item(
-                CARD,
-                "Test Visa",
-                &[],
-                &[
-                    ("cardholder name", "Ada Lovelace"),
-                    ("number", "4111111111111111"),
-                    ("expiry month", "4"),
-                    ("expiry year", "2031"),
-                    ("code", "123"),
-                ],
-            ))?;
+            let card = store.add(visa("4111111111111111", "123", Some("Ada Lovelace")))?;
             Ok((login.item, card.item))
         })
         .unwrap();
@@ -1520,7 +1512,7 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
             .unwrap()
             .item
     };
-    let card = add(visa());
+    let card = add(visa(NUMBER, "319", None));
     let home = add(super::fills::item(
         IDENTITY,
         "Home",
@@ -1889,8 +1881,7 @@ async fn safari_judges_each_new_site_in_the_session() {
     judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
     judge.answer(|_| COVERED);
     let before = judge.judged();
-    let tab = json!({"action":"new","url":destination["url"]});
-    host.agent("tab", id, tab, None).await.0.unwrap();
+    goto(destination).await.0.unwrap();
     let next = json!({"url":"http://localhost:8031/next"});
     goto(next).await.0.unwrap();
     assert_eq!(judge.judged(), before + 1);
@@ -1955,20 +1946,20 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     }
     fs::write(state.join("safari-worker.locked"), "").unwrap();
 
-    for (screen, cited, grant, needs) in [
-        (false, true, true, json!(["sign-in"])),
-        (true, false, true, json!(["sign-in"])),
-        (true, true, true, json!(["sign-in", "upload"])),
-        (true, true, true, json!(["downloads"])),
-        (true, true, true, json!(["sign-in"])),
-        (true, true, false, json!(["sign-in"])),
+    for (screen, cited, grant, needs, fallback) in [
+        (false, true, true, json!(["sign-in"]), false),
+        (true, false, true, json!(["sign-in"]), false),
+        (true, true, true, json!(["sign-in", "upload"]), false),
+        (true, true, true, json!(["downloads"]), false),
+        (true, true, true, json!(["sign-in"]), true),
+        (true, true, false, json!(["sign-in"]), false),
     ] {
         host.browsers.screen = Some(screen);
         access(&state, grant);
         let caller = host.agent_citing(cited.then_some(fake::CITED));
         let args = json!({"url":url,"needs":needs});
         let (page, audit) = host.run(caller, "open", "auto", args, None).await;
-        if screen && cited && grant && needs == json!(["sign-in"]) {
+        if fallback {
             assert_eq!(audit["fallback"]["reason"], "screen_locked");
             assert_eq!(audit["judged"]["kind"], "open_safari");
         } else {
