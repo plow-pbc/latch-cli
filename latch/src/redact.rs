@@ -2,7 +2,7 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command encrypted. Optional chat history is masked before judgment.
+//! keeps each command encrypted. Earlier Plow history is masked before judgment.
 
 use serde_json::{Value, json};
 
@@ -43,25 +43,38 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
-/// Sign-in codes can appear in sentences or digit groups. Keep currency
-/// amounts, which may be limits on the task, separate from following codes.
+/// Withhold credentials and grouped sign-in codes. Mask other short
+/// digit-bearing words before sending chat history for judgment.
 pub(crate) fn history_text(text: &str) -> Option<String> {
-    // Never pass a partially masked command as an owner instruction.
-    if mask(&[text.into()], false)[0] != text {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("sign-in code")
+        || lower.contains("sign in code")
+        || lower.contains("verification code")
+        || lower.contains("one-time code")
+        || mask(&[text.into()], false)[0] != text
+    {
         return None;
     }
-    let mut out = String::new();
+    // Exclude currency amounts when counting digits in a grouped code.
     let currency = ['$', '€', '£', '¥'];
-    let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
-    for mut part in text.split_inclusive(separator) {
-        if out.ends_with(currency) {
-            let amount = |c: char| c.is_numeric() || matches!(c, ',' | '.');
-            let rest = part.trim_start_matches(amount);
-            out.push_str(&part[..part.len() - rest.len()]);
-            part = rest;
+    let mut money = false;
+    for mut part in text.split_inclusive(|c: char| c.is_alphabetic() || currency.contains(&c)) {
+        if money {
+            part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
         }
+        money = part.ends_with(currency);
         if part.matches(char::is_numeric).count() >= 4 {
-            out.push_str(&part.replace(char::is_numeric, "#"));
+            return None;
+        }
+    }
+    let mut out = String::new();
+    let boundary = |c: char| !c.is_alphanumeric();
+    for part in text.split_inclusive(boundary) {
+        let word = part.trim_end_matches(boundary);
+        let len = word.chars().count();
+        if (4..=10).contains(&len) && word.contains(char::is_numeric) {
+            out.push_str(&"#".repeat(len));
+            out.push_str(&part[word.len()..]);
         } else {
             out.push_str(part);
         }
@@ -243,6 +256,19 @@ mod tests {
 
     fn shown(words: &[&str]) -> Vec<String> {
         argv(&words.iter().map(|word| (*word).into()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn history_withholds_sign_in_codes() {
+        let codes = [
+            "123–456",
+            "Sign-in code Ab3d",
+            "Code 482913",
+            "PASSWORD= 123",
+        ];
+        for text in codes {
+            assert_eq!(history_text(text), None);
+        }
     }
 
     #[test]

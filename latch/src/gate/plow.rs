@@ -207,14 +207,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     before.reverse();
     let mut withheld = false;
     before.retain_mut(|m| {
-        if m.pinned {
-            if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
-                m.role = "THE OWNER, CONTEXT ONLY".into();
-            }
-            return true;
-        }
-        if withheld {
+        if withheld && !m.pinned {
             return false;
+        }
+        if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
+            m.role = "THE OWNER, CONTEXT ONLY".into();
         }
         let Some(text) = crate::redact::history_text(&m.text) else {
             withheld = true;

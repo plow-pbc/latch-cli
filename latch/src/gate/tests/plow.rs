@@ -506,7 +506,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 /// before it, plus the owner's earlier goal across intervening chatter.
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
-    let mut goal = owner(DM, "msg_goal", "Send basic $1,250.00 bill. Code 482913", 45);
+    let mut goal = owner(DM, "msg_goal", "Send basic $1,250.00 bill.", 45);
     let offer = message(DM, "msg_offer", agent_sender("self"), "Which bill?", 46);
     goal["reply_to"] = json!({"message": offer});
     let proposal = "Shall I send the invoice to Bob's billing address?";
@@ -515,15 +515,21 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         owner(DM, "msg_ask", "yes", 1),
         message(DM, "msg_proposal", agent_sender("self"), proposal, 2),
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
-        owner(DM, "msg_login", "Sign in first", 6),
+        owner(DM, "msg_login", "Sign in first Q7xy", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
-        owner(DM, "msg_code", "Token expired. Stop. 123–456", 15),
+        owner(
+            DM,
+            "msg_code",
+            "Token expired. Stop. (A1B2C3) abcdefghi9",
+            15,
+        ),
         goal,
-        owner(DM, "msg_stop", "PASSWORD= \"two words\" Don't send it.", 48),
+        owner(DM, "msg_verify", "Verification code: V3rify", 47),
         owner(DM, "msg_old", "Send the old bill", 50),
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
     ];
     let state = judge_dm(dm).await.1.state();
+    assert!(!state.to_string().contains("A1B2C3"));
     assert_eq!(state["cited_message"]["text"], "yes");
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
@@ -533,9 +539,9 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         context_lines(&state),
         [
             (agent, "Which bill?"),
-            (owner, "Send basic $1,250.00 bill. Code ######"),
-            (owner, "Token expired. Stop. ###–###"),
-            (owner, "Sign in first"),
+            (owner, "Send basic $1,250.00 bill."),
+            (owner, "Token expired. Stop. (######) ##########"),
+            (owner, "Sign in first ####"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             (agent, proposal),
             ("THIS AGENT", ""),
