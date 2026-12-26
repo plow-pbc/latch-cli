@@ -2,8 +2,7 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command as run (it is encrypted). Optional chat history also
-//! uses these masks before judgment. The action itself is always judged as sent.
+//! keeps each command encrypted. Optional chat history is masked before judgment.
 
 use serde_json::{Value, json};
 
@@ -47,7 +46,8 @@ pub fn hide_in(value: &mut Value) {
 /// Sign-in codes can appear in sentences or digit groups. Keep currency
 /// amounts, which may be limits on the task, separate from following codes.
 pub(crate) fn history_text(text: &str) -> String {
-    let text = mask(&[text.into()], false).concat();
+    let words: Vec<_> = text.split_whitespace().map(String::from).collect();
+    let text = mask(&words, false).join(" ");
     let mut out = String::new();
     let currency = ['$', '€', '£', '¥'];
     let separator = |c: char| c.is_alphabetic() || currency.contains(&c);
@@ -72,7 +72,7 @@ pub fn argv(argv: &[String]) -> Vec<String> {
     mask(argv, true)
 }
 
-fn mask(argv: &[String], keep_paths: bool) -> Vec<String> {
+fn mask(argv: &[String], command: bool) -> Vec<String> {
     const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
@@ -86,6 +86,7 @@ fn mask(argv: &[String], keep_paths: bool) -> Vec<String> {
     ];
     const HEADERS: &[&str] = &["authorization:", "proxy-authorization:"];
     const SCHEMES: &[&str] = &["bearer", "basic", "token"];
+    let schemes = if command { SCHEMES } else { &["bearer"] };
     const QUERY: &[&str] = &[
         "token",
         "key",
@@ -109,7 +110,7 @@ fn mask(argv: &[String], keep_paths: bool) -> Vec<String> {
                 return MARK.to_string();
             }
             let mut spans = Vec::new();
-            for prefix in FLAGS.iter().chain(HEADERS).chain(SCHEMES) {
+            for prefix in FLAGS.iter().chain(HEADERS).chain(schemes) {
                 for (start, _) in lower.match_indices(*prefix) {
                     if start > 0 && !boundary(arg[..start].chars().next_back().unwrap()) {
                         continue;
@@ -180,7 +181,7 @@ fn mask(argv: &[String], keep_paths: bool) -> Vec<String> {
                     run += 1;
                 } else {
                     if run >= 32
-                        && !(keep_paths && existing_path(arg, i - run, i))
+                        && !(command && existing_path(arg, i - run, i))
                         && !spans.iter().any(|&(start, end)| start < i && end > i - run)
                     {
                         spans.push((i - run, i));

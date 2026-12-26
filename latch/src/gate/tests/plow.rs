@@ -506,7 +506,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
 /// before it, plus the owner's earlier goal across intervening chatter.
 #[tokio::test]
 async fn a_plain_yes_keeps_the_messages_just_before_it() {
-    let mut goal = owner(DM, "msg_goal", "Code 482913. Send $1,250.00 invoice", 45);
+    let mut goal = owner(DM, "msg_goal", "Send basic $1,250.00 bill. Code 482913", 45);
     let url = "Open https://user:pass@example.org/?token=sample";
     goal["reply_to"] = json!({"message": message(DM, "msg_offer", agent_sender("self"), url, 46)});
     let proposal = "Shall I send the invoice to Bob's billing address?";
@@ -516,7 +516,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         message(DM, "msg_dana", member("Dana", false), "hi", 3),
         owner(DM, "msg_login", "Sign in first", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
-        owner(DM, "msg_code", "123–456", 15),
+        owner(DM, "msg_code", "Token expired. Stop. 123–456", 15),
         goal,
         owner(DM, "msg_stale", "old news", 2 * 24 * 60),
     ];
@@ -531,8 +531,8 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         context_lines(&state),
         [
             (agent, redacted),
-            (owner, "Code ######. Send $1,250.00 invoice"),
-            (owner, "###–###"),
+            (owner, "Send basic $1,250.00 bill. Code ######"),
+            (owner, "Token expired. Stop. ###–###"),
             (owner, "Sign in first"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             (agent, proposal),
