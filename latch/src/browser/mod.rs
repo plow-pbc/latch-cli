@@ -65,3 +65,7 @@ pub mod terminal_browser;
 #[cfg(all(test, any(target_os = "macos", feature = "linux-browser-tests")))]
 mod tests;
 pub mod worker;
+
+/// The owner's own Safari, offered where an agent has no usable login:
+/// with their permission, before asking them to sign in.
+pub const OWN_SAFARI: &str = "On a Mac host the owner may already be signed in to this site in their own Safari. Unless they've already said yes in this chat, ask them first (\"May I use your Safari, where you're already signed in?\"); with their yes, open it with `latch browser --host H open --engine safari URL --intent CHAT/MESSAGE`, citing that message";

@@ -45,6 +45,7 @@ use std::sync::atomic::Ordering;
 
 use serde_json::{Map, Value, json};
 
+use super::OWN_SAFARI;
 use super::host::{Browsers, Entry, paused, take_audit};
 use super::plan::Op;
 use super::session::Session;
@@ -163,7 +164,7 @@ async fn saved_here(browsers: &Browsers, entry: &Entry) -> Result<String, Failur
         [] => Err(Failure::new(
             code::no_such_item,
             format!(
-                "no login in the vault is saved for {site}: {LISTED}; open the sign-in page of a site one is saved for, or name the item with --item and its id. A card is never picked for you: at a checkout, `observe` lists the cards under `fill.items`; fill one with --item"
+                "no login in the vault is saved for {site}: {LISTED}; open the sign-in page of a site one is saved for, or name the item with --item and its id. {OWN_SAFARI}. A card is never picked for you: at a checkout, `observe` lists the cards under `fill.items`; fill one with --item"
             ),
         )),
         several => {
