@@ -143,30 +143,25 @@ tab can be closed in the pane.
 
 ## Safari (macOS)
 
-`--engine safari` opens a window of its own in the **owner's own Safari**,
-with their signed-in sites. It needs Plow in Accessibility, the
-owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
-Apple Events, local browsing allowed for it in `host.json` (Safari
-reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
-allows it for Safari's sessions alone, and Chrome and Camoufox stay off
-the local network. Safari bypasses latch's network proxy, so latch cannot
-restrict where a filled password goes. Vault fill returns `fill_refused`.
+On the Mac, run `latch browser setup --engine safari` for prerequisites.
+Even after upgrading, opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
+All trusted agents can use your signed-in sites, including via explicit or default Safari.
+Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
+does not grant access. With `--agent-sign-ins off` the result is
+“New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
+An owner can close an existing session by hash.
 
-The gatekeeper judges opening Safari, even a blank window, because it keeps
-the display awake. By default the display stays awake during Safari sessions
-only. To keep it awake between sessions, in Host Settings → Sleep turn on
-**Keep the display awake whenever Plow is serving**, or run
-`latch settings set --display-awake always` on the Mac. Return to the
-default with `latch settings set --display-awake safari`. Changes take
-effect without restarting the host.
+The gatekeeper judges even a blank Safari window because it keeps the display awake.
+To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**
+in Host Settings → Sleep or run `latch settings set --display-awake always`.
+Restore the default with `latch settings set --display-awake safari`. Both apply immediately.
 
 Both modes prevent idle display sleep and the lock it triggers, even on
 battery. Anyone nearby can use an unlocked Mac. Latch cannot unlock it.
 After a restart, manual lock or lid close, someone must sign in once.
-On a locked screen, `open` returns `screen_locked`.
-
-Safari has no screenshots, downloads or
-`eval`; a file Safari downloads lands in the owner's Downloads folder.
+For cited agent `--needs sign-in`, a locked or busy Safari falls back before loading to
+managed Chrome or Camoufox. Explicit Safari returns `screen_locked` on a locked screen.
+Safari has no screenshots, uploads, downloads or `eval`. Files Safari saves land in Downloads.
 
 ## Calling from the host itself
 
@@ -746,12 +741,9 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 - **A hard block is not a challenge.** A challenge has something to click
   or type (a CAPTCHA, "confirm you are human", a code prompt); a hard
   block ("You have been blocked", "Access denied", a check that never
-  finishes) has nothing, and often loads like any page. If Camoufox
-  or Chrome shows a hard block
-  and the owner authorized their signed-in Safari for this task, close
-  the session and retry the page once with `open --engine safari` on
-  the same Mac. Otherwise, or if still blocked, stop and tell the owner.
-  Do not bypass a CAPTCHA or repeat a submitted action.
+  finishes) has nothing. A block alone doesn't imply an account task. Follow
+  [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
+  Never forward a challenge URL, retry a policy denial, bypass a CAPTCHA or repeat a submission.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the

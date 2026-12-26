@@ -2245,14 +2245,60 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
     let (dir, token, server) = logged_in_agent(vec![]);
     server.join().unwrap();
     let state = dir.path().join("state");
-    for engine in ["chrome", "camoufox"] {
-        let args = ["browser", "setup", "--engine", engine];
+    for engine in ["chrome", "camoufox", "safari"] {
+        let mut args = vec!["browser", "setup", "--engine", engine];
+        if engine == "safari" {
+            args.extend(["--agent-sign-ins", "on"]);
+        }
         let output = latch(&state, &args, &[("PLOW_TOKEN_FILE", token.as_path())]);
         assert_eq!(output.status.code(), Some(4), "{engine}: {output:?}");
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["error"]["code"], "owner_only");
     }
     assert!(!state.join("plugins").exists());
+}
+
+#[test]
+fn only_a_mac_owner_can_enable_agent_safari() {
+    let dir = test_dir();
+    let args = ["browser", "setup", "--engine", "safari"];
+    let setup = |state: &Path, choice| {
+        latch(
+            state,
+            &[&args[..], &["--agent-sign-ins", choice]].concat(),
+            &[],
+        )
+    };
+    assert!(!setup(dir.path(), "on").status.success());
+    let state = owner_host_on(&LivePlow::start(), dir.path());
+    let path = state.join("host.json");
+    assert!(latch(&state, &args, &[]).status.success());
+    assert!(!path.exists());
+    if !cfg!(target_os = "macos") {
+        assert!(!setup(&state, "on").status.success());
+        return;
+    }
+    for (lan, expected) in [
+        (json!(true), json!(true)),
+        (json!(["chrome"]), json!(["chrome", "safari"])),
+    ] {
+        let mut settings = json!({"browser_engine":"chrome","other":1,"allow_local_browsing":lan});
+        fs::write(&path, settings.to_string()).unwrap();
+        settings["allow_local_browsing"] = expected;
+        for choice in ["on", "on", "off"] {
+            let (status, out) = answered(&setup(&state, choice));
+            assert_eq!(status, Some(0), "{out}");
+            if choice == "off" {
+                let message = out.to_string();
+                assert!(message.contains("Open sessions continue until closed"));
+            }
+            settings["agent_safari"] = json!(choice == "on");
+            let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved, settings);
+        }
+    }
+    fs::write(&path, r#"{"allow_local_browsing":1}"#).unwrap();
+    assert!(!setup(&state, "on").status.success());
 }
 
 /// An agent's login updates only its own computer, where latch is installed

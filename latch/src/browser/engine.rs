@@ -278,7 +278,8 @@ fn with_installed(state_dir: &Path, mut failure: Failure) -> Failure {
         return failure;
     }
     let installed = installed(state_dir);
-    let default = configured(state_dir)
+    let default = super::egress::host_settings(state_dir)
+        .and_then(|s| configured(&s))
         .ok()
         .flatten()
         .map(named)
@@ -294,8 +295,7 @@ fn with_installed(state_dir: &Path, mut failure: Failure) -> Failure {
     failure
 }
 
-fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
-    let settings = super::egress::host_settings(state_dir)?;
+pub(super) fn configured(settings: &serde_json::Value) -> Result<Option<&'static str>, Failure> {
     if settings["browser_engine"].is_null() {
         return Ok(None);
     }
@@ -313,8 +313,10 @@ fn configured(state_dir: &Path) -> Result<Option<&'static str>, Failure> {
 }
 
 /// The owner's choice, or Camoufox when its build checks out, then Chrome.
-pub fn default(state_dir: &Path) -> Result<&'static str, Failure> {
-    if let Some(engine) = configured(state_dir)? {
+pub fn default(state_dir: &Path, managed: bool) -> Result<&'static str, Failure> {
+    if let Some(engine) = configured(&super::egress::host_settings(state_dir)?)?
+        && (!managed || matches!(engine, "camoufox" | "cft"))
+    {
         return Ok(engine);
     }
     let fox = match CAMOUFOX.verified(state_dir) {
@@ -528,7 +530,7 @@ fn walk(root: &Path, dir: &Path, entries: &mut Vec<(Vec<u8>, PathBuf)>) -> io::R
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::failure::Exit;
 
@@ -623,7 +625,7 @@ mod tests {
     /// Stands in an installed `engine` (`cft` or `camoufox`) in `state`: stub
     /// folders, and a receipt for the pinned hashes over them, which a check
     /// takes at its word until anything in them changes.
-    fn fake_install(state: &Path, engine: &str) {
+    pub(in crate::browser) fn fake_install(state: &Path, engine: &str) {
         let key = platform().unwrap();
         let (folder, parts) = if engine == "cft" {
             let build = &CFT.builds[key];
@@ -657,7 +659,7 @@ mod tests {
     #[test]
     fn with_no_engine_named_camoufox_runs_if_it_checks_out_else_chrome() {
         let none = tempfile::tempdir().unwrap();
-        let missing = default(none.path()).unwrap_err();
+        let missing = default(none.path(), false).unwrap_err();
         assert_eq!(missing.code, "engine_not_installed");
         assert_eq!(
             (&missing.details["installed"], &missing.details["default"]),
@@ -674,23 +676,26 @@ mod tests {
         // default; then Camoufox beside it.
         let state = tempfile::tempdir().unwrap();
         fake_install(state.path(), "cft");
-        assert_eq!(default(state.path()).unwrap(), "cft");
+        assert_eq!(default(state.path(), false).unwrap(), "cft");
         fake_install(state.path(), "camoufox");
-        assert_eq!(default(state.path()).unwrap(), "camoufox");
+        assert_eq!(default(state.path(), false).unwrap(), "camoufox");
         // A Camoufox that no longer checks out gives way to Chrome.
         fs::write(
             CAMOUFOX.folder(state.path()).join("node/changed"),
             b"not node",
         )
         .unwrap();
-        assert_eq!(default(state.path()).unwrap(), "cft");
+        assert_eq!(default(state.path(), false).unwrap(), "cft");
 
         // With nothing to give way to, its own error says why.
         let alone = tempfile::tempdir().unwrap();
         fake_install(alone.path(), "camoufox");
-        assert_eq!(default(alone.path()).unwrap(), "camoufox");
+        assert_eq!(default(alone.path(), false).unwrap(), "camoufox");
         fs::write(CAMOUFOX.folder(alone.path()).join("node/changed"), b"x").unwrap();
-        assert_eq!(default(alone.path()).unwrap_err().code, "engine_unverified");
+        assert_eq!(
+            default(alone.path(), false).unwrap_err().code,
+            "engine_unverified"
+        );
     }
 
     #[test]

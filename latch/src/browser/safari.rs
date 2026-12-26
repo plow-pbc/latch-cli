@@ -313,9 +313,10 @@ impl Driver for Safari {
     fn call(&mut self, _: &Frame, _: &str, _: Vec<Value>) -> Result<Value, Failure> {
         Err(Failure::new(
             code::fill_refused,
-            "Safari can't fill from the vault: latch can't keep a filled value from leaving \
-             the owner's own browser. Ask the owner to sign in, or use another engine"
-                .into(),
+            format!(
+                "Safari can't fill from the vault: latch can't keep a filled value from leaving the owner's own browser. {}",
+                super::OWN_SAFARI
+            ),
         ))
     }
 

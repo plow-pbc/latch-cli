@@ -66,6 +66,4 @@ pub mod terminal_browser;
 mod tests;
 pub mod worker;
 
-/// The owner's own Safari, offered where an agent has no usable login:
-/// with their permission, before asking them to sign in.
-pub const OWN_SAFARI: &str = "On a Mac host the owner may already be signed in to this site in their own Safari. Unless they've already said yes in this chat, ask them first (\"May I use your Safari, where you're already signed in?\"); with their yes, open it with `latch browser --host H open --engine safari URL --intent CHAT/MESSAGE`, citing that message";
+pub const OWN_SAFARI: &str = "Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback";
