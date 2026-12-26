@@ -871,7 +871,8 @@ async fn answer(
     if matches!(command, "goto" | "tab")
         && let Some(url) = args["url"].as_str()
     {
-        off_web(browsers, url, entry.runtime.ready["engine"].as_str()).await?;
+        let settings = super::egress::host_settings(&browsers.state_dir)?;
+        off_web(&settings, url, entry.runtime.ready["engine"].as_str()).await?;
     }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
@@ -1006,8 +1007,8 @@ async fn judged_action(
 /// or a local address the owner has not allowed `engine`, or any engine
 /// when it is not known yet) before a session, an engine or the
 /// gatekeeper is involved. The worker checks it again, for its own engine.
-async fn off_web(browsers: &Browsers, url: &str, engine: Option<&str>) -> Result<(), Failure> {
-    let local = super::egress::local_allowed(&browsers.state_dir, engine)?;
+async fn off_web(settings: &Value, url: &str, engine: Option<&str>) -> Result<(), Failure> {
+    let local = super::egress::local(settings, engine)?;
     let url = url.to_string();
     tokio::task::spawn_blocking(move || super::egress::requested(&url, local))
         .await
@@ -1046,10 +1047,16 @@ async fn open(
         let engine = if safari {
             Ok("safari")
         } else if auto || name.is_empty() {
-            let state_dir = browsers.state_dir.clone();
-            tokio::task::spawn_blocking(move || super::engine::default(&state_dir, auto))
-                .await
-                .expect("the engine check does not panic")
+            match super::engine::configured(&settings) {
+                Ok(Some(engine)) if !auto || matches!(engine, "camoufox" | "cft") => Ok(engine),
+                Err(err) => Err(err),
+                _ => {
+                    let dir = browsers.state_dir.clone();
+                    tokio::task::spawn_blocking(move || super::engine::default(&dir))
+                        .await
+                        .expect("the engine check does not panic")
+                }
+            }
         } else {
             let Some(engine) = super::engine::unnamed(name) else {
                 return Err(Failure::new(
@@ -1062,7 +1069,7 @@ async fn open(
             Ok(engine)
         };
         if let Some(url) = url {
-            off_web(browsers, url, engine.as_ref().ok().copied()).await?;
+            off_web(&settings, url, engine.as_ref().ok().copied()).await?;
         }
         // Record the gate even when no default engine is installed.
         if let Ok("safari") = engine {
