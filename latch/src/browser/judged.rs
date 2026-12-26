@@ -315,22 +315,14 @@ pub(super) struct Checkout {
     until: std::time::Instant,
 }
 
-/// What a session's checkout does with one fill: lets it through, into
-/// these frame origins only, or opens with it once it has filled.
+/// The destination a judgment covers, or the checkout it opens.
 pub(super) enum Checking {
+    Login(String),
     Covered(Vec<String>),
     Opens(Checkout),
 }
 
 impl Checking {
-    /// The frame origins a covered fill may go to.
-    pub(super) fn within(checking: &Option<Checking>) -> Option<&[String]> {
-        match checking {
-            Some(Checking::Covered(origins)) => Some(origins),
-            _ => None,
-        }
-    }
-
     /// After the fill: a card's checkout opens on the frames its values
     /// went to (`frame_origins` in its audit); a covered fill that did not
     /// fill closes the checkout, so the next one is judged.
@@ -352,13 +344,14 @@ impl Checking {
             _ => {}
         }
     }
-}
 
-impl Checkout {
-    /// The checkout the fill `action` of vault item `item` opens once
-    /// allowed and filled: a card's, on a site.
-    pub(super) fn opened_by(item: &str, action: &Action) -> Option<Checking> {
+    pub(super) fn for_fill(item: &str, action: &Action) -> Option<Checking> {
         match action {
+            Action::VaultFill {
+                site: Some(site),
+                item,
+                ..
+            } if item.kind == "login" => Some(Self::Login(site.clone())),
             Action::VaultFill {
                 site: Some(site),
                 item: shown,
@@ -374,7 +367,9 @@ impl Checkout {
             _ => None,
         }
     }
+}
 
+impl Checkout {
     /// The gate record of the session's open checkout letting the fill
     /// `action` of `item` through, and what it lets it into, if it does.
     pub(super) fn covering(

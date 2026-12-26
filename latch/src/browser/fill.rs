@@ -47,6 +47,7 @@ use serde_json::{Map, Value, json};
 
 use super::OWN_SAFARI;
 use super::host::{Browsers, Entry, paused, take_audit};
+use super::judged::Checking;
 use super::plan::Op;
 use super::session::Session;
 use super::shown::Filled;
@@ -435,12 +436,12 @@ fn incomplete(meta: &Meta, lacks: &[&str], asked: &[&str]) -> Result<(), Failure
     Err(failure)
 }
 
-/// `within`: the only frame origins its values may go to (a checkout's).
+/// `checking` binds the release to the judged site or checkout frames.
 pub async fn run(
     browsers: &Browsers,
     entry: &Entry,
     args: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
     audit: &mut Map<String, Value>,
 ) -> Result<Value, Failure> {
     let args = &resolve(browsers, entry, args).await?;
@@ -478,7 +479,7 @@ pub async fn run(
             return Err(failure);
         }
     };
-    let result = fill(browsers, &mut session, &item, &plan, args, within, audit).await;
+    let result = fill(browsers, &mut session, &item, &plan, args, checking, audit).await;
     // A card or an identity secret whose values went toward the page: the
     // gatekeeper is shown the card's number by its last four digits from
     // now on, and the secret not at all.
@@ -655,7 +656,7 @@ async fn fill(
     item: &Item,
     plan: &Plan,
     args: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
     audit: &mut Map<String, Value>,
 ) -> Result<Value, Failure> {
     let meta = item.meta();
@@ -673,7 +674,9 @@ async fn fill(
         Ok(outcomes) => outcomes,
         Err(failure) => return Err(resume_after(session, failure, audit).await),
     };
-    if let Err(failure) = release_and_set(browsers, session, item, &prepared, within, audit).await {
+    if let Err(failure) =
+        release_and_set(browsers, session, item, &prepared, checking, None, audit).await
+    {
         return Err(stop(session, failure, audit).await);
     }
     let mut stages = 1;
@@ -692,22 +695,22 @@ async fn fill(
         }
         if plan.identifier_stage(&meta) {
             let mut second = Map::new();
-            let outcome = next_stage(browsers, session, item, &mut events, &mut second).await;
+            let outcome =
+                next_stage(browsers, session, item, &sites, &mut events, &mut second).await;
             audit.insert("second_stage".into(), Value::Object(second));
-            match outcome {
+            let stopped = match outcome {
                 Ok(Stage::Filled(more, origins)) => {
                     stages = 2;
                     outcomes.extend(more);
                     sites.extend(origins);
+                    None
                 }
-                Ok(Stage::Ended(ended)) => {
-                    let failure = stage_ended(browsers, session, ended, audit).await;
-                    return Err(failure_events(failure, events, &sites));
-                }
-                Err(failure) => {
-                    let failure = stop(session, failure, audit).await;
-                    return Err(failure_events(failure, events, &sites));
-                }
+                Ok(Stage::Ended(ended)) => Some(stage_ended(browsers, session, ended, audit).await),
+                Err(failure) => Some(stop(session, failure, audit).await),
+            };
+            if let Some(mut failure) = stopped {
+                failure.details["first_stage"] = json!("submitted");
+                return Err(failure_events(failure, events, &sites));
             }
         }
         let cleaned = step(session, json!({"op": "fill_cleanup"}), audit).await;
@@ -876,6 +879,7 @@ async fn next_stage(
     browsers: &Browsers,
     session: &mut Session,
     item: &Item,
+    first: &[String],
     events: &mut Vec<Value>,
     audit: &mut Map<String, Value>,
 ) -> Result<Stage, Failure> {
@@ -930,7 +934,15 @@ async fn next_stage(
     });
     let prepared = step(session, prepare, audit).await?;
     let outcomes = checked(&meta, &prepared)?;
-    release_and_set(browsers, session, item, &prepared, None, audit).await?;
+    if let Err(failure) =
+        release_and_set(browsers, session, item, &prepared, None, Some(first), audit).await
+    {
+        return if failure.code == "needs_fields" {
+            Ok(Stage::Ended(failure.message))
+        } else {
+            Err(failure)
+        };
+    }
     audit.insert("pressed".into(), json!(submit.reference));
     let pressed = step(
         session,
@@ -974,7 +986,7 @@ async fn stage_ended(
         return stopped;
     }
     let page = step(session, json!({"op": "observe"}), &mut Map::new()).await;
-    let mut details = json!({"first_stage": "submitted"});
+    let mut details = json!({});
     if let Ok(page) = page {
         let inventory = step(
             session,
@@ -1085,7 +1097,8 @@ async fn release_and_set(
     session: &mut Session,
     item: &Item,
     prepared: &Value,
-    within: Option<&[String]>,
+    checking: Option<&Checking>,
+    first: Option<&[String]>,
     audit: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
     let meta = item.meta();
@@ -1101,13 +1114,41 @@ async fn release_and_set(
             }
             audit.insert("frame_origins".into(), json!(frame_origins));
             let (seen, page) = (browsers.origin_as(origin), browsers.origin_as(top));
-            if let Err(why) = sites::allows(&meta, &seen, &page) {
-                let mut failure =
-                    Failure::new(code::origin_mismatch, format!("nothing was filled: {why}"));
+            let (frame, page) = sites::allows(&meta, &seen, &page).map_err(|why| {
+                let outcome = if first.is_some() {
+                    "first stage submitted, password withheld"
+                } else {
+                    "nothing was filled"
+                };
+                let mut failure = Failure::new(code::origin_mismatch, format!("{outcome}: {why}"));
                 failure.details = json!({"reason": why});
-                return Err(failure);
+                failure
+            })?;
+            // fill_origins lists the page first, followed by each field.
+            if let Some([top, fields @ ..]) = first {
+                let domain = |origin: &str| sites::site_of(&browsers.origin_as(origin));
+                if domain(top).as_ref() != Some(&page.domain)
+                    || !fields
+                        .iter()
+                        .any(|o| domain(o).as_ref() == Some(&frame.domain))
+                {
+                    return Err(Failure::new(
+                        code::needs_fields,
+                        "the page or password field changed sites".into(),
+                    ));
+                }
             }
-            if within.is_some_and(|within| !within.iter().any(|o| o == origin)) {
+            if let Some(Checking::Login(site)) = checking
+                && *site != page.domain
+            {
+                return Err(Failure::new(
+                    code::origin_mismatch,
+                    "nothing was filled: the page changed sites after judgment".into(),
+                ));
+            }
+            if let Some(Checking::Covered(within)) = checking
+                && !within.iter().any(|o| o == origin)
+            {
                 return Err(Failure::new(
                     code::origin_mismatch,
                     "nothing was filled: a field is in a frame the checkout's card did not fill, so the checkout is closed; fill again to have it judged".into(),

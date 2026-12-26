@@ -670,7 +670,7 @@ impl<'a> Run<'a> {
             self.checking = Some(covered);
             return Ok(());
         }
-        let opens = judged::Checkout::opened_by(item, &fill);
+        let checking = judged::Checking::for_fill(item, &fill);
         let action = judged::shown(&fill, &self.entry.filled());
         let judging = Instant::now();
         let judgment = gate.judge(&action).await;
@@ -678,7 +678,7 @@ impl<'a> Run<'a> {
         let record = judgment.gate;
         match judgment.verdict {
             Ok(()) => {
-                self.checking = opens;
+                self.checking = checking;
                 self.judgment = Some(record);
                 Ok(())
             }
@@ -1141,12 +1141,13 @@ impl Run<'_> {
         )?;
         let mut fill_audit = Map::new();
         let checking = self.checking.take();
-        let within = judged::Checking::within(&checking);
+        let bound = checking.as_ref();
         let outcome =
-            super::fill::run(self.browsers, self.entry, &args, within, &mut fill_audit).await;
+            super::fill::run(self.browsers, self.entry, &args, bound, &mut fill_audit).await;
         judged::Checking::settle(checking, self.entry, outcome.is_ok(), &fill_audit);
         let result = match &outcome {
             Ok(_) => "dispatched",
+            Err(failure) if failure.details["first_stage"] == "submitted" => "dispatched",
             Err(failure) if refused(failure) => "refused",
             Err(_) => "unknown",
         };

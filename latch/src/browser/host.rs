@@ -840,12 +840,12 @@ pub(super) async fn fill(
             audit.insert("gate".into(), record);
             checking = Some(covered);
         } else {
-            checking = judged::Checkout::opened_by(item, &action);
+            checking = judged::Checking::for_fill(item, &action);
             judged::judge(caller.gate, action, &entry.filled(), audit).await?;
         }
     }
-    let within = judged::Checking::within(&checking);
-    let filled = super::fill::run(browsers, entry, &args, within, audit).await;
+
+    let filled = super::fill::run(browsers, entry, &args, checking.as_ref(), audit).await;
     judged::Checking::settle(checking, entry, filled.is_ok(), audit);
     filled
 }

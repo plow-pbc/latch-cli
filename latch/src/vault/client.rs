@@ -353,9 +353,15 @@ impl Narrow {
             .filter_map(Value::as_str)
             .collect();
         let site = self.site.as_ref().is_none_or(|wanted| {
-            sites
-                .iter()
-                .any(|site| super::sites::registrable(site).as_ref() == Ok(wanted))
+            sites.iter().any(|site| {
+                super::sites::registrable(site).is_ok_and(|saved| {
+                    if item["kind"] == "login" {
+                        super::sites::same_login_site(&saved, wanted)
+                    } else {
+                        saved == *wanted
+                    }
+                })
+            })
         });
         let search = self.search.as_ref().is_none_or(|text| {
             let title = item["title"].as_str().unwrap_or_default().to_lowercase();
@@ -923,8 +929,10 @@ mod tests {
         let mut items: Vec<Value> = (0..1998)
             .map(|i| json!({"item": format!("v{}", i + 1), "kind": "login", "title": format!("Shop {i:04}"), "sites": [format!("shop{i:04}.com")]}))
             .collect();
-        items.push(json!({"item": "v1999", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com"]}));
-        items.push(json!({"item": "v2000", "kind": "card", "title": "Plow card", "sites": []}));
+        items.push(json!({"item": "v1999", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com", "gmail.com"]}));
+        items.push(
+            json!({"item": "v2000", "kind": "card", "title": "Plow card", "sites": ["gmail.com"]}),
+        );
         json!({"items": items, "next": "how to use one"})
     }
 
@@ -964,6 +972,7 @@ mod tests {
         assert_eq!(at("https://www.crateandbarrel.com/cart"), "v1999");
         assert_eq!(at("shop0420.com"), "v421");
         assert_eq!(at("crate.example"), "");
+        assert_eq!(at("accounts.google.com"), "v1999");
         assert_eq!(
             ids(&narrow(None, Some("BARREL"), None, Some(50))),
             ["v1999"]
