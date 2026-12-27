@@ -459,6 +459,11 @@ package enum SnapshotRunner {
             // Set up again, Google off on this Mac though connected in Plow:
             // a new install's card, until Connect Google turns it on.
             ("05-grant-google-rerun-off-here", .access, Fixtures.serving, Progress(rerun: true), { await $0.checkGoogle() }),
+            // ... with every account there needing a sign-in again: Connect
+            // Google runs latch's sign-in.
+            ("05-grant-google-rerun-signing-in", .access, Fixtures.serving, Progress(rerun: true), {
+                await $0.checkGoogle(); $0.connectGoogle(); $0.stage(googleSignInLink: Fixtures.signInLink)
+            }),
             ("05-grant-google-plow-unreachable", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-tools-missing", .access, Fixtures.stopped, Progress(), { $0.google = .failed(Onboarding.toolsMissing) }),
             ("05-grant-access-not-checked", .access, Fixtures.stopped, Progress(), { _ in }),
@@ -1264,6 +1269,7 @@ package enum SnapshotRunner {
         "05-grant-google-some-need-sign-in": Fixtures.googleConnected(Fixtures.threeAccounts, needsSignIn: ["family@example.com"]),
         "05-grant-google-rerun-connected": Fixtures.googleOn,
         "05-grant-google-rerun-off-here": Fixtures.googleConnectedOff,
+        "05-grant-google-rerun-signing-in": #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#,
         "05-grant-both-connected": Fixtures.googleOn,
         "05-grant-google-plow-unreachable": Fixtures.googleUnreachable,
     ]
