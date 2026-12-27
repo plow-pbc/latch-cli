@@ -517,6 +517,8 @@ package enum SnapshotRunner {
             ("07-start-keep-awake-off", .start, Fixtures.keepAwake(#"{"enabled":false,"held":false,"reason":"disabled"}"#, in: Fixtures.stopped), Progress(), { _ in }),
             ("07-start-other-version", .start, Fixtures.otherVersion, Progress(), { _ in }),
             ("07-start-keep-awake-refused", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"refused"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-on-battery", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"on_battery"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-power-unknown", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"unknown"}"#), Progress(), { _ in }),
             ("07-start-keep-awake-save-failed", .start, Fixtures.stopped, Progress(), {
                 $0.app.stage(keepAwakeError: .failed(LatchFailure(code: "plow_error", message: "pmset: permission denied")))
             }),
