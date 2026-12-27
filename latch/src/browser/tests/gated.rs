@@ -427,6 +427,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // A refused plan clicks nothing: the report is never fetched.
     let plan = host.agent("do", &id, two_clicks(&link), None).await;
     refused(&plan, "unconnected");
+    assert_eq!(plan.0.as_ref().unwrap_err().details["plan_started"], false);
     let shown = judge.last_action();
     assert_eq!(shown["kind"], "browser_plan");
     // Each ref with the role and name the session's reading gave it.

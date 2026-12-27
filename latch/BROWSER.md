@@ -485,8 +485,9 @@ each before anything of it reaches the page:
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
 fill and pause checks above still hold. A refusal is exit 4,
-`gatekeeper_denied`, and nothing was sent; its `next` says the one thing
-to do. With reason `unconnected` or `exfiltration`, ask the owner in chat,
+`gatekeeper_denied`. Its `next` says what to do. When the gatekeeper stops
+`do` before execution, `error.plan_started: false` means that request sent
+nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
 `denied_by_rule`, don't. An unreadable citation for a judged plan, step or confirmation
 is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`, and nothing runs; its

@@ -960,7 +960,13 @@ async fn answer(
                 .check_safari(browsers, Some(gate), Some(&page.url), audit)
                 .await?;
         }
-        judged::judge(Some(gate), action, &entry.filled(), audit).await?;
+        if let Err(mut failure) = judged::judge(Some(gate), action, &entry.filled(), audit).await {
+            // A later gate check can fail after a click. Only this one precedes the journal.
+            if command == "do" {
+                failure.details["plan_started"] = json!(false);
+            }
+            return Err(failure);
+        }
     }
     let result = match command {
         "close" => browsers.close(name, key).await.map(|closed| (closed, None)),
