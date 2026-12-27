@@ -33,7 +33,7 @@ struct TextAgentTests {
         await waitUntil { !flow.starting }
     }
 
-    private static let scout = #"{"name":"scout","uid":"scout-uid","kind":"cloud","line":{"name":null,"number":"+15550000002"},"status":"active","created_at":"2026-10-23T05:37:45"}"#
+    nonisolated private static let scout = #"{"name":"scout","uid":"scout-uid","kind":"cloud","line":{"name":null,"number":"+15550000002"},"status":"active","created_at":"2026-10-23T05:37:45"}"#
 
     /// The button names the agent as its texts arrive: its line's name,
     /// else the agent's own.
@@ -136,34 +136,25 @@ struct TextAgentTests {
             "body=Help me get organized for tomorrow. What’s coming up, and what do I need to follow up on?") == true)
     }
 
-    /// A status read that hangs (here, an hour) holds Start only up to
-    /// the cap: the read is cancelled and Start goes on with what the
-    /// cards show. Without the cancel this waits out the hour.
-    @Test func aHungReadHoldsStartOnlyUpToTheCap() async throws {
+    /// A status read that hangs holds Text only up to the cap: the read is
+    /// cancelled and Start goes on with what the cards show (without the
+    /// cancel this waits out the hang). Start Plow, with no agent to text,
+    /// has no starter to pick, so it doesn't wait even on a long cap.
+    @Test(arguments: [
+        ([Self.scout], Duration.milliseconds(200), "Text scout", 1),
+        ([String](), Duration.seconds(600), "Start Plow", 0),
+    ])
+    func startingWithAHungRead(agents: [String], cap: Duration, title: String, drafts: Int) async throws {
         var client = FakeLatchClient()
         client.setupHangs = true
-        let (flow, opened) = try start([Self.scout], client: client)
-        flow.startWait = .milliseconds(200)
+        let (flow, opened) = try start(agents, client: client)
+        flow.startWait = cap
         flow.readConnections()
+        #expect(flow.primaryTitle == title)
         flow.primary()
         #expect(flow.starting)
-        await waitUntil { flow.progress.finished }
-        #expect(opened().count == 1)
-        #expect(flow.connectionsRead == nil)
-    }
-
-    /// With no agent to text, Start Plow has no starter to pick, so a
-    /// status read still answering doesn't hold it.
-    @Test func startPlowDoesntWaitOnTheRead() async throws {
-        var client = FakeLatchClient()
-        client.setupHangs = true
-        let (flow, opened) = try start([], client: client)
-        flow.startWait = .seconds(600)
-        flow.readConnections()
-        #expect(flow.primaryTitle == "Start Plow")
-        flow.primary()
         await waitUntil(within: .seconds(10)) { flow.progress.finished }
-        #expect(opened().isEmpty)
+        #expect(opened().count == drafts && flow.connectionsRead == nil)
     }
 
     /// Leaving Keep Plow ready cancels its read and drops it: a later
