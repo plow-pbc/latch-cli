@@ -7,7 +7,7 @@
 //! Plow identifies the owner by member role. The judge reads the citation,
 //! every later owner message, and the past day's context: up to 50 later
 //! messages from others and owner messages among the preceding `chat::EARLIER`.
-//! Keep the three adjacent messages from that day and what the citation
+//! Keep the adjacent exchange for a citation without a link, and what it
 //! and later owner messages answer, however old. An attachment reply answers
 //! that attachment alone.
 
@@ -186,10 +186,15 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     let mut seen: HashSet<_> = messages.iter().map(|m| &m.uid).collect();
     let mut before = Vec::new();
     let mut earlier_targets = Vec::new();
+    // A proposal can span several messages, including an agent's acknowledgment.
+    // Keep the adjacent exchange as context without inventing a reply link.
+    let speaker = |m: &Message| !is_owner(&m.sender) && !matches!(m.sender, Sender::System);
+    let nearest = earlier.iter().rposition(speaker);
     for (i, m) in earlier.iter().enumerate() {
         let adjacent = i + 3 >= earlier.len();
-        if recent(m) && (adjacent || is_owner(&m.sender)) && seen.insert(&m.uid) {
-            before.push(context(m, true, adjacent || pinned(m), false));
+        let exchange = cited.reply_to.is_none() && speaker(m) && (adjacent || Some(i) == nearest);
+        if (exchange || recent(m) && (adjacent || is_owner(&m.sender))) && seen.insert(&m.uid) {
+            before.push(context(m, true, exchange || adjacent || pinned(m), false));
             if is_owner(&m.sender) {
                 earlier_targets.extend(m.reply_to.as_ref().map(answered));
             }

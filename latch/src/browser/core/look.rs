@@ -123,10 +123,11 @@ impl<D: Driver> Core<D> {
 
     /// Each of `targets` as its snapshot listed it: `{"role", "name"}`, or
     /// `null` for a ref or snapshot it doesn't know.
-    pub(super) fn named(&self, targets: &[super::Named]) -> Value {
+    pub(super) fn named(&mut self, targets: &[super::Named]) -> Value {
         let latest = self.last_shown.clone();
         // Nearby controls often name the item a generic button acts on.
         let mut around = Vec::new();
+        let mut button = None;
         let named: Vec<Value> = targets
             .iter()
             .map(|named| {
@@ -135,6 +136,9 @@ impl<D: Driver> Core<D> {
                 let found = self.snapshot(id).ok()?;
                 let at = found.refs.iter().position(|r| r.number == number)?;
                 let r = &found.refs[at];
+                if r.role == "button" {
+                    button = Some((found.id.clone(), r.frame.clone(), r.index));
+                }
                 for other in found.refs.iter().skip(at.saturating_sub(5)).take(11) {
                     if around.len() == 12 {
                         break;
@@ -151,6 +155,24 @@ impl<D: Driver> Core<D> {
             })
             .map(|named| named.unwrap_or(Value::Null))
             .collect();
+        // Review pages often show the recipient and total as plain text.
+        // Use the same region and non-secret fields as confirmation.
+        if let Some((id, frame, index)) = button
+            && let Ok(read) = self.driver.run(
+                &frame,
+                &format!("__latch.review({id:?}, {index}, false, true)"),
+            )
+        {
+            let lines = strings(&read["lines"]);
+            let fields = value_lines(&read["submitted"]);
+            for line in lines.iter().take(8).chain(fields.iter().take(4)) {
+                if let Some(text) = crate::redact::history_text(line)
+                    && !around.contains(&text)
+                {
+                    around.push(text);
+                }
+            }
+        }
         json!({"named": named, "around": around})
     }
 
