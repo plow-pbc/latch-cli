@@ -766,15 +766,12 @@ enum LoginItem {
     /// on. Settings shows whether it's on.
     static func set(_ on: Bool, status: () -> SMAppService.Status, register: () throws -> Void,
                     unregister: () throws -> Void) throws {
-        switch (on, status()) {
-        case (true, .enabled), (true, .requiresApproval), (false, .notRegistered), (false, .notFound): return
-        case (true, _):
-            do {
-                try register()
-            } catch where status() == .requiresApproval {
-                return
-            }
-        case (false, _): try unregister()
+        guard on != isOn(status()) else { return }
+        guard on else { return try unregister() }
+        do {
+            try register()
+        } catch where status() == .requiresApproval {
+            return
         }
     }
 }
