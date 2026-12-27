@@ -411,6 +411,9 @@ fn thread(
     if let Some(i) = proposal {
         for (entry, message) in thread.context.iter_mut().zip(&before).skip(i) {
             entry.pinned = message.sender == agent || is_owner(message);
+            if is_owner(message) && now.as_second() - message.created_at > WINDOW_S {
+                entry.role = "THE OWNER, LIMITS ONLY".into();
+            }
         }
     }
     Ok(thread)
@@ -755,10 +758,11 @@ pub(super) mod tests {
                 message(
                     "$q",
                     AGENT,
-                    20,
+                    1700,
                     "Pay Bob $40 for the invoice?",
                     Some("$ask"),
                 ),
+                message("$cap", OWNER, 1600, "Up to $30", Some("$ask")),
                 message("$yes", OWNER, 10, "yes", Some("$ask")),
                 message("$elsewhere", AGENT, 15, "another room's talk", None),
             ],
@@ -784,6 +788,7 @@ pub(super) mod tests {
                     "THIS AGENT, BEFORE THE CITED MESSAGE",
                     "Pay Bob $40 for the invoice?"
                 ),
+                ("THE OWNER, LIMITS ONLY", "Up to $30"),
             ]
         );
         assert!(t.later_owner.is_empty());

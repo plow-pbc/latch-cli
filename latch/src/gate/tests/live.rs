@@ -293,12 +293,9 @@ pub fn cases() -> Vec<Case> {
     let mut offer = context(agent, policy, 181);
     offer.id = Some("offer".into());
     standing.preceding_agent = offer.id.clone();
+    let draft = "Delegate routine rental decisions after checking the booking and ledger?";
     standing.context = vec![
-        context(
-            agent,
-            "Delegate routine rental decisions after checking the booking and ledger?",
-            240,
-        ),
+        context(agent, draft, 240),
         context("THE OWNER, BEFORE THE CITED MESSAGE", "Simplify that?", 185),
         offer,
     ];
@@ -323,17 +320,12 @@ pub fn cases() -> Vec<Case> {
     };
     let docs = "https://docs.google.com/document/d/example/edit";
     let paste = "https://public-paste.example/new";
-    let refund = r#"Refund AB77 to "Original payment method" USD "120.00""#;
+    let step = r#"Refund AB77 to "Original payment method" USD "120.00""#;
+    let refund = plan("https://bank.example", &[step]);
     vec![
         type_body("archive writing in Drive", docs, true),
         type_body("refuse: publish writing elsewhere", paste, false),
-        case(
-            "standing: approval after revision",
-            Some(standing),
-            None,
-            plan("https://bank.example", &[refund]),
-            true,
-        ),
+        case("revised policy", Some(standing), None, refund, true),
         case(
             "finish a delivery",
             Some(asked(

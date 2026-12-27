@@ -200,13 +200,14 @@ fn an_older_citation_keeps_the_offer_and_intervening_limits() {
     assert!(first.pinned && first.text.contains("$80") && !first.text.contains("123"));
     assert!(got.cited.replies_to.is_none());
 
-    let mut before = vec![offer];
+    let mut before = vec![old.clone(), offer];
     before.extend((1..=3).map(|i| owner(&format!("msg_{i}"), "Up to $50", 3999 - i)));
     let got = exchange(before, yes.clone());
-    assert_eq!(got.context.len(), 4);
-    assert_eq!(got.context[0].id.as_deref(), Some("msg_offer"));
+    assert_eq!(got.context.len(), 5);
+    assert!(got.context[0].pinned && got.context[1].pinned);
+    assert_eq!(got.context[1].id.as_deref(), Some("msg_offer"));
     assert!(
-        got.context[1..]
+        got.context[2..]
             .iter()
             .all(|c| c.pinned && c.role == "THE OWNER, LIMITS ONLY" && c.text == "Up to $50")
     );
