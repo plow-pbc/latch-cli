@@ -370,8 +370,8 @@ fn thread(
         id: None,
         replies_to: None,
     };
-    let proposal = before.iter().rev().find(|m| m.sender == agent);
-    Ok(Thread {
+    let proposal = before.iter().rposition(|m| m.sender == agent);
+    let mut thread = Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
         cited: said(&read.event),
@@ -385,7 +385,7 @@ fn thread(
             .filter(|m| is_owner(m))
             .map(|m| said(m))
             .collect(),
-        preceding_agent: proposal.map(|m| m.event_id.clone()),
+        preceding_agent: proposal.map(|i| before[i].event_id.clone()),
         context: before
             .iter()
             .map(|m| (*m, true))
@@ -396,10 +396,7 @@ fn thread(
                 at: at(m.created_at),
                 id: Some(m.event_id.clone()),
                 replies_to: None,
-                pinned: relay && is_owner(m) || before
-                    && proposal.is_some_and(|p| {
-                        m.event_id == p.event_id || is_owner(m) && m.created_at >= p.created_at
-                    }),
+                pinned: relay && is_owner(m),
             })
             .collect(),
         is_owner_dm,
@@ -409,7 +406,14 @@ fn thread(
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),
-    })
+    };
+    // Retain the proposal and intervening owner limits in server order.
+    if let Some(i) = proposal {
+        for (entry, message) in thread.context.iter_mut().zip(&before).skip(i) {
+            entry.pinned = message.sender == agent || is_owner(message);
+        }
+    }
+    Ok(thread)
 }
 
 /// `latch swarm signin --company SLUG`: signs this host in to Swarm as its
