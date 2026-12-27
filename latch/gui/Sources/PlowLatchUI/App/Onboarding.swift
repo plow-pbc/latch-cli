@@ -296,9 +296,10 @@ final class Onboarding {
     /// granted, all they need, even where one can't turn on yet (a Mac
     /// with no address book), once turning them on has settled: leaving
     /// before then is skipping. Not while the host must restart to use it,
-    /// or couldn't: the restart is the way on then.
+    /// couldn't, or is restarting: the restart is the way on then.
     var accessOn: Bool {
-        accessDone || (accessGranted && accessSettled && !backgroundHostNeedsRestart && !terminalHostNeedsRestart && restartError == nil)
+        accessDone || (accessGranted && accessSettled && !restarting && !backgroundHostNeedsRestart
+            && !terminalHostNeedsRestart && restartError == nil)
     }
 
     /// The Messages & contacts card's pill. Granted but still turning on
@@ -652,14 +653,14 @@ final class Onboarding {
     /// The person's "Restart Latch": stops the background host and starts
     /// it again as latch says to, then checks access again. A failure stays
     /// on screen, with Try again, which starts it (stopping it first only
-    /// if it is still running).
+    /// if it is still running); it stays, as Restarting…, while that runs.
     func restartLatch() async {
         restarting = true
         defer { restarting = false }
-        restartError = nil
         do {
             if app.status?.thisMachine.hosting.running == true { try await client.stop() }
             try await app.startHost()
+            restartError = nil
             await app.refreshStatus()
             checkAccess()
         } catch {

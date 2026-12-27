@@ -892,11 +892,34 @@ struct ClosingTests {
         #expect(flow.restartError?.details == "the host did not answer within 30 s; see serve.log")
         #expect(app.status?.thisMachine.hosting.state == "stopped")
         // Try again: the host is stopped already, so it is only started.
+        // While it starts, the failure stays up as Restarting…, and
+        // granted access isn't on.
         client.serveFailure = nil
-        await flow.restartLatch()
+        flow.fullDiskAccess = "granted"
+        let start = Gate()
+        client.holds["serve -d --again"] = start
+        let retry = Task { await flow.restartLatch() }
+        await waitUntil { client.performed.count == 2 }
+        #expect(flow.restarting && flow.restartError != nil && !flow.accessOn)
+        start.open()
+        await retry.value
         #expect(client.stopped == 1)
         #expect(client.performed == [["serve", "-d", "--again"], ["serve", "-d", "--again"]])
         #expect(flow.restartError == nil)
+    }
+
+    /// Try again after a restart that failed and left the host stopped:
+    /// neither restart flag holds and the error is cleared, but the card
+    /// isn't on until the restart has turned both on.
+    @Test func grantedAccessIsntOnWhileRestarting() async {
+        let app = AppModel(client: FakeLatchClient(status: Fixtures.stopped), still: true)
+        await app.refreshStatus()
+        let flow = app.stage(.access)
+        flow.fullDiskAccess = "granted"
+        flow.messages = .needed("Waiting for access"); flow.contacts = .needed("Waiting for access")
+        #expect(!flow.backgroundHostNeedsRestart && !flow.terminalHostNeedsRestart)
+        flow.restarting = true
+        #expect(!flow.accessOn && flow.messagesStatus == "Not enabled")
     }
 
     @Test func checkAgainAfterATerminalRestartTurnsBothOn() async {
