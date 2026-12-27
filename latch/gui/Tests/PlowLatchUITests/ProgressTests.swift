@@ -742,7 +742,7 @@ struct ClosingTests {
         let (_, _, flow) = await accessFlow(attached: attached)
         flow.fullDiskAccess = "granted"
         #expect(flow.backgroundHostNeedsRestart != attached && flow.terminalHostNeedsRestart == attached)
-        #expect(!flow.accessOn)
+        #expect(!flow.accessOn && flow.messagesStatus == "Not enabled")
         flow.messages = .done; flow.contacts = .done
         #expect(flow.accessOn)
         flow.messages = .unknown; flow.contacts = .unknown
