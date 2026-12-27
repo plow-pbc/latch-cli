@@ -963,11 +963,24 @@ fn a_browser_call_shows_the_judgment_its_own_record_holds() {
 
 #[test]
 fn a_failed_destination_check_keeps_the_dispatch_warning_after_restart() {
-    for dispatch in ["sent", "unknown"] {
+    for (dispatch, multi, expected) in [
+        ("sent", false, "action sent"),
+        ("unknown", false, "action outcome unknown"),
+        ("sent", true, "step 1 action sent, 0 completed"),
+        (
+            "unknown",
+            true,
+            "step 1 action outcome unknown, 0 completed",
+        ),
+    ] {
         let mut record =
             crate::audit::record("agent-key", None, "browser", "deny", "gatekeeper_denied");
-        record.time = "2026-10-22T14:00:00Z".into();
         record.args = json!({"command":"do","step_records":[{"step":1,"dispatch":dispatch}]});
+        if multi {
+            record.args["stop"] = json!({"step":1});
+            record.args["step_outcomes"] = json!([{"step":1,"outcome":"stopped","code":"gatekeeper_denied"},
+                                                   {"step":2,"outcome":"not_run"}]);
+        }
         let response = denied("gatekeeper_denied", "Check the payment.", Value::Null);
         let live = finished(
             "browser",
@@ -981,6 +994,7 @@ fn a_failed_destination_check_keeps_the_dispatch_warning_after_restart() {
         assert_eq!(live.detail.message.as_deref(), Some("Check the payment."));
         let (_, _, restored) = recorded(&record, "host-key").unwrap();
         for call in [live, restored] {
+            assert_eq!(call.outcome.text.as_deref(), Some(expected));
             assert_eq!(call.outcome.state, State::Stopped);
         }
     }

@@ -519,7 +519,14 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
         .enumerate()
         .map(|(n, title)| Step {
             title,
-            outcome: outcomes.get(n).and_then(|outcome| step_outcome(outcome)),
+            outcome: outcomes.get(n).and_then(|outcome| {
+                if outcome["outcome"] == "stopped"
+                    && let Some(warning) = dispatch_warning(audit, outcome["step"].as_u64())
+                {
+                    return Some(Outcome::new(State::Stopped, Some(warning.into())));
+                }
+                step_outcome(outcome)
+            }),
         })
         .collect()
 }
@@ -594,6 +601,22 @@ fn done(op: &str, audit: &Value, steps: &[Step]) -> Outcome {
     }
 }
 
+/// A stopped step may have sent an action even though it never finished.
+fn dispatch_warning(audit: &Value, step: Option<u64>) -> Option<&'static str> {
+    let mut sent = false;
+    for record in audit["step_records"].as_array()? {
+        if step.is_some() && record["step"].as_u64() != step {
+            continue;
+        }
+        match record["dispatch"].as_str() {
+            Some("unknown") => return Some("action outcome unknown"),
+            Some("sent") => sent = true,
+            _ => {}
+        }
+    }
+    sent.then_some("action sent")
+}
+
 /// How a call that was not answered went: refused, stopped or failed.
 fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     // A plan that stopped part way, a refused fill too: where, and how much
@@ -608,17 +631,16 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
             .filter_map(step_outcome)
             .filter(|outcome| outcome.state == State::Done)
             .count();
-        return Outcome::new(State::Stopped, Some(format!("step {at}; {ran} ran")));
+        let summary = match dispatch_warning(audit, Some(at)) {
+            Some(warning) => format!("step {at} {warning}, {ran} completed"),
+            None => format!("step {at}; {ran} ran"),
+        };
+        return Outcome::new(State::Stopped, Some(summary));
     }
     if op == "browser"
-        && let Some(records) = audit["step_records"].as_array()
+        && let Some(warning) = dispatch_warning(audit, None)
     {
-        if records.iter().any(|r| r["dispatch"] == "unknown") {
-            return Outcome::new(State::Stopped, Some("action outcome unknown".into()));
-        }
-        if records.iter().any(|r| r["dispatch"] == "sent") {
-            return Outcome::new(State::Stopped, Some("action sent".into()));
-        }
+        return Outcome::new(State::Stopped, Some(warning.into()));
     }
     if let Some(refused) = refusal(code, details) {
         return refused;
