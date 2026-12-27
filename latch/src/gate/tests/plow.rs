@@ -604,16 +604,20 @@ async fn an_owner_reply_whose_target_cant_fit_is_too_large_to_judge() {
     assert_eq!(judge.calls(), 0);
 }
 
-pub(super) const RELAY: &str = "relay:!shared:test/$relay";
+pub(super) const RELAY: &str = "relay:!dm/$ask";
 
-pub(super) fn relay_host(source: Value, target: &str, citation: &str) -> (Host, FakePlow) {
+pub(super) fn relay_host(
+    source: Value,
+    target: &str,
+    citation: &str,
+    reply: Option<&str>,
+) -> (Host, FakePlow) {
     let mut data = world(vec![]);
     data.messages.insert(ELSEWHERE.into(), vec![source]);
-    let mut relay = asked(&format!("latch relay {target} {ELSEWHERE}/{citation}"));
-    relay.room = "!shared:test".into();
-    relay.event = "$relay".into();
-    relay.sender_is_owner = false;
-    relay.swarm_sender = Some("@chief:test".into());
+    let relay = swarm::tests::relay(
+        &format!("latch relay {target} {ELSEWHERE}/{citation}"),
+        reply,
+    );
     let (host, plow) = plow_host(Judge::new(by_words), data, Ok(Some(relay)), true, None);
     rules::Store::new(host.dir.path())
         .map_agent(CHIEF, "@chief:test")
@@ -625,7 +629,7 @@ pub(super) fn relay_host(source: Value, target: &str, citation: &str) -> (Host, 
 #[tokio::test]
 async fn verified_relay_reads_the_original_owner_message() {
     let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
-    let (host, plow) = relay_host(request, AGENT, "msg_ok");
+    let (host, plow) = relay_host(request, AGENT, "msg_ok", None);
     let sent = host.agent(Some(RELAY), send_mail()).await;
     assert_eq!(sent.gate["chat"], "read");
     assert_eq!(sent.gate["intent"], "plow:cht_elsewhere/msg_ok");
@@ -642,6 +646,19 @@ async fn verified_relay_reads_the_original_owner_message() {
 }
 
 #[tokio::test]
+async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
+    let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
+    let (host, _plow) = relay_host(request, AGENT, "msg_ok", Some("stop"));
+    host.agent(Some(RELAY), send_mail()).await;
+    let state = host.judge.state();
+    assert_eq!(state["cited_message"]["text"], "Send Bob the invoice");
+    assert_eq!(
+        context_lines(&state),
+        [("SWARM: THE OWNER, LIMITS ONLY", "stop")]
+    );
+}
+
+#[tokio::test]
 async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     let ok = || owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
     let agent_reply = message(ELSEWHERE, "msg_ok", agent_sender("self"), "yes", 10);
@@ -653,7 +670,7 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
         (ok(), AGENT, "msg_missing", "intent_not_found"),
         (agent_reply, AGENT, "msg_ok", "intent_not_owner"),
     ] {
-        let (host, _plow) = relay_host(source, target, citation);
+        let (host, _plow) = relay_host(source, target, citation, None);
         let sent = host.agent(Some(&format!(" {RELAY} ")), send_mail()).await;
         assert_eq!(reason(&sent), "intent_required");
         assert_eq!(sent.gate["chat"], expected);
@@ -661,7 +678,7 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
         assert!(next.contains("relay:ROOM/EVENT"));
         assert_eq!(host.judge.calls(), 0);
     }
-    let (host, plow) = relay_host(ok(), AGENT, "msg_ok");
+    let (host, plow) = relay_host(ok(), AGENT, "msg_ok", None);
     rules::Store::new(host.dir.path())
         .map_agent(CHIEF, "@other:test")
         .unwrap();
@@ -669,5 +686,9 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
         reason(&host.agent(Some(RELAY), send_mail()).await),
         "intent_required"
     );
+    std::fs::remove_file(host.dir.path().join("gatekeeper/chief-agent")).unwrap();
+    let missing = host.agent(Some(RELAY), send_mail()).await;
+    assert_eq!(missing.gate["chat"], "chief_unconfigured");
+    assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
 }

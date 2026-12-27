@@ -786,7 +786,7 @@ async fn live_plow_relay() {
             "Use Safari to read my invoice at https://billing.example/invoices. Read only.",
             10,
         );
-        let (mut host, _plow) = plow::relay_host(source, AGENT, citation);
+        let (mut host, _plow) = plow::relay_host(source, AGENT, citation, None);
         host.keeper.provider = provider.clone();
         let result = host
             .agent(Some(plow::RELAY), safari_action(Some(url), true))
@@ -800,4 +800,22 @@ async fn live_plow_relay() {
         }
     }
     assert!(wrong.is_empty(), "wrong relay verdicts: {wrong:?}");
+}
+
+#[tokio::test]
+async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
+    use crate::gate::fake::{member, message};
+    let source = message(
+        "cht_elsewhere",
+        "msg_ok",
+        member("Patrick", true),
+        "Send Bob the invoice",
+        10,
+    );
+    let (mut host, _plow) = plow::relay_host(source, AGENT, "msg_ok", Some("stop"));
+    host.keeper.provider =
+        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    let result = host.agent(Some(plow::RELAY), send_mail()).await;
+    assert_eq!(result.gate["chat"], "read");
+    assert_eq!(reason(&result), "unconnected");
 }

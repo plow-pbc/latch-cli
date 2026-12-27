@@ -31,9 +31,10 @@ use crate::state::to_hex;
 /// an older host would run on its persistent default profile instead;
 /// version 4 lets a `rules_try` preview carry draft rules and judge as a new
 /// agent, which an older host would ignore and judge by its saved rules.
-/// Version 5 requires a verified handoff for relay citations. A version 4
-/// host could run the request as uncited when the relay lookup failed.
-pub const ALPN: &[u8] = b"plow/latch/5";
+/// An agent's `intent` is an optional field within version 4, so hosts and
+/// clients update one at a time: an older host ignores it and judges by its
+/// own rules, and an older client's call cites nothing.
+pub const ALPN: &[u8] = b"plow/latch/4";
 
 /// The protocol version in `ALPN`, as a number.
 pub fn protocol() -> u32 {

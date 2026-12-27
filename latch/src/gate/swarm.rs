@@ -352,6 +352,7 @@ fn thread(
     let role = |m: &Message, before: bool| {
         let who = match (m.sender == agent, is_owner(m)) {
             (true, _) => "THIS AGENT".into(),
+            (_, true) if relay => "THE OWNER, LIMITS ONLY".into(),
             (_, true) => "THE OWNER".into(),
             _ => format!("SOMEONE ELSE ({})", m.sender),
         };
@@ -393,7 +394,7 @@ fn thread(
                 at: at(m.created_at),
                 id: None,
                 replies_to: None,
-                pinned: relay,
+                pinned: relay && is_owner(m),
             })
             .collect(),
         is_owner_dm,
@@ -453,7 +454,7 @@ pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const OWNER: &str = "@sam:plow.co";
@@ -480,6 +481,17 @@ mod tests {
         thread(read, None, OWNER, AGENT, Timestamp::now()).unwrap()
     }
 
+    pub(in crate::gate) fn relay(text: &str, reply: Option<&str>) -> Thread {
+        let chief = "@chief:test";
+        let replies = reply
+            .into_iter()
+            .map(|text| message("$a", OWNER, 1, text, Some("$ask")))
+            .collect();
+        let mut room = read(&[OWNER, AGENT, chief], replies);
+        room["event"] = message("$ask", chief, 5, text, None);
+        of(&room)
+    }
+
     #[test]
     fn a_relay_sender_needs_a_named_device_and_joined_membership() {
         let chief = "@chief:plow.co";
@@ -495,8 +507,9 @@ mod tests {
         let handoff = of(&room);
         assert_eq!(handoff.swarm_sender.as_deref(), Some(chief));
         assert_eq!(handoff.context[0].text, "Should I cancel?");
-        assert_eq!(handoff.context[1].role, "SWARM: THE OWNER");
-        assert!(handoff.context.iter().all(|c| c.pinned));
+        assert_eq!(handoff.context[1].role, "SWARM: THE OWNER, LIMITS ONLY");
+        assert!(!handoff.context[0].pinned);
+        assert!(handoff.context[1].pinned);
         room["event"]["device_id"] = Value::Null;
         assert!(of(&room).swarm_sender.is_none());
         room["event"]["device_id"] = json!("PHONE");

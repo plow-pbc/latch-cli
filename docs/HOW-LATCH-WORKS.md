@@ -158,13 +158,14 @@ you'd expect, saving what the task needs.
 **Let your chief of staff relay a request.** On the host, sign in to Swarm
 and map both agents with `latch agents map AGENT_UID SWARM_ID`. Put only the
 chief's Plow agent uid in `gatekeeper/chief-agent` inside the host's private
-state folder. Remove the file to disable relays. The host reads it on each call. Hosts and clients must both use protocol 5.
+state folder. Remove the file to disable relays. The host reads it on each call.
+Update the host before using relays. Older hosts can treat them as uncited calls.
 
 The chief sends `latch relay RECIPIENT_UID CHAT/MESSAGE` in a Swarm room
 you share with both agents. The recipient passes `--intent relay:ROOM/EVENT`
 with that Swarm event. The host verifies the sender against your map and
 reads the original on the chief's Plow line with its own login. Your original
-words and later messages in both conversations go to the judge. A missing
+words go to the judge. A later “stop” in either conversation cancels the task. A missing
 or invalid relay is refused. No agent gets the other agent's login.
 
 **An agent cites your message.** When it acts on something you asked for,
@@ -172,7 +173,7 @@ it passes `--intent CHAT/MESSAGE`: the ids of that message and its Plow
 chat, from any chat on the agent's line (your 1:1 with it or a group). A
 Swarm message is cited as `--intent ROOM/EVENT`, from any room you share
 with it. Each citation is read from where its form says, Plow or Swarm,
-except for an explicit relay (below). The host reads that message itself,
+except for an explicit relay. The host reads that message itself,
 as one of your own devices, plus your later messages in its chat (or
 thread, or room) and the messages around it. What a Plow message may
 answer is shown with it: up to three messages just before it from the
@@ -193,14 +194,14 @@ Only your own words say what you want: an agent's or anyone else's messages, and
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A
 conversation can add a reason to refuse, and your own words in it can
-also clear one, as when you named who to send something to. A citation gives no
+also clear one, as when you named who to send something to. A direct citation gives no
 conversation, and the action is judged on the other two checks alone, when
 there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
 reaction, not all readable, or the host maps the agent to no Swarm account
 (`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
-agent's line. An invalid explicit relay always refuses the call. The audit's `gate.chat` says which. A later “stop”
-counts in the cited chat and the relay thread, if any. It
+agent's line. The audit's `gate.chat` says which. A later “stop”
+therefore counts only in the chat the agent cites, read by the host: it
 has no effect on an uncited call, a citation of another chat, a citation
 the host can't use, or a read, which is never judged. Latch has no
 approval prompt: on a refusal the agent asks you in chat, saying what it
