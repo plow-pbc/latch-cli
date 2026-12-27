@@ -449,7 +449,7 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
 
 #[tokio::test]
 async fn cited_browser_steps_need_readable_owner_history() {
-    for kind in ["browser_plan", "confirmed_step"] {
+    for kind in ["browser_plan", "confirmed_step", "run_script"] {
         let action = json!({"kind": kind, "page": {"url": "https://shop.example"}});
         let mut private = asked("Buy it");
         private.shared = false;

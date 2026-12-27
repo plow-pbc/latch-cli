@@ -420,12 +420,12 @@ impl Gatekeeper {
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
                 )),
-                Some("browser_plan" | "confirmed_step") if cited.is_some() => Some((
-                    "The host could not verify the cited browser request and later owner messages.",
-                    Some(
-                        "Stop. Check the citation and the host's access to the owner's conversation before starting a fresh browser step.",
-                    ),
-                )),
+                Some("browser_plan" | "confirmed_step" | "run_script") if cited.is_some() => {
+                    Some((
+                        "The host could not verify the cited browser request and later owner messages.",
+                        Some("Stop. Check the citation and the host's access before continuing."),
+                    ))
+                }
                 _ if shown["operation"] == "vault.create" => Some((CREATE_UNASKED, None)),
                 _ => None,
             };

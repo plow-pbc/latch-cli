@@ -475,6 +475,7 @@ pub async fn run(
     let mut end = json!({"t": "end", "status": status});
     if let Some((step, failure)) = &stop {
         end["stop"] = stopped_at(*step, failure, &run.model);
+        run.audit.insert("stop".into(), end["stop"].clone());
     }
     let journaled = run.journal.write(end);
     browsers.running(&running, false);
@@ -567,7 +568,6 @@ pub async fn run(
         return Ok(out);
     };
     rebase(&mut failure.details, &page);
-    audit.insert("stop".into(), stopped_at(step, &failure, &model));
     let mut shown = json!({"step": step, "code": failure.code, "message": failure.message});
     for (key, value) in failure.details.as_object().into_iter().flatten() {
         shown[key] = value.clone();

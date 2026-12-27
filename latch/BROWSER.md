@@ -489,9 +489,9 @@ fill and pause checks above still hold. A refusal is exit 4,
 `do` before execution, `error.plan_started: false` means that request sent
 nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
-`denied_by_rule`, don't. An unreadable citation for a judged plan, step or confirmation
-is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`, and nothing runs; its
-message says what fixes it (below, under the decision model). Owner calls
+`denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
+is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
+Read `steps` and `trail` and check what happened before resending. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the
 judgment as `gate` (verdict, probabilities, model, cost, latency, the

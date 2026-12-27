@@ -95,7 +95,7 @@ struct Judge {
     answers: Mutex<Answers>,
     shown: Mutex<Vec<Value>>,
     /// The model fails every call.
-    down: std::sync::atomic::AtomicBool,
+    down: Arc<std::sync::atomic::AtomicBool>,
     /// Milliseconds each answer takes.
     slow: std::sync::atomic::AtomicU64,
     /// While set, every answer waits.
@@ -1974,6 +1974,33 @@ async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
         assert_eq!(checks[0]["gate"]["verdict"], "allow");
         assert_eq!(checks[1]["judged"]["url"], "https://bank.example");
         assert_eq!(checks[1]["gate"], result.1["gate"]);
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_reports_the_click_when_the_destination_check_fails() {
+    // e2 redirects immediately, e3 during the final page read.
+    for click in ["click e3", "click e2"] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|_| COVERED);
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        let down = judge.down.clone();
+        judge.answer(move |state| {
+            if state["proposed_action"]["url"] == "https://pay.example" {
+                down.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            COVERED
+        });
+        let err = host.agent("do", &id, act(click), None).await.0.unwrap_err();
+        assert_eq!(err.code, "gatekeeper_unavailable", "{err:?}");
+        assert_eq!(err.details["trail"][0]["result"], "dispatched", "{err:?}");
+        assert_eq!(err.details["steps"][0]["step"], 1);
+        assert_eq!(err.details["stop"].is_object(), click == "click e2");
+        assert!(err.message.contains("sent"));
+        assert!(err.next.unwrap().contains("before resending"));
+        assert!(!err.details.to_string().contains("pay.example"));
         host.look("close", &id, json!({})).await;
     }
 }
