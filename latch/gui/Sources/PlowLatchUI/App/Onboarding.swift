@@ -295,6 +295,8 @@ final class Onboarding {
     /// Set up again: the connectors turned off on this Mac when Connect
     /// first showed. Nothing turns them on but Grant access.
     private(set) var accessHeldOff: Set<String> = []
+    /// What to hold off is settled for this visit: Connect has read it, or
+    /// Grant access was pressed first, which holds nothing off.
     private var accessArrived = false
 
     /// Full Disk Access shows as granted: not while both connectors are
@@ -571,6 +573,7 @@ final class Onboarding {
     /// goes when the checks stop.
     func requestAccess() {
         accessHeldOff = []
+        accessArrived = true
         accessTask?.cancel()
         grantGuide?.stop()
         grantGuide = nil
@@ -632,7 +635,8 @@ final class Onboarding {
         for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
             set(plugin, .done)
         }
-        if accessGranted && !accessDone { checkAccess() }
+        // A press already under way stands for it.
+        if accessGranted && !accessDone && !waitingForAccess { checkAccess() }
     }
 
     /// One check of each connector not on yet and not held off, opening

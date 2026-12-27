@@ -734,6 +734,28 @@ struct ClosingTests {
         #expect(helped.isEmpty)
     }
 
+    /// Set up again, Grant access pressed before Connect's own read answers:
+    /// that late read, still saying both are off, neither holds them off
+    /// again nor stops the press, which turns both on.
+    @Test func aPressBeforeTheArrivalReadTurnsBothOn() async {
+        let client = ScriptedClient { _ in nil }
+        client.access = "granted"
+        let first = Gate()
+        client.holds["enable 1"] = first
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.open = { Issue.record("opened \($0)") }
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        flow.requestAccess()
+        let press = flow.accessTask
+        await waitUntil { client.enabled.count == 1 }
+        await flow.accessAppeared()
+        #expect(flow.accessHeldOff.isEmpty && flow.accessTask == press)
+        first.open()
+        await press?.value
+        #expect(client.enabled == ["messages", "contacts"])
+        #expect(flow.accessOn && flow.messagesStatus == "Enabled")
+    }
+
     /// Set up again with no address book: Grant access turns Messages on and
     /// Contacts can't, which latch saves as Contacts off. Coming back to
     /// Connect keeps that settled outcome.
