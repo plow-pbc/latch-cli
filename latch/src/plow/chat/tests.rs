@@ -58,10 +58,12 @@ async fn reads_the_agents_line_and_the_chats_own_agent_and_members() {
         chat.participants[1..],
         [
             Participant::Member {
+                uid: "cpt_patrick".into(),
                 role: Role::Owner,
                 display_name: "Patrick".into()
             },
             Participant::Member {
+                uid: "cpt_dana".into(),
                 role: Role::Member,
                 display_name: "Dana".into()
             },
@@ -138,6 +140,7 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
     let earlier: Vec<&str> = earlier.iter().map(|m| m.uid.as_str()).collect();
     assert_eq!(earlier, ["msg_older", "msg_ask"]);
     let owner = Sender::Member {
+        uid: "cpt_patrick".into(),
         role: Role::Owner,
         display_name: "Patrick".into(),
     };
@@ -146,6 +149,7 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
     assert_eq!(
         read[2].sender,
         Sender::Member {
+            uid: "cpt_dana".into(),
             role: Role::Member,
             display_name: "Dana".into()
         }

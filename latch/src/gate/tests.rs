@@ -163,6 +163,7 @@ fn asked(text: &str) -> Thread {
         event: "$ask".into(),
         cited: said(text),
         sender_is_owner: true,
+        swarm_sender: None,
         later_owner: vec![],
         context: vec![],
         is_owner_dm: true,

@@ -313,12 +313,18 @@ fn thread(
             None => !in_thread,
         })
         .collect();
+    // A relay's later owner replies can limit the handoff. Preserve the
+    // exchange in server order even for messages in the same second.
+    let relay = !is_owner(&read.event) && read.event.text.starts_with("latch relay ");
     let mut context: Vec<&Message> = after
         .iter()
         .copied()
         .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= WINDOW_S))
         .collect();
-    if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
+    if relay {
+        let end = after.iter().rposition(|m| is_owner(m)).map_or(0, |i| i + 1);
+        context = after[..end].to_vec();
+    } else if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
         context.drain(..context.len() - ROOM_WINDOW_MESSAGES);
     }
     // Before a cited reply: the thread's root and its replies up to the
@@ -326,6 +332,7 @@ fn thread(
     // messages of the last day, what a "yes please", however late, answers. All of
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
+        _ if relay => vec![],
         Some(earlier) => std::iter::once(&earlier.event)
             .chain(
                 earlier
@@ -345,9 +352,13 @@ fn thread(
     let role = |m: &Message, before: bool| {
         let who = match (m.sender == agent, is_owner(m)) {
             (true, _) => "THIS AGENT".into(),
+            (_, true) if relay => "THE OWNER, LIMITS ONLY".into(),
             (_, true) => "THE OWNER".into(),
             _ => format!("SOMEONE ELSE ({})", m.sender),
         };
+        if relay {
+            return format!("SWARM: {who}");
+        }
         match before {
             true => format!("{who}, BEFORE THE CITED MESSAGE"),
             false => who,
@@ -364,6 +375,10 @@ fn thread(
         event: read.event.event_id.clone(),
         cited: said(&read.event),
         sender_is_owner: is_owner(&read.event),
+        swarm_sender: (read.event.device_id.is_some()
+            && !own_device(&read.event.device_id)
+            && joined(&|id| id == read.event.sender))
+        .then(|| read.event.sender.clone()),
         later_owner: after
             .iter()
             .filter(|m| is_owner(m))
@@ -379,7 +394,7 @@ fn thread(
                 at: at(m.created_at),
                 id: None,
                 replies_to: None,
-                pinned: false,
+                pinned: relay && is_owner(m),
             })
             .collect(),
         is_owner_dm,
@@ -439,7 +454,7 @@ pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const OWNER: &str = "@sam:plow.co";
@@ -464,6 +479,42 @@ mod tests {
 
     fn of(read: &Value) -> Thread {
         thread(read, None, OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    pub(in crate::gate) fn relay(text: &str, reply: Option<&str>) -> Thread {
+        let chief = "@chief:test";
+        let replies = reply
+            .into_iter()
+            .map(|text| message("$a", OWNER, 1, text, Some("$ask")))
+            .collect();
+        let mut room = read(&[OWNER, AGENT, chief], replies);
+        room["event"] = message("$ask", chief, 5, text, None);
+        of(&room)
+    }
+
+    #[test]
+    fn a_relay_sender_needs_a_named_device_and_joined_membership() {
+        let chief = "@chief:plow.co";
+        let mut room = read(
+            &[OWNER, AGENT, chief],
+            vec![
+                message("$q", AGENT, 1, "Should I cancel?", Some("$ask")),
+                message("$a", OWNER, 1, "yes", Some("$ask")),
+            ],
+        );
+        room["event"]["text"] = json!("latch relay target cht_dm/msg_ok");
+        room["event"]["sender"] = json!(chief);
+        let handoff = of(&room);
+        assert_eq!(handoff.swarm_sender.as_deref(), Some(chief));
+        assert_eq!(handoff.context[0].text, "Should I cancel?");
+        assert_eq!(handoff.context[1].role, "SWARM: THE OWNER, LIMITS ONLY");
+        assert!(!handoff.context[0].pinned);
+        assert!(handoff.context[1].pinned);
+        room["event"]["device_id"] = Value::Null;
+        assert!(of(&room).swarm_sender.is_none());
+        room["event"]["device_id"] = json!("PHONE");
+        room["members"][2]["membership"] = json!("leave");
+        assert!(of(&room).swarm_sender.is_none());
     }
 
     #[test]

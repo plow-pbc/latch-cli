@@ -299,7 +299,16 @@ from someone else are context. With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a closed thread), the action is
 judged without the conversation.
 
-So a later "stop" counts only in the chat you cite, read by the host. It
+When the owner has configured a chief of staff, the chief can relay the
+owner's Plow request in a Swarm room shared with the owner and the receiving
+agent. Send exactly `latch relay RECIPIENT_UID CHAT/MESSAGE` as a new message.
+Use the recipient's Plow agent uid and the owner's original Plow citation on
+the chief's line. The recipient cites that Swarm message with
+`--intent relay:ROOM/EVENT`. The host checks both messages on every call.
+An invalid relay refuses the action. Never copy the owner's words in place
+of the citation.
+
+A later "stop" counts in the cited chat and the relay thread, if any. It
 has no effect on a call you don't cite, a citation of another chat, a
 citation the host can't use, or a read, which is never judged.
 
@@ -335,6 +344,8 @@ the one thing to do:
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
+- `intent_required` on a relay: verify the handoff with the chief and
+  retry with the corrected Swarm event. The owner need not repeat the request.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat whether you should create the account, naming the
   site (if `error.chat` says `agent_unmapped`, they map you first, as

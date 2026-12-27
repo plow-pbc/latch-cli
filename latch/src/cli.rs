@@ -116,9 +116,9 @@ Agents:
   --intent CHAT/MESSAGE citing that message, the `chat` and `message` of
   its <plow-message> tag, from any chat you share with them (your 1:1 or a
   group), so the host reads that conversation too; a Swarm message is
-  cited as ROOM/EVENT. A later stop counts only in the chat you cite, read
-  by the host: not on an uncited call, a citation of another chat or one
-  the host can't use, nor on an unjudged read. A refusal names the check
+  cited as ROOM/EVENT. For a configured chief's Swarm handoff, use
+  --intent relay:ROOM/EVENT. The host checks the original Plow request
+  and later stops in both conversations. Invalid relays are refused. A refusal names the check
   and its next step. On
   exfiltration or unconnected, ask the owner in chat, in your own words,
   what you will do, and cite their answer; never ask them to retype an

@@ -244,7 +244,10 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         room: chat.uid.clone(),
         event: cited.uid.clone(),
         cited: said(cited),
-        sender_is_owner: is_owner(&cited.sender),
+        sender_is_owner: matches!(&cited.sender, Sender::Member {role: Role::Owner, uid, ..}
+            if !uid.is_empty() && chat.participants.iter().any(|p| matches!(p,
+                Participant::Member { role: Role::Owner, uid: owner, .. } if uid == owner))),
+        swarm_sender: None,
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before
             .into_iter()
