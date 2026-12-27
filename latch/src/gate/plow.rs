@@ -189,16 +189,19 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     // A proposal can span several messages, including an agent's acknowledgment.
     // Keep the adjacent exchange as context without inventing a reply link.
     let speaker = |m: &Message| !is_owner(&m.sender) && !matches!(m.sender, Sender::System);
-    let nearest = earlier
+    let agent = earlier
         .iter()
-        .rposition(|m| matches!(m.sender, Sender::Agent { .. }))
-        .or_else(|| earlier.iter().rposition(speaker));
+        .rposition(|m| matches!(m.sender, Sender::Agent { .. }));
+    let nearest = agent.or_else(|| earlier.iter().rposition(speaker));
     let mut exchange = false;
     for (i, m) in earlier.iter().enumerate() {
         let adjacent = i + 3 >= earlier.len();
         exchange |= cited.reply_to.is_none() && speaker(m) && (adjacent || Some(i) == nearest);
         if (exchange || recent(m) && (adjacent || is_owner(&m.sender))) && seen.insert(&m.uid) {
-            let mut entry = context(m, true, exchange || adjacent || pinned(m), false);
+            // Guest chatter between an offer and assent can be trimmed, but not owner limits.
+            let keep =
+                adjacent || pinned(m) || exchange && (Some(i) == nearest || is_owner(&m.sender));
+            let mut entry = context(m, true, keep, false);
             if !recent(m) && is_owner(&m.sender) {
                 entry.role = "THE OWNER, LIMITS ONLY".into();
             }
@@ -252,6 +255,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
                 Participant::Member { role: Role::Owner, uid: owner, .. } if uid == owner))),
         swarm_sender: None,
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
+        preceding_agent: agent.map(|i| earlier[i].uid.clone()),
         context: before
             .into_iter()
             .chain(after.map(|m| context(m, false, pinned(m), false)))

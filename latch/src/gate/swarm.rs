@@ -370,6 +370,7 @@ fn thread(
         id: None,
         replies_to: None,
     };
+    let proposal = before.iter().rev().find(|m| m.sender == agent);
     Ok(Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
@@ -384,6 +385,7 @@ fn thread(
             .filter(|m| is_owner(m))
             .map(|m| said(m))
             .collect(),
+        preceding_agent: proposal.map(|m| m.event_id.clone()),
         context: before
             .iter()
             .map(|m| (*m, true))
@@ -392,9 +394,12 @@ fn thread(
                 role: role(m, before),
                 text: m.text.clone(),
                 at: at(m.created_at),
-                id: None,
+                id: Some(m.event_id.clone()),
                 replies_to: None,
-                pinned: relay && is_owner(m),
+                pinned: relay && is_owner(m) || before
+                    && proposal.is_some_and(|p| {
+                        m.event_id == p.event_id || is_owner(m) && m.created_at >= p.created_at
+                    }),
             })
             .collect(),
         is_owner_dm,
@@ -758,6 +763,7 @@ pub(super) mod tests {
         cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
         let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
         assert_eq!(t.cited.text, "yes");
+        assert_eq!(t.preceding_agent.as_deref(), Some("$q"));
         let shown: Vec<(&str, &str)> = t
             .context
             .iter()

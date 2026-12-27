@@ -343,6 +343,7 @@ impl Reader {
             swarm_sender: None,
             later_owner: vec![],
             context: vec![],
+            preceding_agent: None,
             is_owner_dm: true,
             shared: true,
             closed: false,

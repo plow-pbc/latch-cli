@@ -595,6 +595,27 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     );
 }
 
+#[tokio::test]
+async fn a_later_attachment_reply_cannot_displace_an_offer_when_trimming() {
+    let mut offer = message(DM, "msg_offer", agent_sender("peer"), "Send it?", 60);
+    offer["attachments"] = json!([{"uid":"att", "part_index":1,"filename":"bill.pdf"}]);
+    let mut later = owner(DM, "msg_later", "Keep this too", 0);
+    later["reply_to"] = json!({"part_index":1,"message":offer.clone()});
+    let mut dm = vec![later, owner(DM, "msg_ask", "Yes", 1)];
+    let guest = member("Dana", false);
+    let chatter = "hi ".repeat(700);
+    dm.extend((2..36).map(|i| message(DM, &format!("msg_{i}"), guest.clone(), &chatter, i)));
+    dm.push(offer);
+    let state = judge_dm(dm).await.1.state();
+    assert_eq!(state["proposal"]["text"], "Send it?");
+    let attachment = &state["context"][0];
+    assert_eq!(attachment["text"], "[an attachment: bill.pdf]");
+    assert_eq!(
+        attachment["id"],
+        state["later_owner_messages"][0]["replies_to"]
+    );
+}
+
 /// What an owner's message answers is never cut: when it and the owner's
 /// messages can't fit together, nothing is judged.
 #[tokio::test]
