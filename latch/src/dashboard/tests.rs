@@ -962,6 +962,31 @@ fn a_browser_call_shows_the_judgment_its_own_record_holds() {
 }
 
 #[test]
+fn a_failed_destination_check_keeps_the_dispatch_warning_after_restart() {
+    for dispatch in ["sent", "unknown"] {
+        let mut record =
+            crate::audit::record("agent-key", None, "browser", "deny", "gatekeeper_denied");
+        record.time = "2026-10-22T14:00:00Z".into();
+        record.args = json!({"command":"do","step_records":[{"step":1,"dispatch":dispatch}]});
+        let response = denied("gatekeeper_denied", "Check the payment.", Value::Null);
+        let live = finished(
+            "browser",
+            &Value::Null,
+            &record.args,
+            &response,
+            None,
+            None,
+            Duration::ZERO,
+        );
+        assert_eq!(live.detail.message.as_deref(), Some("Check the payment."));
+        let (_, _, restored) = recorded(&record, "host-key").unwrap();
+        for call in [live, restored] {
+            assert_eq!(call.outcome.state, State::Stopped);
+        }
+    }
+}
+
+#[test]
 fn a_fill_refused_part_way_through_a_plan_says_what_ran_first() {
     let dashboard = Dashboard::new("host");
     let plan = json!({"command": "do", "session": "s",

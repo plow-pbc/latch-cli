@@ -610,6 +610,16 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
             .count();
         return Outcome::new(State::Stopped, Some(format!("step {at}; {ran} ran")));
     }
+    if op == "browser"
+        && let Some(records) = audit["step_records"].as_array()
+    {
+        if records.iter().any(|r| r["dispatch"] == "unknown") {
+            return Outcome::new(State::Stopped, Some("action outcome unknown".into()));
+        }
+        if records.iter().any(|r| r["dispatch"] == "sent") {
+            return Outcome::new(State::Stopped, Some("action sent".into()));
+        }
+    }
     if let Some(refused) = refusal(code, details) {
         return refused;
     }
