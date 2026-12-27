@@ -467,10 +467,7 @@ pub(super) async fn names(entry: &Entry, plan: &Plan) -> (Names, Vec<String>) {
             .chain(literal.fields.values().flatten())
             .chain(literal.press.iter());
         for target in refs {
-            let key = (literal.snapshot.clone(), target.clone());
-            if !targets.contains(&key) {
-                targets.push(key);
-            }
+            targets.push((literal.snapshot.clone(), target.clone()));
         }
     }
     if targets.is_empty() {

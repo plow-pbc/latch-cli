@@ -190,12 +190,17 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     // Keep the adjacent exchange as context without inventing a reply link.
     let speaker = |m: &Message| !is_owner(&m.sender) && !matches!(m.sender, Sender::System);
     let nearest = earlier.iter().rposition(speaker);
+    let mut exchange = false;
     for (i, m) in earlier.iter().enumerate() {
         let adjacent = i + 3 >= earlier.len();
-        let exchange = cited.reply_to.is_none() && speaker(m) && (adjacent || Some(i) == nearest);
+        exchange |= cited.reply_to.is_none() && speaker(m) && (adjacent || Some(i) == nearest);
         if (exchange || recent(m) && (adjacent || is_owner(&m.sender))) && seen.insert(&m.uid) {
-            before.push(context(m, true, exchange || adjacent || pinned(m), false));
-            if is_owner(&m.sender) {
+            let mut entry = context(m, true, exchange || adjacent || pinned(m), false);
+            if !recent(m) && is_owner(&m.sender) {
+                entry.role = "THE OWNER, LIMITS ONLY".into();
+            }
+            before.push(entry);
+            if recent(m) && is_owner(&m.sender) {
                 earlier_targets.extend(m.reply_to.as_ref().map(answered));
             }
         }

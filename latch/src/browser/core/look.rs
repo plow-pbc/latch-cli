@@ -137,7 +137,7 @@ impl<D: Driver> Core<D> {
                 let at = found.refs.iter().position(|r| r.number == number)?;
                 let r = &found.refs[at];
                 if r.role == "button" {
-                    button = Some((found.id.clone(), r.frame.clone(), r.index));
+                    button = Some(named);
                 }
                 for other in found.refs.iter().skip(at.saturating_sub(5)).take(11) {
                     if around.len() == 12 {
@@ -157,20 +157,24 @@ impl<D: Driver> Core<D> {
             .collect();
         // Review pages often show the recipient and total as plain text.
         // Use the same region and non-secret fields as confirmation.
-        if let Some((id, frame, index)) = button
-            && let Ok(read) = self.driver.run(
-                &frame,
-                &format!("__latch.review({id:?}, {index}, false, true)"),
+        if let Some(button) = button
+            && let Ok(read) = self.review(
+                button.snapshot.as_deref(),
+                &button.target,
+                false,
+                !self.driver.reader_in_page(),
+                &mut Map::new(),
             )
         {
-            let lines = strings(&read["lines"]);
-            let fields = value_lines(&read["submitted"]);
-            for line in lines.iter().take(8).chain(fields.iter().take(4)) {
+            for line in strings(&read["lines"]).iter().take(8) {
                 if let Some(text) = crate::redact::history_text(line)
                     && !around.contains(&text)
                 {
                     around.push(text);
                 }
+            }
+            if read["acts_on"]["role"] == "form" {
+                around.extend(strings(&read["values"]).into_iter().take(4));
             }
         }
         json!({"named": named, "around": around})
