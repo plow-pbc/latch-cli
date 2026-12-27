@@ -735,7 +735,7 @@ struct StartView: View {
         .task { if !app.still { await flow.startAppeared() } }
     }
 
-    /// The start's own failures, and macOS waiting on Login Items.
+    /// The start's own failures.
     @ViewBuilder private var problems: some View {
         if let blocked = app.status?.thisMachine.hosting.blocked {
             ErrorText(error: .failed(blocked)).foregroundStyle(Brand.clay).font(.callout)
