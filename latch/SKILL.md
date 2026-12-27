@@ -299,7 +299,16 @@ from someone else are context. With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a closed thread), the action is
 judged without the conversation.
 
-So a later "stop" counts only in the chat you cite, read by the host. It
+When the owner has configured a chief of staff, the chief can relay the
+owner's Plow request in a Swarm room shared with the owner and the receiving
+agent. Send exactly `latch relay RECIPIENT_UID CHAT/MESSAGE` as a new message.
+Use the recipient's Plow agent uid and the owner's original Plow citation on
+the chief's line. The recipient cites that Swarm message with
+`--intent relay:ROOM/EVENT`. The host checks both messages on every call.
+An invalid relay refuses the action. Never copy the owner's words in place
+of the citation.
+
+A later "stop" counts in the cited chat and the relay thread, if any. It
 has no effect on a call you don't cite, a citation of another chat, a
 citation the host can't use, or a read, which is never judged.
 

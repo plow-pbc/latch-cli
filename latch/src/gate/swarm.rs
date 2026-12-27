@@ -364,6 +364,10 @@ fn thread(
         event: read.event.event_id.clone(),
         cited: said(&read.event),
         sender_is_owner: is_owner(&read.event),
+        swarm_sender: (read.event.device_id.is_some()
+            && !own_device(&read.event.device_id)
+            && joined(&|id| id == read.event.sender))
+        .then(|| read.event.sender.clone()),
         later_owner: after
             .iter()
             .filter(|m| is_owner(m))
@@ -464,6 +468,19 @@ mod tests {
 
     fn of(read: &Value) -> Thread {
         thread(read, None, OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    #[test]
+    fn a_relay_sender_needs_a_named_device_and_joined_membership() {
+        let chief = "@chief:plow.co";
+        let mut room = read(&[OWNER, AGENT, chief], vec![]);
+        room["event"]["sender"] = json!(chief);
+        assert_eq!(of(&room).swarm_sender.as_deref(), Some(chief));
+        room["event"]["device_id"] = Value::Null;
+        assert!(of(&room).swarm_sender.is_none());
+        room["event"]["device_id"] = json!("PHONE");
+        room["members"][2]["membership"] = json!("leave");
+        assert!(of(&room).swarm_sender.is_none());
     }
 
     #[test]

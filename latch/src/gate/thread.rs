@@ -74,6 +74,8 @@ pub struct Thread {
     /// phone account that speaks for the owner) sent it.
     pub cited: Said,
     pub sender_is_owner: bool,
+    /// The verified Swarm sender when present in the room on a named device.
+    pub swarm_sender: Option<String>,
     /// The owner's messages after the cited one, oldest first.
     pub later_owner: Vec<Said>,
     /// Everyone else's messages around it, oldest first. May be capped.

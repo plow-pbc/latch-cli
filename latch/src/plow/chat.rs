@@ -59,6 +59,7 @@ pub enum Participant {
         relationship: Relationship,
     },
     Member {
+        uid: String,
         role: Role,
         display_name: String,
     },
@@ -91,6 +92,7 @@ pub enum Sender {
         relationship: Relationship,
     },
     Member {
+        uid: String,
         role: Role,
         display_name: String,
     },

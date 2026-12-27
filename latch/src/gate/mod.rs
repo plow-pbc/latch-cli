@@ -23,7 +23,9 @@
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
 //! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
-//! Safari or a new site in it require the owner's request.
+//! Safari or a new site in it require the owner's request. An explicit
+//! relay:ROOM/EVENT also requires a valid owner request on the designated
+//! chief's Plow line and a verified referral in the shared Swarm room.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -333,6 +335,7 @@ impl Gatekeeper {
                     replies_to: None,
                 },
                 sender_is_owner: true,
+                swarm_sender: None,
                 later_owner: vec![],
                 context: vec![],
                 is_owner_dm: true,
@@ -399,7 +402,10 @@ impl Gatekeeper {
             }
             Caller::Agent { uid, intent } => (uid, intent),
         };
-        let chat = self.conversation(uid, cited, gate).await;
+        let relay = cited.and_then(|text| text.strip_prefix("relay:"));
+        let chat = self
+            .conversation(uid, relay.or(cited), relay.is_some(), gate)
+            .await;
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
         // Plow answers alike for a chat off the agent's line and one that
@@ -412,14 +418,18 @@ impl Gatekeeper {
             _ => unread,
         });
         let safari = shown["kind"] == "open_safari";
-        if unread.is_some() && (safari || shown["operation"] == "vault.create") {
-            let message = if safari {
+        if unread.is_some() && (relay.is_some() || safari || shown["operation"] == "vault.create") {
+            let message = if relay.is_some() {
+                "The relay needs a verified owner request."
+            } else if safari {
                 "Safari needs the owner's request."
             } else {
                 CREATE_UNASKED
             };
             let mut failure = denied("intent_required", message.into());
-            if safari {
+            if relay.is_some() {
+                failure.next = Some("Check the chief's original Swarm relay and cite it with --intent relay:ROOM/EVENT.".into());
+            } else if safari {
                 failure.next = Some(
                     "Open Safari with --intent CHAT/MESSAGE citing the owner's request.".into(),
                 );
@@ -457,6 +467,7 @@ impl Gatekeeper {
         &self,
         uid: &str,
         cited: Option<&str>,
+        relay: bool,
         gate: &mut Value,
     ) -> Result<Thread, &'static str> {
         let intent = IntentRef::parse(cited.ok_or("none")?).ok_or("bad_intent")?;
@@ -467,23 +478,55 @@ impl Gatekeeper {
         };
         // A Plow message is read for the agent's Plow uid, a Swarm one for
         // the Swarm account the owner mapped it to.
-        let agents;
-        let agent = match intent.is_plow() {
-            true => uid,
-            false => {
-                agents = self.store.agents().map_err(|why| {
-                    unread(thread::Unread {
-                        reason: "agent_map_unreadable",
-                        why,
-                    })
-                })?;
-                agents.get(uid).ok_or("agent_unmapped")?.as_str()
+        let mut agents = std::collections::BTreeMap::new();
+        let agent = if intent.is_plow() {
+            if relay {
+                return Err("bad_intent");
             }
+            uid
+        } else {
+            agents = self.store.agents().map_err(|why| {
+                unread(thread::Unread {
+                    reason: "agent_map_unreadable",
+                    why,
+                })
+            })?;
+            agents.get(uid).ok_or("agent_unmapped")?
         };
         let reading = Instant::now();
-        let thread = self.threads.read(&intent, agent).await;
+        let result = self.threads.read(&intent, agent).await;
         gate["thread_read_ms"] = json!(reading.elapsed().as_millis() as u64);
-        let thread = thread.map_err(unread)?.ok_or("intent_not_found")?;
+        let mut thread = result.map_err(unread)?.ok_or("intent_not_found")?;
+        if relay {
+            gate["relay"] = json!(thread.key());
+            if let Some(reason) = unusable_room(&thread) {
+                return Err(reason);
+            }
+            let chief = self.store.chief().ok_or("intent_not_owner")?;
+            let sender = thread.swarm_sender.as_ref().ok_or("intent_not_owner")?;
+            if chief == uid || sender == agent || agents.get(&chief) != Some(sender) {
+                return Err("intent_not_owner");
+            }
+            // Only a reference crosses rooms. The chief's text never enters the judgment.
+            let prefix = format!("latch relay {uid} ");
+            let source = thread
+                .cited
+                .text
+                .strip_prefix(&prefix)
+                .and_then(IntentRef::parse)
+                .filter(IntentRef::is_plow)
+                .ok_or("bad_intent")?;
+            let result = self.threads.read(&source, &chief).await;
+            gate["thread_read_ms"] = json!(reading.elapsed().as_millis() as u64);
+            let mut original = result.map_err(unread)?.ok_or("intent_not_found")?;
+            if original.cited.at > thread.cited.at {
+                return Err("bad_intent");
+            }
+            original.later_owner.extend(thread.later_owner);
+            original.later_owner.sort_by_key(|m| m.at);
+            original.is_owner_dm = false;
+            thread = original;
+        }
         match unusable(&thread) {
             Some(unread) => Err(unread),
             None => Ok(thread),
@@ -600,7 +643,13 @@ fn site_bound(shown: &Value, gate: &mut Value) -> Result<(), Failure> {
 fn unusable(thread: &Thread) -> Option<&'static str> {
     if !thread.sender_is_owner {
         Some("intent_not_owner")
-    } else if !thread.shared {
+    } else {
+        unusable_room(thread)
+    }
+}
+
+fn unusable_room(thread: &Thread) -> Option<&'static str> {
+    if !thread.shared {
         Some("not_shared")
     } else if thread.closed {
         Some("thread_closed")
