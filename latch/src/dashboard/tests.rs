@@ -1001,6 +1001,23 @@ fn a_failed_destination_check_keeps_the_dispatch_warning_after_restart() {
 }
 
 #[test]
+fn a_withheld_payment_keeps_its_confirmation_prompt_after_a_fill() {
+    let plan = json!({"command":"do","plan":{"steps":[{"goal":"Pay"}]}});
+    let audit = json!({"stop":{"step":1,"code":"confirm_needed"},
+        "step_records":[{"step":1,"op":"fill","dispatch":"sent"},
+                        {"step":1,"op":"click","dispatch":"refused"}],
+        "step_outcomes":[{"step":1,"outcome":"stopped","code":"confirm_needed"}]});
+    let pause = denied("confirm_needed", "Confirm payment.", Value::Null);
+    let call = finished("browser", &plan, &audit, &pause, None, None, Duration::ZERO);
+    for outcome in [&call.outcome, call.steps[0].outcome.as_ref().unwrap()] {
+        assert_eq!(
+            outcome.text.as_deref(),
+            Some("needs your confirmation, earlier action sent")
+        );
+    }
+}
+
+#[test]
 fn a_fill_refused_part_way_through_a_plan_says_what_ran_first() {
     let dashboard = Dashboard::new("host");
     let plan = json!({"command": "do", "session": "s",

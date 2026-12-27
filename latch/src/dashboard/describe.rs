@@ -523,7 +523,7 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
                 if outcome["outcome"] == "stopped"
                     && let Some(warning) = dispatch_warning(audit, outcome["step"].as_u64())
                 {
-                    return Some(Outcome::new(State::Stopped, Some(warning.into())));
+                    return Some(Outcome::new(State::Stopped, Some(warning)));
                 }
                 step_outcome(outcome)
             }),
@@ -602,19 +602,31 @@ fn done(op: &str, audit: &Value, steps: &[Step]) -> Outcome {
 }
 
 /// A stopped step may have sent an action even though it never finished.
-fn dispatch_warning(audit: &Value, step: Option<u64>) -> Option<&'static str> {
-    let mut sent = false;
+fn dispatch_warning(audit: &Value, step: Option<u64>) -> Option<String> {
+    let mut warning = None;
+    let mut last = None;
     for record in audit["step_records"].as_array()? {
         if step.is_some() && record["step"].as_u64() != step {
             continue;
         }
-        match record["dispatch"].as_str() {
-            Some("unknown") => return Some("action outcome unknown"),
-            Some("sent") => sent = true,
+        last = record["dispatch"].as_str();
+        match last {
+            Some("unknown") => warning = Some("action outcome unknown"),
+            Some("sent") if warning.is_none() => warning = Some("action sent"),
             _ => {}
         }
     }
-    sent.then_some("action sent")
+    let warning = warning?;
+    // A goal can fill a form and then pause before submitting it.
+    match audit["stop"]["code"].as_str() {
+        Some(code) if last == Some("refused") => {
+            Some(format!("{}, earlier {warning}", stop_words(code)))
+        }
+        Some(code) if STOPS.iter().any(|(stop, _)| *stop == code) => {
+            Some(format!("{}, {warning}", stop_words(code)))
+        }
+        _ => Some(warning.into()),
+    }
 }
 
 /// How a call that was not answered went: refused, stopped or failed.
@@ -640,7 +652,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     if op == "browser"
         && let Some(warning) = dispatch_warning(audit, None)
     {
-        return Outcome::new(State::Stopped, Some(warning.into()));
+        return Outcome::new(State::Stopped, Some(warning));
     }
     if let Some(refused) = refusal(code, details) {
         return refused;
