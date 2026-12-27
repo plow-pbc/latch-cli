@@ -155,12 +155,11 @@ nonisolated enum Fixtures {
         let connectors = ["google", "messages", "contacts"].map { name in
             if name == "google", let google { return google }
             let checked = name != "google" ? access.map { #","access":"\#($0)""# } ?? "" : ""
-            if blocked.contains(name) {
-                return #"{"step":"\#(name)","state":"blocked","reason":"The \#(name.capitalized) connector needs setup.","args":["plugins","enable","\#(name)"],"enabled":false,"ready":false\#(checked)}"#
+            if on.contains(name) && !blocked.contains(name) {
+                return #"{"step":"\#(name)","state":"done","reason":"The \#(name.capitalized) connector is on; agents can use it once latch is running.","args":null,"enabled":true,"ready":false\#(checked)}"#
             }
-            return on.contains(name)
-                ? #"{"step":"\#(name)","state":"done","reason":"The \#(name.capitalized) connector is on; agents can use it once latch is running.","args":null,"enabled":true,"ready":false\#(checked)}"#
-                : #"{"step":"\#(name)","state":"needed","reason":"The \#(name.capitalized) connector is off.","args":["plugins","enable","\#(name)"],"enabled":false,"ready":false\#(checked)}"#
+            let (state, reason) = blocked.contains(name) ? ("blocked", "needs setup") : ("needed", "is off")
+            return #"{"step":"\#(name)","state":"\#(state)","reason":"The \#(name.capitalized) connector \#(reason).","args":["plugins","enable","\#(name)"],"enabled":false,"ready":false\#(checked)}"#
         }
         return #"{"steps":[{"step":"login","state":"done","reason":"Logged in as studio.","args":null},"#
             + connectors.joined(separator: ",")

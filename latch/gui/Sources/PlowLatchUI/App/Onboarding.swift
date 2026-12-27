@@ -627,19 +627,18 @@ final class Onboarding {
     /// shows as it is. Coming back to Connect keeps what this visit found;
     /// one turned on meanwhile, as latch says, shows as on.
     func accessAppeared() async {
-        // As before this read. One on, or one that failed, that latch now
-        // says was turned off (`needed`, not `blocked` by its failed setup)
-        // was turned off since; one that changed during the read keeps it.
+        // Set up again: one latch says is off is held off, unless the read
+        // raced a change or a press, or it is only `blocked` by a setup a
+        // press already tried (that one is asked again).
         let before = Self.accessPlugins.map(check)
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
         for (plugin, was) in zip(Self.accessPlugins, before) {
             let step = setup.step(plugin)
-            let failedThenOff = if case .failed = was { step?.state == "needed" } else { false }
-            let unasked = was == .unknown || was == .done || failedThenOff
             if step?.state == "done" {
                 set(plugin, .done)
-            } else if progress.rerun && unasked && check(plugin) == was && step?.enabled == false {
+            } else if progress.rerun && check(plugin) == was && was != .checking && step?.enabled == false
+                        && (step?.state == "needed" || was == .unknown || was == .done) {
                 set(plugin, .heldOff)
             }
         }

@@ -809,6 +809,37 @@ struct ClosingTests {
         #expect((flow.contacts == .heldOff) == turnedOff)
     }
 
+    /// Set up again, host stopped: Grant access pressed, Continue while Full
+    /// Disk Access is pending, Messages turned off through the CLI, access
+    /// granted, then back to Connect. Messages is held off, not turned back
+    /// on; Contacts, still blocked by the press's failed setup, is asked again.
+    @Test func settingUpAgainHoldsOffWhatWasTurnedOffWhileWaitingForAccess() async {
+        let granted = Mutex(false)
+        let client = ScriptedClient { _ in
+            guard granted.withLock({ $0 }) else { throw LatchError.failed(notGranted) }
+            return nil
+        }
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: client.stateDir), still: true)
+        app.open = { _ in }
+        app.guideGrant = { _ in FakeGuide() }
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        await flow.accessAppeared()
+        flow.requestAccess()
+        await waitUntil { flow.messages.isNeeded && flow.contacts.isNeeded }
+        client.connectorsBlocked = ["messages", "contacts"]
+        flow.primary()
+        #expect(flow.step == .start)
+        client.connectorsBlocked = ["contacts"]
+        granted.withLock { $0 = true }
+        client.access = "granted"
+        let asked = client.enabled.count
+        flow.back()
+        await flow.accessAppeared()
+        await flow.accessTask?.value
+        #expect(flow.messages == .heldOff && flow.contacts == .done)
+        #expect(Array(client.enabled.dropFirst(asked)) == ["contacts"])
+    }
+
     /// Full Disk Access granted is all Messages & contacts needs: the card
     /// shows as on even where Contacts can't turn on (no address book), and
     /// leaving Connect with Google on is continuing.
