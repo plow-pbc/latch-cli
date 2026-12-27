@@ -408,7 +408,6 @@ struct GrantAccessView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             flow.recheckGoogle()
         }
-        .onDisappear { flow.stopWork() }
     }
 
     // MARK: Google
