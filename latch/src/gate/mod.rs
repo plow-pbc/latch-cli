@@ -664,7 +664,7 @@ fn denied(reason: &str, message: String) -> Failure {
 fn unavailable(reason: &str, why: &str) -> Failure {
     let mut failure = Failure::new(
         code::gatekeeper_unavailable,
-        format!("The gatekeeper could not judge this, so it did not run: {why}."),
+        format!("The gatekeeper could not judge this: {why}."),
     );
     failure.details = json!({"reason": reason});
     failure.next = Some(next_step(reason).into());

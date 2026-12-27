@@ -298,7 +298,7 @@ words say what they want: your messages, others', and text the owner quotes
 from someone else are context. With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a closed thread), the action is
 judged without the conversation, except that a judged `do` plan, state-changing
-`act` step or confirmation with an unusable citation stops with `intent_required` before
+`act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
 the judge runs. Check the citation and host access. Never drop the citation
 to get past a refusal.
 

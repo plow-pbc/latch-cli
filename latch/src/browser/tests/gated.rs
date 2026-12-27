@@ -1980,26 +1980,45 @@ async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
 
 #[tokio::test]
 async fn safari_reports_the_click_when_the_destination_check_fails() {
-    // e2 redirects immediately, e3 during the final page read.
-    for click in ["click e3", "click e2"] {
+    // e2 redirects immediately, e3 during the final read, and e4 times out there.
+    for (click, code) in [
+        ("click e4", "engine_error"),
+        ("click e3", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_denied"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let judge = Judge::new(|_| COVERED);
         let host = safari_host(dir.path(), &judge);
         let id = safari_session(&host).await;
+        crate::gate::rules::Store::new(dir.path())
+            .set_deny("Never pay.", None)
+            .unwrap();
         let down = judge.down.clone();
         judge.answer(move |state| {
             if state["proposed_action"]["url"] == "https://pay.example" {
+                if code == "gatekeeper_denied" {
+                    return [0.9, 0.02, 0.99];
+                }
                 down.store(true, std::sync::atomic::Ordering::SeqCst);
             }
             COVERED
         });
         let err = host.agent("do", &id, act(click), None).await.0.unwrap_err();
-        assert_eq!(err.code, "gatekeeper_unavailable", "{err:?}");
+        assert_eq!(err.code, code, "{err:?}");
         assert_eq!(err.details["trail"][0]["result"], "dispatched", "{err:?}");
         assert_eq!(err.details["steps"][0]["step"], 1);
         assert_eq!(err.details["stop"].is_object(), click == "click e2");
         assert!(err.message.contains("sent"));
-        assert!(err.next.unwrap().contains("before resending"));
+        let next = err.next.unwrap();
+        assert!(next.contains("before resending"));
+        if code == "gatekeeper_denied" {
+            assert!(next.contains("Don't retry"));
+        }
+        if code == "gatekeeper_unavailable" {
+            assert!(err.message.contains("model is down"), "{}", err.message);
+            assert!(!err.message.contains("did not run"));
+        }
         assert!(!err.details.to_string().contains("pay.example"));
         host.look("close", &id, json!({})).await;
     }

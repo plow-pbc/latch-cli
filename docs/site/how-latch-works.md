@@ -45,7 +45,7 @@ run.
   there included. A missing citation, someone else's message, a thread you
   closed with ✅ or ❌, or a history the host can't read in full gives no
   conversation: only the exfiltration check runs, and your device rule's if
-  you set one. A judged browser plan, state-changing step or confirmation
+  you set one. A judged browser plan, state-changing step, `eval` script or confirmation
   with an unusable citation is refused outright. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.

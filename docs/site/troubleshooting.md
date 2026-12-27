@@ -18,7 +18,7 @@ latch logs -f
 | `host_unreachable` | Couldn't connect. Nothing was sent. | Retry. |
 | `host_required` | You have several hosts and named none. | Add `--host NAME`. |
 | `serve_required` | This computer's host isn't running. | `latch serve -d` |
-| `gatekeeper_unavailable` | The host couldn't judge the request, so that step didn't run. In a browser plan, earlier steps may already have acted. | Read the answer's `steps`, then retry later only what didn't happen. If the error says the account is out of credits, add Plow credits. |
+| `gatekeeper_unavailable` | The host couldn't judge the request. Even the stopped step of a browser plan may have acted. | Read `steps` and `trail`. Check what happened before resending anything. If the error says the account is out of credits, add Plow credits. |
 | `gatekeeper_denied` | The gatekeeper refused. The refusal names the check. | Follow the error's `next` field. |
 | `exec_denied` | This host doesn't let agents run programs. | Asking again won't help. |
 | `not_enabled` | That connector is off on the host. | On the host, run the `latch plugins enable` command the error gives. |

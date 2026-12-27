@@ -366,7 +366,7 @@ there. `--deny-exec=AGENT_UID` stops one agent.
 If the host can't use the agent's citation (it maps the agent to no Swarm
 account, say: run `latch agents map` on that host), the agent's actions
 are normally judged without your conversation. For a judged browser plan,
-state-changing step or confirmation with an explicit citation, the host
+state-changing step, `eval` script or confirmation with an explicit citation, the host
 instead refuses with `intent_required` when it cannot read the conversation.
 
 ### Run your agent on your Mac
@@ -481,7 +481,7 @@ login can't update a host, or a computer where a host runs: the owner does.
 | `outcome_unknown` (exit 5) | The request was sent, but the answer was lost. | Check whether it happened before you send it again. |
 | `serve_required` (exit 3) | This machine's host isn't running. | Start `latch serve` with the same state folder. |
 | `host_required` (exit 2) | You have several hosts and didn't name one. | Add `--host NAME`, or set `LATCH_HOST`. |
-| `gatekeeper_unavailable` (exit 3) | The host couldn't reach Plow or its decision model, so the call didn't run. | Try again later. If the message says the host's Plow account is out of credits, the host's owner must add credits. For a browser plan, read its `steps` first: earlier steps may have run. |
+| `gatekeeper_unavailable` (exit 3) | The host couldn't reach Plow or its decision model. Even the stopped step of a browser plan may have acted. | Read `steps` and `trail`. Check what happened before resending anything. If the host's Plow account is out of credits, the host's owner must add credits. |
 | `model_unavailable` (exit 1) | A browser step needed the decision model and couldn't get it. Earlier steps may have acted. | Read `steps` and `trail` in the answer, and retry only what didn't happen. |
 | `not_logged_in` (exit 2) | This state folder isn't logged in. | Run `latch login`, with the same `--state-dir` if you use one. |
 | `not_configured` (exit 2) | A Latch built from source doesn't know which Plow to use. | Pass `--api-url https://api.plow.co` to `latch login`. |

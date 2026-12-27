@@ -863,34 +863,6 @@ pub(super) async fn call(
     audit: &mut Map<String, Value>,
 ) -> Result<(Value, Option<Vec<u8>>), Failure> {
     let mut answered = answer(browsers, caller, command, name, args, input, audit).await;
-    // A destination check can fail during a plan or on its final read. Report
-    // dispatches without disclosing the refused page, including its screenshots.
-    if let Err(failure) = &mut answered
-        && judged::safari_refused(audit)
-        && let Some(records) = audit.get("step_records").and_then(Value::as_array)
-        && records.iter().any(|r| r["dispatch"] != "refused")
-    {
-        let sent = records.iter().any(|r| r["dispatch"] == "sent");
-        let what = if sent { "were" } else { "may have been" };
-        failure.message =
-            format!("Actions {what} sent before the Safari destination check failed.");
-        failure.next =
-            Some("Check what happened before resending. Do not repeat completed actions.".into());
-        failure.details["steps"] = audit["step_outcomes"].clone();
-        failure.details["trail"] = records
-            .iter()
-            .map(|r| {
-                let result = match r["dispatch"].as_str() {
-                    Some("sent") => "dispatched",
-                    other => other.unwrap_or("unknown"),
-                };
-                json!({"step":r["step"], "action":r["action"], "op":r["op"], "result":result})
-            })
-            .collect();
-        if let Some(stop) = audit.get("stop") {
-            failure.details["stop"] = stop.clone();
-        }
-    }
     if args["all"] != true && args["scope"].is_null() {
         match &mut answered {
             Ok((result, _)) => super::shown::bound(result),
@@ -1027,7 +999,11 @@ async fn answer(
         };
         entry
             .check_read(browsers, caller.gate, answer, audit)
-            .await?;
+            .await
+            .map_err(|failure| match (command, answer["trail"].as_array()) {
+                ("do", Some(trail)) => super::steps::destination_error(failure, trail, audit),
+                _ => failure,
+            })?;
     }
     if result.is_ok() {
         last_site(&entry, audit);
