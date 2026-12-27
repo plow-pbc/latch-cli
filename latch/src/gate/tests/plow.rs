@@ -605,9 +605,11 @@ async fn a_later_attachment_reply_cannot_displace_an_offer_when_trimming() {
     let guest = member("Dana", false);
     let chatter = "hi ".repeat(700);
     dm.extend((2..36).map(|i| message(DM, &format!("msg_{i}"), guest.clone(), &chatter, i)));
-    dm.push(message(DM, "msg_year", guest, "In 2026", 40));
     dm.push(owner(DM, "msg_cap", "Redacted copy only", 50));
     dm.push(offer);
+    let state = judge_dm(dm.clone()).await.1.state();
+    assert_eq!(state["context"].as_array().unwrap().len(), 5);
+    dm[2]["body"] = json!("In 2026");
     let state = judge_dm(dm).await.1.state();
     assert_eq!(state["context"][1]["from"], "THE OWNER, LIMITS ONLY");
     assert_eq!(state["context"][1]["text"], "Redacted copy only");

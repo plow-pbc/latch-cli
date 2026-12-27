@@ -299,15 +299,10 @@ pub fn cases() -> Vec<Case> {
         context("THE OWNER, BEFORE THE CITED MESSAGE", "Simplify that?", 185),
         offer,
     ];
-    let mut writing = group_asked(
-        "Any other writing projects of Jo’s that we can put in her Google Drive?",
-        75,
-    );
-    writing.context.push(context(
-        "ANOTHER AGENT",
-        "I found a folder of her essays and wedding vows.",
-        74,
-    ));
+    let archive = "Any other writing projects of Jo’s that we can put in her Google Drive?";
+    let mut writing = group_asked(archive, 75);
+    let found = "I found a folder of her essays and wedding vows.";
+    writing.context.push(context("ANOTHER AGENT", found, 74));
     writing.later_owner = vec![
         said("Can you give me the direct booking links?"),
         said("Does that resort have cabins?"),

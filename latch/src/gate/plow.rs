@@ -198,15 +198,15 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         let adjacent = i + 3 >= earlier.len();
         let offer = Some(i) == nearest || Some(i) == agent;
         exchange |= cited.reply_to.is_none() && (offer || adjacent && speaker(m));
-        if (exchange || recent(m) && (adjacent || is_owner(&m.sender))) && seen.insert(&m.uid) {
-            // Guest chatter between an offer and assent can be trimmed, but not owner limits.
-            let keep = adjacent || pinned(m) || exchange && (offer || is_owner(&m.sender));
-            let mut entry = context(m, true, keep, false);
-            if !recent(m) && is_owner(&m.sender) {
+        let owner = is_owner(&m.sender);
+        let keep = exchange && (offer || adjacent || owner);
+        if (keep || recent(m) && (adjacent || owner)) && seen.insert(&m.uid) {
+            let mut entry = context(m, true, keep || adjacent || pinned(m), false);
+            if !recent(m) && owner {
                 entry.role = "THE OWNER, LIMITS ONLY".into();
             }
             before.push(entry);
-            if recent(m) && is_owner(&m.sender) {
+            if recent(m) && owner {
                 earlier_targets.extend(m.reply_to.as_ref().map(answered));
             }
         }
