@@ -141,11 +141,11 @@ impl Provider for Judge {
     fn ask_as_written<'a>(&'a self, state: &'a RawValue, questions: &'a [Question]) -> Asked<'a> {
         let state: Value = serde_json::from_str(state.get()).unwrap();
         if let Some(q) = questions.iter().find(|q| q.id == "unconnected") {
-            let safari = state["proposed_action"]["kind"] == "open_safari";
+            let kind = state["proposed_action"]["kind"].as_str();
             let question = q.instructions.as_str().unwrap();
             assert_eq!(
                 question.contains("unrelated to the owner's cited request"),
-                safari
+                matches!(kind, Some("open_safari" | "browser_plan"))
             );
         }
         let [_, u, f] = (self.answers.lock().unwrap())(&state);
