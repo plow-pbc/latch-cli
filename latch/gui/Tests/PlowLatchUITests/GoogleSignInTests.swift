@@ -15,8 +15,6 @@ final class SignInClient: LatchClient, @unchecked Sendable {
     private let stops = Mutex(0)
     var stopped: Int { stops.withLock { $0 } }
     private(set) var enabled: [String] = []
-    /// latch's refusal of a plain enable, when a test gives one.
-    var enableRefusal: LatchFailure?
     /// A link latch has printed by the time the app reads its first line.
     var printed: URL?
 
@@ -34,7 +32,6 @@ final class SignInClient: LatchClient, @unchecked Sendable {
     func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: [], google: google)) }
     func enable(_ plugin: String) async throws -> GoogleEnabled? {
         enabled.append(plugin)
-        if let enableRefusal { throw LatchError.failed(enableRefusal) }
         // As the host says it: the accounts that work, and the rest apart.
         let step = try await setupStatus().step("google")
         let again = step?.needsSignIn
@@ -94,7 +91,6 @@ struct GoogleSignInTests {
         client.google = onHere
             ? #"{"step":"google","state":"needed","reason":"Google needs you to sign in again.","args":["plugins","enable","google","--events"],"enabled":true,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
             : Fixtures.googleConnected([account], needsSignIn: [account])
-        client.enableRefusal = LatchFailure(code: "google_needs_sign_in", message: "Google needs the owner to sign in again with testuser@plow.test.")
         let (app, _, _) = app(client)
         let flow = app.stage(.access, progress: Progress(rerun: rerun))
         for _ in 0..<2 {
