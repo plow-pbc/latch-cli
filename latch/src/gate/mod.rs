@@ -404,8 +404,14 @@ impl Gatekeeper {
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
         // Do not tell a caller outside a room whether a message exists.
+        let plow = || {
+            cited
+                .and_then(IntentRef::parse)
+                .is_some_and(|i| i.is_plow())
+        };
         let told = unread.map(|reason| match reason {
             "not_shared" => "intent_not_found",
+            "thread_unreadable" if !plow() => "intent_not_found",
             _ => reason,
         });
         if unread.is_some() {

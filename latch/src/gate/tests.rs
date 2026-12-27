@@ -454,21 +454,20 @@ async fn cited_browser_steps_need_readable_owner_history() {
         let mut private = asked("Buy it");
         private.shared = false;
         private.sender_is_owner = false;
-        let outside = host(Judge::new(by_words), Ok(Some(private)));
-        let refusal = outside.agent(Some(CITED), action.clone()).await;
-        assert_eq!(refusal.gate["chat"], "not_shared");
-        assert_eq!(
-            refusal.verdict.unwrap_err().details["chat"],
-            "intent_not_found"
-        );
-
-        let offline = host(Judge::new(by_words), Err("timeout".into()));
-        let result = offline.agent(Some(CITED), action.clone()).await;
-        assert_eq!(reason(&result), "intent_required");
-        assert_eq!(result.gate["chat"], "thread_unreadable");
-        assert_eq!(offline.judge.calls(), 0);
-        assert!(offline.agent(None, action).await.verdict.is_ok());
-        assert_eq!(offline.judge.calls(), 1);
+        for (why, read) in [
+            ("not_shared", Ok(Some(private))),
+            ("thread_unreadable", Err("timeout".into())),
+        ] {
+            let host = host(Judge::new(by_words), read);
+            let result = host.agent(Some(CITED), action.clone()).await;
+            assert_eq!(reason(&result), "intent_required");
+            assert_eq!(result.gate["chat"], why);
+            let refusal = result.verdict.unwrap_err();
+            assert_eq!(refusal.details["chat"], "intent_not_found");
+            assert_eq!(host.judge.calls(), 0);
+            assert!(host.agent(None, action.clone()).await.verdict.is_ok());
+            assert_eq!(host.judge.calls(), 1);
+        }
     }
 }
 
