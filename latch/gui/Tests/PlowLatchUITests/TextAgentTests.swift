@@ -96,6 +96,7 @@ struct TextAgentTests {
         client.connectorsOn = ["messages"]
         let (flow, opened) = try start([Self.scout], client: client)
         flow.messages = .done
+        flow.contacts = .failed(LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac")))
         #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
         flow.fullDiskAccess = "granted"
         #expect(flow.accessOn)

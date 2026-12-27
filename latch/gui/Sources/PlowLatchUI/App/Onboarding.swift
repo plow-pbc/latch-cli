@@ -293,10 +293,16 @@ final class Onboarding {
 
     /// Messages & contacts shows as on: both are, or Full Disk Access is
     /// granted, all they need, even where one can't turn on yet (a Mac
-    /// with no address book). Not while the host must restart to use it,
+    /// with no address book), once turning them on has settled: leaving
+    /// before then is skipping. Not while the host must restart to use it,
     /// or couldn't: the restart is the way on then.
     var accessOn: Bool {
-        accessDone || (accessGranted && !backgroundHostNeedsRestart && !terminalHostNeedsRestart && restartError == nil)
+        accessDone || (accessGranted && accessSettled && !backgroundHostNeedsRestart && !terminalHostNeedsRestart && restartError == nil)
+    }
+
+    /// Both have been asked to turn on and answered.
+    private var accessSettled: Bool {
+        !waitingForAccess && [messages, contacts].allSatisfy { $0 != .unknown && $0 != .checking }
     }
 
     /// Connect has both connections on: leaving it is continuing, not

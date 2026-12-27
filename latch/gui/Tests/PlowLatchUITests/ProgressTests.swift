@@ -697,8 +697,28 @@ struct ClosingTests {
         #expect(!flow.accessOn)
         flow.fullDiskAccess = "granted"
         #expect(flow.accessOn && !flow.accessDone)
+        // Still turning Contacts on: not yet, and leaving now is skipping.
+        flow.contacts = .checking
         flow.google = .connected
+        #expect(!flow.accessOn && !flow.stepDone)
+        flow.contacts = .failed(LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac")))
         #expect(flow.stepDone)
+    }
+
+    /// Back from granting Full Disk Access, Messages & contacts isn't on
+    /// until turning both on has answered: Continue before then skips.
+    @Test func grantedAccessIsntOnWhileTurningOn() async {
+        let client = ScriptedClient { _ in nil }
+        client.access = "granted"
+        client.holds["enable 1"] = Gate()
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.open = { _ in }
+        let flow = app.stage(.access)
+        await flow.accessAppeared()
+        await waitUntil { flow.messages == .checking }
+        #expect(flow.accessGranted && !flow.accessOn)
+        client.holds["enable 1"]?.open()
+        await waitUntil { flow.accessOn }
     }
 
     /// Granted, but the host must restart to use it: not on, so the card
