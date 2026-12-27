@@ -102,9 +102,9 @@ fn is_owner(sender: &Sender) -> bool {
 }
 
 /// Who sent `sender`'s message, as the judge reads it.
-fn label(sender: &Sender, before: bool, embedded: bool) -> String {
+fn label(chat: &Chat, sender: &Sender, before: bool, embedded: bool) -> String {
     let who = match sender {
-        sender if embedded && is_owner(sender) => return "THE OWNER, CONTEXT ONLY".into(),
+        sender if embedded && is_owner(sender) => return "THE OWNER, LIMITS ONLY".into(),
         Sender::Member {
             role: Role::Owner, ..
         } => "THE OWNER".into(),
@@ -114,9 +114,11 @@ fn label(sender: &Sender, before: bool, embedded: bool) -> String {
             ..
         } => "THIS AGENT".into(),
         Sender::Agent {
-            relationship: Relationship::Peer,
-            ..
-        } => "ANOTHER AGENT".into(),
+            represents_participant_uid: Some(id), ..
+        } if chat.participants.iter().any(|p| {
+            matches!(p, Participant::Member { role: Role::Owner, uid, .. } if !uid.is_empty() && uid == id)
+        }) => "OWNER'S AGENT".into(),
+        Sender::Agent { .. } => "ANOTHER AGENT".into(),
         Sender::System => "PLOW".into(),
     };
     match before {
@@ -157,10 +159,10 @@ fn said(m: &Message) -> Said {
     }
 }
 
-fn context(m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
+fn context(chat: &Chat, m: &Message, before: bool, pinned: bool, embedded: bool) -> Context {
     let said = said(m);
     Context {
-        role: label(&m.sender, before, embedded),
+        role: label(chat, &m.sender, before, embedded),
         text: said.text,
         at: said.at,
         id: said.id,
@@ -188,46 +190,18 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     let mut seen: HashSet<_> = messages.iter().map(|m| &m.uid).collect();
     let mut before = Vec::new();
     let mut earlier_targets = Vec::new();
-    // A proposal can span several messages, including an agent's acknowledgment.
-    // Keep the adjacent exchange as context without inventing a reply link.
-    let speaker = |m: &Message| !is_owner(&m.sender) && !matches!(m.sender, Sender::System);
-    let agent = earlier
+    let citation = said(cited);
+    let reply = citation.replies_to.as_deref();
+    let mut history: Vec<_> = earlier
         .iter()
-        .rposition(|m| matches!(m.sender, Sender::Agent { .. }));
-    let nearest = earlier.iter().rposition(speaker);
-    let eligible = |m: &Message| match &m.sender {
-        Sender::Agent {
-            relationship: Relationship::Peer,
-            represents_participant_uid,
-        } => chat.participants.iter().any(|p| {
-            matches!(p,
-                Participant::Member { role: Role::Owner, uid, .. }
-                    if !uid.is_empty() && Some(uid) == represents_participant_uid.as_ref())
-        }),
-        Sender::Agent { .. } => true,
-        sender => is_owner(sender),
-    };
-    let proposal = match &cited.reply_to {
-        Some(_) => targets
-            .first()
-            .filter(|m| eligible(m))
-            .map(|m| m.uid.clone()),
-        None => agent
-            .filter(|i| Some(*i) == nearest && eligible(&earlier[*i]))
-            .map(|i| earlier[i].uid.clone()),
-    };
-    let mut exchange = false;
-    for (i, m) in earlier.iter().enumerate() {
+        .map(|m| context(chat, m, true, pinned(m), false))
+        .collect();
+    super::thread::exchange(&mut history, reply);
+    for (i, (m, mut entry)) in earlier.iter().zip(history).enumerate() {
         let adjacent = i + 3 >= earlier.len();
-        let offer = Some(i) == nearest || Some(i) == agent;
-        exchange |= cited.reply_to.is_none() && (offer || adjacent && speaker(m));
         let owner = is_owner(&m.sender);
-        let keep = exchange && (offer || adjacent || owner);
-        if (keep || recent(m) && (adjacent || owner)) && seen.insert(&m.uid) {
-            let mut entry = context(m, true, keep || adjacent || pinned(m), false);
-            if !recent(m) && owner {
-                entry.role = "THE OWNER, LIMITS ONLY".into();
-            }
+        entry.pinned |= adjacent && (recent(m) || reply.is_none());
+        if (entry.pinned || recent(m) && owner) && seen.insert(&m.uid) {
             before.push(entry);
             if recent(m) && owner {
                 earlier_targets.extend(m.reply_to.as_ref().map(answered));
@@ -237,7 +211,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     for m in targets.iter().chain(&earlier_targets) {
         if seen.insert(&m.uid) {
             let prior = m.created_at <= cited.created_at;
-            before.push(context(m, prior, pinned(m), true));
+            let mut entry = context(chat, m, prior, pinned(m), true);
+            if reply == Some(&m.uid) {
+                super::thread::exchange(std::slice::from_mut(&mut entry), reply);
+            }
+            before.push(entry);
         }
     }
     before.sort_by_key(|m| m.at);
@@ -272,16 +250,15 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     Thread {
         room: chat.uid.clone(),
         event: cited.uid.clone(),
-        cited: said(cited),
+        cited: citation,
         sender_is_owner: matches!(&cited.sender, Sender::Member {role: Role::Owner, uid, ..}
             if !uid.is_empty() && chat.participants.iter().any(|p| matches!(p,
                 Participant::Member { role: Role::Owner, uid: owner, .. } if uid == owner))),
         swarm_sender: None,
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
-        proposal_id: proposal,
         context: before
             .into_iter()
-            .chain(after.map(|m| context(m, false, pinned(m), false)))
+            .chain(after.map(|m| context(chat, m, false, pinned(m), false)))
             .collect(),
         is_owner_dm: matches!(
             chat.participants.as_slice(),

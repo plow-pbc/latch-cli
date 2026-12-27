@@ -370,7 +370,6 @@ fn thread(
         id: None,
         replies_to: None,
     };
-    let nearest = before.iter().rposition(|m| !is_owner(m));
     let mut thread = Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
@@ -385,9 +384,6 @@ fn thread(
             .filter(|m| is_owner(m))
             .map(|m| said(m))
             .collect(),
-        proposal_id: nearest
-            .filter(|&i| before[i].sender == agent)
-            .map(|i| before[i].event_id.clone()),
         context: before
             .iter()
             .map(|m| (*m, true))
@@ -409,15 +405,7 @@ fn thread(
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),
     };
-    // Keep the question and intervening owner limits together in server order.
-    if let Some(i) = nearest {
-        for (entry, message) in thread.context.iter_mut().zip(&before).skip(i) {
-            entry.pinned = true;
-            if is_owner(message) && now.as_second() - message.created_at > WINDOW_S {
-                entry.role = "THE OWNER, LIMITS ONLY".into();
-            }
-        }
-    }
+    super::thread::exchange(&mut thread.context[..before.len()], None);
     Ok(thread)
 }
 
@@ -751,9 +739,7 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
-    /// A cited "yes" in a thread is read with what it answers, as context.
-    #[test]
-    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+    pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],
             vec![
@@ -771,28 +757,20 @@ pub(super) mod tests {
         );
         let mut cited = read(&[OWNER, AGENT], vec![]);
         cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    #[test]
+    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+        let t = capped_offer();
         assert_eq!(t.cited.text, "yes");
-        assert_eq!(t.proposal_id.as_deref(), Some("$q"));
-        let shown: Vec<(&str, &str)> = t
-            .context
-            .iter()
-            .map(|c| (c.role.as_str(), c.text.as_str()))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                (
-                    "THE OWNER, BEFORE THE CITED MESSAGE",
-                    "Send Bob the invoice"
-                ),
-                (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
-                    "Pay Bob $40 for the invoice?"
-                ),
-                ("THE OWNER, LIMITS ONLY", "Up to $30"),
-            ]
-        );
+        let [root, offer, cap] = &t.context[..] else {
+            panic!()
+        };
+        assert_eq!(root.text, "Send Bob the invoice");
+        assert!(offer.pinned && offer.role.ends_with(", PROPOSAL"));
+        assert_eq!(offer.text, "Pay Bob $40 for the invoice?");
+        assert!(cap.pinned && cap.text == "Up to $30");
         assert!(t.later_owner.is_empty());
     }
 
@@ -803,11 +781,12 @@ pub(super) mod tests {
         r["event"] = message("$ask", OWNER, 1, "OK", None);
         r["before"] = json!([
             message("$offer", AGENT, 3, "Pay Bob?", None),
+            message("$cap", OWNER, 2, "Up to $30", None),
             message("$guest", guest, 2, "Meet at noon?", None),
         ]);
         let t = of(&r);
-        assert!(t.proposal_id.is_none());
-        assert!(t.context[1].pinned);
+        assert!(!t.context[0].role.contains("PROPOSAL"));
+        assert!(t.context[1].pinned && t.context[2].pinned);
     }
 
     /// A texted "yes please" in no thread is read with the agent's proposal
@@ -843,7 +822,7 @@ pub(super) mod tests {
             shown,
             [
                 (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
+                    "THIS AGENT, BEFORE THE CITED MESSAGE, PROPOSAL",
                     "Reply here and I'll order 1 large pepperoni + 1 large veggie to Room 3M."
                 ),
                 ("THIS AGENT", "On it: ordering now."),
