@@ -736,7 +736,14 @@ enum LoginItem {
         .agent(plistName: "\(Bundle.main.bundleIdentifier ?? "co.plow.latch.cli").login.plist")
     }
 
-    static var isOn: Bool { service.status == .enabled }
+    static var isOn: Bool { isOn(service.status) }
+
+    /// Registered, whether or not the person has allowed it yet: Set up
+    /// again starts its switch on, so finishing doesn't unregister an item
+    /// still waiting in Login Items.
+    static func isOn(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
+    }
 
     static func set(_ on: Bool) throws {
         try set(on, status: { service.status }, register: { try service.register() }, unregister: { try service.unregister() })

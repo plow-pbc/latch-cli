@@ -229,6 +229,17 @@ struct OnboardingFlowTests {
         }
     }
 
+    /// Waiting for approval counts as on, so Set up again's switch starts
+    /// on and finishing leaves the waiting item registered.
+    @Test func aLoginItemAwaitingApprovalIsOn() {
+        #expect(LoginItem.isOn(.enabled) && LoginItem.isOn(.requiresApproval))
+        #expect(!LoginItem.isOn(.notRegistered) && !LoginItem.isOn(.notFound))
+        var unregistered = false
+        try? LoginItem.set(LoginItem.isOn(.requiresApproval), status: { .requiresApproval },
+                           register: {}, unregister: { unregistered = true })
+        #expect(!unregistered)
+    }
+
     @Test func googleNotConnectedCarriesLatchsConnectURL() throws {
         struct Line: Decodable { var error: LatchFailure }
         let json = #"{"error":{"code":"google_not_connected","message":"connect Google in Plow","connect_url":"https://plow.co/connect/google"}}"#
