@@ -463,9 +463,9 @@ struct GrantAccessView: View {
     }
 
     /// Connect Google, Add account, or, when no connected account works,
-    /// Sign in again; each runs the same sign-in.
+    /// Sign In Again…; each runs the same sign-in.
     private var googleAction: String {
-        flow.googleAccounts.addsAccount ? "Add account" : flow.googleAccounts.noneWorks ? "Sign in again" : "Connect Google"
+        flow.googleAccounts.addsAccount ? "Add account" : flow.googleAccounts.noneWorks ? "Sign In Again…" : "Connect Google"
     }
 
     /// The accounts' own status: a sign-in under way says so on the card,
