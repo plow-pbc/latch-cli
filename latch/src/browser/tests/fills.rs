@@ -632,6 +632,31 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
     assert!(audit["mapping"]["username"].is_array() && audit["mapping"]["password"].is_array());
     assert!(audit["source"].as_str().unwrap().starts_with('s'));
 
+    let fields = [("custom:Access code", PASSWORD)];
+    let named = vault
+        .with(|s| s.add(item(LOGIN, "Secondary", &["shop.example"], &fields)))
+        .unwrap();
+    let custom = |page: &Value| {
+        json!({
+            "item": named.item,
+            "fields": [["Access code", [find(page, "textbox", "Password")]]],
+        })
+    };
+    let page = h
+        .call("open", json!({"url": format!("{local}/login.html")}))
+        .await
+        .unwrap();
+    assert_eq!(
+        h.fill(custom(&page)).await.0.unwrap_err().code,
+        "press_required"
+    );
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    let (answer, audit) = h.fill(mapping).await;
+    assert_eq!(answer.unwrap()["submitted"], true);
+    assert!(h.text().await.contains("password accepted"));
+    assert!(!Value::Object(audit).to_string().contains(PASSWORD));
+
     // Only the password login navigates. All three buttons lack a form.
     h.call(
         "open",
@@ -652,6 +677,9 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
         .unwrap();
     let observed = h.call("observe", json!({})).await.unwrap();
     assert_eq!(observed["fill"]["suggestions"], json!([]));
+    let mut mapping = custom(&page);
+    mapping["press"] = json!(find(&page, "button", "Sign in"));
+    assert_eq!(h.fill(mapping).await.0.unwrap_err().code, "origin_mismatch");
     let mapped = |page: &Value| {
         json!({
             "item": login.item,
@@ -888,6 +916,11 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
 /// types the password on the phone, and the agent signs in with the item it
 /// learns from the link's state, never seeing the password.
 async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str) {
+    phone_login(engine, "gmail.com", "https://accounts.google.com").await;
+    phone_login(engine, "vrbo.com", "https://accounts.expediagroup.com").await;
+}
+
+async fn phone_login(engine: &str, website: &str, destination: &str) {
     use crate::vault::link;
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
@@ -897,7 +930,7 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
         relay: Some("https://usw1-1.relay.n0.iroh.link./".parse().unwrap()),
         plow: "https://api.plow.co".into(),
     };
-    let asked = json!({"kind": "login", "title": "Shop", "sites": ["shop.example"],
+    let asked = json!({"kind": "login", "title": "Shop", "sites": [website],
                        "values": {"username": "ada@shop.example"}});
     let opened = link::open(&vault, &here, &asked, true, &mut Map::new()).unwrap();
     let id = opened["link"].as_str().unwrap();
@@ -910,14 +943,20 @@ async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
-    browsers.test = Some((
-        latch(),
-        vec![(local.clone(), "https://login.shop.example".into())],
-    ));
+    browsers.test = Some((latch(), vec![(local.clone(), destination.into())]));
     let mut h = Harness::start(browsers, engine).await;
     h.call("open", json!({"url": format!("{local}/login.html")}))
         .await
         .unwrap();
+    // The active tab changed after judgment, but the new snapshot is valid.
+    use crate::browser::{fill, judged};
+    let args = h.suggested(item).await;
+    let action = judged::fill(&h.browsers, &args, Some(website.into()));
+    let checking = judged::Checking::for_fill(item, &action);
+    let mut audit = Map::new();
+    let changed = fill::run(&h.browsers, &h.entry, &args, checking.as_ref(), &mut audit).await;
+    assert_eq!(changed.unwrap_err().code, "origin_mismatch");
+    assert!(!audit.contains_key("released"));
     let (signed_in, _) = h.login(item).await;
     assert_eq!(signed_in.unwrap()["submitted"], true);
     assert!(h.text().await.contains("password accepted"));
@@ -1337,19 +1376,25 @@ async fn a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits(en
 async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     let (_dir, state, _area) = test_state_alone(engine);
     let vault = Vault::new(state.clone());
-    let login = vault.with(|s| s.add(shop_login())).unwrap();
-    let (pages, provider, lookalike) = (site(), site(), site());
+    let mut item = shop_login();
+    item.sites = vec!["gmail.com".into()];
+    let login = vault.with(|s| s.add(item)).unwrap();
+    let (pages, provider, lookalike, related) = (site(), site(), site(), site());
     let local = format!("http://127.0.0.1:{pages}");
     let provider_origin = format!("http://localhost:{provider}");
     let mut browsers = Browsers::new(state.clone(), vault.clone(), super::HEADLESS);
     browsers.test = Some((
         latch(),
         vec![
-            (local.clone(), "https://login.shop.example".into()),
-            (provider_origin.clone(), "https://auth.shop.example".into()),
+            (local.clone(), "https://login.gmail.com".into()),
+            (provider_origin.clone(), "https://auth.gmail.com".into()),
+            (
+                format!("http://localhost:{related}"),
+                "https://accounts.google.com".into(),
+            ),
             (
                 format!("http://localhost:{lookalike}"),
-                "https://shop.example.evil.example".into(),
+                "https://gmail.com.evil.example".into(),
             ),
         ],
     ));
@@ -1428,43 +1473,46 @@ async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     assert_eq!(audit["top_origin"], json!(local));
     assert_eq!(audit["second_stage"]["top_origin"], json!(provider_origin));
 
-    // The second page on a lookalike: nothing goes there, and the agent is
-    // let back in.
-    let page = h
-        .call(
-            "open",
-            json!({"url": format!("{local}/id-first-email.html?next={lookalike}")}),
-        )
-        .await
-        .unwrap();
-    let (refused, _) = h
-        .fill(json!({
-            "item": login.item,
-            "fields": [["username", [find(&page, "textbox", "Email")]]],
-            "press": find(&page, "button", "Next"),
-        }))
-        .await;
-    let refused = refused.unwrap_err();
-    println!(
-        "lookalike second page: {} ({})",
-        refused.code, refused.message
-    );
-    assert_eq!(refused.code, "origin_mismatch");
-    let observed = h.call("observe", json!({})).await.unwrap();
-    assert!(
-        observed["url"]
-            .as_str()
-            .unwrap()
-            .contains("id-first-password.html")
-    );
-    assert!(
-        observed["elements"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|e| e.get("filled").is_none() && e.get("value").is_none()),
-        "nothing filled on the lookalike"
-    );
+    // Redirects to another login site need fresh judgment. Lookalikes stay refused.
+    for (port, expected) in [(related, "needs_fields"), (lookalike, "origin_mismatch")] {
+        let page = h
+            .call(
+                "open",
+                json!({"url": format!("{local}/id-first-email.html?next={port}")}),
+            )
+            .await
+            .unwrap();
+        let (refused, audit) = h
+            .fill(json!({
+                "item": login.item,
+                "fields": [["username", [find(&page, "textbox", "Email")]]],
+                "press": find(&page, "button", "Next"),
+            }))
+            .await;
+        let refused = refused.unwrap_err();
+        println!(
+            "redirected second page: {} ({})",
+            refused.code, refused.message
+        );
+        assert_eq!(refused.code, expected);
+        assert_eq!(refused.details["first_stage"], "submitted");
+        assert_ne!(audit["second_stage"]["released"], true);
+        let observed = h.call("observe", json!({})).await.unwrap();
+        assert!(
+            observed["url"]
+                .as_str()
+                .unwrap()
+                .contains("id-first-password.html")
+        );
+        assert!(
+            observed["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e.get("filled").is_none() && e.get("value").is_none()),
+            "nothing filled after redirect"
+        );
+    }
 
     // Second stages latch does not fill by itself: a code, a method chooser,
     // a form with two submit buttons, and a password with no form or submit
@@ -2710,8 +2758,9 @@ async fn a_field_that_formats_its_value_still_holds_it(engine: &str) {
 async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let vault = Vault::new(state.clone());
+    let fields = [("totp", KEY), ("custom:PIN", "123456")];
     let login = vault
-        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &[("totp", KEY)])))
+        .with(|s| s.add(item(LOGIN, "Shop", &["shop.example"], &fields)))
         .unwrap();
     let pages = site();
     let local = format!("http://127.0.0.1:{pages}");
@@ -2728,25 +2777,33 @@ async fn a_code_in_one_character_boxes_fills_every_box(engine: &str) {
     // the fill once it is four digits long, with none of those sent
     // (`beacon`), and keys a box's keydown
     // sends elsewhere stop it before a second digit follows (`steal`).
-    for page in ["", "?formless&stray", "?paged", "?beacon", "?steal"] {
+    // A saved PIN maps every box and guards both combined and separate values.
+    for (page, label, count) in [
+        ("", "otp", 1),
+        ("?formless&stray", "otp", 1),
+        ("?paged", "otp", 1),
+        ("?beacon", "otp", 1),
+        ("?steal", "otp", 1),
+        ("?beacon", "PIN", 6),
+        ("?paged", "PIN", 6),
+    ] {
         let before = beacons(pages).0;
-        let opened = h
-            .call(
-                "open",
-                json!({"url": format!("{local}/totp-boxes.html{page}")}),
-            )
-            .await
-            .unwrap();
+        let url = format!("{local}/totp-boxes.html{page}");
+        let opened = h.call("open", json!({"url": url})).await.unwrap();
+        let refs: Vec<_> = (1..=count)
+            .map(|i| find(&opened, "textbox", &format!("Digit {i}")))
+            .collect();
         let (filled, _) = h
-            .fill(json!({
-                "item": login.item,
-                "fields": [["otp", [find(&opened, "textbox", "Digit 1")]]],
-                "press": find(&opened, "button", "Verify"),
-            }))
+            .fill(json!({"item": login.item, "fields": [[label, refs]],
+            "press": find(&opened, "button", "Verify")}))
             .await;
-        if page == "?beacon" {
+        if page == "?beacon" || label == "PIN" {
             assert_eq!(filled.unwrap_err().code, "get_form");
-            assert_eq!(beacons(pages).1, 0);
+            if page == "?paged" {
+                assert_eq!(beacons(pages).0, before);
+            } else {
+                assert_eq!(beacons(pages).1, 0);
+            }
             continue;
         }
         let answer = h.text().await;

@@ -20,7 +20,7 @@ pub const PASSWORD: &str = "password";
 pub const TOTP: &str = "totp";
 pub const USERNAME: &str = "username";
 /// The other names a login's username is released under.
-const USERNAME_ALIASES: [&str; 3] = ["email", "login", "user"];
+pub(super) const USERNAME_ALIASES: [&str; 3] = ["email", "login", "user"];
 
 /// A card's parts by label, and the vault key behind each. `cvv` and
 /// `security code` are what checkout forms say; the vault says `code`.
@@ -79,10 +79,10 @@ const SSH_KEY_FIELDS: [(&str, &str); 3] = [
 ];
 const HIDDEN_SSH_KEY_LABELS: [&str; 1] = ["private key"];
 
-const CUSTOM_HIDDEN: u8 = 1;
+pub(super) const CUSTOM_HIDDEN: u8 = 1;
 const CUSTOM_LINKED: u8 = 3;
 /// How a custom field is named when a fixed slot already owns its name.
-const CUSTOM_PREFIX: &str = "custom:";
+pub(super) const CUSTOM_PREFIX: &str = "custom:";
 
 /// What a linked custom field points at, by Bitwarden's numbers.
 fn linked_label(id: u16) -> Option<&'static str> {

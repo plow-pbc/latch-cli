@@ -56,7 +56,7 @@ model up.
   private temp folder, and tool caches that already exist, such as
   `~/.cache` and `~/.npm`. It has no network unless the call asks for it.
 - Vault values go into a web page without reaching the agent. A saved login
-  fills only on its own sites.
+  fills only on its saved domains and known domains sharing those credentials.
 
 ### 3. The data an agent handles is untrusted
 

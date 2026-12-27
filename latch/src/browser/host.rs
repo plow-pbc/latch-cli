@@ -213,6 +213,57 @@ impl Entry {
         }
     }
 
+    /// Safari can move to a new origin between calls. Use the opening
+    /// citation for both the requested destination and the page reached.
+    pub(super) async fn check_safari(
+        &self,
+        browsers: &Browsers,
+        gate: Option<Gate<'_>>,
+        destination: Option<&str>,
+        audit: &mut Map<String, Value>,
+    ) -> Result<(), Failure> {
+        let Some(mut gate) = gate else { return Ok(()) };
+        if self.runtime.ready["engine"] != "safari" {
+            return Ok(());
+        }
+        let page;
+        let url = match destination {
+            Some(url) => url,
+            None => {
+                page = judged::page(browsers, self).await?;
+                &page.url
+            }
+        };
+        let Some(origin) = self.judgment_key(url) else {
+            return Ok(());
+        };
+        let sites = || self.judged_sites.lock().expect("judged sites lock");
+        if !sites().contains(&origin) {
+            if let crate::gate::Caller::Agent { intent, .. } = &mut gate.caller {
+                *intent = self.safari_intent.as_deref();
+            }
+            let action = judged::safari(browsers, Some(url), false);
+            judged::judge(Some(gate), action, &self.filled(), audit).await?;
+            sites().insert(origin);
+        }
+        Ok(())
+    }
+
+    /// Check the captured page and the live one, since a read can span navigation.
+    pub(super) async fn check_read(
+        &self,
+        browsers: &Browsers,
+        gate: Option<Gate<'_>>,
+        read: &Value,
+        audit: &mut Map<String, Value>,
+    ) -> Result<(), Failure> {
+        let page = read.get("page").unwrap_or(read);
+        if let Some(url) = page["url"].as_str().or_else(|| page["origin"].as_str()) {
+            self.check_safari(browsers, gate, Some(url), audit).await?;
+        }
+        self.check_safari(browsers, gate, None, audit).await
+    }
+
     /// The session's part of a call's audit record: its id hash, its task
     /// label and its engine.
     fn note(&self, audit: &mut Map<String, Value>) {
@@ -789,12 +840,12 @@ pub(super) async fn fill(
             audit.insert("gate".into(), record);
             checking = Some(covered);
         } else {
-            checking = judged::Checkout::opened_by(item, &action);
+            checking = judged::Checking::for_fill(item, &action);
             judged::judge(caller.gate, action, &entry.filled(), audit).await?;
         }
     }
-    let within = judged::Checking::within(&checking);
-    let filled = super::fill::run(browsers, entry, &args, within, audit).await;
+
+    let filled = super::fill::run(browsers, entry, &args, checking.as_ref(), audit).await;
     judged::Checking::settle(checking, entry, filled.is_ok(), audit);
     filled
 }
@@ -883,6 +934,15 @@ async fn answer(
         let settings = super::egress::host_settings(&browsers.state_dir)?;
         off_web(&settings, url, entry.runtime.ready["engine"].as_str()).await?;
     }
+    if command != "close" {
+        let destination = match command {
+            "goto" | "tab" => args["url"].as_str(),
+            _ => None,
+        };
+        entry
+            .check_safari(browsers, caller.gate, destination, audit)
+            .await?;
+    }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
     let args = match command {
@@ -892,13 +952,13 @@ async fn answer(
         }
         _ => args,
     };
-    if let Some(mut gate) = caller.gate
+    if let Some(gate) = caller.gate
         && let Some(action) = judged_action(browsers, &entry, command, args).await?
     {
-        if matches!(action, judged::Action::OpenSafari { .. })
-            && let crate::gate::Caller::Agent { intent, .. } = &mut gate.caller
-        {
-            *intent = entry.safari_intent.as_deref();
+        if let judged::Action::BrowserPlan { page, .. } = &action {
+            entry
+                .check_safari(browsers, Some(gate), Some(&page.url), audit)
+                .await?;
         }
         judged::judge(Some(gate), action, &entry.filled(), audit).await?;
     }
@@ -919,8 +979,17 @@ async fn answer(
         "wait" => super::steps::wait(&entry, args, audit)
             .await
             .map(|result| (result, None)),
-        _ => worker(browsers, &entry, command, args, input, audit).await,
+        _ => worker(browsers, &entry, caller.gate, command, args, input, audit).await,
     };
+    if command != "close" && (result.is_ok() || !judged::safari_refused(audit)) {
+        let answer = match &result {
+            Ok((value, _)) => value,
+            Err(failure) => &failure.details,
+        };
+        entry
+            .check_read(browsers, caller.gate, answer, audit)
+            .await?;
+    }
     if result.is_ok() {
         last_site(&entry, audit);
     }
@@ -938,7 +1007,7 @@ async fn judged_action(
     args: &Value,
 ) -> Result<Option<judged::Action>, Failure> {
     Ok(Some(match command {
-        "tab" | "goto" => {
+        "tab" | "goto" if entry.runtime.ready["engine"] != "safari" => {
             let Some(url) = args["url"].as_str() else {
                 return Ok(None);
             };
@@ -952,11 +1021,7 @@ async fn judged_action(
             if known {
                 return Ok(None);
             }
-            if entry.runtime.ready["engine"] == "safari" {
-                judged::safari(browsers, Some(url), false)
-            } else {
-                judged::open_site(browsers, url)
-            }
+            judged::open_site(browsers, url)
         }
         "do" => {
             // A malformed plan is refused before anything runs: there is
@@ -979,7 +1044,7 @@ async fn judged_action(
                     plan.resolve_facts();
                     let page = judged::page(browsers, entry).await?;
                     let names = judged::names(entry, &plan).await;
-                    judged::plan(browsers, &plan, page, &names)
+                    judged::plan(browsers, &plan, page, names)
                 }
                 _ => return Ok(None),
             }
@@ -1102,7 +1167,7 @@ async fn open(
         }
     };
     entry.note(audit);
-    let loaded = worker(browsers, &entry, "open", args, None, audit).await;
+    let loaded = worker(browsers, &entry, caller.gate, "open", args, None, audit).await;
     match loaded {
         Ok((mut result, bytes)) => {
             last_site(&entry, audit);
@@ -1132,6 +1197,7 @@ async fn open(
 async fn worker(
     browsers: &Browsers,
     entry: &Entry,
+    gate: Option<Gate<'_>>,
     command: &str,
     args: &Value,
     input: Option<&std::fs::File>,
@@ -1162,6 +1228,9 @@ async fn worker(
             .insert(key);
     }
     let mut result = reply.result;
+    if let Some(url) = result["url"].as_str() {
+        entry.check_safari(browsers, gate, Some(url), audit).await?;
+    }
     if command == "observe" {
         let inventory = session
             .call(json!({"op": "fill_inventory", "snapshot": result["snapshot"]}))

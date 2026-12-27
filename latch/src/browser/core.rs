@@ -923,6 +923,15 @@ impl<D: Driver> Core<D> {
         Ok(())
     }
 
+    fn prepare_input(&mut self, frame: &Frame) -> Result<(), Failure> {
+        if let Some(document) = self.driver.pace_input()?
+            && document != frame.document
+        {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     /// One input on the element at `position` in `snapshot`.
     fn dispatch(
         &mut self,
@@ -935,6 +944,7 @@ impl<D: Driver> Core<D> {
         match action {
             Action::Click => {
                 let at = self.locate(snapshot, position)?;
+                self.prepare_input(&frame)?;
                 self.driver.click(at.x, at.y)
             }
             Action::Type => {
@@ -946,6 +956,7 @@ impl<D: Driver> Core<D> {
                         "type needs a text field".into(),
                     ));
                 }
+                self.prepare_input(&frame)?;
                 self.driver.click(at.x, at.y)?;
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would
@@ -960,6 +971,7 @@ impl<D: Driver> Core<D> {
                 // focus; where it can't (Safari behind another window or
                 // app), the value goes in the same way, unless it carries a
                 // line break: a set value would drop the Enter it presses.
+                self.prepare_input(&frame)?;
                 match self
                     .driver
                     .select_all()
@@ -1014,6 +1026,7 @@ impl<D: Driver> Core<D> {
                 // Focused, the list takes the option's label typed as keys,
                 // as a person picks one without opening it.
                 self.focus(&frame, snapshot, index)?;
+                self.prepare_input(&frame)?;
                 self.driver.type_text(choice)?;
                 let selected = self
                     .driver
@@ -1029,6 +1042,7 @@ impl<D: Driver> Core<D> {
             Action::Press => {
                 let key = required(text, "press needs a key, such as Enter")?;
                 self.focus(&frame, snapshot, index)?;
+                self.prepare_input(&frame)?;
                 self.driver.press(key)
             }
             Action::Scroll => {
@@ -1662,6 +1676,8 @@ mod tests {
     struct Bare {
         url: String,
         typed: Option<Value>,
+        after_delay: Option<String>,
+        clicked: bool,
         secret: bool,
         events: Vec<Event>,
     }
@@ -1756,8 +1772,12 @@ mod tests {
         fn frame_offset(&mut self, _: &Frame) -> Result<(f64, f64), Failure> {
             Ok((0.0, 0.0))
         }
+        fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+            Ok(self.after_delay.take())
+        }
         fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
             assert!(self.typed.is_some());
+            self.clicked = true;
             Ok(())
         }
         fn type_text(&mut self, _: &str) -> Result<(), Failure> {
@@ -1880,8 +1900,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
+    fn field_snapshot() -> Core<Bare> {
         let mut core = Core::new(Bare {
             typed: Some(Value::Null),
             ..Bare::default()
@@ -1903,6 +1922,24 @@ mod tests {
                 origin: "https://shop.example".into(),
             }],
         });
+        core
+    }
+
+    #[test]
+    fn safari_rechecks_the_page_before_a_delayed_click() {
+        for action in [Action::Click, Action::Type, Action::Press] {
+            let mut core = field_snapshot();
+            core.snapshots[0].refs[0].frame.document = "https://shop.example D".into();
+            core.driver.after_delay = Some("https://bank.example D".into());
+            let result = core.dispatch(action, "s1", 0, Some("Enter"));
+            assert!(!core.driver.clicked);
+            assert_eq!(result.unwrap_err().code, "stale_snapshot");
+        }
+    }
+
+    #[test]
+    fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
+        let mut core = field_snapshot();
         core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
             .unwrap();
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));

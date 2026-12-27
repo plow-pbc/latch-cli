@@ -169,7 +169,7 @@ latch vault link --host my-mac --kind login --title Shop --site shop.example \
   other fields are offered under "Optional fields". `--ask LABEL` moves one
   up and, if it is secret, requires it
   (`--kind identity --ask ssn --ask "passport number"`). Custom fields and
-  ssh keys can't be added from a phone: `vault add` doesn't make them either. The
+  ssh keys can't be added from a phone. The
   website, title and username come filled in too, and the owner can change
   them before saving; the vault's own rules apply to what is saved, and a
   site named with a scheme other than `https://` is refused. The audit's
@@ -228,14 +228,28 @@ host or name that holds a filled value itself is left out (null). A
 username is no secret: an email-first sign-in may carry it to the password
 page in the address.
 
-- **login:** both share the item's registrable domain (public-suffix list,
+- **login:** both must match a saved registrable domain (public-suffix list,
   private suffixes included): `shop.example` fills on `login.shop.example`,
-  never on `shop.example.evil.net`.
+  never on `shop.example.evil.net`. A login also matches domains in the same
+  shared credential group (pinned in `src/vault/shared-credentials.txt`).
+  For example, a login saved for `gmail.com` fills on `accounts.google.com`.
+  Shared groups apply only when the page and field have the same registrable
+  domain. Cross-site frames require an explicitly saved field domain.
+  Only the top page may instead match an explicit `--other-top-site`.
+  That permission never extends to fields on the embedding site itself.
 - **card, identity:** any top-level site, or one of the item's listed
   sites; the field's frame may be another site (a payment processor's).
 - **note:** any site, into fields the page does not mark secret.
 
 ## Filling
+
+In the Mac app, save a remote login first, then edit it and choose **Add custom field**. The name is
+visible to agents. The value is hidden. Leave a saved value blank to keep
+it or type its replacement. For a field named `PIN`, use
+`latch browser fill --item v1 --field PIN=e2 --press e3` on the login's
+site. Use the exact name. A custom secret can fill a masked input too.
+For `vault add` or `vault edit`, write it on `--stdin` as `{"custom:PIN":"…"}`
+(an empty string clears it). Built-in login names and aliases are reserved.
 
 One command fills every kind: `latch browser fill --item vN` with the
 agent's mapping; with no `--item`, the login saved for the page's site
@@ -246,7 +260,8 @@ vault lacks is refused `no_such_item`. The mapping is
 `password`, `otp` for a login's current authenticator code, computed on
 the host; a card's `number`, `expiry`, `cvv`, …; an identity's or a note's
 fields), `--field number=e4,e5,e6,e7` for a value split across boxes
-(a code in one-character boxes by its first box alone), a login's
+(only `otp` can use the first box alone, a named secret takes every box
+as in `--field PIN=e1,e2,e3,e4 --press e5`), a login's
 password whole into each of its boxes (`--field
 password=e5,e6`, a sign-up's password and confirm boxes, both password
 inputs in one form); or `--suggested S`, a mapping latch suggested. Dates and expiries are
@@ -317,7 +332,10 @@ one field takes it, on a form that is no registration, with that form's
 single submit button, and the origins pass again. Anything else (a code, a
 passkey, a method chooser, two submit buttons) ends the fill after cleanup
 with `needs_fields` and the new stage's page, fields and offers; a second
-stage on another site is refused `origin_mismatch`.
+stage whose page or field moves to another allowed registrable domain
+also needs a fresh fill. The gatekeeper judges the page site. The host
+checks that site and the field permissions before release. An unauthorized
+destination returns `origin_mismatch`.
 
 While a fill runs, its session is paused: every other call in it answers
 `session_paused`. Each value goes in after the field's element,

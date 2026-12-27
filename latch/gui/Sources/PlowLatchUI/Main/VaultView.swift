@@ -366,6 +366,13 @@ final class VaultEditor {
     var sites: String
     var otherTopSites: String
     var values: [String: String]
+    struct Secret: Identifiable {
+        let id = UUID()
+        var name = ""
+        var value = ""
+        var saved = false
+    }
+    var secrets: [Secret] = []
     private(set) var saving = false
     var error: LatchError?
 
@@ -389,6 +396,7 @@ final class VaultEditor {
         sites = show.item.sites.joined(separator: ", ")
         otherTopSites = (show.item.otherTopSites ?? []).joined(separator: ", ")
         values = show.values
+        secrets = (show.editableSecrets ?? []).map { Secret(name: $0, saved: true) }
     }
 
     init(failed item: VaultList.Item, _ error: LatchError, on host: HostEntry) {
@@ -403,6 +411,7 @@ final class VaultEditor {
     }
 
     var isNew: Bool { original == nil }
+    var canEditSecrets: Bool { kind == .login && (isNew ? host.isThisMac : original?.editableSecrets != nil) }
 
     /// Whether a secret field holds a saved value the sheet won't show.
     func saved(_ label: String) -> Bool {
@@ -417,6 +426,17 @@ final class VaultEditor {
     var problem: String? {
         if title.trimmingCharacters(in: .whitespaces).isEmpty { return "Give it a title." }
         if kind == .login, Self.split(sites).isEmpty { return "A login needs its website, or it can never be filled." }
+        if canEditSecrets {
+            var names = Set<String>()
+            for field in secrets where !field.saved || !field.value.isEmpty {
+                if field.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || field.value.isEmpty {
+                    return "Give each custom field a name and a secret value."
+                }
+                let exists = original?.item.fields.contains { $0.label == field.name } == true
+                if !field.saved && exists { return "That field already exists." }
+                if !names.insert(field.name).inserted { return "Use distinct names for new fields. Update matching saved fields separately." }
+            }
+        }
         return nil
     }
 
@@ -431,6 +451,9 @@ final class VaultEditor {
             } else if typed != original?.values[label] ?? "" {
                 changed[label] = typed
             }
+        }
+        for field in secrets where canEditSecrets && !field.value.isEmpty {
+            changed["custom:" + field.name] = field.value
         }
         return VaultDraft(kind: kind.rawValue, title: title.trimmingCharacters(in: .whitespaces), sites: kind == .note ? [] : Self.split(sites),
                           otherTopSites: kind == .login ? Self.split(otherTopSites) : [], values: changed)
@@ -497,8 +520,8 @@ struct VaultItemSheet: View {
                             .help("A name you and your agents use to find it")
                         if editor.kind == .login {
                             TextField("Website", text: $editor.sites, prompt: Text("github.com"))
-                            TextField("Also inside", text: $editor.otherTopSites, prompt: Text("Optional"))
-                                .help("Other sites that show this sign-in page inside their own")
+                            TextField("Sites embedding this login", text: $editor.otherTopSites, prompt: Text("Optional"))
+                                .help("These sites can embed the sign-in page. Add other sign-in sites under Website.")
                         } else if editor.kind != .note {
                             TextField("Fills only on", text: $editor.sites, prompt: Text("Any site"))
                         }
@@ -510,6 +533,24 @@ struct VaultItemSheet: View {
                             ForEach(editor.kind.entries) { entry in
                                 field(entry)
                             }
+                        }
+                    }
+                    if editor.canEditSecrets {
+                        Section("Custom secrets") {
+                            ForEach($editor.secrets) { $field in
+                                if field.saved {
+                                    SecureField(field.name, text: $field.value, prompt: Text("Saved · type to replace"))
+                                } else {
+                                    HStack {
+                                        TextField("Name (visible to agents)", text: $field.name)
+                                        SecureField("Value", text: $field.value)
+                                        Button("Remove", systemImage: "minus.circle") {
+                                            editor.secrets.removeAll { $0.id == field.id }
+                                        }.labelStyle(.iconOnly)
+                                    }
+                                }
+                            }
+                            Button("Add custom field", systemImage: "plus") { editor.secrets.append(.init()) }
                         }
                     }
                     Section(editor.kind == .note ? "Note" : "Notes") {
@@ -552,7 +593,7 @@ struct VaultItemSheet: View {
 
     private var siteNote: String {
         switch editor.kind {
-        case .login: "Plow fills it only on this website (separate several with commas)."
+        case .login: "Plow fills on sites listed under Website and known sites that share their login. Separate sites with commas."
         case .card, .identity: "Leave empty to let it fill on any site you send an agent to."
         case .note: "A note isn't tied to a site."
         }

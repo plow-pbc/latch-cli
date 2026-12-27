@@ -119,7 +119,7 @@ then read each account's `status` too.
 ## Signing in
 
 Only the Mac owner can let all trusted agents use their Safari sign-ins.
-They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`.
+They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
 Describe the whole task at open. The host chooses signed-in Safari when
 eligible for `--needs sign-in` with the original citation. Include `upload`,
 `downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
@@ -137,8 +137,9 @@ that site. When several are (`which_item` lists them), `latch vault list
 --site SITE` shows each one's username; add `--item vN`.
 `--item` takes an id, never a title. A form that asks for the password
 twice (a sign-up's confirm box) takes both boxes in one field:
-`--field password=eN,eN`. A code asked for a digit a box takes its first
-box: `--field otp=eN`.
+`--field password=eN,eN`. Only an authenticator code takes its first
+box alone with `--field otp=eN`. For a saved custom secret, use its exact
+name and map every box, e.g. `--field PIN=e1,e2,e3,e4 --press e5`.
 
 The vault holds the owner's logins, cards, identities and notes. To find
 one, narrow the list rather than reading all of it: `latch vault list
@@ -311,8 +312,9 @@ ask them to retype an exact approval phrase. Their own words in the chat
 are what you cite.
 
 An owner's task on a site includes signing in with its saved login there.
-A saved login fills only on its saved sites: a foreign-site login fill is
-refused by code before the model is asked; do not retry it there.
+A login fills on saved sites. Known sites sharing the login also qualify
+when the page and field share a registrable domain.
+Other sites are refused before the model is asked. Do not retry there.
 
 Owner calls and local modes (such as `browser setup`) refuse `--intent`.
 `messages --chat-id` names an iMessage conversation, separately.
@@ -337,8 +339,9 @@ the one thing to do:
   ask the owner in chat whether you should create the account, naming the
   site (if `error.chat` says `agent_unmapped`, they map you first, as
   above), then retry citing their reply.
-- `gatekeeper_denied` with reason `login_site_mismatch`: use the login only
-  on its saved sites; the model is never asked to approve it elsewhere.
+- `gatekeeper_denied` with reason `login_site_mismatch`: use a saved site or
+  a known site sharing the login. Other permitted pages can only embed
+  the form. A redirect to another allowed domain needs a fresh fill.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
 
 Exit 3: the host was unreachable or could not judge; its message says what

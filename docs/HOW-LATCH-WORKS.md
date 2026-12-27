@@ -166,8 +166,14 @@ thread, or room) and the messages around it. What a Plow message may
 answer is shown with it: up to three messages just before it from the
 past day, when they can be read within the chat-read limits, and what it
 replies to when Plow still has that (a reply to a photo or file
-answers that attachment). A later “stop” wins. Only your own words
-say what you want: an agent's or anyone else's messages, and text you quote
+answers that attachment). To connect a step to the task you described,
+the chat check also considers your messages from the past day among the
+50 before the citation in Plow, as space allows. This extra history stops
+at a message that appears to contain credentials. Before sending earlier
+messages, the host replaces flagged pinned text with a placeholder and
+masks digit-bearing words of at least four characters, including hyphens.
+Codes split by spaces can slip through. A later “stop” wins.
+Only your own words say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A
 conversation can add a reason to refuse, and your own words in it can
@@ -217,13 +223,12 @@ without a model call.
   item's kind and title, the sites it's saved for and the fields mapped,
   never their values. For `--secret-env` it sees only names and lengths.
   The judgment runs at Plow, so keep credentials out of arguments.
-- **Signing in with the vault.** A saved login fills only on its own sites,
-  and the agent never receives its values. Its site says where a login may
-  go. Signing in is a step of any task on that site, and is judged like the
-  task's other steps. Before asking the
-  model, code refuses a login fill unless the page is one of its saved
-  sites or alternate top-level sites (`login_site_mismatch`). The field's
-  frame is checked again before any value is released.
+- **Signing in with the vault.** The agent never receives the values.
+  Login fields must be on a saved domain or a known domain sharing the
+  login. Before asking the model, code checks that the page matches too
+  or is allowed to embed the form (`login_site_mismatch`). The host checks
+  both page and frame before release. A password step on a different
+  registrable domain needs a fresh fill and gatekeeper decision.
 
 **The audit log.** The host keeps a sealed log of the calls it handles,
 `audit.sealed.ndjson` in its state folder.

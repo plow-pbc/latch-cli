@@ -747,8 +747,8 @@ pub enum VaultCommand {
     ///
     /// The first 50 unless --all, narrowed by --site, --search and --kind
     List {
-        /// Only items saved for this site: a domain or URL, matched by its
-        /// registrable domain (www.shop.example finds shop.example)
+        /// Filter by registrable domain (www.shop.example finds shop.example).
+        /// Logins also match known sites sharing their credentials
         #[arg(long)]
         site: Option<String>,
         /// Only items whose title or a site contains this text, any case
@@ -880,8 +880,8 @@ pub enum VaultCommand {
         kind: String,
         #[arg(long)]
         title: String,
-        /// The one site the login signs up on (fills there and on its
-        /// subdomains)
+        /// The site to sign up on. The login also fills on its subdomains
+        /// and known sites sharing its credentials
         #[arg(long)]
         site: Vec<String>,
         /// A non-secret field: username=…

@@ -2,7 +2,7 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command as run (it is encrypted); this is for display only.
+//! keeps each command encrypted. Earlier Plow history is masked before judgment.
 
 use serde_json::{Value, json};
 
@@ -21,7 +21,12 @@ pub fn shown(op: &str, args: &Value) -> Value {
         shown["argv"] = json!(argv(&words));
     }
     if op == "browser" {
-        for path in ["/judged", "/fallback/judged"] {
+        for path in [
+            "/judged",
+            "/fallback/judged",
+            "/judgments",
+            "/fallback/judgments",
+        ] {
             if let Some(judged) = shown.pointer_mut(path) {
                 hide_in(judged);
             }
@@ -43,8 +48,51 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
+/// Withhold credentials and grouped sign-in codes. Mask other
+/// digit-bearing words before sending chat history for judgment.
+pub(crate) fn history_text(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("sign-in code")
+        || lower.contains("sign in code")
+        || lower.contains("verification code")
+        || lower.contains("one-time code")
+        || mask(&[text.into()], false)[0] != text
+    {
+        return None;
+    }
+    // Exclude currency amounts when counting digits in a grouped code.
+    let currency = ['$', '€', '£', '¥'];
+    let mut money = false;
+    for mut part in text.split_inclusive(|c: char| c.is_alphabetic() || currency.contains(&c)) {
+        if money {
+            part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
+        }
+        money = part.ends_with(currency);
+        if part.matches(char::is_numeric).count() >= 4 {
+            return None;
+        }
+    }
+    let mut out = String::new();
+    let boundary = |c: char| !c.is_alphanumeric() && c != '-';
+    for part in text.split_inclusive(boundary) {
+        let word = part.trim_end_matches(boundary);
+        let len = word.chars().count();
+        if len >= 4 && word.contains(char::is_numeric) {
+            out.push_str(&"#".repeat(len));
+            out.push_str(&part[word.len()..]);
+        } else {
+            out.push_str(part);
+        }
+    }
+    Some(out)
+}
+
 /// Credential-looking argv for display only; never use this to run or judge a command.
 pub fn argv(argv: &[String]) -> Vec<String> {
+    mask(argv, true)
+}
+
+fn mask(argv: &[String], command: bool) -> Vec<String> {
     const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
@@ -58,6 +106,7 @@ pub fn argv(argv: &[String]) -> Vec<String> {
     ];
     const HEADERS: &[&str] = &["authorization:", "proxy-authorization:"];
     const SCHEMES: &[&str] = &["bearer", "basic", "token"];
+    let schemes = if command { SCHEMES } else { &["bearer"] };
     const QUERY: &[&str] = &[
         "token",
         "key",
@@ -81,7 +130,7 @@ pub fn argv(argv: &[String]) -> Vec<String> {
                 return MARK.to_string();
             }
             let mut spans = Vec::new();
-            for prefix in FLAGS.iter().chain(HEADERS).chain(SCHEMES) {
+            for prefix in FLAGS.iter().chain(HEADERS).chain(schemes) {
                 for (start, _) in lower.match_indices(*prefix) {
                     if start > 0 && !boundary(arg[..start].chars().next_back().unwrap()) {
                         continue;
@@ -152,7 +201,7 @@ pub fn argv(argv: &[String]) -> Vec<String> {
                     run += 1;
                 } else {
                     if run >= 32
-                        && !existing_path(arg, i - run, i)
+                        && !(command && existing_path(arg, i - run, i))
                         && !spans.iter().any(|&(start, end)| start < i && end > i - run)
                     {
                         spans.push((i - run, i));
@@ -212,6 +261,19 @@ mod tests {
 
     fn shown(words: &[&str]) -> Vec<String> {
         argv(&words.iter().map(|word| (*word).into()).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn history_withholds_sign_in_codes() {
+        for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
+            assert_eq!(history_text(code), None);
+        }
+        for token in ["X7K-9QP", "abc123def456", "a1bcdefghijklmnopqrstuvw"] {
+            let masked = "#".repeat(token.len());
+            assert_eq!(history_text(token).as_ref(), Some(&masked));
+            let query = format!("?code={token}");
+            assert_eq!(history_text(&query), Some(format!("?code={masked}")));
+        }
     }
 
     #[test]
@@ -426,7 +488,8 @@ mod shown_tests {
         assert_eq!(steps[2]["step"], "click e9");
         assert_eq!(display["command"], "do");
         let url = "https://u:site-credential-88@shop.example/";
-        let retry = json!({"fallback":{"judged":{"url":url}}});
+        let retry =
+            json!({"fallback":{"judged":{"url":url}}, "judgments":[{"judged":{"url":url}}]});
         let display = shown("browser", &retry).to_string();
         assert!(!display.contains("site-credential-88"), "{display}");
         // Anything else the judge saw is hidden the same way.

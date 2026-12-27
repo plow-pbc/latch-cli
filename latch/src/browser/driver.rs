@@ -153,6 +153,11 @@ pub trait Driver {
     /// Where `frame`'s viewport starts in the tab's viewport.
     fn frame_offset(&mut self, frame: &Frame) -> Result<(f64, f64), Failure>;
 
+    /// Engines that delay input return the document active after the delay.
+    fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+        Ok(None)
+    }
+
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure>;
     /// Types `text` key by key, at a person's pace, into the focused element.
     fn type_text(&mut self, text: &str) -> Result<(), Failure>;

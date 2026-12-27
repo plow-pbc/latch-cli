@@ -44,6 +44,8 @@ pub(super) enum Action {
     BrowserPlan {
         page: Page,
         steps: Vec<StepShown>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        around: Vec<String>,
         #[serde(skip_serializing_if = "BTreeMap::is_empty")]
         facts: BTreeMap<String, String>,
         /// Every site the plan names.
@@ -129,7 +131,8 @@ pub(super) struct FileShown {
 /// Judges `action` for the caller's gate: no gate (a caller in the
 /// browser's own tests) is never judged. The audit keeps what was judged
 /// as `judged`, without titles, URL paths or a plan's steps and facts, and
-/// the judgment as `gate`.
+/// the judgment as `gate`. Keep each pair in order as well as the latest
+/// pair used by the command summary.
 pub(super) async fn judge(
     gate: Option<Gate<'_>>,
     action: Action,
@@ -140,12 +143,29 @@ pub(super) async fn judge(
         return Ok(());
     };
     let action = shown(&action, filled);
-    audit.insert("judged".into(), audited(action.clone()));
     let judging = std::time::Instant::now();
     let judgment = gate.judge(&action).await;
     super::host::add_time(|phases| &mut phases.gate_ms, judging.elapsed());
+    let judged = audited(action);
+    if let Some(previous) = audit.get("judged") {
+        let first = json!({"judged":previous,"gate":audit["gate"]});
+        audit
+            .entry("judgments")
+            .or_insert_with(|| json!([first]))
+            .as_array_mut()
+            .expect("judgments list")
+            .push(json!({"judged":judged,"gate":judgment.gate}));
+    }
+    audit.insert("judged".into(), judged);
     audit.insert("gate".into(), judgment.gate);
     judgment.verdict
+}
+
+pub(super) fn safari_refused(audit: &Map<String, Value>) -> bool {
+    audit
+        .get("judged")
+        .is_some_and(|action| action["kind"] == "open_safari")
+        && audit["gate"]["verdict"] != "allow"
 }
 
 /// The audit's copy of a judged action: no plan steps or facts, no
@@ -297,22 +317,14 @@ pub(super) struct Checkout {
     until: std::time::Instant,
 }
 
-/// What a session's checkout does with one fill: lets it through, into
-/// these frame origins only, or opens with it once it has filled.
+/// The destination a judgment covers, or the checkout it opens.
 pub(super) enum Checking {
+    Login(String),
     Covered(Vec<String>),
     Opens(Checkout),
 }
 
 impl Checking {
-    /// The frame origins a covered fill may go to.
-    pub(super) fn within(checking: &Option<Checking>) -> Option<&[String]> {
-        match checking {
-            Some(Checking::Covered(origins)) => Some(origins),
-            _ => None,
-        }
-    }
-
     /// After the fill: a card's checkout opens on the frames its values
     /// went to (`frame_origins` in its audit); a covered fill that did not
     /// fill closes the checkout, so the next one is judged.
@@ -334,13 +346,14 @@ impl Checking {
             _ => {}
         }
     }
-}
 
-impl Checkout {
-    /// The checkout the fill `action` of vault item `item` opens once
-    /// allowed and filled: a card's, on a site.
-    pub(super) fn opened_by(item: &str, action: &Action) -> Option<Checking> {
+    pub(super) fn for_fill(item: &str, action: &Action) -> Option<Checking> {
         match action {
+            Action::VaultFill {
+                site: Some(site),
+                item,
+                ..
+            } if item.kind == "login" => Some(Self::Login(site.clone())),
             Action::VaultFill {
                 site: Some(site),
                 item: shown,
@@ -356,7 +369,9 @@ impl Checkout {
             _ => None,
         }
     }
+}
 
+impl Checkout {
     /// The gate record of the session's open checkout letting the fill
     /// `action` of `item` through, and what it lets it into, if it does.
     pub(super) fn covering(
@@ -443,7 +458,7 @@ pub(super) fn fill(browsers: &Browsers, args: &Value, site: Option<String>) -> A
 /// out, and shown bare.
 pub(super) type Names = BTreeMap<(Option<String>, String), (String, String)>;
 
-pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
+pub(super) async fn names(entry: &Entry, plan: &Plan) -> (Names, Vec<String>) {
     let mut targets: Vec<(Option<String>, String)> = Vec::new();
     for literal in plan.steps.iter().filter_map(|step| step.literal.as_ref()) {
         let refs = literal
@@ -459,7 +474,7 @@ pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
         }
     }
     if targets.is_empty() {
-        return Names::new();
+        return Default::default();
     }
     let asked: Vec<Value> = targets
         .iter()
@@ -468,9 +483,22 @@ pub(super) async fn names(entry: &Entry, plan: &Plan) -> Names {
     let mut audit = Map::new();
     let call = json!({"op": "named", "targets": asked});
     let Ok((answer, _)) = super::steps::call(entry, call, &mut audit).await else {
-        return Names::new();
+        return Default::default();
     };
-    named(targets, &answer, &entry.filled())
+    let filled = entry.filled();
+    let around = answer["around"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(|text| {
+            super::shown::masked(text, &filled)
+                .chars()
+                .take(100)
+                .collect()
+        })
+        .collect();
+    (named(targets, &answer, &filled), around)
 }
 
 /// The worker's `named` answer for `targets`, each name with the session's
@@ -524,7 +552,12 @@ pub(super) fn labelled(target: &str, named: Option<&(String, String)>) -> String
 
 /// A plan on `page`, its steps written out as the agent wrote them, each
 /// ref with its role and name from `names`.
-pub(super) fn plan(browsers: &Browsers, plan: &Plan, page: Page, names: &Names) -> Action {
+pub(super) fn plan(
+    browsers: &Browsers,
+    plan: &Plan,
+    page: Page,
+    (names, around): (Names, Vec<String>),
+) -> Action {
     let mut items: BTreeSet<String> = plan.items.iter().cloned().collect();
     let mut named = BTreeSet::new();
     for step in &plan.steps {
@@ -540,11 +573,12 @@ pub(super) fn plan(browsers: &Browsers, plan: &Plan, page: Page, names: &Names) 
     }
     Action::BrowserPlan {
         page,
+        around,
         steps: plan
             .steps
             .iter()
             .map(|step| StepShown {
-                step: written(step, names),
+                step: written(step, &names),
                 values: step.values.clone(),
             })
             .collect(),
@@ -802,7 +836,7 @@ mod tests {
     }
 
     fn plan_action(browsers: &Browsers, plan: &Plan, page: Page) -> Action {
-        super::plan(browsers, plan, page, &Names::new())
+        super::plan(browsers, plan, page, Default::default())
     }
 
     /// The names the session's reading gave these refs, in its latest

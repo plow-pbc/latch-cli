@@ -59,6 +59,7 @@ type FrameRefs = (Frame, Vec<(String, usize)>);
 
 /// One field a value goes into.
 struct Target {
+    otp: bool,
     reference: String,
     frame: Frame,
     snapshot: String,
@@ -180,6 +181,7 @@ impl<D: Driver> Core<D> {
                     object.insert("frame".into(), json!(frame.id));
                 }
                 targets.push(Target {
+                    otp: key == "otp",
                     reference: reference.clone(),
                     frame,
                     snapshot: id,
@@ -357,6 +359,9 @@ impl<D: Driver> Core<D> {
                 })
                 .filter(|part| {
                     part.chars().count() >= GUARDED_PART
+                        // Each box may submit separately. For one-time codes
+                        // keep allowing ordinary single-digit page parameters.
+                        || (!target.otp && unbroken[0] == part.replace(['\r','\n'], ""))
                         || unbroken[1] == part.replace(['\r', '\n'], "")
                 })
                 .collect();
@@ -919,6 +924,7 @@ mod tests {
         });
         for (field, value) in [("e1", "4242424242424242"), ("e2", "123"), ("e3", "12/28")] {
             core.fill.targets.push(Target {
+                otp: false,
                 reference: field.into(),
                 frame: Frame {
                     id: "f1".into(),
