@@ -447,6 +447,20 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
     assert_eq!(reason(&host.agent(None, leak).await), "exfiltration");
 }
 
+#[tokio::test]
+async fn cited_browser_steps_need_readable_owner_history() {
+    for kind in ["browser_plan", "confirmed_step"] {
+        let action = json!({"kind": kind, "page": {"url": "https://shop.example"}});
+        let offline = host(Judge::new(by_words), Err("timeout".into()));
+        let result = offline.agent(Some(CITED), action.clone()).await;
+        assert_eq!(reason(&result), "intent_required");
+        assert_eq!(result.gate["chat"], "thread_unreadable");
+        assert_eq!(offline.judge.calls(), 0);
+        assert!(offline.agent(None, action).await.verdict.is_ok());
+        assert_eq!(offline.judge.calls(), 1);
+    }
+}
+
 fn safari_action(url: Option<&str>, starts_session: bool) -> Value {
     let mut action = json!({"kind":"open_safari","owners_signed_in_browser":true,
         "starts_session":starts_session,"keeps_display_awake_even_on_battery":true});

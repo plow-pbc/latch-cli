@@ -433,7 +433,9 @@ Every caller's browser commands pass the host's gatekeeper. An agent's
 are judged like its other calls: they run unless the judge clearly finds
 exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
-rule denies. The owner's own devices cite nothing and are allowed
+rule denies. For a judged plan, action or confirmation with a citation, the
+host must be able to read the owner's request and later messages. Otherwise
+it refuses with `intent_required`. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
 URL` or `tab new URL` on another site) outside Safari and downloads run
 unjudged. Judged,

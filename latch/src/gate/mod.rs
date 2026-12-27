@@ -23,7 +23,8 @@
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
 //! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
-//! Safari or a new site in it require the owner's request.
+//! Safari or a new site in it require the owner's request. Browser plans
+//! and confirmations with a citation require its readable history.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -412,9 +413,16 @@ impl Gatekeeper {
             _ => unread,
         });
         let safari = shown["kind"] == "open_safari";
-        if unread.is_some() && (safari || shown["operation"] == "vault.create") {
+        let cited_step = cited.is_some()
+            && matches!(
+                shown["kind"].as_str(),
+                Some("browser_plan" | "confirmed_step")
+            );
+        if unread.is_some() && (safari || cited_step || shown["operation"] == "vault.create") {
             let message = if safari {
                 "Safari needs the owner's request."
+            } else if cited_step {
+                "The host could not verify the cited browser request and later owner messages."
             } else {
                 CREATE_UNASKED
             };
@@ -423,6 +431,9 @@ impl Gatekeeper {
                 failure.next = Some(
                     "Open Safari with --intent CHAT/MESSAGE citing the owner's request.".into(),
                 );
+            }
+            if cited_step {
+                failure.next = Some("Stop. Check the citation and the host's access to the owner's conversation before starting a fresh browser step.".into());
             }
             failure.details["chat"] = json!(told);
             return Err(failure);

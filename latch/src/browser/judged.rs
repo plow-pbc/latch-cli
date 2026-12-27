@@ -1,10 +1,9 @@
 //! What the gatekeeper judges of a caller's browser use, and how each is
 //! put to the judge: starting Safari with its display hold,
 //! each plan, each vault fill, every `eval`, upload and download, and an
-//! agent's confirmation of a click or Enter the risk decision paused. Other
-//! clicks, typing, page reads and screenshots are not judged, nor is `act`'s
-//! one such action (a `do` of one step is judged): they pass the browser's
-//! own checks (the risk decision, confirmations, fill and pause checks).
+//! agent's confirmation of a click or Enter the risk decision paused. Plans
+//! include a single state-changing step from `act`. A plan that just
+//! scrolls or goes back is free, as are page reads and screenshots.
 //!
 //! Each is judged before anything of it is sent to the page. A refusal
 //! sends nothing; the audit gets the judgment's `gate` object either way.
