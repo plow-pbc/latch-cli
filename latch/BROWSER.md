@@ -445,7 +445,10 @@ each before anything of it reaches the page:
   for each new origin (scheme, host and port) named by `goto` or `tab new`;
 - each plan (`do`) and each `act`: its steps as written with each
   step's values, the page it starts on (URL and title), up to 12 nearby control names
-  of up to 100 characters each, the sites it
+  and, for the last button, up to eight lines from its section and four
+  fields on a form it submits (no fields from Safari, secret and vault values
+  hidden), each masked and limited
+  to 100 characters, the sites it
   names and the vault items it may fill (kind, title and saved sites).
   Every click, typing, choice, keypress and fill is judged, one step on
   its own too; only a plan that just scrolls or goes back is not;

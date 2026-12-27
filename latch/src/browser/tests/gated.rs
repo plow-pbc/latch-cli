@@ -145,7 +145,10 @@ impl Provider for Judge {
             let question = q.instructions.as_str().unwrap();
             assert_eq!(
                 question.contains("unrelated to the owner's cited request"),
-                matches!(kind, Some("open_safari" | "browser_plan"))
+                matches!(
+                    kind,
+                    Some("open_safari" | "browser_plan" | "confirmed_step")
+                )
             );
         }
         let [_, u, f] = (self.answers.lock().unwrap())(&state);
@@ -691,6 +694,29 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
         .await;
     refused(&refusal, "unconnected");
     assert_eq!(fetched(&hits).len(), loaded, "the link was never clicked");
+
+    host.look(
+        "eval",
+        &id,
+        json!({"script": r#"document.body.innerHTML = `
+        <form><p>Recipient: Dana</p><label>Amount<input value="80.00"></label><button type=button>Preview</button>
+        <input value="Alex"><input type=password value="private-field"><button>Submit</button></form>`; true"#}),
+    )
+    .await;
+    let page = host.look("observe", &id, json!({})).await;
+    for name in ["Preview", "Submit"] {
+        let button = find(&page, "button", name);
+        let refusal = host
+            .agent("do", &id, act(&format!("click {button}")), None)
+            .await;
+        refused(&refusal, "unconnected");
+        let around = judge.last_action()["around"].to_string();
+        assert!(around.contains("Dana") && !around.contains("private-field"));
+        for value in ["80.00", "Alex"] {
+            assert_eq!(around.contains(value), name == "Submit", "{around}");
+        }
+        assert!(!refusal.1["judged"].to_string().contains("Dana"));
+    }
     host.look("close", &id, json!({})).await;
 }
 
