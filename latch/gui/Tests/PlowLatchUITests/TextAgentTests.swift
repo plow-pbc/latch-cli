@@ -153,7 +153,7 @@ struct TextAgentTests {
         #expect(flow.primaryTitle == title)
         flow.primary()
         #expect(flow.starting)
-        await waitUntil(within: .seconds(10)) { flow.progress.finished }
+        await waitUntil { flow.progress.finished }
         #expect(opened().count == drafts && flow.connectionsRead == nil)
     }
 
