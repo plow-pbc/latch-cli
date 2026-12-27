@@ -624,12 +624,15 @@ final class Onboarding {
     /// shows as it is. Coming back to Connect keeps what this visit found;
     /// one turned on meanwhile, as latch says, shows as on.
     func accessAppeared() async {
+        // On before this read: one latch now says is off was turned off since.
+        let wasOn = ["messages", "contacts"].filter { check($0) == .done }
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
         for plugin in ["messages", "contacts"] {
+            let unasked = check(plugin) == .unknown || (wasOn.contains(plugin) && check(plugin) == .done)
             if setup.step(plugin)?.state == "done" {
                 set(plugin, .done)
-            } else if progress.rerun && check(plugin) == .unknown && setup.step(plugin)?.enabled == false {
+            } else if progress.rerun && unasked && setup.step(plugin)?.enabled == false {
                 set(plugin, .heldOff)
             }
         }

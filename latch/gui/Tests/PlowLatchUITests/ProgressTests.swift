@@ -702,6 +702,14 @@ struct ClosingTests {
         #expect(client.enabled == ["messages", "contacts"])
     }
 
+    /// Connect on Set up again, Full Disk Access granted; nothing may open.
+    private func rerunAccessFlow(_ client: ScriptedClient) -> Onboarding {
+        client.access = "granted"
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: client.stateDir), still: true)
+        app.open = { Issue.record("opened \($0)") }
+        return app.stage(.access, progress: Progress(rerun: true))
+    }
+
     /// Set up again, Full Disk Access still granted: arriving turns on
     /// nothing turned off here, and the card never says access is off while
     /// a connector is on.
@@ -712,13 +720,10 @@ struct ClosingTests {
     @Test(arguments: [[String](), ["messages"], ["messages", "contacts"]])
     func settingUpAgainTurnsOnAccessOnlyOnThePress(stillOn: [String]) async {
         let client = ScriptedClient { _ in nil }
-        client.access = "granted"
         client.connectorsOn = stillOn
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        app.open = { Issue.record("opened \($0)") }
+        let flow = rerunAccessFlow(client)
         var helped: [URL] = []
-        app.guideGrant = { helped.append($0); return FakeGuide() }
-        let flow = app.stage(.access, progress: Progress(rerun: true))
+        flow.app.guideGrant = { helped.append($0); return FakeGuide() }
         await flow.accessAppeared()
         await flow.accessTask?.value
         #expect(client.enabled.isEmpty && flow.accessGranted)
@@ -739,31 +744,26 @@ struct ClosingTests {
     /// again nor stops the press, which turns both on.
     @Test func aPressBeforeTheArrivalReadTurnsBothOn() async {
         let client = ScriptedClient { _ in nil }
-        client.access = "granted"
         let first = Gate()
         client.holds["enable 1"] = first
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        app.open = { Issue.record("opened \($0)") }
-        let flow = app.stage(.access, progress: Progress(rerun: true))
+        let flow = rerunAccessFlow(client)
         flow.requestAccess()
         let press = flow.accessTask
         await waitUntil { client.enabled.count == 1 }
         await flow.accessAppeared()
-        #expect(flow.messages != .heldOff && flow.contacts != .heldOff && flow.accessTask == press)
+        #expect(!flow.accessOn && flow.messagesStatus == "Waiting for access")
         first.open()
         await press?.value
         #expect(Set(client.enabled) == ["messages", "contacts"])
-        #expect(flow.accessOn && flow.messagesStatus == "Enabled")
+        #expect(flow.accessDone && flow.accessOn && flow.messagesStatus == "Enabled")
     }
 
     /// Set up again with both off, then Messages turned on elsewhere (the
-    /// CLI): coming back to Connect shows it on, and turns on nothing.
-    @Test func settingUpAgainShowsAConnectorTurnedOnElsewhere() async {
+    /// CLI), then off again: coming back to Connect shows each as latch says,
+    /// and turns on nothing.
+    @Test func settingUpAgainShowsAConnectorTurnedOnOrOffElsewhere() async {
         let client = ScriptedClient { _ in nil }
-        client.access = "granted"
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        app.open = { Issue.record("opened \($0)") }
-        let flow = app.stage(.access, progress: Progress(rerun: true))
+        let flow = rerunAccessFlow(client)
         await flow.accessAppeared()
         await flow.accessTask?.value
         #expect(!flow.accessOn && flow.messagesStatus == "Not enabled")
@@ -772,6 +772,10 @@ struct ClosingTests {
         await flow.accessTask?.value
         #expect(flow.messages == .done && flow.contacts == .heldOff)
         #expect(flow.accessOn && flow.accessShownGranted && flow.messagesStatus == "Enabled")
+        client.connectorsOn = []
+        await flow.accessAppeared()
+        await flow.accessTask?.value
+        #expect(flow.messages == .heldOff && !flow.accessOn && flow.messagesStatus == "Not enabled")
         #expect(client.enabled.isEmpty)
     }
 
@@ -783,10 +787,7 @@ struct ClosingTests {
             guard plugin == "contacts" else { return nil }
             throw LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac"))
         }
-        client.access = "granted"
-        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
-        app.open = { Issue.record("opened \($0)") }
-        let flow = app.stage(.access, progress: Progress(rerun: true))
+        let flow = rerunAccessFlow(client)
         await flow.accessAppeared()
         await flow.accessTask?.value
         flow.requestAccess()
