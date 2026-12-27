@@ -283,26 +283,17 @@ struct AccountTests {
         #expect(app.logOutWarning == "This Mac is logged out, but Plow couldn't take it out of your account. It may still be listed until Plow can be reached.")
     }
 
-    /// A logout in Terminal, which the status stream reports, forgets the
-    /// account's agents too.
-    @Test func aTerminalLogoutForgetsTheAgents() throws {
-        let app = AppModel(client: AccountClient(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
-        app.stage(status: try Fixtures.decode(Fixtures.serving))
-        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
-        #expect(app.agents != nil)
-        app.statusChanged(try Fixtures.decode(Fixtures.loggedOut))
-        #expect(app.agents == nil)
-    }
-
-    /// Logged in anew as another login, with no logout seen between: the
-    /// agents were the last login's.
-    @Test func anotherLoginForgetsTheAgents() throws {
+    /// A login change the status stream reports, a logout in Terminal or
+    /// another login with no logout seen between, forgets the agents: they
+    /// were the last login's. The same login keeps them.
+    @Test(arguments: [Fixtures.loggedOut, Fixtures.laptop])
+    func aLoginChangeForgetsTheAgents(_ next: String) throws {
         let app = AppModel(client: AccountClient(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.stage(status: try Fixtures.decode(Fixtures.serving))
         app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
         app.statusChanged(try Fixtures.decode(Fixtures.serving))
         #expect(app.agents != nil)
-        app.statusChanged(try Fixtures.decode(Fixtures.serving.replacingOccurrences(of: #""key":"6b55a78f""#, with: #""key":"0cdaf3c7""#)))
+        app.statusChanged(try Fixtures.decode(next))
         #expect(app.agents == nil)
     }
 
