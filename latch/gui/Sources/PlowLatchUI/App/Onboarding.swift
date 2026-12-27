@@ -270,15 +270,14 @@ final class Onboarding {
 
     /// The starter for what is connected now, as latch said at Keep Plow
     /// ready: Google on here with an account that works, Messages and
-    /// Contacts both on, or shown on at Connect (`accessOn`). Without that
-    /// answer, as the cards show it.
+    /// Contacts both on. Without that answer, as the cards show it.
     var starter: String {
         guard let connected else {
-            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessOn)
+            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessDone)
         }
         let google = connected.step("google")
         return Self.starter(google: google?.state == "done" && GoogleAccounts(google)?.addsAccount == true,
-                            messages: accessOn || ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
+                            messages: ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
     }
 
     static func smsLink(to number: String, body: String) -> URL {
