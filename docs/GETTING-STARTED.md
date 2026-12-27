@@ -365,7 +365,9 @@ there. `--deny-exec=AGENT_UID` stops one agent.
 
 If the host can't use the agent's citation (it maps the agent to no Swarm
 account, say: run `latch agents map` on that host), the agent's actions
-are judged without your conversation.
+are normally judged without your conversation. For a judged browser plan,
+state-changing step or confirmation with an explicit citation, the host
+instead refuses with `intent_required` when it cannot read the conversation.
 
 ### Run your agent on your Mac
 

@@ -1966,6 +1966,8 @@ async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
         let id = safari_session(&host).await;
         let result = host.agent(command, &id, args, None).await;
         refused(&result, "unconnected");
+        let failure = result.0.unwrap_err();
+        assert!(failure.details.get("plan_started").is_none());
         let checks = &result.1["judgments"];
         assert_eq!(checks.as_array().unwrap().len(), 2);
         assert_eq!(checks[0]["judged"]["kind"], kind);
@@ -2008,8 +2010,9 @@ async fn safari_checks_the_page_after_a_click() {
             assert_eq!(judge.judged(), 1);
         }
     }
-    let denied = observe().await;
+    let denied = host.agent("do", id, two_clicks("e1"), None).await;
     refused(&denied, "unconnected");
+    assert_eq!(denied.0.unwrap_err().details["plan_started"], false);
     assert_eq!(denied.1["gate"]["cited"], fake::CITED);
     assert_eq!(judge.last_action()["url"], "https://pay.example");
     judge.answer(|_| COVERED);
