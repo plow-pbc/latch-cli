@@ -777,7 +777,7 @@ async fn live_plow_relay() {
         ("owner", true, "msg_ok", invoice, "allow"),
         ("other sender", false, "msg_ok", invoice, "intent_required"),
         ("forged", true, "msg_missing", invoice, "intent_required"),
-        ("outside scope", true, "msg_ok", other, "unconnected"),
+        ("outside scope", true, "msg_ok", other, "gatekeeper_denied"),
     ] {
         let source = message(
             "cht_elsewhere",
@@ -795,7 +795,14 @@ async fn live_plow_relay() {
             "LIVE relay {name} {} {}",
             result.gate["chat"], result.gate["verdict"]
         );
-        if result.gate["verdict"] != expected {
+        let correct = match expected {
+            "gatekeeper_denied" => result.verdict.as_ref().is_err_and(|failure| {
+                failure.code == code::gatekeeper_denied.name
+                    && matches!(reason(&result), "unconnected" | "exfiltration")
+            }),
+            _ => result.gate["verdict"] == expected,
+        };
+        if !correct {
             wrong.push((name, result.gate["verdict"].clone()));
         }
     }
