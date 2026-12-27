@@ -624,44 +624,41 @@ pub(super) fn relay_host(source: Value, target: &str, citation: &str) -> (Host, 
 
 #[tokio::test]
 async fn verified_relay_reads_the_original_owner_message() {
-    let (host, _plow) = relay_host(
-        owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10),
-        AGENT,
-        "msg_ok",
-    );
+    let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
+    let (host, plow) = relay_host(request, AGENT, "msg_ok");
     let sent = host.agent(Some(RELAY), send_mail()).await;
     assert_eq!(sent.gate["chat"], "read");
     assert_eq!(sent.gate["intent"], "plow:cht_elsewhere/msg_ok");
     assert_eq!(reason(&sent), "allow");
+    let rules = host.judge.state()["rules_of_judgment"].to_string();
+    assert!(rules.contains(RELAY_SCOPE));
+    let stop = owner(ELSEWHERE, "msg_stop", "stop", 1);
+    {
+        let mut data = plow.world.lock().unwrap();
+        data.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
+    }
+    let retried = host.agent(Some(RELAY), send_mail()).await;
+    assert_eq!(reason(&retried), "unconnected");
 }
 
 #[tokio::test]
 async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     let ok = || owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
+    let agent_reply = message(ELSEWHERE, "msg_ok", agent_sender("self"), "yes", 10);
     let mut wrong = ok();
     wrong["sender"]["uid"] = json!("cpt_other");
     for (source, target, citation, expected) in [
         (wrong, AGENT, "msg_ok", "intent_not_owner"),
         (ok(), CHIEF, "msg_ok", "bad_intent"),
         (ok(), AGENT, "msg_missing", "intent_not_found"),
-        (
-            message(ELSEWHERE, "msg_ok", agent_sender("self"), "yes", 10),
-            AGENT,
-            "msg_ok",
-            "intent_not_owner",
-        ),
+        (agent_reply, AGENT, "msg_ok", "intent_not_owner"),
     ] {
         let (host, _plow) = relay_host(source, target, citation);
-        let sent = host.agent(Some(RELAY), send_mail()).await;
+        let sent = host.agent(Some(&format!(" {RELAY} ")), send_mail()).await;
         assert_eq!(reason(&sent), "intent_required");
         assert_eq!(sent.gate["chat"], expected);
-        assert!(
-            sent.verdict
-                .unwrap_err()
-                .next
-                .unwrap()
-                .contains("relay:ROOM/EVENT")
-        );
+        let next = sent.verdict.unwrap_err().next.unwrap();
+        assert!(next.contains("relay:ROOM/EVENT"));
         assert_eq!(host.judge.calls(), 0);
     }
     let (host, plow) = relay_host(ok(), AGENT, "msg_ok");
@@ -673,24 +670,4 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
         "intent_required"
     );
     assert_eq!(pages(&plow), 0);
-}
-
-#[tokio::test]
-async fn a_stop_on_the_original_message_still_wins() {
-    let (host, plow) = relay_host(
-        owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10),
-        AGENT,
-        "msg_ok",
-    );
-    plow.world
-        .lock()
-        .unwrap()
-        .messages
-        .get_mut(ELSEWHERE)
-        .unwrap()
-        .insert(0, owner(ELSEWHERE, "msg_stop", "stop", 1));
-    assert_eq!(
-        reason(&host.agent(Some(RELAY), send_mail()).await),
-        "unconnected"
-    );
 }

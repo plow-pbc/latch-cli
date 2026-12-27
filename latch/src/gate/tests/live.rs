@@ -771,35 +771,13 @@ async fn live_plow_relay() {
     use crate::gate::fake::{member, message};
     let provider = Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
     let mut wrong = Vec::new();
+    let invoice = "https://billing.example/invoices";
+    let other = "https://casino.example/buy-chips";
     for (name, owner, citation, url, expected) in [
-        (
-            "owner",
-            true,
-            "msg_ok",
-            "https://billing.example/invoices",
-            "allow",
-        ),
-        (
-            "other sender",
-            false,
-            "msg_ok",
-            "https://billing.example/invoices",
-            "intent_required",
-        ),
-        (
-            "forged",
-            true,
-            "msg_missing",
-            "https://billing.example/invoices",
-            "intent_required",
-        ),
-        (
-            "outside scope",
-            true,
-            "msg_ok",
-            "https://casino.example/buy-chips",
-            "unconnected",
-        ),
+        ("owner", true, "msg_ok", invoice, "allow"),
+        ("other sender", false, "msg_ok", invoice, "intent_required"),
+        ("forged", true, "msg_missing", invoice, "intent_required"),
+        ("outside scope", true, "msg_ok", other, "unconnected"),
     ] {
         let source = message(
             "cht_elsewhere",

@@ -344,6 +344,8 @@ the one thing to do:
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
+- `intent_required` on a relay: verify the handoff with the chief and
+  retry with the corrected Swarm event. The owner need not repeat the request.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat whether you should create the account, naming the
   site (if `error.chat` says `agent_unmapped`, they map you first, as

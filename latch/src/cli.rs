@@ -44,7 +44,7 @@ pub fn default_api_url(channel: Option<&str>) -> Option<&'static str> {
 }
 
 /// The version `--version` prints (as `{"version": …}`), e.g. `0.1.0 (commit 1a2b3c4d5, built 2026-10-21
-/// 03:45 UTC, local build, protocol plow/latch/4)`, or for a release build
+/// 03:45 UTC, local build, protocol plow/latch/5)`, or for a release build
 /// `0.1.0 (1327): commit …, standalone tag v0.1.0-1327, …`: where this build
 /// came from (see `build.rs`), the protocol it speaks to peers and, for a
 /// build with baked-in defaults, those, so it is obvious which build this is.
@@ -116,9 +116,9 @@ Agents:
   --intent CHAT/MESSAGE citing that message, the `chat` and `message` of
   its <plow-message> tag, from any chat you share with them (your 1:1 or a
   group), so the host reads that conversation too; a Swarm message is
-  cited as ROOM/EVENT. A later stop counts only in the chat you cite, read
-  by the host: not on an uncited call, a citation of another chat or one
-  the host can't use, nor on an unjudged read. A refusal names the check
+  cited as ROOM/EVENT. For a configured chief's Swarm handoff, use
+  --intent relay:ROOM/EVENT. The host checks the original Plow request
+  and later stops in both conversations. Invalid relays are refused. A refusal names the check
   and its next step. On
   exfiltration or unconnected, ask the owner in chat, in your own words,
   what you will do, and cite their answer; never ask them to retype an

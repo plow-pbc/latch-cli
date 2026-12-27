@@ -313,12 +313,18 @@ fn thread(
             None => !in_thread,
         })
         .collect();
+    // A relay's later owner replies can limit the handoff. Preserve the
+    // exchange in server order even for messages in the same second.
+    let relay = !is_owner(&read.event) && read.event.text.starts_with("latch relay ");
     let mut context: Vec<&Message> = after
         .iter()
         .copied()
         .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= WINDOW_S))
         .collect();
-    if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
+    if relay {
+        let end = after.iter().rposition(|m| is_owner(m)).map_or(0, |i| i + 1);
+        context = after[..end].to_vec();
+    } else if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
         context.drain(..context.len() - ROOM_WINDOW_MESSAGES);
     }
     // Before a cited reply: the thread's root and its replies up to the
@@ -326,6 +332,7 @@ fn thread(
     // messages of the last day, what a "yes please", however late, answers. All of
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
+        _ if relay => vec![],
         Some(earlier) => std::iter::once(&earlier.event)
             .chain(
                 earlier
@@ -348,6 +355,9 @@ fn thread(
             (_, true) => "THE OWNER".into(),
             _ => format!("SOMEONE ELSE ({})", m.sender),
         };
+        if relay {
+            return format!("SWARM: {who}");
+        }
         match before {
             true => format!("{who}, BEFORE THE CITED MESSAGE"),
             false => who,
@@ -383,7 +393,7 @@ fn thread(
                 at: at(m.created_at),
                 id: None,
                 replies_to: None,
-                pinned: false,
+                pinned: relay,
             })
             .collect(),
         is_owner_dm,
@@ -473,9 +483,20 @@ mod tests {
     #[test]
     fn a_relay_sender_needs_a_named_device_and_joined_membership() {
         let chief = "@chief:plow.co";
-        let mut room = read(&[OWNER, AGENT, chief], vec![]);
+        let mut room = read(
+            &[OWNER, AGENT, chief],
+            vec![
+                message("$q", AGENT, 1, "Should I cancel?", Some("$ask")),
+                message("$a", OWNER, 1, "yes", Some("$ask")),
+            ],
+        );
+        room["event"]["text"] = json!("latch relay target cht_dm/msg_ok");
         room["event"]["sender"] = json!(chief);
-        assert_eq!(of(&room).swarm_sender.as_deref(), Some(chief));
+        let handoff = of(&room);
+        assert_eq!(handoff.swarm_sender.as_deref(), Some(chief));
+        assert_eq!(handoff.context[0].text, "Should I cancel?");
+        assert_eq!(handoff.context[1].role, "SWARM: THE OWNER");
+        assert!(handoff.context.iter().all(|c| c.pinned));
         room["event"]["device_id"] = Value::Null;
         assert!(of(&room).swarm_sender.is_none());
         room["event"]["device_id"] = json!("PHONE");

@@ -158,7 +158,7 @@ you'd expect, saving what the task needs.
 **Let your chief of staff relay a request.** On the host, sign in to Swarm
 and map both agents with `latch agents map AGENT_UID SWARM_ID`. Put only the
 chief's Plow agent uid in `gatekeeper/chief-agent` inside the host's private
-state folder. Remove the file to disable relays. The host reads it on each call.
+state folder. Remove the file to disable relays. The host reads it on each call. Hosts and clients must both use protocol 5.
 
 The chief sends `latch relay RECIPIENT_UID CHAT/MESSAGE` in a Swarm room
 you share with both agents. The recipient passes `--intent relay:ROOM/EVENT`
@@ -199,8 +199,8 @@ there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
 reaction, not all readable, or the host maps the agent to no Swarm account
 (`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
-agent's line. The audit's `gate.chat` says which. A later “stop”
-therefore counts only in the chat the agent cites, read by the host: it
+agent's line. An invalid explicit relay always refuses the call. The audit's `gate.chat` says which. A later “stop”
+counts in the cited chat and the relay thread, if any. It
 has no effect on an uncited call, a citation of another chat, a citation
 the host can't use, or a read, which is never judged. Latch has no
 approval prompt: on a refusal the agent asks you in chat, saying what it

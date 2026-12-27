@@ -168,19 +168,14 @@ impl World {
                 .collect();
             return (200, json!({"data": peers}));
         }
-        if path == format!("/v1/agents/{CHIEF}") {
-            return (
-                200,
-                json!({"uid": CHIEF, "name":"Chief","provider":"exe",
-                "line":{"uid":"line_other","provider_type":"imessage","provider_key":"+14155550101"}}),
-            );
-        }
-        if path == format!("/v1/agents/{AGENT}") {
-            return (
-                200,
-                json!({"uid": AGENT, "name": "Juno", "provider": "exe",
-                       "line": {"uid": LINE, "provider_type": "imessage", "provider_key": "+14155550100"}}),
-            );
+        for (uid, name, line) in [(CHIEF, "Chief", "line_other"), (AGENT, "Juno", LINE)] {
+            if path == format!("/v1/agents/{uid}") {
+                return (
+                    200,
+                    json!({"uid": uid, "name": name, "provider": "exe",
+                    "line": {"uid": line, "provider_type": "imessage", "provider_key": "+14155550100"}}),
+                );
+            }
         }
         (404, json!({"detail": "not found"}))
     }

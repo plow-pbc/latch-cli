@@ -3614,8 +3614,8 @@ fn status_asks_every_host_for_its_plugins_at_once_and_in_time() {
     let _serving = (serving(&host, &relay), serving(&pi, &relay));
     // One host that lets the call in and never answers, one of another
     // protocol, and one Plow lists offline.
-    let stalled = relay_runtime.block_on(silent(&relay, b"plow/latch/4"));
-    let older = relay_runtime.block_on(silent(&relay, b"plow/latch/3"));
+    let stalled = relay_runtime.block_on(silent(&relay, b"plow/latch/5"));
+    let older = relay_runtime.block_on(silent(&relay, b"plow/latch/4"));
     {
         let mut state = plow.state.lock().unwrap();
         for (endpoint, name) in [(&stalled, "stalled"), (&older, "older")] {
@@ -5894,7 +5894,7 @@ fn local_status_says_login_serving_and_how_the_host_ended_without_asking_plow() 
     assert!(!never.exists(), "status --local made the state folder");
     assert_eq!(before["login"], Value::Null);
     assert_eq!(before["this_machine"]["name"], Value::Null);
-    assert_eq!(before["protocol"], 4);
+    assert_eq!(before["protocol"], 5);
     assert_eq!(
         before["this_machine"]["hosting"],
         json!({"running": false, "ready": false, "configuring": false, "managed": false, "attached": false,
