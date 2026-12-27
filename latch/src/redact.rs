@@ -77,7 +77,8 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
     for part in text.split_inclusive(boundary) {
         let word = part.trim_end_matches(boundary);
         let len = word.chars().count();
-        if len >= 4 && word.contains(char::is_numeric) {
+        let amount = out.ends_with(currency) && word.chars().all(|c| c.is_ascii_digit());
+        if !amount && len >= 4 && word.contains(char::is_numeric) {
             out.push_str(&"#".repeat(len));
             out.push_str(&part[word.len()..]);
         } else {
@@ -265,6 +266,7 @@ mod tests {
 
     #[test]
     fn history_withholds_sign_in_codes() {
+        assert_eq!(history_text("Fee $1200").as_deref(), Some("Fee $1200"));
         for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
             assert_eq!(history_text(code), None);
         }

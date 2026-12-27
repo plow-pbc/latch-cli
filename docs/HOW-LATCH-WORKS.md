@@ -166,12 +166,16 @@ thread, or room) and the messages around it. What a Plow message may
 answer is shown with it: up to three messages just before it from the
 past day, when they can be read within the chat-read limits, and what it
 replies to when Plow still has that (a reply to a photo or file
-answers that attachment). To connect a step to the task you described,
+answers that attachment). Without a reply link, Latch keeps the nearest
+other speaker among the preceding 50 messages and other speakers in the
+three adjacent messages, even on older requests. Your intervening messages
+from before the past day can limit that offer without authorizing new work.
+To connect a step to the task you described,
 the chat check also considers your messages from the past day among the
 50 before the citation in Plow, as space allows. This extra history stops
 at a message that appears to contain credentials. Before sending earlier
 messages, the host replaces flagged pinned text with a placeholder and
-masks digit-bearing words of at least four characters, including hyphens.
+masks digit-bearing words of at least four characters, including hyphens, except amounts prefixed by a currency symbol.
 Codes split by spaces can slip through. A later “stop” wins.
 Only your own words say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
