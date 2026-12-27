@@ -1269,7 +1269,7 @@ package enum SnapshotRunner {
         "05-grant-google-some-need-sign-in": Fixtures.googleConnected(Fixtures.threeAccounts, needsSignIn: ["family@example.com"]),
         "05-grant-google-rerun-connected": Fixtures.googleOn,
         "05-grant-google-rerun-off-here": Fixtures.googleConnectedOff,
-        "05-grant-google-rerun-signing-in": #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#,
+        "05-grant-google-rerun-signing-in": Fixtures.googleConnected(["testuser@plow.test"], needsSignIn: ["testuser@plow.test"]),
         "05-grant-both-connected": Fixtures.googleOn,
         "05-grant-google-plow-unreachable": Fixtures.googleUnreachable,
     ]

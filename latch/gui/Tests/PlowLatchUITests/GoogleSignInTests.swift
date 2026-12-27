@@ -81,55 +81,63 @@ struct GoogleSignInTests {
     /// Connect opens latch's first link and waits; a renewed link replaces
     /// it for "open again" without opening a second page; latch's result
     /// is Google on, with no enable of the app's own.
-    /// Every connected account needs signing in again: the enable is
-    /// refused with google_needs_sign_in, and the screen offers Sign In
-    /// Again…, whose sign-in latch runs, never a Try again that repeats the
-    /// refused enable.
-    @Test func signingInAgainOffersSignInAgain() async {
+    /// Every connected account needs signing in again. The screen offers
+    /// latch's sign-in, never a Try again that repeats a refused enable:
+    /// - a first run tries the enable, is refused, and lists the accounts
+    ///   with Sign In Again…;
+    /// - Set up again with Google off here shows a new install's card and
+    ///   tries nothing until the press;
+    /// - Set up again with Google still on here is the first run's case.
+    @Test(arguments: [
+        (false, false, ["google"], true),
+        (true, false, [String](), false),
+        (true, true, ["google"], true),
+    ])
+    func signingInAgainOffersSignInAgain(rerun: Bool, onHere: Bool, tried: [String], listed: Bool) async {
         let client = SignInClient()
-        client.google = #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test: `latch plugins enable google` signs you in.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
+        let account = "testuser@plow.test"
+        client.google = onHere
+            ? #"{"step":"google","state":"needed","reason":"Google needs you to sign in again.","args":["plugins","enable","google","--events"],"enabled":true,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
+            : Fixtures.googleConnected([account], needsSignIn: [account])
         client.enableRefusal = LatchFailure(code: "google_needs_sign_in", message: "Google needs the owner to sign in again with testuser@plow.test.")
         let (app, _, _) = app(client)
-        let flow = app.stage(.access)
+        let flow = app.stage(.access, progress: Progress(rerun: rerun))
         await flow.checkGoogle()
-        #expect(client.enabled == ["google"])
         #expect(flow.google == .notConnected)
-        #expect(flow.googleAccounts.signsInAgain("testuser@plow.test"))
+        #expect(client.enabled == tried)
+        #expect(flow.googleAccounts.signsInAgain(account) == listed && flow.googleAccounts.accounts.isEmpty == !listed)
         flow.connectGoogle()
         #expect(flow.google == .waiting)
         await waitUntil { client.events != nil }
         #expect(client.signIns == [false])
-        client.events?.yield(.enabled(GoogleEnabled(accounts: ["testuser@plow.test"])))
+        client.events?.yield(.enabled(GoogleEnabled(accounts: [account])))
         client.events?.finish()
         await waitUntil { flow.google == .connected }
-        #expect(client.enabled == ["google"])
+        #expect(client.enabled == tried)
+        #expect(flow.googleAccounts.accounts == [account])
     }
 
-    /// Set up again with Google off here, every account in Plow needing a
-    /// sign-in again (or latch refusing to turn Google on for that reason):
-    /// the press runs latch's sign-in, on the new install's card, rather
-    /// than asking latch to turn Google on again and again.
-    @Test(arguments: [true, false])
-    func settingUpAgainWithAnAccountNeedingSignInSignsIn(flagged: Bool) async {
+    /// Set up again with Google off here though an account in Plow works:
+    /// a new install's card, which coming back to the app doesn't change.
+    /// Connect Google is the plain sign-in, which latch answers at once by
+    /// turning Google on; no second enable, no link opened.
+    @Test func settingUpAgainOffersGoogleAsANewInstallDoes() async {
         let client = SignInClient()
-        client.google = flagged
-            ? #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
-            : Fixtures.googleConnectedOff
-        client.enableRefusal = LatchFailure(code: "google_needs_sign_in", message: "Google needs the owner to sign in again with testuser@plow.test.")
-        let (app, _, _) = app(client)
+        client.google = Fixtures.googleConnectedOff
+        let (app, _, opened) = app(client)
         let flow = app.stage(.access, progress: Progress(rerun: true))
         await flow.checkGoogle()
-        #expect(flow.google == .notConnected && flow.googleAccounts.accounts.isEmpty)
-        #expect(client.enabled.isEmpty)
+        await flow.checkGoogle()
+        #expect(flow.google == .notConnected)
+        #expect(flow.googleAccounts.accounts.isEmpty && client.enabled.isEmpty)
         flow.connectGoogle()
         await waitUntil { client.events != nil }
-        #expect(flow.google == .waiting)
         #expect(client.signIns == [false])
-        #expect(client.enabled == (flagged ? [] : ["google"]))
         client.events?.yield(.enabled(GoogleEnabled(accounts: ["testuser@plow.test"])))
         client.events?.finish()
         await waitUntil { flow.google == .connected }
-        #expect(flow.googleAccounts.accounts == ["testuser@plow.test"])
+        #expect(flow.googleAccounts.accounts == ["testuser@plow.test"] && flow.googleAccounts.addsAccount)
+        #expect(client.enabled.isEmpty && opened().isEmpty)
     }
 
     @Test func connectOpensLatchsLinkAndLatchTurnsGoogleOn() async {
