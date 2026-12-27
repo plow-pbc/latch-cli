@@ -201,7 +201,10 @@ fn audited(mut value: Value) -> Value {
 /// and its identity secrets not at all.
 pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
     let mut shown = serde_json::to_value(action).expect("an action serializes");
+    // The gate checks this host-generated discriminator even if a secret overlaps it.
+    let kind = shown["kind"].take();
     super::shown::mask_filled(&mut shown, filled);
+    shown["kind"] = kind;
     shown
 }
 
@@ -750,6 +753,23 @@ mod tests {
     }
 
     use crate::browser::plan::short_step;
+
+    #[test]
+    fn cited_browser_masking_preserves_the_host_action_kind() {
+        let action = Action::ConfirmedStep {
+            page: Page {
+                url: "https://shop.example".into(),
+                title: "step".into(),
+            },
+            action: "click step".into(),
+            around: vec![],
+            fields: vec![],
+        };
+        let value = shown(&action, &[Filled::Secret("step".into())]);
+        assert_eq!(value["kind"], "confirmed_step");
+        assert_eq!(value["action"], "click ••••");
+        assert_eq!(value["page"]["title"], "••••");
+    }
 
     #[test]
     fn the_audit_copy_keeps_no_titles_plan_words_or_url_paths() {

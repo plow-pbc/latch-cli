@@ -433,7 +433,7 @@ Every caller's browser commands pass the host's gatekeeper. An agent's
 are judged like its other calls: they run unless the judge clearly finds
 exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
-rule denies. For a judged plan, action or confirmation with a citation, the
+rule denies. For a judged `do` plan, state-changing `act` step or confirmation with a citation, the
 host must be able to read the owner's request and later messages. Otherwise
 it refuses with `intent_required`. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
@@ -488,8 +488,8 @@ fill and pause checks above still hold. A refusal is exit 4,
 `gatekeeper_denied`, and nothing was sent; its `next` says the one thing
 to do. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
-`denied_by_rule`, don't. A gatekeeper that can't judge (the owner's messages or the model
-unreachable) is exit 3, `gatekeeper_unavailable`, and nothing runs; its
+`denied_by_rule`, don't. An unreadable citation for a judged plan, step or confirmation
+is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`, and nothing runs; its
 message says what fixes it (below, under the decision model). Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the

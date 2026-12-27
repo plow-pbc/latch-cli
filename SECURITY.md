@@ -34,7 +34,8 @@ model up.
   nothing to do with the conversation the agent cites from a chat it
   shares with the owner (read by the host itself), or falls under the host's
   deny-only device rule. With no usable citation, only the first and last
-  are asked.
+  are asked. A cited browser plan, state-changing step or confirmation
+  requires readable owner history or the host refuses it.
 - **It fails closed.** If the gatekeeper can't judge, nothing runs.
 - **Settings are the owner's alone.** Only the owner's own machines can read
   or change a host's device rule or agent map, change its vault, or turn its connectors on and

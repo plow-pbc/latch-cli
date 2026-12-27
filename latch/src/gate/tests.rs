@@ -451,6 +451,17 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
 async fn cited_browser_steps_need_readable_owner_history() {
     for kind in ["browser_plan", "confirmed_step"] {
         let action = json!({"kind": kind, "page": {"url": "https://shop.example"}});
+        let mut private = asked("Buy it");
+        private.shared = false;
+        private.sender_is_owner = false;
+        let outside = host(Judge::new(by_words), Ok(Some(private)));
+        let refusal = outside.agent(Some(CITED), action.clone()).await;
+        assert_eq!(refusal.gate["chat"], "not_shared");
+        assert_eq!(
+            refusal.verdict.unwrap_err().details["chat"],
+            "intent_not_found"
+        );
+
         let offline = host(Judge::new(by_words), Err("timeout".into()));
         let result = offline.agent(Some(CITED), action.clone()).await;
         assert_eq!(reason(&result), "intent_required");
