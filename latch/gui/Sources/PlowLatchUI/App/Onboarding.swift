@@ -707,8 +707,9 @@ final class Onboarding {
         defer { starting = false }
         startError = nil
         do {
-            // The press's read says how to start it: no second read of Plow.
-            if app.status?.thisMachine.hosting.ready != true { try await app.startHost(connected) }
+            // Started as latch says now, never from the screen's earlier read:
+            // its flags may be stale.
+            if app.status?.thisMachine.hosting.ready != true { try await app.startHost() }
             if app.loginItemOffered { try app.setLoginItem(startAtLogin) }
             await app.refreshStatus()
             if let link { app.open(link) }

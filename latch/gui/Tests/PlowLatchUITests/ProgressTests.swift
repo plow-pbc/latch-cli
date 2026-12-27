@@ -163,8 +163,9 @@ struct OnboardingFlowTests {
     }
 
     /// A press after the connections read answered starts a stopped host
-    /// as that read says: no second `setup --status`.
-    @Test func startReusesTheReadToStartTheHost() async {
+    /// as latch says at the press, not as that earlier read did: its host
+    /// flags may have changed since.
+    @Test func startReadsAgainToStartTheHost() async {
         let client = ScriptedClient { _ in nil }
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         app.setLoginItem = { _ in }
@@ -173,7 +174,7 @@ struct OnboardingFlowTests {
         flow.readConnections()
         flow.primary()
         await waitUntil { flow.progress.finished }
-        #expect(client.looked == 1)
+        #expect(client.looked == 2)
         #expect(client.performed == [["serve", "-d", "--again"]])
     }
 

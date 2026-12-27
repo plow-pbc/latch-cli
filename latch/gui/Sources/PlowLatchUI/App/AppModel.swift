@@ -1519,8 +1519,8 @@ final class AppModel {
     /// serve's flags when there were any), or `setup` when already read.
     /// Nothing to do when it isn't needed. A host latch says can't start
     /// now throws, with latch's reason as detail.
-    func startHost(_ setup: SetupStatus? = nil) async throws {
-        let setup = if let setup { setup } else { try await client.setupStatus() }
+    func startHost() async throws {
+        let setup = try await client.setupStatus()
         guard let host = setup.step("host") else { return }
         switch host.state {
         case "needed": if let args = host.args { try await client.perform(args) }
