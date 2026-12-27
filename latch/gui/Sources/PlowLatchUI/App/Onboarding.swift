@@ -301,6 +301,14 @@ final class Onboarding {
         accessDone || (accessGranted && accessSettled && !backgroundHostNeedsRestart && !terminalHostNeedsRestart && restartError == nil)
     }
 
+    /// The Messages & contacts card's pill. Granted but still turning on
+    /// is waiting too, until it settles.
+    var messagesStatus: String {
+        if accessOn { return "Enabled" }
+        if waitingForAccess || (accessGranted && !accessSettled) { return "Waiting for access" }
+        return "Not enabled"
+    }
+
     /// Both have been asked to turn on and answered.
     private var accessSettled: Bool {
         !waitingForAccess && [messages, contacts].allSatisfy { $0 != .unknown && $0 != .checking }

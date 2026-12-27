@@ -712,6 +712,7 @@ struct ClosingTests {
         flow.contacts = .checking
         flow.google = .connected
         #expect(!flow.accessOn && !flow.stepDone)
+        #expect(flow.messagesStatus == "Waiting for access")
         flow.contacts = .failed(LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac")))
         #expect(flow.stepDone)
     }
@@ -728,8 +729,10 @@ struct ClosingTests {
         await flow.accessAppeared()
         await waitUntil { flow.messages == .checking }
         #expect(flow.accessGranted && !flow.accessOn)
+        #expect(flow.messagesStatus == "Waiting for access")
         client.holds["enable 1"]?.open()
         await waitUntil { flow.accessOn }
+        #expect(flow.messagesStatus == "Enabled")
     }
 
     /// Granted, but the host must restart to use it: not on, so the card

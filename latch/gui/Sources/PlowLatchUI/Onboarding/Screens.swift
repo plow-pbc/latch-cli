@@ -520,7 +520,7 @@ struct GrantAccessView: View {
 
     private var messagesCard: some View {
         ConnectCard(title: "Messages & contacts", detail: "Search conversations and find people on this Mac.",
-                    status: messagesStatus, ready: flow.accessOn) {
+                    status: flow.messagesStatus, ready: flow.accessOn) {
             PhosphorIcon(.chatCircle, size: 24).foregroundStyle(Brand.volt)
         } content: {
             if !flow.accessOn {
@@ -545,12 +545,6 @@ struct GrantAccessView: View {
     /// Grant access was pressed: macOS is asked, or was and said no.
     private var asked: Bool {
         flow.waitingForAccess || flow.messages.isNeeded || flow.contacts.isNeeded || flow.accessFailed
-    }
-
-    private var messagesStatus: String {
-        if flow.accessOn { return "Enabled" }
-        if flow.waitingForAccess { return "Waiting for access" }
-        return "Not enabled"
     }
 
     /// Under the bar: what came of asking, and the way on from there.
