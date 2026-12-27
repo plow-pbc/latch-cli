@@ -298,8 +298,8 @@ final class Onboarding {
     /// before then is skipping. Not while the host must restart to use it,
     /// couldn't, or is restarting: the restart is the way on then.
     var accessOn: Bool {
-        accessDone || (accessGranted && accessSettled && !restarting && !backgroundHostNeedsRestart
-            && !terminalHostNeedsRestart && restartError == nil)
+        !restarting && restartError == nil
+            && (accessDone || (accessGranted && accessSettled && !backgroundHostNeedsRestart && !terminalHostNeedsRestart))
     }
 
     /// The Messages & contacts card's pill. Granted but still turning on
@@ -657,6 +657,10 @@ final class Onboarding {
     func restartLatch() async {
         restarting = true
         defer { restarting = false }
+        // A wait for access still running would turn both on with no host
+        // meanwhile; the restart checks again once the host is up.
+        accessTask?.cancel()
+        accessTask = nil
         do {
             if app.status?.thisMachine.hosting.running == true { try await client.stop() }
             try await app.startHost()

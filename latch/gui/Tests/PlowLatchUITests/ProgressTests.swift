@@ -920,6 +920,37 @@ struct ClosingTests {
         #expect(!flow.backgroundHostNeedsRestart && !flow.terminalHostNeedsRestart)
         flow.restarting = true
         #expect(!flow.accessOn && flow.messagesStatus == "Not enabled")
+        // Nor with both on: a restart running, or one that failed, holds.
+        flow.messages = .done; flow.contacts = .done
+        #expect(flow.accessDone && !flow.accessOn)
+        flow.restarting = false
+        flow.restartError = LatchError.failed(LatchFailure(code: "serve_failed", message: "the host did not answer"))
+        #expect(!flow.accessOn && flow.messagesStatus == "Not enabled")
+    }
+
+    /// Restart Plow while the wait for access still runs: the wait stops,
+    /// so it can't turn both on with no host meanwhile.
+    @Test func restartingStopsTheWaitForAccess() async {
+        nonisolated final class Grant: @unchecked Sendable { var on = false }
+        let grant = Grant()
+        let (client, _, flow) = await accessFlow(attached: false) { grant.on }
+        flow.accessRecheck = .milliseconds(10)
+        flow.requestAccess()
+        await waitUntil { flow.waitingForAccess }
+        let start = Gate()
+        client.holds["serve -d --again"] = start
+        let restart = Task { await flow.restartLatch() }
+        await waitUntil { client.performed.count == 1 }
+        #expect(flow.accessTask == nil)
+        await waitUntil { !flow.waitingForAccess }
+        let asked = client.enabled.count
+        grant.on = true
+        try? await Task.sleep(for: .milliseconds(100))
+        #expect(client.enabled.count == asked && !flow.accessDone && !flow.accessOn)
+        start.open()
+        await restart.value
+        await waitUntil { flow.accessDone }
+        #expect(flow.accessOn)
     }
 
     @Test func checkAgainAfterATerminalRestartTurnsBothOn() async {
