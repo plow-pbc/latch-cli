@@ -543,7 +543,7 @@ package enum SnapshotRunner {
 
         for dark in [false, true] {
             for (name, step, status, progress, stage) in states {
-                let app = AppModel(client: FakeLatchClient(status: status, connectorsOn: Self.connectorsOn[name] ?? [], google: Self.google[name], access: Self.access[name]), still: true)
+                let app = AppModel(client: FakeLatchClient(status: status, connectorsOn: Self.access[name]?.on ?? [], google: Self.google[name], access: Self.access[name]?.permission), still: true)
                 app.stage(status: try Fixtures.decode(status))
                 let flow = app.stage(step, progress: progress)
                 await stage(flow)
@@ -1266,12 +1266,12 @@ package enum SnapshotRunner {
     private static let narrowSize = CGSize(width: 1040, height: 600)
 
     /// What `setup --status` says of Google for each Connect Google still.
-    /// Full Disk Access as `--check-access` says it, where a state reads it.
-    private static let access: [String: String] = [
-        "05-grant-access-rerun-turned-off": "granted", "05-grant-access-rerun-contacts-off": "granted",
+    /// Full Disk Access as `--check-access` says it, and the connectors on,
+    /// where a state reads them.
+    private static let access: [String: (permission: String, on: [String])] = [
+        "05-grant-access-rerun-turned-off": ("granted", []),
+        "05-grant-access-rerun-contacts-off": ("granted", ["messages"]),
     ]
-    /// Connectors on, where a state reads them.
-    private static let connectorsOn: [String: [String]] = ["05-grant-access-rerun-contacts-off": ["messages"]]
 
     private static let google: [String: String] = [
         "05-grant-google-not-connected": Fixtures.googleNotConnected,

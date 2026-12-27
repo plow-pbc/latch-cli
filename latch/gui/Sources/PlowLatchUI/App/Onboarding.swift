@@ -24,6 +24,9 @@ final class Onboarding {
         case done
         case needed(String)
         case failed(LatchError)
+        /// Set up again: turned off on this Mac when Connect first read it.
+        /// Only Grant access turns it on.
+        case heldOff
 
         var isNeeded: Bool { if case .needed = self { true } else { false } }
     }
@@ -165,6 +168,8 @@ final class Onboarding {
         if google == .waiting { google = .notConnected }
         accessTask?.cancel()
         accessTask = nil
+        // A check cut short is unknown again, as it was before it began.
+        for plugin in ["messages", "contacts"] where check(plugin) == .checking { set(plugin, .unknown) }
         grantGuide?.stop()
         grantGuide = nil
         waitingForAccess = false
@@ -292,16 +297,9 @@ final class Onboarding {
     /// on needs no trip to System Settings.
     var accessGranted: Bool { fullDiskAccess == "granted" }
 
-    /// Set up again: the connectors turned off on this Mac when Connect
-    /// first showed. Nothing turns them on but Grant access.
-    private(set) var accessHeldOff: Set<String> = []
-    /// What to hold off is settled for this visit: Connect has read it, or
-    /// Grant access was pressed first, which holds nothing off.
-    private var accessArrived = false
-
     /// Full Disk Access shows as granted: not while both connectors are
     /// held off, whose card is then a new install's before the grant.
-    var accessShownGranted: Bool { accessGranted && accessHeldOff.count < 2 }
+    var accessShownGranted: Bool { accessGranted && [messages, contacts].contains { $0 != .heldOff } }
 
     /// Messages & contacts shows as on: both are, or Full Disk Access is
     /// granted, all they need, even where one can't turn on yet (a Mac
@@ -321,11 +319,9 @@ final class Onboarding {
         return "Not enabled"
     }
 
-    /// Both have been asked to turn on and answered, but for one held off.
+    /// Both have been asked to turn on and answered.
     private var accessSettled: Bool {
-        !waitingForAccess && ["messages", "contacts"].allSatisfy {
-            accessHeldOff.contains($0) || (check($0) != .unknown && check($0) != .checking)
-        }
+        !waitingForAccess && [messages, contacts].allSatisfy { $0 != .unknown && $0 != .checking }
     }
 
     /// Connect has both connections on: leaving it is continuing, not
@@ -572,8 +568,9 @@ final class Onboarding {
     /// while this screen shows, as `latch setup` does. The helper says when access lands, and
     /// goes when the checks stop.
     func requestAccess() {
-        accessHeldOff = []
-        accessArrived = true
+        // Asked at once, so Connect's own read, if it answers later, holds
+        // none of them off again.
+        for plugin in ["messages", "contacts"] where check(plugin) != .done { set(plugin, .checking) }
         accessTask?.cancel()
         grantGuide?.stop()
         grantGuide = nil
@@ -624,16 +621,17 @@ final class Onboarding {
     /// Setting up again, as with Google: one turned off here stays off
     /// until Grant access (with access granted, that turns it on). Both off,
     /// the card is a new install's before access is granted; one, the other
-    /// shows as it is. Coming back to Connect keeps what this visit found.
+    /// shows as it is. Coming back to Connect keeps what this visit found;
+    /// one turned on meanwhile, as latch says, shows as on.
     func accessAppeared() async {
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
-        if progress.rerun && !accessArrived {
-            accessHeldOff = Set(["messages", "contacts"].filter { setup.step($0)?.enabled == false })
-        }
-        accessArrived = true
-        for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
-            set(plugin, .done)
+        for plugin in ["messages", "contacts"] {
+            if setup.step(plugin)?.state == "done" {
+                set(plugin, .done)
+            } else if progress.rerun && check(plugin) == .unknown && setup.step(plugin)?.enabled == false {
+                set(plugin, .heldOff)
+            }
         }
         // A press already under way stands for it.
         if accessGranted && !accessDone && !waitingForAccess { checkAccess() }
@@ -644,7 +642,7 @@ final class Onboarding {
     func checkAccess() {
         accessTask?.cancel()
         accessTask = Task {
-            for plugin in ["messages", "contacts"] where check(plugin) != .done && !accessHeldOff.contains(plugin) {
+            for plugin in ["messages", "contacts"] where check(plugin) != .done && check(plugin) != .heldOff {
                 set(plugin, .checking)
                 let result = await enableAccess(plugin)
                 guard !Task.isCancelled else { return }
