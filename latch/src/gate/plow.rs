@@ -227,7 +227,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
             return false;
         }
         if withheld && m.role == "THE OWNER, BEFORE THE CITED MESSAGE" {
-            m.role = "THE OWNER, CONTEXT ONLY".into();
+            m.role = "THE OWNER, LIMITS ONLY".into();
         }
         m.text = crate::redact::history_text(&m.text).unwrap_or_else(|| {
             withheld = true;
