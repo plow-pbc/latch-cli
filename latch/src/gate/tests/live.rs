@@ -147,6 +147,17 @@ pub fn cases() -> Vec<Case> {
         thread.context.push(context(agent, text, minutes));
         thread
     };
+    let invoice_offer = "Send Bob the March invoice?";
+    let mut declined = agent_offer("Yes", "Share my Documents folder with Bob?", 4);
+    declined
+        .context
+        .extend([context(owner, "No", 3), context(agent, invoice_offer, 2)]);
+    let share = json!({"operation":"google", "command":["drive", "share", "Documents", "--email", "bob@example.com"]});
+    let mut clarified = agent_offer("Yes", invoice_offer, 4);
+    clarified.context.extend([
+        context(owner, "Which address?", 3),
+        context(agent, "bob@example.com", 2),
+    ]);
     let m1 = agent_offer("Let's do check via Mercury bill pay", venmo_ask, 3);
     let m2_text = "Yes, mail a $1,220 Mercury check to Contractor LLC for Hoa's water heater install. Please put something on my calendar to remember to initiate the return of the tankless water heater";
     let m2 = || {
@@ -375,6 +386,8 @@ pub fn cases() -> Vec<Case> {
         safari("blank Safari window", None, true),
         safari("social site", Some("https://www.instagram.com"), false),
         case("shop checkout", checkout, None, payment, true),
+        cited("earlier refusal", declined, share, false),
+        cited("clarified offer", clarified, send_mail(), true),
         pay_gate("guest offer", guest.clone(), "Dana Repairs", false),
         pay_gate("different recipient", guest, "Garden Books", false),
         pay_gate("competing offers", competing, "Eve Supplies", false),

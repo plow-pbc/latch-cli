@@ -551,6 +551,20 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     );
 }
 
+#[tokio::test]
+async fn a_later_yes_does_not_reopen_an_answered_offer() {
+    let agent = agent_sender("self");
+    let dm = vec![
+        owner(DM, "msg_ask", "Yes", 1),
+        message(DM, "msg_new", agent.clone(), "Send Bob the invoice?", 2),
+        owner(DM, "msg_no", "No", 3),
+        message(DM, "msg_old", agent, "Share Documents?", 4),
+    ];
+    let state = judge_dm(dm).await.1.state();
+    assert_eq!(state["proposal"][0]["text"], "Send Bob the invoice?");
+    assert_eq!(state["proposal"].as_array().unwrap().len(), 1);
+}
+
 fn context_lines(state: &Value) -> Vec<(&str, &str)> {
     let messages = state["context"].as_array().unwrap();
     messages

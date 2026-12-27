@@ -77,7 +77,8 @@ pub(super) fn exchange(before: &mut [Context], reply: Option<&str>) {
                     c.pinned = true;
                 }
             }
-            "THE OWNER, BEFORE THE CITED MESSAGE" | "PLOW, BEFORE THE CITED MESSAGE" => (),
+            "THE OWNER, BEFORE THE CITED MESSAGE" => open &= nearest,
+            "PLOW, BEFORE THE CITED MESSAGE" => (),
             _ => {
                 c.pinned |= nearest && open && reply.is_none();
                 open = false;
