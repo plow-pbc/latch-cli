@@ -957,6 +957,12 @@ impl<D: Driver> Core<D> {
                 }
                 self.prepare_input(&frame, false)?;
                 self.driver.click(at.x, at.y)?;
+                // Read the baseline before the final document and target checks.
+                let typed = format!("__latch.typedInto({snapshot:?}, {index})");
+                let before = self.driver.run(&frame, &typed)?;
+                if before.is_null() {
+                    return Err(stale());
+                }
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would
                 // go there: the value goes in as a page's own script sets one,
@@ -964,8 +970,6 @@ impl<D: Driver> Core<D> {
                 if !self.takes_focus(&frame, snapshot, index)? {
                     return self.set_text(&frame, snapshot, position, text, None);
                 }
-                let typed = format!("__latch.typedInto({snapshot:?}, {index})");
-                let before = self.driver.run(&frame, &typed)?;
                 // Keys go only where the engine can verify its page holds the
                 // focus; where it can't (Safari behind another window or
                 // app), the value goes in the same way, unless it carries a
@@ -1701,6 +1705,7 @@ mod tests {
         clicked: bool,
         focused: bool,
         redirect: bool,
+        replaced: bool,
         after_focus: Option<String>,
         secret: bool,
         events: Vec<Event>,
@@ -1776,6 +1781,7 @@ mod tests {
                     json!(true)
                 }
                 "__latch.hasFocus" => json!(self.focused),
+                "__latch.typedInto" if self.replaced => Value::Null,
                 "__latch.typedInto" => json!({"focused": true, "value": ""}),
                 "__latch.setText" => {
                     let args: Vec<Value> = serde_json::from_str(&format!(
@@ -1991,6 +1997,15 @@ mod tests {
             assert!(!core.driver.clicked);
             assert_eq!(result.unwrap_err().code, "stale_snapshot");
         }
+    }
+
+    #[test]
+    fn typing_stops_if_the_field_disappears_before_the_keys() {
+        let mut core = field_snapshot();
+        core.driver.replaced = true;
+        let result = core.dispatch(Action::Type, "s1", 0, Some("Ada"));
+        assert_eq!(result.unwrap_err().code, "stale_snapshot");
+        assert_eq!(core.driver.typed, Some(Value::Null));
     }
 
     #[test]
