@@ -212,13 +212,6 @@ impl Safari {
         Ok(())
     }
 
-    /// The session's window ahead of the owner's in Safari, so its keys go
-    /// there; answers it as accessibility sees it.
-    fn raise(&self) -> Result<CFType, Failure> {
-        self.safari("raise", Value::Null)?;
-        Ok(self.ax.clone())
-    }
-
     /// The element at CSS point (`x`, `y`), and the page's web area; only
     /// an element of the session's page.
     fn element_at(&self, x: f64, y: f64) -> Result<(CFType, CFType), Failure> {
@@ -343,8 +336,11 @@ impl Driver for Safari {
         Ok((0.0, 0.0))
     }
 
-    fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+    fn pace_input(&mut self, keys: bool) -> Result<Option<String>, Failure> {
         self.act(false)?;
+        if keys {
+            self.safari("raise", Value::Null)?;
+        }
         self.document().map(Some)
     }
 
@@ -370,16 +366,15 @@ impl Driver for Safari {
     }
 
     fn type_text(&mut self, text: &str) -> Result<(), Failure> {
-        let window = self.raise()?;
         for ch in text.chars() {
             let (key, shift) = key_of(ch).unwrap_or((0, false));
-            self.key(&window, key, if shift { SHIFT } else { 0 }, Some(ch))?;
+            self.key(key, if shift { SHIFT } else { 0 }, Some(ch))?;
         }
         Ok(())
     }
 
     fn select_all(&mut self) -> Result<(), Failure> {
-        self.key(&self.raise()?, 0, COMMAND, None)
+        self.key(0, COMMAND, None)
     }
 
     fn press(&mut self, key: &str) -> Result<(), Failure> {
@@ -389,7 +384,7 @@ impl Driver for Safari {
                 format!("unknown key {key:?}; keys: {}", KEY_NAMES.join(", ")),
             )
         })?;
-        self.key(&self.raise()?, code, 0, None)
+        self.key(code, 0, None)
     }
 
     fn wheel(&mut self, _: f64, _: f64, delta_y: f64) -> Result<(), Failure> {
@@ -494,26 +489,26 @@ impl Runtime for Safari {
 
 impl Safari {
     /// One key to Safari, only while the session's window holds its focus.
-    fn key(
-        &self,
-        window: &CFType,
-        key: u16,
-        flags: u64,
-        text: Option<char>,
-    ) -> Result<(), Failure> {
+    fn key(&self, key: u16, flags: u64, text: Option<char>) -> Result<(), Failure> {
         let app = ax_app(self.pid);
-        let window_focused =
-            ax_attribute(&app, "AXFocusedWindow").is_some_and(|focused| same(&focused, window));
-        let page = find_web_area(window);
-        let in_page = ax_attribute(&app, "AXFocusedUIElement")
-            .zip(page)
-            .is_some_and(|(focused, page)| in_page(&focused, &page));
-        if !(window_focused && in_page) {
-            return Err(Failure::new(
+        let stopped = |reason: &str| {
+            Failure::new(
                 code::not_focused,
-                "latch couldn't verify focus on the session's Safari page; keyboard input stopped"
-                    .into(),
-            ));
+                format!(
+                    "latch couldn't verify focus on the session's Safari page ({reason}); keyboard input stopped"
+                ),
+            )
+        };
+        let window =
+            ax_attribute(&app, "AXFocusedWindow").ok_or_else(|| stopped("no focused window"))?;
+        if !same(&window, &self.ax) {
+            return Err(stopped("another window has focus"));
+        }
+        let page = find_web_area(&self.ax).ok_or_else(|| stopped("no web area"))?;
+        let focused = ax_attribute(&app, "AXFocusedUIElement")
+            .ok_or_else(|| stopped("no focused element"))?;
+        if !in_page(&focused, &page) {
+            return Err(stopped("cannot place the focused element in the page"));
         }
         for down in [true, false] {
             // SAFETY: a new event, owned by `post`; the text is `len` UTF-16 units.

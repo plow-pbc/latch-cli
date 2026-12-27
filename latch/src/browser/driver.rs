@@ -154,7 +154,7 @@ pub trait Driver {
     fn frame_offset(&mut self, frame: &Frame) -> Result<(f64, f64), Failure>;
 
     /// Engines that delay input return the document active after the delay.
-    fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+    fn pace_input(&mut self, _keys: bool) -> Result<Option<String>, Failure> {
         Ok(None)
     }
 

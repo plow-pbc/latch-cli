@@ -923,13 +923,14 @@ impl<D: Driver> Core<D> {
         Ok(())
     }
 
-    fn prepare_input(&mut self, frame: &Frame) -> Result<(), Failure> {
-        if let Some(document) = self.driver.pace_input()?
-            && document != frame.document
-        {
+    fn prepare_input(&mut self, frame: &Frame, keys: bool) -> Result<bool, Failure> {
+        let Some(document) = self.driver.pace_input(keys)? else {
+            return Ok(false);
+        };
+        if document != frame.document {
             return Err(stale());
         }
-        Ok(())
+        Ok(true)
     }
 
     /// One input on the element at `position` in `snapshot`.
@@ -944,7 +945,7 @@ impl<D: Driver> Core<D> {
         match action {
             Action::Click => {
                 let at = self.locate(snapshot, position)?;
-                self.prepare_input(&frame)?;
+                self.prepare_input(&frame, false)?;
                 self.driver.click(at.x, at.y)
             }
             Action::Type => {
@@ -956,7 +957,7 @@ impl<D: Driver> Core<D> {
                         "type needs a text field".into(),
                     ));
                 }
-                self.prepare_input(&frame)?;
+                self.prepare_input(&frame, false)?;
                 self.driver.click(at.x, at.y)?;
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would
@@ -971,7 +972,6 @@ impl<D: Driver> Core<D> {
                 // focus; where it can't (Safari behind another window or
                 // app), the value goes in the same way, unless it carries a
                 // line break: a set value would drop the Enter it presses.
-                self.prepare_input(&frame)?;
                 match self
                     .driver
                     .select_all()
@@ -1026,7 +1026,6 @@ impl<D: Driver> Core<D> {
                 // Focused, the list takes the option's label typed as keys,
                 // as a person picks one without opening it.
                 self.focus(&frame, snapshot, index)?;
-                self.prepare_input(&frame)?;
                 self.driver.type_text(choice)?;
                 let selected = self
                     .driver
@@ -1042,7 +1041,6 @@ impl<D: Driver> Core<D> {
             Action::Press => {
                 let key = required(text, "press needs a key, such as Enter")?;
                 self.focus(&frame, snapshot, index)?;
-                self.prepare_input(&frame)?;
                 self.driver.press(key)
             }
             Action::Scroll => {
@@ -1121,9 +1119,15 @@ impl<D: Driver> Core<D> {
         snapshot: &str,
         index: usize,
     ) -> Result<bool, Failure> {
+        // Pacing and raising a background window can both move focus.
+        let paced = self.prepare_input(frame, true)?;
         let focused = self
             .driver
             .run(frame, &format!("__latch.focus({snapshot:?}, {index})"))?;
+        // A focus handler can navigate, too.
+        if paced {
+            self.check_document(frame)?;
+        }
         if focused.is_null() {
             return Err(stale());
         }
@@ -1517,6 +1521,11 @@ impl<D: Driver> Core<D> {
             return Err(stale());
         }
         let (id, frame) = (snapshot.id.clone(), entry.frame.clone());
+        self.check_document(&frame)?;
+        Ok((id, position))
+    }
+
+    fn check_document(&mut self, frame: &Frame) -> Result<(), Failure> {
         let now = self.driver.frames()?;
         if !now
             .iter()
@@ -1524,7 +1533,7 @@ impl<D: Driver> Core<D> {
         {
             return Err(stale());
         }
-        Ok((id, position))
+        Ok(())
     }
 
     /// The element as `snapshot` listed it, looked up again by the reader.
@@ -1678,6 +1687,8 @@ mod tests {
         typed: Option<Value>,
         after_delay: Option<String>,
         clicked: bool,
+        focused: bool,
+        after_focus: Option<String>,
         secret: bool,
         events: Vec<Event>,
     }
@@ -1722,7 +1733,11 @@ mod tests {
             unreachable!()
         }
         fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
-            unreachable!()
+            Ok(vec![Frame {
+                id: "F0".into(),
+                parent: None,
+                document: self.after_focus.take().unwrap(),
+            }])
         }
         fn run(&mut self, _: &Frame, script: &str) -> Result<Value, Failure> {
             assert!(self.typed.is_some());
@@ -1739,7 +1754,10 @@ mod tests {
             let (call, args) = script.split_once('(').unwrap();
             Ok(match call {
                 "__latch.locate" => json!({"x": 10, "y": 10, "kind": "text"}),
-                "__latch.focus" => json!(true),
+                "__latch.focus" => {
+                    self.focused = true;
+                    json!(true)
+                }
                 "__latch.typedInto" => json!({"focused": true, "value": ""}),
                 "__latch.setText" => {
                     let args: Vec<Value> = serde_json::from_str(&format!(
@@ -1772,7 +1790,10 @@ mod tests {
         fn frame_offset(&mut self, _: &Frame) -> Result<(f64, f64), Failure> {
             Ok((0.0, 0.0))
         }
-        fn pace_input(&mut self) -> Result<Option<String>, Failure> {
+        fn pace_input(&mut self, _: bool) -> Result<Option<String>, Failure> {
+            if self.after_delay.is_some() {
+                self.focused = false;
+            }
             Ok(self.after_delay.take())
         }
         fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
@@ -1788,7 +1809,8 @@ mod tests {
             Err(Failure::new(code::not_focused, "not focused".into()))
         }
         fn press(&mut self, _: &str) -> Result<(), Failure> {
-            unreachable!()
+            assert!(self.focused, "focus was lost during the input delay");
+            Ok(())
         }
         fn wheel(&mut self, _: f64, _: f64, _: f64) -> Result<(), Failure> {
             unreachable!()
@@ -1923,6 +1945,24 @@ mod tests {
             }],
         });
         core
+    }
+
+    #[test]
+    fn press_focuses_the_target_after_the_input_delay() {
+        let mut core = field_snapshot();
+        core.driver.after_delay = Some("D".into());
+        core.driver.after_focus = Some("D".into());
+        core.dispatch(Action::Press, "s1", 0, Some("Enter"))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_focus_handler_cannot_redirect_a_paced_key() {
+        let mut core = field_snapshot();
+        core.driver.after_delay = Some("D".into());
+        core.driver.after_focus = Some("other".into());
+        let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"));
+        assert_eq!(result.unwrap_err().code, "stale_snapshot");
     }
 
     #[test]
