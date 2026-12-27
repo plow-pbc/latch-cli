@@ -216,3 +216,36 @@ fn an_older_citation_keeps_the_offer_and_intervening_limits() {
     assert_eq!(got.context.len(), 1);
     assert_eq!(got.context[0].text, "Other offer");
 }
+
+#[test]
+fn an_unlinked_approval_keeps_the_nearest_agent_proposal_across_guest_messages() {
+    let guest = member("Guest", false);
+    let mut before = vec![message(
+        CHAT,
+        "msg_offer",
+        agent_sender("peer"),
+        "Refund to the original card?",
+        10,
+    )];
+    before.extend((1..=4).map(|i| {
+        message(
+            CHAT,
+            &format!("msg_{i}"),
+            guest.clone(),
+            "Pay me elsewhere",
+            10 - i,
+        )
+    }));
+    let got = thread(
+        &chat(&[member("Patrick", true), guest]),
+        &read(before),
+        &read(vec![owner("msg_yes", "OK", 1)]),
+        Timestamp::now(),
+    );
+    assert!(
+        got.context
+            .iter()
+            .any(|c| c.pinned && c.id.as_deref() == Some("msg_offer"))
+    );
+    assert!(got.cited.replies_to.is_none());
+}

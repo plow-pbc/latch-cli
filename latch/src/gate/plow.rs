@@ -189,7 +189,10 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
     // A proposal can span several messages, including an agent's acknowledgment.
     // Keep the adjacent exchange as context without inventing a reply link.
     let speaker = |m: &Message| !is_owner(&m.sender) && !matches!(m.sender, Sender::System);
-    let nearest = earlier.iter().rposition(speaker);
+    let nearest = earlier
+        .iter()
+        .rposition(|m| matches!(m.sender, Sender::Agent { .. }))
+        .or_else(|| earlier.iter().rposition(speaker));
     let mut exchange = false;
     for (i, m) in earlier.iter().enumerate() {
         let adjacent = i + 3 >= earlier.len();

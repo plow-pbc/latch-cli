@@ -534,6 +534,9 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
+    assert_eq!(state["proposal"]["from"], agent);
+    assert_eq!(state["proposal"]["text"], proposal);
+    assert!(state["cited_message"].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
@@ -543,7 +546,6 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
             (owner, "Token expired. Stop. (######) ##########"),
             (owner, "Sign in first ####"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
-            (agent, proposal),
             ("THIS AGENT", ""),
         ]
     );
@@ -576,14 +578,15 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let plain = owner(DM, "msg_plain", "stop", 5);
     let dm = vec![later, ask, plain, yes, chat, cancel, first];
     let state = judge_dm(dm).await.1.state();
-    let target = state["context"][0]["id"].as_str().unwrap();
+    let target = state["proposal"]["id"].as_str().unwrap();
+    assert_eq!(state["proposal"]["from"], "THE OWNER, CONTEXT ONLY");
+    assert_eq!(state["proposal"]["text"], "[withheld: may contain a code]");
     assert_eq!(state["cited_message"]["replies_to"], target);
-    assert!(state["context"][3].get("replies_to").is_none());
+    assert!(state["context"][2].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
-            ("THE OWNER, CONTEXT ONLY", "[withheld: may contain a code]"),
             ("THE OWNER, CONTEXT ONLY", "Place the order"),
             ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),
