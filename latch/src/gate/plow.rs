@@ -111,9 +111,11 @@ fn label(sender: &Sender, before: bool, embedded: bool) -> String {
         Sender::Member { display_name, .. } => format!("SOMEONE ELSE ({display_name})"),
         Sender::Agent {
             relationship: Relationship::Own,
+            ..
         } => "THIS AGENT".into(),
         Sender::Agent {
             relationship: Relationship::Peer,
+            ..
         } => "ANOTHER AGENT".into(),
         Sender::System => "PLOW".into(),
     };
@@ -193,6 +195,26 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         .iter()
         .rposition(|m| matches!(m.sender, Sender::Agent { .. }));
     let nearest = earlier.iter().rposition(speaker);
+    let eligible = |m: &Message| match &m.sender {
+        Sender::Agent {
+            relationship: Relationship::Peer,
+            represents_participant_uid,
+        } => chat.participants.iter().any(|p| {
+            matches!(p,
+                Participant::Member { role: Role::Owner, uid, .. }
+                    if !uid.is_empty() && Some(uid) == represents_participant_uid.as_ref())
+        }),
+        _ => true,
+    };
+    let proposal = match &cited.reply_to {
+        Some(_) => targets
+            .first()
+            .filter(|m| eligible(m))
+            .map(|m| m.uid.clone()),
+        None => agent
+            .filter(|i| Some(*i) == nearest && eligible(&earlier[*i]))
+            .map(|i| earlier[i].uid.clone()),
+    };
     let mut exchange = false;
     for (i, m) in earlier.iter().enumerate() {
         let adjacent = i + 3 >= earlier.len();
@@ -255,7 +277,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
                 Participant::Member { role: Role::Owner, uid: owner, .. } if uid == owner))),
         swarm_sender: None,
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
-        preceding_agent: agent.map(|i| earlier[i].uid.clone()),
+        proposal_id: proposal,
         context: before
             .into_iter()
             .chain(after.map(|m| context(m, false, pinned(m), false)))

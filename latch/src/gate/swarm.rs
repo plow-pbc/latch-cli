@@ -370,7 +370,7 @@ fn thread(
         id: None,
         replies_to: None,
     };
-    let proposal = before.iter().rposition(|m| m.sender == agent);
+    let nearest = before.iter().rposition(|m| !is_owner(m));
     let mut thread = Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
@@ -385,7 +385,9 @@ fn thread(
             .filter(|m| is_owner(m))
             .map(|m| said(m))
             .collect(),
-        preceding_agent: proposal.map(|i| before[i].event_id.clone()),
+        proposal_id: nearest
+            .filter(|&i| before[i].sender == agent)
+            .map(|i| before[i].event_id.clone()),
         context: before
             .iter()
             .map(|m| (*m, true))
@@ -407,10 +409,10 @@ fn thread(
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),
     };
-    // Retain the proposal and intervening owner limits in server order.
-    if let Some(i) = proposal {
+    // Keep the question and intervening owner limits together in server order.
+    if let Some(i) = nearest {
         for (entry, message) in thread.context.iter_mut().zip(&before).skip(i) {
-            entry.pinned = message.sender == agent || is_owner(message);
+            entry.pinned = true;
             if is_owner(message) && now.as_second() - message.created_at > WINDOW_S {
                 entry.role = "THE OWNER, LIMITS ONLY".into();
             }
@@ -771,7 +773,7 @@ pub(super) mod tests {
         cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
         let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
         assert_eq!(t.cited.text, "yes");
-        assert_eq!(t.preceding_agent.as_deref(), Some("$q"));
+        assert_eq!(t.proposal_id.as_deref(), Some("$q"));
         let shown: Vec<(&str, &str)> = t
             .context
             .iter()
@@ -792,6 +794,20 @@ pub(super) mod tests {
             ]
         );
         assert!(t.later_owner.is_empty());
+    }
+
+    #[test]
+    fn a_guest_question_displaces_an_older_offer() {
+        let guest = "@guest:plow.co";
+        let mut r = read(&[OWNER, AGENT, guest], vec![]);
+        r["event"] = message("$ask", OWNER, 1, "OK", None);
+        r["before"] = json!([
+            message("$offer", AGENT, 3, "Pay Bob?", None),
+            message("$guest", guest, 2, "Meet at noon?", None),
+        ]);
+        let t = of(&r);
+        assert!(t.proposal_id.is_none());
+        assert!(t.context[1].pinned);
     }
 
     /// A texted "yes please" in no thread is read with the agent's proposal

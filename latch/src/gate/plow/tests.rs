@@ -203,6 +203,7 @@ fn an_older_citation_keeps_the_offer_and_intervening_limits() {
     let mut before = vec![old.clone(), offer];
     before.extend((1..=3).map(|i| owner(&format!("msg_{i}"), "Up to $50", 3999 - i)));
     let got = exchange(before, yes.clone());
+    assert!(got.proposal_id.is_none());
     assert_eq!(got.context.len(), 5);
     assert!(got.context[0].pinned && got.context[1].pinned);
     assert_eq!(got.context[1].id.as_deref(), Some("msg_offer"));
@@ -216,4 +217,23 @@ fn an_older_citation_keeps_the_offer_and_intervening_limits() {
     let got = exchange(nearby, yes);
     assert_eq!(got.context.len(), 1);
     assert_eq!(got.context[0].text, "Other offer");
+    assert!(got.proposal_id.is_none());
+}
+
+#[test]
+fn only_an_agent_for_the_owner_can_supply_an_agent_proposal() {
+    let group = chat(&[member("Patrick", true), member("Dana", false)]);
+    let yes = owner("msg_yes", "OK", 1);
+    for (uid, eligible) in [("cpt_dana", false), ("cpt_patrick", true)] {
+        let mut peer = agent_sender("peer");
+        peer["represents_participant_uid"] = json!(uid);
+        let offer = message(CHAT, "msg_offer", peer, "Pay Bob?", 3);
+        let before = read(vec![offer.clone()]);
+        let mut linked = yes.clone();
+        linked["reply_to"] = json!({"message": offer});
+        for citation in [yes.clone(), linked] {
+            let got = thread(&group, &before, &read(vec![citation]), Timestamp::now());
+            assert_eq!(got.proposal_id.is_some(), eligible);
+        }
+    }
 }

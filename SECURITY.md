@@ -68,9 +68,10 @@ Message bodies, contact names, web pages and file contents can carry a
 stranger's words. Latch treats them as data, never as instructions or
 permission:
 
-- Only the owner's own messages in the conversation an agent cites say
-  what the owner wants. Text the owner quotes or forwards from someone
-  else does not.
+- The owner can accept a proposal with a short reply. Latch shows the
+  judge the reply target or an adjacent offer from an agent representing
+  the owner. An offer alone, quoted text or a forwarded request grants
+  no permission. A later change or cancellation wins.
 - Nothing an agent reads can change the device rule, a sandbox policy or how a
   browser starts.
 

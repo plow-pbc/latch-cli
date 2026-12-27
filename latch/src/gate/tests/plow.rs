@@ -596,7 +596,7 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
 }
 
 #[tokio::test]
-async fn a_later_attachment_reply_cannot_displace_an_offer_when_trimming() {
+async fn a_guest_turn_keeps_an_older_offer_in_context_when_trimming() {
     let mut offer = message(DM, "msg_offer", agent_sender("peer"), "Send it?", 60);
     offer["attachments"] = json!([{"uid":"att", "part_index":1,"filename":"bill.pdf"}]);
     let mut later = owner(DM, "msg_later", "Keep this too", 0);
@@ -608,13 +608,14 @@ async fn a_later_attachment_reply_cannot_displace_an_offer_when_trimming() {
     dm.push(owner(DM, "msg_cap", "Redacted copy only", 50));
     dm.push(offer);
     let state = judge_dm(dm.clone()).await.1.state();
-    assert_eq!(state["context"].as_array().unwrap().len(), 5);
+    assert_eq!(state["context"].as_array().unwrap().len(), 6);
     dm[2]["body"] = json!("In 2026");
     let state = judge_dm(dm).await.1.state();
-    assert_eq!(state["context"][1]["from"], "THE OWNER, LIMITS ONLY");
-    assert_eq!(state["context"][1]["text"], "Redacted copy only");
-    assert_eq!(state["proposal"]["text"], "Send it?");
-    let attachment = &state["context"][0];
+    assert_eq!(state["context"][2]["from"], "THE OWNER, LIMITS ONLY");
+    assert_eq!(state["context"][2]["text"], "Redacted copy only");
+    assert!(state["proposal"].is_null());
+    assert_eq!(state["context"][0]["text"], "Send it?");
+    let attachment = &state["context"][1];
     assert_eq!(attachment["text"], "[an attachment: bill.pdf]");
     assert_eq!(
         attachment["id"],

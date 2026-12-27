@@ -80,8 +80,8 @@ pub struct Thread {
     pub later_owner: Vec<Said>,
     /// Everyone else's messages around it, oldest first. May be capped.
     pub context: Vec<Context>,
-    /// Nearest agent message before the citation, never a reply link.
-    pub preceding_agent: Option<String>,
+    /// Eligible reply target or adjacent offer to show beside the citation.
+    pub proposal_id: Option<String>,
     /// Whether the room is the agent's own 1:1 room with the owner: its
     /// Swarm DM with them, or its iMessage-bridge room.
     pub is_owner_dm: bool,
