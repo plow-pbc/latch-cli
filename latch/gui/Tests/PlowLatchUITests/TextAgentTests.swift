@@ -159,6 +159,20 @@ struct TextAgentTests {
         #expect(flow.connectionsRead == nil)
     }
 
+    /// With no agent to text, Start Plow has no starter to pick, so a
+    /// status read still answering doesn't hold it.
+    @Test func startPlowDoesntWaitOnTheRead() async throws {
+        var client = FakeLatchClient()
+        client.setupHangs = true
+        let (flow, opened) = try start([], client: client)
+        flow.startWait = .seconds(600)
+        flow.readConnections()
+        #expect(flow.primaryTitle == "Start Plow")
+        flow.primary()
+        await waitUntil(within: .seconds(10)) { flow.progress.finished }
+        #expect(opened().isEmpty)
+    }
+
     /// Leaving Keep Plow ready cancels its read and drops it: a later
     /// visit reads again rather than take the earlier visit's answer.
     @Test func leavingDropsTheRead() async throws {

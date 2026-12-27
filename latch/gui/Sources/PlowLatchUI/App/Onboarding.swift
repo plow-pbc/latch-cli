@@ -205,8 +205,9 @@ final class Onboarding {
             starting = true
             // Texting is the press's: the agent the button named, with the
             // starter for what is connected, once latch has said what is.
+            // With no agent to text there is no starter to wait for.
             let agent = textAgent
-            if let read = connectionsRead {
+            if agent != nil, let read = connectionsRead {
                 pressTask = Task {
                     // `startWait` at most: a status read that hangs is
                     // cancelled (stopping latch), and Start goes on with
