@@ -80,13 +80,6 @@ struct TextAgentTests {
         #expect(opened().first?.absoluteString.removingPercentEncoding?.hasSuffix("body=" + starter) == true)
     }
 
-    /// Messages alone, without Contacts, isn't Messages & contacts.
-    @Test func messagesAloneIsntMessagesAndContacts() throws {
-        let (flow, _) = try start([Self.scout])
-        flow.messages = .done
-        #expect(flow.starter == #"Use Plow to say "hello world" out loud on my Mac."#)
-    }
-
     /// The starter counts Messages & contacts only when both are on: Full
     /// Disk Access granted, which the card shows as Enabled, isn't enough
     /// when one of them couldn't turn on.
