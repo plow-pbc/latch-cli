@@ -63,6 +63,34 @@ pub struct Context {
     pub pinned: bool,
 }
 
+/// Mark the offer in server order, before trimming or inserting unrelated
+/// reply targets. A guest breaks the offer but never cancels an owner limit.
+pub(super) fn exchange(before: &mut [Context], reply: Option<&str>) {
+    let mut open = true;
+    let mut nearest = true;
+    for c in before.iter_mut().rev() {
+        match c.role.as_str() {
+            "THIS AGENT, BEFORE THE CITED MESSAGE" | "OWNER'S AGENT, BEFORE THE CITED MESSAGE" => {
+                nearest = false;
+                if reply.map_or(open, |id| c.id.as_deref() == Some(id)) {
+                    c.role.push_str(", PROPOSAL");
+                    c.pinned = true;
+                }
+            }
+            "THE OWNER, BEFORE THE CITED MESSAGE" => open &= nearest,
+            "PLOW, BEFORE THE CITED MESSAGE" => (),
+            _ => {
+                c.pinned |= nearest && open && reply.is_none();
+                open = false;
+            }
+        }
+    }
+    let owner = |c: &Context| c.role == "THE OWNER, BEFORE THE CITED MESSAGE";
+    for c in before.iter_mut().skip_while(|c| owner(c)) {
+        c.pinned |= owner(c);
+    }
+}
+
 /// The cited message and what followed it.
 #[derive(Clone, Debug)]
 pub struct Thread {

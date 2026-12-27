@@ -144,7 +144,7 @@ impl Provider for Judge {
             let kind = state["proposed_action"]["kind"].as_str();
             let question = q.instructions.as_str().unwrap();
             assert_eq!(
-                question.contains("unrelated to the owner's cited request"),
+                question == crate::gate::BROWSER_Q,
                 matches!(
                     kind,
                     Some("open_safari" | "browser_plan" | "confirmed_step")

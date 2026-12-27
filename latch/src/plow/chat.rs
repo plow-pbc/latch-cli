@@ -89,6 +89,7 @@ pub enum Role {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Sender {
     Agent {
+        represents_participant_uid: Option<String>,
         relationship: Relationship,
     },
     Member {

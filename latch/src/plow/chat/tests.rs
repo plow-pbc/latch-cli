@@ -157,6 +157,7 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
     assert_eq!(
         read[3].sender,
         Sender::Agent {
+            represents_participant_uid: None,
             relationship: Relationship::Peer
         }
     );
@@ -168,6 +169,7 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
     assert_eq!(
         answered.sender,
         Sender::Agent {
+            represents_participant_uid: None,
             relationship: Relationship::Own
         }
     );

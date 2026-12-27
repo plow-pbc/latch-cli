@@ -513,8 +513,9 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let dm = vec![
         message(DM, "msg_photo", agent_sender("self"), "", 0),
         owner(DM, "msg_ask", "yes", 1),
-        message(DM, "msg_proposal", agent_sender("self"), proposal, 2),
-        message(DM, "msg_dana", member("Dana", false), "hi", 3),
+        message(DM, "msg_ack", agent_sender("self"), "Let me know", 2),
+        message(DM, "msg_proposal", agent_sender("self"), proposal, 3),
+        message(DM, "msg_dana", member("Dana", false), "hi", 4),
         owner(DM, "msg_login", "Sign in first Q7xy", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
         owner(
@@ -533,6 +534,8 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     assert_eq!(state["cited_message"]["text"], "yes");
     let offer_id = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["context"][1]["replies_to"], offer_id);
+    assert_eq!(state["proposal"][0]["text"], proposal);
+    assert_eq!(state["proposal"][1]["text"], "Let me know");
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
@@ -543,10 +546,23 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
             (owner, "Token expired. Stop. (######) ##########"),
             (owner, "Sign in first ####"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
-            (agent, proposal),
             ("THIS AGENT", ""),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_later_yes_does_not_reopen_an_answered_offer() {
+    let agent = agent_sender("self");
+    let dm = vec![
+        owner(DM, "msg_ask", "Yes", 1),
+        message(DM, "msg_new", agent.clone(), "Send Bob the invoice?", 2),
+        owner(DM, "msg_no", "No", 3),
+        message(DM, "msg_old", agent, "Share Documents?", 4),
+    ];
+    let state = judge_dm(dm).await.1.state();
+    assert_eq!(state["proposal"][0]["text"], "Send Bob the invoice?");
+    assert_eq!(state["proposal"].as_array().unwrap().len(), 1);
 }
 
 fn context_lines(state: &Value) -> Vec<(&str, &str)> {
@@ -583,12 +599,44 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     assert_eq!(
         context_lines(&state),
         [
-            ("THE OWNER, CONTEXT ONLY", "[withheld: may contain a code]"),
-            ("THE OWNER, CONTEXT ONLY", "Place the order"),
+            ("THE OWNER, LIMITS ONLY", "[withheld: may contain a code]"),
+            ("THE OWNER, LIMITS ONLY", "Place the order"),
             ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),
             (owner, "stop"),
         ]
+    );
+}
+
+#[tokio::test]
+async fn a_guest_turn_keeps_the_owners_limits_and_attachment_target() {
+    let mut offer = message(DM, "msg_offer", agent_sender("peer"), "Send it?", 60);
+    offer["attachments"] = json!([{"uid":"att", "part_index":1,"filename":"bill.pdf"}]);
+    let mut later = owner(DM, "msg_later", "Keep this too", 0);
+    later["reply_to"] = json!({"part_index":1,"message":offer.clone()});
+    let mut dm = vec![later, owner(DM, "msg_ask", "Yes", 1)];
+    let guest = member("Dana", false);
+    let chatter = "hi ".repeat(700);
+    dm.extend((2..36).map(|i| message(DM, &format!("msg_{i}"), guest.clone(), &chatter, i)));
+    dm.push(owner(DM, "msg_cap", "Redacted copy only", 50));
+    dm.push(offer);
+    let state = judge_dm(dm.clone()).await.1.state();
+    assert_eq!(state["context"].as_array().unwrap().len(), 5);
+    assert_eq!(
+        state["context"][2]["from"],
+        "SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE"
+    );
+    dm[2]["body"] = json!("In 2026");
+    let state = judge_dm(dm).await.1.state();
+    assert_eq!(state["context"][1]["from"], "THE OWNER, LIMITS ONLY");
+    assert_eq!(state["context"][1]["text"], "Redacted copy only");
+    assert_eq!(state["proposal"], json!([]));
+    assert!(!state.to_string().contains("Send it?"));
+    let attachment = &state["context"][0];
+    assert_eq!(attachment["text"], "[an attachment: bill.pdf]");
+    assert_eq!(
+        attachment["id"],
+        state["later_owner_messages"][0]["replies_to"]
     );
 }
 

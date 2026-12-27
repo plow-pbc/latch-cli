@@ -370,7 +370,7 @@ fn thread(
         id: None,
         replies_to: None,
     };
-    Ok(Thread {
+    let mut thread = Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
         cited: said(&read.event),
@@ -392,7 +392,7 @@ fn thread(
                 role: role(m, before),
                 text: m.text.clone(),
                 at: at(m.created_at),
-                id: None,
+                id: Some(m.event_id.clone()),
                 replies_to: None,
                 pinned: relay && is_owner(m),
             })
@@ -404,7 +404,9 @@ fn thread(
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),
-    })
+    };
+    super::thread::exchange(&mut thread.context[..before.len()], None);
+    Ok(thread)
 }
 
 /// `latch swarm signin --company SLUG`: signs this host in to Swarm as its
@@ -737,46 +739,54 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
-    /// A cited "yes" in a thread is read with what it answers, as context.
-    #[test]
-    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+    pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],
             vec![
                 message(
                     "$q",
                     AGENT,
-                    20,
+                    1700,
                     "Pay Bob $40 for the invoice?",
                     Some("$ask"),
                 ),
+                message("$cap", OWNER, 1600, "Up to $30", Some("$ask")),
                 message("$yes", OWNER, 10, "yes", Some("$ask")),
                 message("$elsewhere", AGENT, 15, "another room's talk", None),
             ],
         );
         let mut cited = read(&[OWNER, AGENT], vec![]);
         cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    #[test]
+    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+        let t = capped_offer();
         assert_eq!(t.cited.text, "yes");
-        let shown: Vec<(&str, &str)> = t
-            .context
-            .iter()
-            .map(|c| (c.role.as_str(), c.text.as_str()))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                (
-                    "THE OWNER, BEFORE THE CITED MESSAGE",
-                    "Send Bob the invoice"
-                ),
-                (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
-                    "Pay Bob $40 for the invoice?"
-                ),
-            ]
-        );
+        let [root, offer, cap] = &t.context[..] else {
+            panic!()
+        };
+        assert_eq!(root.text, "Send Bob the invoice");
+        assert!(offer.pinned && offer.role.ends_with(", PROPOSAL"));
+        assert_eq!(offer.text, "Pay Bob $40 for the invoice?");
+        assert!(cap.pinned && cap.text == "Up to $30");
         assert!(t.later_owner.is_empty());
+    }
+
+    #[test]
+    fn a_guest_question_displaces_an_older_offer() {
+        let guest = "@guest:plow.co";
+        let mut r = read(&[OWNER, AGENT, guest], vec![]);
+        r["event"] = message("$ask", OWNER, 1, "OK", None);
+        r["before"] = json!([
+            message("$offer", AGENT, 3, "Pay Bob?", None),
+            message("$cap", OWNER, 2, "Up to $30", None),
+            message("$guest", guest, 2, "Meet at noon?", None),
+        ]);
+        let t = of(&r);
+        assert!(!t.context[0].role.contains("PROPOSAL"));
+        assert!(t.context[1].pinned && t.context[2].pinned);
     }
 
     /// A texted "yes please" in no thread is read with the agent's proposal
@@ -812,7 +822,7 @@ pub(super) mod tests {
             shown,
             [
                 (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
+                    "THIS AGENT, BEFORE THE CITED MESSAGE, PROPOSAL",
                     "Reply here and I'll order 1 large pepperoni + 1 large veggie to Room 3M."
                 ),
                 ("THIS AGENT", "On it: ordering now."),
