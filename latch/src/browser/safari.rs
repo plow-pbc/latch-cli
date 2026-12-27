@@ -336,12 +336,12 @@ impl Driver for Safari {
         Ok((0.0, 0.0))
     }
 
-    fn pace_input(&mut self, keys: bool) -> Result<Option<String>, Failure> {
+    fn pace_input(&mut self, keys: bool) -> Result<bool, Failure> {
         self.act(false)?;
         if keys {
             self.safari("raise", Value::Null)?;
         }
-        self.document().map(Some)
+        Ok(true)
     }
 
     /// Presses the element at the point, focused first as a click would;
@@ -504,11 +504,13 @@ impl Safari {
         if !same(&window, &self.ax) {
             return Err(stopped("another window has focus"));
         }
-        let page = find_web_area(&self.ax).ok_or_else(|| stopped("no web area"))?;
+        let page = find_web_area(&self.ax).ok_or_else(|| stopped("couldn't find the page"))?;
         let focused = ax_attribute(&app, "AXFocusedUIElement")
             .ok_or_else(|| stopped("no focused element"))?;
         if !in_page(&focused, &page) {
-            return Err(stopped("cannot place the focused element in the page"));
+            return Err(stopped(
+                "couldn't confirm the focused element belongs to this page",
+            ));
         }
         for down in [true, false] {
             // SAFETY: a new event, owned by `post`; the text is `len` UTF-16 units.

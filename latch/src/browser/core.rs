@@ -924,13 +924,11 @@ impl<D: Driver> Core<D> {
     }
 
     fn prepare_input(&mut self, frame: &Frame, keys: bool) -> Result<bool, Failure> {
-        let Some(document) = self.driver.pace_input(keys)? else {
-            return Ok(false);
-        };
-        if document != frame.document {
-            return Err(stale());
+        let paced = self.driver.pace_input(keys)?;
+        if paced {
+            self.check_document(frame)?;
         }
-        Ok(true)
+        Ok(paced)
     }
 
     /// One input on the element at `position` in `snapshot`.
@@ -1124,9 +1122,23 @@ impl<D: Driver> Core<D> {
         let focused = self
             .driver
             .run(frame, &format!("__latch.focus({snapshot:?}, {index})"))?;
-        // A focus handler can navigate, too.
+        // A focus handler can navigate or queue a move to another control.
         if paced {
             self.check_document(frame)?;
+            if focused == true {
+                let held = self
+                    .driver
+                    .run(frame, &format!("__latch.hasFocus({snapshot:?}, {index})"))?;
+                if held.is_null() {
+                    return Err(stale());
+                }
+                if held != true {
+                    return Err(Failure::new(
+                        code::not_focused,
+                        "focus moved away from the target; no key was sent".into(),
+                    ));
+                }
+            }
         }
         if focused.is_null() {
             return Err(stale());
@@ -1688,6 +1700,7 @@ mod tests {
         after_delay: Option<String>,
         clicked: bool,
         focused: bool,
+        redirect: bool,
         after_focus: Option<String>,
         secret: bool,
         events: Vec<Event>,
@@ -1736,7 +1749,11 @@ mod tests {
             Ok(vec![Frame {
                 id: "F0".into(),
                 parent: None,
-                document: self.after_focus.take().unwrap(),
+                document: self
+                    .after_delay
+                    .take()
+                    .or_else(|| self.after_focus.take())
+                    .unwrap(),
             }])
         }
         fn run(&mut self, _: &Frame, script: &str) -> Result<Value, Failure> {
@@ -1755,9 +1772,10 @@ mod tests {
             Ok(match call {
                 "__latch.locate" => json!({"x": 10, "y": 10, "kind": "text"}),
                 "__latch.focus" => {
-                    self.focused = true;
+                    self.focused = !self.redirect;
                     json!(true)
                 }
+                "__latch.hasFocus" => json!(self.focused),
                 "__latch.typedInto" => json!({"focused": true, "value": ""}),
                 "__latch.setText" => {
                     let args: Vec<Value> = serde_json::from_str(&format!(
@@ -1790,11 +1808,11 @@ mod tests {
         fn frame_offset(&mut self, _: &Frame) -> Result<(f64, f64), Failure> {
             Ok((0.0, 0.0))
         }
-        fn pace_input(&mut self, _: bool) -> Result<Option<String>, Failure> {
+        fn pace_input(&mut self, _: bool) -> Result<bool, Failure> {
             if self.after_delay.is_some() {
                 self.focused = false;
             }
-            Ok(self.after_delay.take())
+            Ok(self.after_delay.is_some())
         }
         fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
             assert!(self.typed.is_some());
@@ -1948,21 +1966,19 @@ mod tests {
     }
 
     #[test]
-    fn press_focuses_the_target_after_the_input_delay() {
-        let mut core = field_snapshot();
-        core.driver.after_delay = Some("D".into());
-        core.driver.after_focus = Some("D".into());
-        core.dispatch(Action::Press, "s1", 0, Some("Enter"))
-            .unwrap();
-    }
-
-    #[test]
-    fn a_focus_handler_cannot_redirect_a_paced_key() {
-        let mut core = field_snapshot();
-        core.driver.after_delay = Some("D".into());
-        core.driver.after_focus = Some("other".into());
-        let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"));
-        assert_eq!(result.unwrap_err().code, "stale_snapshot");
+    fn paced_press_checks_the_document_and_target_after_focus() {
+        for (document, redirect, expected) in [
+            ("D", false, None),
+            ("other", false, Some("stale_snapshot")),
+            ("D", true, Some("not_focused")),
+        ] {
+            let mut core = field_snapshot();
+            core.driver.after_delay = Some("D".into());
+            core.driver.after_focus = Some(document.into());
+            core.driver.redirect = redirect;
+            let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"));
+            assert_eq!(result.err().map(|e| e.code).as_deref(), expected);
+        }
     }
 
     #[test]

@@ -975,7 +975,11 @@
       const el = element(snap, index);
       if (!el) return null;
       el.focus();
-      return el.getRootNode().activeElement === el;
+      return focused(el);
+    },
+    hasFocus: (snap, index) => {
+      const el = element(snap, index);
+      return el && focused(el);
     },
     // Sets a text field's value as input from the page's own scripts
     // would, without the focus, and answers what it then holds.
