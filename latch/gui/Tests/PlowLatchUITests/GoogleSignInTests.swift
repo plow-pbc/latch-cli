@@ -81,19 +81,14 @@ struct GoogleSignInTests {
     /// Connect opens latch's first link and waits; a renewed link replaces
     /// it for "open again" without opening a second page; latch's result
     /// is Google on, with no enable of the app's own.
-    /// Every connected account needs signing in again. The screen offers
-    /// latch's sign-in, never a Try again that repeats a refused enable:
-    /// - a first run tries the enable, is refused, and lists the accounts
-    ///   with Sign In Again…;
-    /// - Set up again with Google off here shows a new install's card and
-    ///   tries nothing until the press;
-    /// - Set up again with Google still on here is the first run's case.
-    @Test(arguments: [
-        (false, false, ["google"], true),
-        (true, false, [String](), false),
-        (true, true, ["google"], true),
-    ])
-    func signingInAgainOffersSignInAgain(rerun: Bool, onHere: Bool, tried: [String], listed: Bool) async {
+    /// Every connected account needs signing in again. Nothing turns on
+    /// unasked (latch would save the refusal as Google off here); the press
+    /// runs latch's sign-in:
+    /// - a first run, or Set up again with Google still on here, lists the
+    ///   accounts with Sign In Again…, and still does on coming back;
+    /// - Set up again with Google off here shows a new install's card.
+    @Test(arguments: [(false, false, true), (true, false, false), (true, true, true)])
+    func signingInAgainOffersSignInAgain(rerun: Bool, onHere: Bool, listed: Bool) async {
         let client = SignInClient()
         let account = "testuser@plow.test"
         client.google = onHere
@@ -102,10 +97,13 @@ struct GoogleSignInTests {
         client.enableRefusal = LatchFailure(code: "google_needs_sign_in", message: "Google needs the owner to sign in again with testuser@plow.test.")
         let (app, _, _) = app(client)
         let flow = app.stage(.access, progress: Progress(rerun: rerun))
-        await flow.checkGoogle()
-        #expect(flow.google == .notConnected)
-        #expect(client.enabled == tried)
-        #expect(flow.googleAccounts.signsInAgain(account) == listed && flow.googleAccounts.accounts.isEmpty == !listed)
+        for _ in 0..<2 {
+            await flow.checkGoogle()
+            #expect(flow.google == .notConnected && client.enabled.isEmpty)
+            #expect(flow.googleAccounts.signsInAgain(account) == listed)
+            // The button reads Sign In Again… for the listed accounts.
+            #expect(flow.googleAccounts.noneWorks == listed && !flow.googleAccounts.addsAccount)
+        }
         flow.connectGoogle()
         #expect(flow.google == .waiting)
         await waitUntil { client.events != nil }
@@ -113,7 +111,7 @@ struct GoogleSignInTests {
         client.events?.yield(.enabled(GoogleEnabled(accounts: [account])))
         client.events?.finish()
         await waitUntil { flow.google == .connected }
-        #expect(client.enabled == tried)
+        #expect(client.enabled.isEmpty)
         #expect(flow.googleAccounts.accounts == [account])
     }
 

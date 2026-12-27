@@ -519,7 +519,10 @@ final class Onboarding {
         if step.state == "done" { return .connected }
         // While latch waits for a sign-in, turning Google on is its to do.
         if google == .waiting { return .waiting }
-        guard !accounts.accounts.isEmpty else { return .notConnected }
+        // Only a working account turns on unasked: latch would save a refused
+        // enable as Google turned off here. With none, the card offers the
+        // sign-in.
+        guard accounts.addsAccount else { return .notConnected }
         // Turning Google on is this screen's alone: not once it was left.
         guard !Task.isCancelled, self.step == .access else { return nil }
         do {
