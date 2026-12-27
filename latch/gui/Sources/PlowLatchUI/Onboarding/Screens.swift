@@ -487,7 +487,7 @@ struct GrantAccessView: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text(why).foregroundStyle(Brand.clay).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("Try again") { flow.recheckGoogle() }.buttonStyle(.link).foregroundStyle(Brand.volt)
+            Button("Try Again") { flow.recheckGoogle() }.buttonStyle(.link).foregroundStyle(Brand.volt)
         }
         .font(.system(size: 12))
     }
@@ -566,7 +566,7 @@ struct GrantAccessView: View {
                 Text(flow.app.status?.thisMachine.hosting.running == true ? "Plow couldn’t restart." : "Plow is stopped. It couldn’t start again.")
                 ErrorText(error: error, titled: true).foregroundStyle(Brand.clay)
             }
-            followUp(nil, flow.restarting ? "Restarting…" : "Try again") { Task { await flow.restartLatch() } }
+            followUp(nil, flow.restarting ? "Restarting…" : "Try Again") { Task { await flow.restartLatch() } }
                 .disabled(flow.restarting)
         } else if flow.backgroundHostNeedsRestart {
             followUp("Turn on access, then restart Plow to apply it.", flow.restarting ? "Restarting…" : "Restart Plow") {
