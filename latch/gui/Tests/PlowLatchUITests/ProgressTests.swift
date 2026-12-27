@@ -702,43 +702,62 @@ struct ClosingTests {
         #expect(client.enabled == ["messages", "contacts"])
     }
 
-    /// Set up again with Messages and Contacts turned off here, Full Disk
-    /// Access still granted: arriving turns nothing on, and the card is a new
-    /// install's before access is granted. Grant access turns them on, with
-    /// no trip to System Settings. Only the one turned off is asked.
-    @Test(arguments: [[String](), ["messages"]])
+    /// Set up again, Full Disk Access still granted: arriving turns on
+    /// nothing turned off here, and the card never says access is off while
+    /// a connector is on.
+    /// - Both off: a new install's card before the grant; Grant access turns
+    ///   them on, opening neither System Settings nor its helper.
+    /// - Contacts off: Enabled, as Messages is; Contacts stays off.
+    /// - Both on: Enabled.
+    @Test(arguments: [[String](), ["messages"], ["messages", "contacts"]])
     func settingUpAgainTurnsOnAccessOnlyOnThePress(stillOn: [String]) async {
         let client = ScriptedClient { _ in nil }
         client.access = "granted"
         client.connectorsOn = stillOn
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         app.open = { Issue.record("opened \($0)") }
-        // System Settings and its drag helper: neither may open.
         var helped: [URL] = []
         app.guideGrant = { helped.append($0); return FakeGuide() }
         let flow = app.stage(.access, progress: Progress(rerun: true))
         await flow.accessAppeared()
-        try? await Task.sleep(for: .milliseconds(50))
-        #expect(client.enabled.isEmpty && flow.accessTask == nil)
-        #expect(!flow.accessGranted && !flow.accessOn && flow.messagesStatus == "Not enabled")
-        flow.requestAccess()
-        // The press's task ends reading Full Disk Access again.
         await flow.accessTask?.value
-        #expect(client.enabled == ["messages", "contacts"].filter { !stillOn.contains($0) })
-        #expect(flow.accessGranted && flow.accessOn && flow.messagesStatus == "Enabled")
+        #expect(client.enabled.isEmpty && flow.accessGranted)
+        guard stillOn.isEmpty else {
+            #expect(flow.accessOn && flow.accessShownGranted && flow.messagesStatus == "Enabled")
+            return
+        }
+        #expect(!flow.accessShownGranted && !flow.accessOn && flow.messagesStatus == "Not enabled")
+        flow.requestAccess()
+        await flow.accessTask?.value
+        #expect(client.enabled == ["messages", "contacts"])
+        #expect(flow.accessShownGranted && flow.accessOn && flow.messagesStatus == "Enabled")
         #expect(helped.isEmpty)
     }
 
-    /// Set up again with both still on: they show as on, nothing asked.
-    @Test func settingUpAgainWithAccessOnAsksNothing() async {
-        let client = ScriptedClient { _ in nil }
+    /// Set up again with no address book: Grant access turns Messages on and
+    /// Contacts can't, which latch saves as Contacts off. Coming back to
+    /// Connect keeps that settled outcome.
+    @Test func settingUpAgainWithNoAddressBookKeepsItsOutcomeOnBack() async {
+        let client = ScriptedClient { plugin in
+            guard plugin == "contacts" else { return nil }
+            throw LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac"))
+        }
         client.access = "granted"
-        client.connectorsOn = ["messages", "contacts"]
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
         app.open = { Issue.record("opened \($0)") }
         let flow = app.stage(.access, progress: Progress(rerun: true))
         await flow.accessAppeared()
-        #expect(flow.accessOn && flow.accessGranted && client.enabled.isEmpty)
+        await flow.accessTask?.value
+        flow.requestAccess()
+        await flow.accessTask?.value
+        #expect(flow.accessOn && client.enabled == ["messages", "contacts"])
+        client.connectorsOn = ["messages"]
+        await flow.accessAppeared()
+        await flow.accessTask?.value
+        // Contacts, which the press asked for, is asked again as on a first
+        // run, and still can't turn on; Messages isn't asked again.
+        #expect(flow.accessOn && flow.messagesStatus == "Enabled")
+        #expect(client.enabled == ["messages", "contacts", "contacts"])
     }
 
     /// Full Disk Access granted is all Messages & contacts needs: the card

@@ -475,6 +475,8 @@ package enum SnapshotRunner {
             // Set up again with Messages and Contacts turned off here, Full
             // Disk Access still granted: as 05-grant-access-not-checked.
             ("05-grant-access-rerun-turned-off", .access, Fixtures.stopped, Progress(rerun: true), { await $0.accessAppeared() }),
+            // ... Contacts alone turned off, Messages still on: as Messages is.
+            ("05-grant-access-rerun-contacts-off", .access, Fixtures.stopped, Progress(rerun: true), { await $0.accessAppeared() }),
             ("05-grant-access-waiting", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access"); $0.waitingForAccess = true
             }),
@@ -541,7 +543,7 @@ package enum SnapshotRunner {
 
         for dark in [false, true] {
             for (name, step, status, progress, stage) in states {
-                let app = AppModel(client: FakeLatchClient(status: status, google: Self.google[name], access: Self.access[name]), still: true)
+                let app = AppModel(client: FakeLatchClient(status: status, connectorsOn: Self.connectorsOn[name] ?? [], google: Self.google[name], access: Self.access[name]), still: true)
                 app.stage(status: try Fixtures.decode(status))
                 let flow = app.stage(step, progress: progress)
                 await stage(flow)
@@ -1265,7 +1267,11 @@ package enum SnapshotRunner {
 
     /// What `setup --status` says of Google for each Connect Google still.
     /// Full Disk Access as `--check-access` says it, where a state reads it.
-    private static let access: [String: String] = ["05-grant-access-rerun-turned-off": "granted"]
+    private static let access: [String: String] = [
+        "05-grant-access-rerun-turned-off": "granted", "05-grant-access-rerun-contacts-off": "granted",
+    ]
+    /// Connectors on, where a state reads them.
+    private static let connectorsOn: [String: [String]] = ["05-grant-access-rerun-contacts-off": ["messages"]]
 
     private static let google: [String: String] = [
         "05-grant-google-not-connected": Fixtures.googleNotConnected,

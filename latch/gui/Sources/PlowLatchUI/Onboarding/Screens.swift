@@ -525,11 +525,11 @@ struct GrantAccessView: View {
         } content: {
             if !flow.accessOn {
                 HStack(spacing: 12) {
-                    PhosphorIcon(flow.accessGranted ? .checkCircle : .lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
-                    Text(flow.accessGranted ? "Full Disk Access granted" : "Full Disk Access required").font(Brand.font(13))
+                    PhosphorIcon(flow.accessShownGranted ? .checkCircle : .lock, size: 18).foregroundStyle(Brand.volt).frame(width: 19)
+                    Text(flow.accessShownGranted ? "Full Disk Access granted" : "Full Disk Access required").font(Brand.font(13))
                     Spacer(minLength: 0)
                     // Granted already: the connectors turn on by themselves.
-                    if !asked && !flow.accessGranted {
+                    if !asked && !flow.accessShownGranted {
                         Button("Grant access") { flow.requestAccess() }
                             .buttonStyle(OutlineButtonStyle(filled: true))
                     }
