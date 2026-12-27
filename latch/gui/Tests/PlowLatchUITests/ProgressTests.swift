@@ -702,6 +702,45 @@ struct ClosingTests {
         #expect(client.enabled == ["messages", "contacts"])
     }
 
+    /// Set up again with Messages and Contacts turned off here, Full Disk
+    /// Access still granted: arriving turns nothing on, and the card is a new
+    /// install's before access is granted. Grant access turns them on, with
+    /// no trip to System Settings. Only the one turned off is asked.
+    @Test(arguments: [[String](), ["messages"]])
+    func settingUpAgainTurnsOnAccessOnlyOnThePress(stillOn: [String]) async {
+        let client = ScriptedClient { _ in nil }
+        client.access = "granted"
+        client.connectorsOn = stillOn
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.open = { Issue.record("opened \($0)") }
+        // System Settings and its drag helper: neither may open.
+        var helped: [URL] = []
+        app.guideGrant = { helped.append($0); return FakeGuide() }
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        await flow.accessAppeared()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(client.enabled.isEmpty && flow.accessTask == nil)
+        #expect(!flow.accessGranted && !flow.accessOn && flow.messagesStatus == "Not enabled")
+        flow.requestAccess()
+        // The press's task ends reading Full Disk Access again.
+        await flow.accessTask?.value
+        #expect(client.enabled == ["messages", "contacts"].filter { !stillOn.contains($0) })
+        #expect(flow.accessGranted && flow.accessOn && flow.messagesStatus == "Enabled")
+        #expect(helped.isEmpty)
+    }
+
+    /// Set up again with both still on: they show as on, nothing asked.
+    @Test func settingUpAgainWithAccessOnAsksNothing() async {
+        let client = ScriptedClient { _ in nil }
+        client.access = "granted"
+        client.connectorsOn = ["messages", "contacts"]
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/Users/me/.latch"), still: true)
+        app.open = { Issue.record("opened \($0)") }
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        await flow.accessAppeared()
+        #expect(flow.accessOn && flow.accessGranted && client.enabled.isEmpty)
+    }
+
     /// Full Disk Access granted is all Messages & contacts needs: the card
     /// shows as on even where Contacts can't turn on (no address book), and
     /// leaving Connect with Google on is continuing.

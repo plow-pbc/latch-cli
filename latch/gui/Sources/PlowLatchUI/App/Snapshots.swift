@@ -30,7 +30,11 @@ nonisolated struct FakeLatchClient: LatchClient {
         return try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google))
     }
     func vaultList(host: String?) async throws -> VaultList { try Fixtures.decode(#"{"items":[]}"#) }
-    func setupStatusCheckingAccess() async throws -> SetupStatus { try await setupStatus() }
+    /// What `--check-access` says of Full Disk Access, when it's asked.
+    var access: String?
+    func setupStatusCheckingAccess() async throws -> SetupStatus {
+        try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google, access: access))
+    }
     func enable(_ plugin: String) async throws -> GoogleEnabled? { nil }
     func signInGoogle(addAccount: Bool) -> AsyncThrowingStream<GoogleSignInEvent, Error> { AsyncThrowingStream { _ in } }
     func statusFollow() -> AsyncThrowingStream<LocalStatus, Error> {
@@ -468,6 +472,9 @@ package enum SnapshotRunner {
             ("05-grant-google-tools-missing", .access, Fixtures.stopped, Progress(), { $0.google = .failed(Onboarding.toolsMissing) }),
             ("05-grant-access-not-checked", .access, Fixtures.stopped, Progress(), { _ in }),
             ("05-grant-access-already-granted", .access, Fixtures.stopped, Progress(), { $0.fullDiskAccess = "granted" }),
+            // Set up again with Messages and Contacts turned off here, Full
+            // Disk Access still granted: as 05-grant-access-not-checked.
+            ("05-grant-access-rerun-turned-off", .access, Fixtures.stopped, Progress(rerun: true), { await $0.accessAppeared() }),
             ("05-grant-access-waiting", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access"); $0.waitingForAccess = true
             }),
@@ -534,7 +541,7 @@ package enum SnapshotRunner {
 
         for dark in [false, true] {
             for (name, step, status, progress, stage) in states {
-                let app = AppModel(client: FakeLatchClient(status: status, google: Self.google[name]), still: true)
+                let app = AppModel(client: FakeLatchClient(status: status, google: Self.google[name], access: Self.access[name]), still: true)
                 app.stage(status: try Fixtures.decode(status))
                 let flow = app.stage(step, progress: progress)
                 await stage(flow)
@@ -1257,6 +1264,9 @@ package enum SnapshotRunner {
     private static let narrowSize = CGSize(width: 1040, height: 600)
 
     /// What `setup --status` says of Google for each Connect Google still.
+    /// Full Disk Access as `--check-access` says it, where a state reads it.
+    private static let access: [String: String] = ["05-grant-access-rerun-turned-off": "granted"]
+
     private static let google: [String: String] = [
         "05-grant-google-not-connected": Fixtures.googleNotConnected,
         "05-grant-google-waiting": Fixtures.googleNotConnected,

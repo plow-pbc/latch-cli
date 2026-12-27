@@ -605,9 +605,16 @@ final class Onboarding {
     /// and whether Full Disk Access is granted already. Granted, the
     /// connectors not on yet turn on with no press, as they would once
     /// Grant access saw it land.
+    ///
+    /// Setting up again with one turned off here, as Google: a new
+    /// install's card before access is granted, and nothing turns on until
+    /// Grant access is pressed (with access granted, that turns them on).
     func accessAppeared() async {
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
-        fullDiskAccess = setup.step("messages")?.access
+        let off = progress.rerun && ["messages", "contacts"].contains {
+            setup.step($0)?.state != "done" && setup.step($0)?.enabled == false
+        }
+        fullDiskAccess = off ? nil : setup.step("messages")?.access
         for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
             set(plugin, .done)
         }
