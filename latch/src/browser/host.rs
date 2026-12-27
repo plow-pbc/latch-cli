@@ -934,6 +934,13 @@ async fn answer(
         let settings = super::egress::host_settings(&browsers.state_dir)?;
         off_web(&settings, url, entry.runtime.ready["engine"].as_str()).await?;
     }
+    // Later gate checks can fail after a click. Only mark checks before execution.
+    let before_execution = |mut failure: Failure| {
+        if command == "do" {
+            failure.details["plan_started"] = json!(false);
+        }
+        failure
+    };
     if command != "close" {
         let destination = match command {
             "goto" | "tab" => args["url"].as_str(),
@@ -941,7 +948,8 @@ async fn answer(
         };
         entry
             .check_safari(browsers, caller.gate, destination, audit)
-            .await?;
+            .await
+            .map_err(before_execution)?;
     }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
@@ -958,9 +966,12 @@ async fn answer(
         if let judged::Action::BrowserPlan { page, .. } = &action {
             entry
                 .check_safari(browsers, Some(gate), Some(&page.url), audit)
-                .await?;
+                .await
+                .map_err(before_execution)?;
         }
-        judged::judge(Some(gate), action, &entry.filled(), audit).await?;
+        judged::judge(Some(gate), action, &entry.filled(), audit)
+            .await
+            .map_err(before_execution)?;
     }
     let result = match command {
         "close" => browsers.close(name, key).await.map(|closed| (closed, None)),
@@ -988,7 +999,11 @@ async fn answer(
         };
         entry
             .check_read(browsers, caller.gate, answer, audit)
-            .await?;
+            .await
+            .map_err(|failure| match (command, answer["trail"].as_array()) {
+                ("do", Some(trail)) => super::steps::destination_error(failure, trail, audit),
+                _ => failure,
+            })?;
     }
     if result.is_ok() {
         last_site(&entry, audit);

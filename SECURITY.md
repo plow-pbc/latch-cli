@@ -33,7 +33,8 @@ model up.
   clearly sends the owner's data somewhere unrelated to the work, has
   nothing to do with the owner's request, or falls under the host's
   deny-only device rule. With no usable citation, only the first and last
-  are asked.
+  are asked. A cited browser plan, state-changing step, `eval` script or confirmation
+  requires readable owner history or the host refuses it.
 - **It fails closed.** If the gatekeeper can't judge, nothing runs.
 - **The host reads citations itself.** It checks the owner's message in a
   chat shared with the agent. For a relay, it verifies the configured chief

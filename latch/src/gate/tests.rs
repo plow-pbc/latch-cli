@@ -448,6 +448,30 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
     assert_eq!(reason(&host.agent(None, leak).await), "exfiltration");
 }
 
+#[tokio::test]
+async fn cited_browser_steps_need_readable_owner_history() {
+    for kind in ["browser_plan", "confirmed_step", "run_script"] {
+        let action = json!({"kind": kind, "page": {"url": "https://shop.example"}});
+        let mut private = asked("Buy it");
+        private.shared = false;
+        private.sender_is_owner = false;
+        for (why, read) in [
+            ("not_shared", Ok(Some(private))),
+            ("thread_unreadable", Err("timeout".into())),
+        ] {
+            let host = host(Judge::new(by_words), read);
+            let result = host.agent(Some(CITED), action.clone()).await;
+            assert_eq!(reason(&result), "intent_required");
+            assert_eq!(result.gate["chat"], why);
+            let refusal = result.verdict.unwrap_err();
+            assert_eq!(refusal.details["chat"], "intent_not_found");
+            assert_eq!(host.judge.calls(), 0);
+            assert!(host.agent(None, action.clone()).await.verdict.is_ok());
+            assert_eq!(host.judge.calls(), 1);
+        }
+    }
+}
+
 fn safari_action(url: Option<&str>, starts_session: bool) -> Value {
     let mut action = json!({"kind":"open_safari","owners_signed_in_browser":true,
         "starts_session":starts_session,"keeps_display_awake_even_on_battery":true});

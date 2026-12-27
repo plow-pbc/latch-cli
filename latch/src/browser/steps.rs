@@ -475,6 +475,7 @@ pub async fn run(
     let mut end = json!({"t": "end", "status": status});
     if let Some((step, failure)) = &stop {
         end["stop"] = stopped_at(*step, failure, &run.model);
+        run.audit.insert("stop".into(), end["stop"].clone());
     }
     let journaled = run.journal.write(end);
     browsers.running(&running, false);
@@ -524,7 +525,7 @@ pub async fn run(
     if judged::safari_refused(audit)
         && let Some((_, failure)) = stop
     {
-        return Err(failure);
+        return Err(destination_error(failure, &trail, audit));
     }
     let page = if untouched {
         call(entry, json!({"op": "page"}), audit)
@@ -567,7 +568,6 @@ pub async fn run(
         return Ok(out);
     };
     rebase(&mut failure.details, &page);
-    audit.insert("stop".into(), stopped_at(step, &failure, &model));
     let mut shown = json!({"step": step, "code": failure.code, "message": failure.message});
     for (key, value) in failure.details.as_object().into_iter().flatten() {
         shown[key] = value.clone();
@@ -583,6 +583,44 @@ pub async fn run(
     out["stop"] = shown;
     failure.details = out;
     Err(failure)
+}
+
+/// A destination check can fail after a click or during the final read.
+/// Keep the outcomes without disclosing the refused page or its screenshots.
+pub(super) fn destination_error(
+    mut failure: Failure,
+    trail: &[Value],
+    audit: &Map<String, Value>,
+) -> Failure {
+    let what = if trail.iter().any(|a| a["result"] == "dispatched") {
+        "were"
+    } else if trail.iter().any(|a| a["result"] == "unknown") {
+        "may have been"
+    } else {
+        return failure;
+    };
+    failure.message = format!(
+        "Actions {what} sent before the Safari destination check failed. {}",
+        failure.message
+    );
+    let guidance = match failure.exit {
+        Exit::Denied => failure.next.take().unwrap_or_default(),
+        _ => "Do not repeat completed actions.".into(),
+    };
+    failure.next = Some(format!("Check what happened before resending. {guidance}").into());
+    failure.details["steps"] = audit["step_outcomes"].clone();
+    failure.details["trail"] = trail
+        .iter()
+        .map(|a| {
+            json!({
+                "step":a["step"], "action":a["action"], "op":a["op"], "result":a["result"]
+            })
+        })
+        .collect();
+    if let Some(stop) = audit.get("stop") {
+        failure.details["stop"] = stop.clone();
+    }
+    failure
 }
 
 /// A screenshot of the page now, kept with request `request` as shot

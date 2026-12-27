@@ -200,7 +200,8 @@ there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
 reaction, not all readable, or the host maps the agent to no Swarm account
 (`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
-agent's line. The audit's `gate.chat` says which. A later “stop”
+agent's line. A judged browser plan, state-changing step, `eval` script or confirmation
+with an unusable citation is refused outright. The audit's `gate.chat` says which. A later “stop”
 therefore counts only in the chat the agent cites, read by the host: it
 has no effect on an uncited call, a citation of another chat, a citation
 the host can't use, or a read, which is never judged. Latch has no
@@ -226,11 +227,11 @@ without a model call.
 - **Fresh every time.** Your messages and the device rule are read again
   at every judgment, so a “stop” or a rule change counts from the next call.
 - **Every refusal says what to do next** in its `next` field.
-- **It fails closed.** If the host can't judge, the action doesn't run. That
+- **It fails closed.** A failed check stops further actions. That
   happens when Plow or the model can't be reached, the request is too
   large, or the host's Plow account is out of credits. The answer is
-  `gatekeeper_unavailable`, exit 3. Earlier steps of a browser plan may
-  already have run, so read its `steps` before retrying. With only the
+  `gatekeeper_unavailable`, exit 3. Even the stopped step of a browser plan may
+  have acted. Check `steps` and `trail` before retrying. With only the
   model down, `rules` and `vault` still work.
 - **The judge is a model, not a guarantee.** To refuse `exec` without
   asking it, use `--deny-exec`.

@@ -25,7 +25,8 @@
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
 //! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
-//! Safari or a new site in it require the owner's request.
+//! Safari or a new site in it require the owner's request. Browser plans
+//! and confirmations with a citation require its readable history.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -430,30 +431,40 @@ impl Gatekeeper {
         }
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
-        // Plow answers alike for a chat off the agent's line and one that
-        // doesn't exist, and so does the agent's refusal; the audit tells.
-        let plow = cited
-            .and_then(IntentRef::parse)
-            .is_some_and(|i| i.is_plow());
-        let told = unread.map(|unread| match unread {
-            "not_shared" if plow => "intent_not_found",
-            _ => unread,
+        // Do not tell a caller outside a room whether a message exists.
+        let plow = || {
+            cited
+                .and_then(IntentRef::parse)
+                .is_some_and(|i| i.is_plow())
+        };
+        let told = unread.map(|reason| match reason {
+            "not_shared" => "intent_not_found",
+            "thread_unreadable" if !plow() => "intent_not_found",
+            _ => reason,
         });
-        let safari = shown["kind"] == "open_safari";
-        if unread.is_some() && (safari || shown["operation"] == "vault.create") {
-            let message = if safari {
-                "Safari needs the owner's request."
-            } else {
-                CREATE_UNASKED
+        if unread.is_some() {
+            let required = match shown["kind"].as_str() {
+                Some("open_safari") => Some((
+                    "Safari needs the owner's request.",
+                    Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
+                )),
+                Some("browser_plan" | "confirmed_step" | "run_script") if cited.is_some() => {
+                    Some((
+                        "The host could not verify the cited browser request and later owner messages.",
+                        Some("Stop. Check the citation and the host's access before continuing."),
+                    ))
+                }
+                _ if shown["operation"] == "vault.create" => Some((CREATE_UNASKED, None)),
+                _ => None,
             };
-            let mut failure = denied("intent_required", message.into());
-            if safari {
-                failure.next = Some(
-                    "Open Safari with --intent CHAT/MESSAGE citing the owner's request.".into(),
-                );
+            if let Some((message, next)) = required {
+                let mut failure = denied("intent_required", message.into());
+                if let Some(next) = next {
+                    failure.next = Some(next.into());
+                }
+                failure.details["chat"] = json!(told);
+                return Err(failure);
             }
-            failure.details["chat"] = json!(told);
-            return Err(failure);
         }
         let chat = chat.ok();
         if let Some(thread) = &chat {
@@ -725,7 +736,7 @@ fn denied(reason: &str, message: String) -> Failure {
 fn unavailable(reason: &str, why: &str) -> Failure {
     let mut failure = Failure::new(
         code::gatekeeper_unavailable,
-        format!("The gatekeeper could not judge this, so it did not run: {why}."),
+        format!("The gatekeeper could not judge this: {why}."),
     );
     failure.details = json!({"reason": reason});
     failure.next = Some(next_step(reason).into());

@@ -1231,9 +1231,9 @@ pub enum AgentsAction {
     /// Map an agent to its Swarm account, on a host
     ///
     /// The host's gatekeeper reads an agent's Swarm --intent as that
-    /// account, from any room it shares with you; an unmapped agent's Swarm
-    /// citations are judged without the conversation. A Plow citation needs
-    /// no mapping.
+    /// account, from any room it shares with you. Without a mapping,
+    /// a cited browser plan, state-changing step or confirmation is refused.
+    /// A Plow citation needs no mapping.
     /// AGENT is its name, the peer name of the latch it calls from, or its
     /// uid; SWARM_ID is like @name:server
     Map {

@@ -122,7 +122,7 @@ nonisolated struct AuditRecord: Decodable, Equatable, Identifiable {
             "allow": "Allowed",
             "not_covered": "Not what you asked for",
             "denied_by_rule": "Your device rule denies it",
-            "intent_required": "Cited no message of yours",
+            "intent_required": "Could not verify your request",
             "bad_intent": "Invalid message reference",
             "intent_not_found": "Cited message not found",
             "intent_not_owner": "Cited message isn't yours",

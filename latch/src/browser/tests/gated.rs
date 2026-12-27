@@ -95,7 +95,7 @@ struct Judge {
     answers: Mutex<Answers>,
     shown: Mutex<Vec<Value>>,
     /// The model fails every call.
-    down: std::sync::atomic::AtomicBool,
+    down: Arc<std::sync::atomic::AtomicBool>,
     /// Milliseconds each answer takes.
     slow: std::sync::atomic::AtomicU64,
     /// While set, every answer waits.
@@ -427,6 +427,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // A refused plan clicks nothing: the report is never fetched.
     let plan = host.agent("do", &id, two_clicks(&link), None).await;
     refused(&plan, "unconnected");
+    assert_eq!(plan.0.as_ref().unwrap_err().details["plan_started"], false);
     let shown = judge.last_action();
     assert_eq!(shown["kind"], "browser_plan");
     // Each ref with the role and name the session's reading gave it.
@@ -1965,12 +1966,60 @@ async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
         let id = safari_session(&host).await;
         let result = host.agent(command, &id, args, None).await;
         refused(&result, "unconnected");
+        let failure = result.0.unwrap_err();
+        assert!(failure.details.get("plan_started").is_none());
         let checks = &result.1["judgments"];
         assert_eq!(checks.as_array().unwrap().len(), 2);
         assert_eq!(checks[0]["judged"]["kind"], kind);
         assert_eq!(checks[0]["gate"]["verdict"], "allow");
         assert_eq!(checks[1]["judged"]["url"], "https://bank.example");
         assert_eq!(checks[1]["gate"], result.1["gate"]);
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_reports_the_click_when_the_destination_check_fails() {
+    // e2 redirects immediately, e3 during the final read, and e4 times out there.
+    for (click, code) in [
+        ("click e4", "engine_error"),
+        ("click e3", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_denied"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|_| COVERED);
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        crate::gate::rules::Store::new(dir.path())
+            .set_deny("Never pay.", None)
+            .unwrap();
+        let down = judge.down.clone();
+        judge.answer(move |state| {
+            if state["proposed_action"]["url"] == "https://pay.example" {
+                if code == "gatekeeper_denied" {
+                    return [0.9, 0.02, 0.99];
+                }
+                down.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            COVERED
+        });
+        let err = host.agent("do", &id, act(click), None).await.0.unwrap_err();
+        assert_eq!(err.code, code, "{err:?}");
+        assert_eq!(err.details["trail"][0]["result"], "dispatched", "{err:?}");
+        assert_eq!(err.details["steps"][0]["step"], 1);
+        assert_eq!(err.details["stop"].is_object(), click == "click e2");
+        assert!(err.message.contains("sent"));
+        let next = err.next.unwrap();
+        assert!(next.contains("before resending"));
+        if code == "gatekeeper_denied" {
+            assert!(next.contains("Don't retry"));
+        }
+        if code == "gatekeeper_unavailable" {
+            assert!(err.message.contains("model is down"), "{}", err.message);
+            assert!(!err.message.contains("did not run"));
+        }
+        assert!(!err.details.to_string().contains("pay.example"));
         host.look("close", &id, json!({})).await;
     }
 }
@@ -2007,8 +2056,9 @@ async fn safari_checks_the_page_after_a_click() {
             assert_eq!(judge.judged(), 1);
         }
     }
-    let denied = observe().await;
+    let denied = host.agent("do", id, two_clicks("e1"), None).await;
     refused(&denied, "unconnected");
+    assert_eq!(denied.0.unwrap_err().details["plan_started"], false);
     assert_eq!(denied.1["gate"]["cited"], fake::CITED);
     assert_eq!(judge.last_action()["url"], "https://pay.example");
     judge.answer(|_| COVERED);
