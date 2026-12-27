@@ -254,7 +254,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
 
     func setupStatus() async throws -> SetupStatus {
         let (on, accounts) = connectors.state.withLock { (Array($0.on), $0.accounts) }
-        let google = spec.connectors > 0 ? Fixtures.googleConnected(accounts) : nil
+        let google = spec.connectors > 0 ? Fixtures.googleConnected(accounts, on: on.contains("google")) : nil
         return try await read(Fixtures.setup(on: spec.connectors > 0 ? on : [], google: google,
                                              host: #"{"step":"host","state":"done","reason":"latch is running.","args":null}"#))
     }
