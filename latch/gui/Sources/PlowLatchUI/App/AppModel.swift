@@ -1516,7 +1516,7 @@ final class AppModel {
     }
 
     /// Starts this Mac's host the way `setup --status` says (with the last
-    /// serve's flags when there were any), or `setup` when already read.
+    /// serve's flags when there were any).
     /// Nothing to do when it isn't needed. A host latch says can't start
     /// now throws, with latch's reason as detail.
     func startHost() async throws {
