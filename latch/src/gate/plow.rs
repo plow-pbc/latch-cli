@@ -204,7 +204,8 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
                 Participant::Member { role: Role::Owner, uid, .. }
                     if !uid.is_empty() && Some(uid) == represents_participant_uid.as_ref())
         }),
-        _ => true,
+        Sender::Agent { .. } => true,
+        sender => is_owner(sender),
     };
     let proposal = match &cited.reply_to {
         Some(_) => targets

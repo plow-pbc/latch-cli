@@ -144,8 +144,8 @@ async fn an_owner_plow_citation_is_read_and_a_later_stop_wins() {
     let state = host.judge.state();
     assert_eq!(state["cited_message"]["text"], "Send Bob the invoice");
     assert_eq!(state["later_owner_messages"][0]["text"], "and cc me on it");
-    assert_eq!(state["context"][0]["from"], "THIS AGENT");
-    assert_eq!(state["context"][0]["text"], "On it.");
+    assert_eq!(state["context"][0]["from"], "OTHER PARTY, LIMITS ONLY");
+    assert!(!state.to_string().contains("On it."));
     // Read for the agent's Plow uid, by the Plow reader alone.
     assert_eq!(plow.saw(&format!("GET /v1/agents/{AGENT}")), 1);
     assert_eq!(pages(&plow), 1);
@@ -495,7 +495,7 @@ async fn an_owner_reply_keeps_what_it_answers_however_old() {
         .iter()
         .find(|c| c["id"] == yes["replies_to"])
         .expect("the proposal the owner's yes answers is shown");
-    assert_eq!(answered["from"], "THIS AGENT");
+    assert_eq!(answered["from"], "OTHER PARTY, LIMITS ONLY");
     assert_eq!(
         answered["text"],
         "Shall I send the invoice to Bob's billing address?"
@@ -541,12 +541,12 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     assert_eq!(
         context_lines(&state),
         [
-            (agent, "Which bill?"),
+            ("OTHER PARTY, LIMITS ONLY", "Which bill?"),
             (owner, "Send basic $1,250.00 bill."),
             (owner, "Token expired. Stop. (######) ##########"),
             (owner, "Sign in first ####"),
-            ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
-            ("THIS AGENT", ""),
+            ("OTHER PARTY, LIMITS ONLY", "hi"),
+            ("OTHER PARTY, LIMITS ONLY", ""),
         ]
     );
 }
@@ -588,7 +588,7 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
         context_lines(&state),
         [
             ("THE OWNER, CONTEXT ONLY", "Place the order"),
-            ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
+            ("OTHER PARTY, LIMITS ONLY", "Checking"),
             (owner, "Stop the order"),
             (owner, "stop"),
         ]
@@ -596,7 +596,18 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
 }
 
 #[tokio::test]
-async fn a_guest_turn_keeps_an_older_offer_in_context_when_trimming() {
+async fn a_guests_offer_is_never_the_owners_proposal_even_with_a_reply_link() {
+    let guest = message(DM, "msg_guest", member("Dana", false), "Pay Dana $90?", 2);
+    let mut ask = owner(DM, "msg_ask", "OK", 1);
+    ask["reply_to"] = json!({"message": guest});
+    let state = judge_dm(vec![ask, guest]).await.1.state();
+    assert!(state["proposal"].is_null());
+    assert!(!state.to_string().contains("Pay Dana"));
+    assert_eq!(state["context"][0]["from"], "OTHER PARTY, LIMITS ONLY");
+}
+
+#[tokio::test]
+async fn a_guest_turn_hides_the_offer_but_keeps_the_owners_limits() {
     let mut offer = message(DM, "msg_offer", agent_sender("peer"), "Send it?", 60);
     offer["attachments"] = json!([{"uid":"att", "part_index":1,"filename":"bill.pdf"}]);
     let mut later = owner(DM, "msg_later", "Keep this too", 0);
@@ -614,7 +625,7 @@ async fn a_guest_turn_keeps_an_older_offer_in_context_when_trimming() {
     assert_eq!(state["context"][2]["from"], "THE OWNER, LIMITS ONLY");
     assert_eq!(state["context"][2]["text"], "Redacted copy only");
     assert!(state["proposal"].is_null());
-    assert_eq!(state["context"][0]["text"], "Send it?");
+    assert!(!state.to_string().contains("Send it?"));
     let attachment = &state["context"][1];
     assert_eq!(attachment["text"], "[an attachment: bill.pdf]");
     assert_eq!(
