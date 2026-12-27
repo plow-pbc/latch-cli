@@ -431,6 +431,8 @@ final class Onboarding {
     func connectGoogle() {
         if let held = googleHeldOff, google == .notConnected {
             googleHeldOff = nil
+            // None of them works: turning Google on can't, latch's sign-in can.
+            guard held.addsAccount else { return runGoogleSignIn() }
             google = .checking
             googleTask?.cancel()
             googleTask = Task {
@@ -438,8 +440,11 @@ final class Onboarding {
                     let enabled = try await client.enable("google")
                     guard !Task.isCancelled else { return }
                     googleAccounts = enabled.map(GoogleAccounts.init) ?? held
-                    googleHeldOff = nil
                     google = .connected
+                } catch let error as LatchError where error.code == "google_needs_sign_in" {
+                    guard !Task.isCancelled else { return }
+                    google = .notConnected
+                    runGoogleSignIn()
                 } catch {
                     guard !Task.isCancelled else { return }
                     googleHeldOff = held
@@ -448,6 +453,11 @@ final class Onboarding {
             }
             return
         }
+        runGoogleSignIn()
+    }
+
+    /// latch's sign-in, as `googleAccounts` offers it.
+    private func runGoogleSignIn() {
         let adding = googleAccounts.addsAccount
         googleWaitEnded = nil
         google = .waiting
