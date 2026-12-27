@@ -271,8 +271,9 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
     private(set) var stopped = 0
     /// The setup steps run, as `setup --status` gave them.
     private(set) var performed: [[String]] = []
-    /// Connectors `setup --status` says are on.
+    /// Connectors `setup --status` says are on, and whose setup failed.
     var connectorsOn: [String] = []
+    var connectorsBlocked: [String] = []
     /// Names `login --events --name` was given.
     private(set) var loginNames: [String?] = []
     /// Whether each login was given `--replace`.
@@ -338,7 +339,7 @@ final class ScriptedClient: LatchClient, @unchecked Sendable {
     /// What `--check-access` says of Full Disk Access.
     var access: String?
     func setupStatusCheckingAccess() async throws -> SetupStatus {
-        try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google, access: access))
+        try Fixtures.decode(Fixtures.setup(on: connectorsOn, blocked: connectorsBlocked, google: google, access: access))
     }
     func rulesShow(host: String?) async throws -> RulesShow { try Fixtures.decode(#"{"agents":{},"device_rule":null}"#) }
     /// The device rules `rules set` was asked to save.
@@ -780,11 +781,15 @@ struct ClosingTests {
     }
 
     /// Set up again with no address book: Grant access turns Messages on and
-    /// Contacts can't, which latch saves as Contacts off. Coming back to
-    /// Connect keeps that settled outcome.
-    @Test func settingUpAgainWithNoAddressBookKeepsItsOutcomeOnBack() async {
+    /// Contacts can't, which latch saves as needing setup (`blocked`).
+    /// Coming back to Connect keeps that outcome, asking Contacts again.
+    /// Turned off through the CLI meanwhile (`needed`), Contacts is held off
+    /// instead: not asked again, even once an address book exists.
+    @Test(arguments: [false, true])
+    func settingUpAgainWithNoAddressBookKeepsItsOutcomeOnBack(turnedOff: Bool) async {
+        let addressBook = Mutex(false)
         let client = ScriptedClient { plugin in
-            guard plugin == "contacts" else { return nil }
+            guard plugin == "contacts", !addressBook.withLock({ $0 }) else { return nil }
             throw LatchError.failed(LatchFailure(code: "contacts_unavailable", message: "no address book on this Mac"))
         }
         let flow = rerunAccessFlow(client)
@@ -795,12 +800,13 @@ struct ClosingTests {
         #expect(flow.accessOn && Set(client.enabled) == ["messages", "contacts"])
         let asked = client.enabled.count
         client.connectorsOn = ["messages"]
+        client.connectorsBlocked = turnedOff ? [] : ["contacts"]
+        addressBook.withLock { $0 = turnedOff }
         await flow.accessAppeared()
         await flow.accessTask?.value
-        // Contacts, which the press asked for, is asked again as on a first
-        // run, and still can't turn on; Messages isn't asked again.
         #expect(flow.accessOn && flow.messagesStatus == "Enabled")
-        #expect(client.enabled.dropFirst(asked) == ["contacts"])
+        #expect(Array(client.enabled.dropFirst(asked)) == (turnedOff ? [] : ["contacts"]))
+        #expect((flow.contacts == .heldOff) == turnedOff)
     }
 
     /// Full Disk Access granted is all Messages & contacts needs: the card

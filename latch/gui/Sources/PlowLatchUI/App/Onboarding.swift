@@ -169,7 +169,7 @@ final class Onboarding {
         accessTask?.cancel()
         accessTask = nil
         // A check cut short is unknown again, as it was before it began.
-        for plugin in ["messages", "contacts"] where check(plugin) == .checking { set(plugin, .unknown) }
+        for plugin in Self.accessPlugins where check(plugin) == .checking { set(plugin, .unknown) }
         grantGuide?.stop()
         grantGuide = nil
         waitingForAccess = false
@@ -279,7 +279,7 @@ final class Onboarding {
         }
         let google = connected.step("google")
         return Self.starter(google: google?.state == "done" && GoogleAccounts(google)?.addsAccount == true,
-                            messages: ["messages", "contacts"].allSatisfy { connected.step($0)?.state == "done" })
+                            messages: Self.accessPlugins.allSatisfy { connected.step($0)?.state == "done" })
     }
 
     static func smsLink(to number: String, body: String) -> URL {
@@ -296,6 +296,9 @@ final class Onboarding {
     /// latch found Full Disk Access already granted: turning the connectors
     /// on needs no trip to System Settings.
     var accessGranted: Bool { fullDiskAccess == "granted" }
+
+    /// The connectors Full Disk Access serves, in the order they're asked.
+    private static let accessPlugins = ["messages", "contacts"]
 
     /// Full Disk Access shows as granted: not while both connectors are
     /// held off, whose card is then a new install's before the grant.
@@ -570,7 +573,7 @@ final class Onboarding {
     func requestAccess() {
         // Asked at once, so Connect's own read, if it answers later, holds
         // none of them off again.
-        for plugin in ["messages", "contacts"] where check(plugin) != .done { set(plugin, .checking) }
+        for plugin in Self.accessPlugins where check(plugin) != .done { set(plugin, .checking) }
         accessTask?.cancel()
         grantGuide?.stop()
         grantGuide = nil
@@ -590,7 +593,7 @@ final class Onboarding {
         }
         let deadline = ContinuousClock.now + .seconds(180)
         while !Task.isCancelled {
-            for plugin in ["messages", "contacts"] where check(plugin) != .done {
+            for plugin in Self.accessPlugins where check(plugin) != .done {
                 let result = await enableAccess(plugin)
                 // Left the screen meanwhile: a late answer changes nothing.
                 guard !Task.isCancelled else { return }
@@ -624,15 +627,19 @@ final class Onboarding {
     /// shows as it is. Coming back to Connect keeps what this visit found;
     /// one turned on meanwhile, as latch says, shows as on.
     func accessAppeared() async {
-        // On before this read: one latch now says is off was turned off since.
-        let wasOn = ["messages", "contacts"].filter { check($0) == .done }
+        // As before this read. One on, or one that failed, that latch now
+        // says was turned off (`needed`, not `blocked` by its failed setup)
+        // was turned off since; one that changed during the read keeps it.
+        let before = Self.accessPlugins.map(check)
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
-        for plugin in ["messages", "contacts"] {
-            let unasked = check(plugin) == .unknown || (wasOn.contains(plugin) && check(plugin) == .done)
-            if setup.step(plugin)?.state == "done" {
+        for (plugin, was) in zip(Self.accessPlugins, before) {
+            let step = setup.step(plugin)
+            let failedThenOff = if case .failed = was { step?.state == "needed" } else { false }
+            let unasked = was == .unknown || was == .done || failedThenOff
+            if step?.state == "done" {
                 set(plugin, .done)
-            } else if progress.rerun && unasked && setup.step(plugin)?.enabled == false {
+            } else if progress.rerun && unasked && check(plugin) == was && step?.enabled == false {
                 set(plugin, .heldOff)
             }
         }
@@ -645,7 +652,7 @@ final class Onboarding {
     func checkAccess() {
         accessTask?.cancel()
         accessTask = Task {
-            for plugin in ["messages", "contacts"] where check(plugin) != .done && check(plugin) != .heldOff {
+            for plugin in Self.accessPlugins where check(plugin) != .done && check(plugin) != .heldOff {
                 set(plugin, .checking)
                 let result = await enableAccess(plugin)
                 guard !Task.isCancelled else { return }
