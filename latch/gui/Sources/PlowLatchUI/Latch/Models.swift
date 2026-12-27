@@ -55,9 +55,9 @@ nonisolated struct LocalStatus: Decodable, Equatable {
             if held == true { return "Plow is keeping this Mac awake while it's plugged in." }
             return switch reason {
             case "not_serving": "Plow isn't running, so this Mac sleeps as usual."
-            case "on_battery": "This setting is inactive on battery."
+            case "on_battery": "On battery, this Mac sleeps as usual."
             case "refused": "macOS didn't let Plow keep this Mac awake."
-            case "unknown": "This setting is inactive because Plow can't tell whether this Mac is plugged in."
+            case "unknown": "Plow can't tell whether this Mac is plugged in, so it sleeps as usual."
             case "unsupported": "This Mac can't be kept awake by Plow."
             default: nil
             }

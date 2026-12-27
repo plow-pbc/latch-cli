@@ -54,7 +54,7 @@ struct KeepAwakeTests {
         let flow = app.stage(.start)
         let showing = Task { await flow.startAppeared() }
         await waitUntil { app.status?.thisMachine.hosting.keepAwake?.reason == "on_battery" }
-        #expect(app.status?.thisMachine.hosting.keepAwake?.said() == "This setting is inactive on battery.")
+        #expect(app.status?.thisMachine.hosting.keepAwake?.said() == "On battery, this Mac sleeps as usual.")
         showing.cancel()
     }
 
@@ -100,8 +100,8 @@ struct KeepAwakeTests {
         #expect(said(false, "disabled", enabled: false) == nil)
         #expect(said(nil, nil) == nil)
         #expect(said(false, "not_serving") == "Plow isn't running, so this Mac sleeps as usual.")
-        #expect(said(false, "on_battery") == "This setting is inactive on battery.")
+        #expect(said(false, "on_battery") == "On battery, this Mac sleeps as usual.")
         #expect(said(false, "refused") == "macOS didn't let Plow keep this Mac awake.")
-        #expect(said(false, "unknown") == "This setting is inactive because Plow can't tell whether this Mac is plugged in.")
+        #expect(said(false, "unknown") == "Plow can't tell whether this Mac is plugged in, so it sleeps as usual.")
     }
 }
