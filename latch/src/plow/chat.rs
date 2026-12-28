@@ -153,7 +153,8 @@ pub enum History {
     },
     /// The chat's whole history was read, and the message isn't in it.
     Exhausted,
-    /// `PAGES` pages were read, there are more, and it wasn't in them.
+    /// `PAGES` pages were read, there are more, and it wasn't in them; or a
+    /// whole page of messages came during the read.
     PageLimit,
 }
 
@@ -269,9 +270,11 @@ impl<'a> Read<'a> {
             if let Some(at) = page.data.iter().position(|m| m.uid == message_uid) {
                 let mut data = page.data.into_iter();
                 read.extend(data.by_ref().take(at + 1));
+                let newest = read[0].uid.clone();
                 read.reverse();
                 let mut earlier: Vec<Message> = data.take(EARLIER).collect();
-                if earlier.len() < EARLIER && more && asked < PAGES {
+                let further = earlier.len() < EARLIER && more && asked < PAGES;
+                if further {
                     let oldest = earlier.last().unwrap_or(&read[0]).uid.clone();
                     // Earlier messages are context only: the read stands
                     // without them.
@@ -284,6 +287,14 @@ impl<'a> Read<'a> {
                     }
                 }
                 earlier.reverse();
+                // An owner's stop may have come while older pages were read.
+                if asked > 1 || further {
+                    let page = self.within(self.plow.messages(chat_uid, None)).await?;
+                    let Some(at) = page.data.iter().position(|m| m.uid == newest) else {
+                        return Ok(History::PageLimit);
+                    };
+                    read.extend(page.data.into_iter().take(at).rev());
+                }
                 return Ok(History::Found {
                     earlier,
                     from: read,

@@ -1059,7 +1059,6 @@ impl Run<'_> {
         act: Value,
     ) -> Result<(Value, Map<String, Value>), Failure> {
         let mut session = self.entry.idle_session()?;
-        self.in_time(n)?;
         if let Err(failure) = gate.settle(&self.audit["gate"]).await {
             self.audit["gate"]["verdict"] = failure.details["reason"].clone();
             return Err(failure);
@@ -1092,9 +1091,11 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let reply = match self.gate.filter(|gate| gate.caller.standing().is_some()) {
-            None => call(self.entry, act, self.audit).await,
-            Some(gate) => self.click_standing(n, gate, act).await,
+        let standing = self.gate.filter(|gate| gate.caller.standing().is_some());
+        let reply = match (self.in_time(n), standing) {
+            (Err(late), _) => Err(late),
+            (_, None) => call(self.entry, act, self.audit).await,
+            (_, Some(gate)) => self.click_standing(n, gate, act).await,
         };
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});

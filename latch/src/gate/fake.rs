@@ -46,6 +46,8 @@ pub struct World {
     pub chats: HashMap<String, Value>,
     /// Each chat's messages, newest first, served in pages as Plow does.
     pub messages: HashMap<String, Vec<Value>>,
+    /// A message that comes as a chat's older messages are first read.
+    pub late: Option<Value>,
 }
 
 /// What a failed Plow answer says, which latch must never show: it names
@@ -182,7 +184,7 @@ impl World {
 
     /// `GET /v1/chats/{uid}` and `GET /v1/chats/{uid}/messages`, where
     /// `rest` is the path after `/v1/chats/`.
-    fn chat(&self, rest: &str, target: &str) -> (u16, Value) {
+    fn chat(&mut self, rest: &str, target: &str) -> (u16, Value) {
         let missing = (404, json!({"detail": PLOW_BODY}));
         let Some(uid) = rest.strip_suffix("/messages") else {
             return self
@@ -191,7 +193,7 @@ impl World {
                 .cloned()
                 .map_or(missing, |chat| (200, chat));
         };
-        let Some(all) = self.messages.get(uid) else {
+        let Some(all) = self.messages.get_mut(uid) else {
             return missing;
         };
         let query = target.split_once('?').map_or("", |(_, query)| query);
@@ -210,6 +212,9 @@ impl World {
         };
         let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
         let has_more = start + page.len() < all.len();
+        if start > 0 {
+            all.splice(0..0, self.late.take());
+        }
         (
             200,
             json!({"object": "list", "data": page, "has_more": has_more,
