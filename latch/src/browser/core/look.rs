@@ -414,7 +414,9 @@ impl<D: Driver> Core<D> {
     /// does. Its controls read the same as those of one that shows.
     fn never_shows(&mut self, frame: &Frame, scrolled: &Value) -> bool {
         let (Ok(size), Ok((x, y))) = (
-            self.driver.run(frame, "[innerWidth, innerHeight]"),
+            // Camoufox gives a frame the window's `innerWidth`.
+            self.driver
+                .run(frame, "[visualViewport.width, visualViewport.height]"),
             self.driver.frame_offset(frame),
         ) else {
             return true;
