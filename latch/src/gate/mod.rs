@@ -556,10 +556,7 @@ impl Gatekeeper {
             if let Some(payment) = commitment {
                 let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
                 if !plow.reserve(&payment).await.map_err(|_| {
-                    unavailable(
-                        "reservation_unknown",
-                        "could not verify a single-use reservation",
-                    )
+                    unavailable("reservation_unknown", "payment reservation unconfirmed")
                 })? {
                     return Err(standing::refused());
                 }
@@ -835,7 +832,7 @@ fn denied(reason: &str, message: String) -> Failure {
 fn unavailable(reason: &str, why: &str) -> Failure {
     let mut failure = Failure::new(
         code::gatekeeper_unavailable,
-        format!("The gatekeeper could not judge this: {why}."),
+        format!("Gatekeeper check failed ({why})."),
     );
     failure.details = json!({"reason": reason});
     failure.next = Some(next_step(reason).into());

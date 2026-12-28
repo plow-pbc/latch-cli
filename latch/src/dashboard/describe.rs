@@ -525,7 +525,7 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
                 {
                     return Some(Outcome::new(State::Stopped, Some(warning)));
                 }
-                step_outcome(outcome, &audit["gate"]["verdict"])
+                step_outcome(outcome, &audit["gate"])
             }),
         })
         .collect()
@@ -555,13 +555,13 @@ fn step_words(step: &Value) -> String {
     words.join(" ")
 }
 
-pub(super) fn step_outcome(outcome: &Value, verdict: &Value) -> Option<Outcome> {
+pub(super) fn step_outcome(outcome: &Value, gate: &Value) -> Option<Outcome> {
     match outcome["outcome"].as_str()? {
         "not_run" => None,
         "stopped" => {
             let code = outcome["code"].as_str().unwrap_or_default();
             Some(
-                refusal(code, &Value::Null, verdict)
+                refusal(code, &Value::Null, gate)
                     .unwrap_or_else(|| Outcome::new(State::Stopped, Some(stop_words(code)))),
             )
         }
@@ -654,7 +654,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         return Outcome::new(State::Stopped, Some(warning));
     }
-    if let Some(refused) = refusal(code, details, &audit["gate"]["verdict"]) {
+    if let Some(refused) = refusal(code, details, &audit["gate"]) {
         return refused;
     }
     if op == "browser" && (STOPS.iter().any(|(stop, _)| *stop == code) || !audit["stop"].is_null())
@@ -666,15 +666,18 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
 
 /// A refusal: the gatekeeper's, or the host owner's standing settings. No
 /// answer from the judge is said apart from a no.
-fn refusal(code: &str, details: &Value, verdict: &Value) -> Option<Outcome> {
+fn refusal(code: &str, details: &Value, gate: &Value) -> Option<Outcome> {
     let why = match code {
+        "gatekeeper_denied" | "gatekeeper_unavailable" if gate["reserved"] == true => {
+            "approval spent, nothing sent"
+        }
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
             Some("exfiltration") => "looked like it sent the owner's data away",
             Some("unconnected") => "nothing the owner said leads to it",
             _ => "gatekeeper said no",
         },
-        "gatekeeper_unavailable" if verdict == "reservation_unknown" => {
+        "gatekeeper_unavailable" if gate["verdict"] == "reservation_unknown" => {
             "reservation unknown, approval may be consumed"
         }
         "gatekeeper_unavailable" => "judge unavailable",

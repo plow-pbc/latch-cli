@@ -457,6 +457,7 @@ pub async fn run(
                 if let Some(evidence) = evidence {
                     shown["evidence"] = evidence;
                 }
+                run.browsers.progress(&run.entry.hash, run.request, &shown);
                 run.note_step(&shown)?;
                 run.steps.push(shown);
             }
@@ -756,8 +757,6 @@ impl Run<'_> {
     fn note_step(&mut self, shown: &Value) -> Result<(), Failure> {
         let mut record = shown.clone();
         record["t"] = json!("step");
-        self.browsers
-            .progress(&self.entry.hash, self.request, shown);
         // The journal keeps what the answer shows; the audit, kinds only.
         self.journal.write(record)
     }

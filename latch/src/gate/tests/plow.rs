@@ -1005,27 +1005,35 @@ async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
     }
 }
 
-/// Posts the owner's stop to Plow while the chief's approval is read after
-/// the reservation.
-struct StopsMeanwhile(Box<dyn ThreadSource>, FakePlow);
+/// Runs a change on each read of the post-reservation check, before it.
+struct Meanwhile(Box<dyn ThreadSource>, Box<dyn Fn(&IntentRef) + Send + Sync>);
 
-impl ThreadSource for StopsMeanwhile {
+impl ThreadSource for Meanwhile {
     fn read<'a>(&'a self, intent: &'a IntentRef, agent: &'a str) -> Reading<'a> {
-        if !intent.is_plow() && self.1.saw("/commitments") > 0 {
-            let stop = owner(ELSEWHERE, "msg_stop", "Stop", 0);
-            let mut world = self.1.world.lock().unwrap();
-            world.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
-        }
+        self.1(intent);
         self.0.read(intent, agent)
     }
 }
 
 #[tokio::test]
-async fn standing_payment_reads_the_owner_after_the_chief() {
-    let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
-    let inner = std::mem::replace(&mut host.keeper.threads, Box::new(host.threads.clone()));
-    host.keeper.threads = Box::new(StopsMeanwhile(inner, plow));
-    let result = host.agent(Some(&citation), action).await;
-    assert_eq!(result.gate["reserved"], true);
-    assert_eq!(reason(&result), "standing_unverified");
+async fn standing_payment_rechecks_the_owner_then_the_host_after_the_chief() {
+    for remap in [false, true] {
+        let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+        let store = rules::Store::new(host.dir.path());
+        let change = move |intent: &IntentRef| {
+            if plow.saw("/commitments") == 0 || intent.is_plow() != remap {
+            } else if remap {
+                store.map_agent(AGENT, "@replacement:test").unwrap();
+            } else {
+                let stop = owner(ELSEWHERE, "msg_stop", "Stop", 0);
+                let mut world = plow.world.lock().unwrap();
+                world.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
+            }
+        };
+        let inner = std::mem::replace(&mut host.keeper.threads, Box::new(host.threads.clone()));
+        host.keeper.threads = Box::new(Meanwhile(inner, Box::new(change)));
+        let result = host.agent(Some(&citation), action).await;
+        assert_eq!(result.gate["reserved"], true);
+        assert_eq!(reason(&result), "standing_unverified");
+    }
 }

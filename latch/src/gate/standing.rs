@@ -91,23 +91,19 @@ impl Gatekeeper {
         {
             return Err(refused());
         }
-        let mut thread = self.decided(&decision, uid).await?;
+        let (mut thread, commitment) = match (&decision.delegation, proposal) {
+            (None, None) if shown["payment"].is_null() => {
+                (self.decided(&decision, uid).await?, None)
+            }
+            (Some(d), Some(proposal)) => {
+                self.commitment(&decision, d, uid, revision, proposal, shown)
+                    .await?
+            }
+            _ => return Err(refused()),
+        };
         // Only the reviewed message can authorize the action. No adjacent
         // proposal, earlier goal or third-party explanation expands it.
         thread.context.clear();
-        let commitment = match (&decision.delegation, proposal) {
-            (None, None) if shown["payment"].is_null() => None,
-            (Some(d), Some(proposal)) => Some(
-                self.commitment(d, uid, revision, proposal, shown, &thread)
-                    .await?,
-            ),
-            _ => return Err(refused()),
-        };
-        // The chief's approval took several reads of Swarm. The owner's word
-        // is read last, so a stop sent meanwhile counts.
-        if commitment.is_some() {
-            self.decided(&decision, uid).await?;
-        }
         if self.store.decision(revision).is_none() {
             return Err(refused());
         }
@@ -138,13 +134,13 @@ pub(crate) struct PaymentTerms {
 impl Gatekeeper {
     async fn commitment(
         &self,
+        decision: &Decision,
         d: &Delegation,
         uid: &str,
         revision: &str,
         proposal: &str,
         shown: &Value,
-        owner: &Thread,
-    ) -> Result<Commitment, Failure> {
+    ) -> Result<(Thread, Option<Commitment>), Failure> {
         let intent = IntentRef::parse(proposal)
             .filter(|i| !i.is_plow())
             .ok_or_else(refused)?;
@@ -159,6 +155,9 @@ impl Gatekeeper {
             .await
             .map_err(|_| unavailable("thread_unreadable", "cannot verify chief approval"))?
             .ok_or_else(refused)?;
+        // Read after the chief's approval, so a stop sent meanwhile counts,
+        // and before the host's own records are checked.
+        let owner = self.decided(decision, uid).await?;
         let age = Timestamp::now().as_second() - thread.cited.at.as_second();
         if self.chief_sender(&thread, agent, &agents).as_deref() != Ok(d.chief.as_str())
             || thread.swarm_sender.as_ref() != Some(&d.sender)
@@ -192,14 +191,15 @@ impl Gatekeeper {
         }
         // The event id is global. Room aliases, revised limits and host
         // changes must all compete for the same reservation.
-        Ok(Commitment {
+        let payment = Commitment {
             recipient: agent.clone(),
             chat: owner.room.clone(),
             message: owner.event.clone(),
             approval: rules::revision(&thread.event),
             revision: revision.into(),
             total_usd_cents: total,
-        })
+        };
+        Ok((owner, Some(payment)))
     }
 }
 
