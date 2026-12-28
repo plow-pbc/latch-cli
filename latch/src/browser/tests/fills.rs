@@ -918,6 +918,7 @@ async fn vault_fills_go_only_where_the_item_allows_and_never_show_a_value(engine
 async fn a_login_an_agent_asked_for_by_phone_link_fills_on_its_site(engine: &str) {
     phone_login(engine, "gmail.com", "https://accounts.google.com").await;
     phone_login(engine, "vrbo.com", "https://accounts.expediagroup.com").await;
+    phone_login(engine, "hostex.io", "https://app.hostex.ai").await;
 }
 
 async fn phone_login(engine: &str, website: &str, destination: &str) {
