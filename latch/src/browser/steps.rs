@@ -1064,6 +1064,7 @@ impl Run<'_> {
             self.audit["gate"]["verdict"] = failure.details["reason"].clone();
             return Err(failure);
         }
+        self.in_time(n)?;
         self.entry.unless_handed_off(())?;
         send(&mut session, act, self.audit).await
     }
