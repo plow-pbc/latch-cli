@@ -26,6 +26,11 @@ This project includes code derived from [Ratatui](https://github.com/ratatui/rat
 Copyright (c) 2016-2022 Florian Dehau
 Copyright (c) 2023-2025 The Ratatui Developers
 
+src/vault/shared-credentials.json is copied unchanged from Apple's Password
+Manager Resources (apple/password-manager-resources), at the commit
+scripts/shared-credentials-pin.py names. Copyright 2020 - 2026 Apple Inc.
+Licensed under the MIT license (LICENSE-Apple).
+
 Docker profiles are derived from moby/profiles commit
 4b8214fc4971e06172938a1f1554ccff6647ee80 (Apache-2.0).
 Copyright 2013-2018 Docker, Inc. All rights reserved.
