@@ -1020,14 +1020,18 @@ async fn standing_payment_rechecks_the_owner_then_the_host_after_the_chief() {
     for remap in [false, true] {
         let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
         let store = rules::Store::new(host.dir.path());
+        let chief_read = AtomicBool::new(false);
         let change = move |intent: &IntentRef| {
-            if plow.saw("/commitments") == 0 || intent.is_plow() != remap {
-            } else if remap {
+            if plow.saw("/commitments") == 0 {
+            } else if !intent.is_plow() {
+                chief_read.store(true, Ordering::SeqCst);
+                if !remap {
+                    let stop = owner(ELSEWHERE, "msg_stop", "Stop", 0);
+                    let mut world = plow.world.lock().unwrap();
+                    world.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
+                }
+            } else if remap && chief_read.load(Ordering::SeqCst) {
                 store.map_agent(AGENT, "@replacement:test").unwrap();
-            } else {
-                let stop = owner(ELSEWHERE, "msg_stop", "Stop", 0);
-                let mut world = plow.world.lock().unwrap();
-                world.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
             }
         };
         let inner = std::mem::replace(&mut host.keeper.threads, Box::new(host.threads.clone()));
