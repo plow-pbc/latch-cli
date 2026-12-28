@@ -446,7 +446,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         <form><button aria-disabled="true">Off</button></form><form><button>Busy</button><button>Stopped</button><button>Slow</button></form>
         <div style="position:relative;width:200px;height:50px"><form><button style="width:200px;height:50px">Under</button></form><div style="position:absolute;inset:0">Terms changed</div></div>
         <script>customElements.define('x-terms', class extends HTMLElement {{ static formAssociated = true }})</script>
-        <form><x-terms name="refund" role="slider" aria-label="Deadline" aria-valuenow="7">7</x-terms><button>Custom</button></form><form><select name="token"><option value="s3cret">Main</option></select><button>Token</button></form>
+        <form><x-terms name="refund" role="slider" aria-label="Deadline" aria-valuenow="7">7</x-terms><button>Custom</button></form><form><select name="token"><option value="s3cret">Main</option></select><button>Token</button></form><section><select name="token"><option>s3cret</option></select><button>Alone</button></section>
         <form><label>{long}<input name="terms"></label><button>Clipped</button></form><form><button aria-label="{long}">Pay</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
@@ -503,6 +503,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         "Redirect",
         "Custom",
         "Token",
+        "Alone",
         "Clipped",
         "Query",
         "Off",
@@ -538,15 +539,13 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
         assert_eq!(judge.judged(), before);
         let args = json!({"request":request,"plan":{"steps":[],"within":if name == "Slow" { 1 } else { 60 }},"confirm":paused.details["stop"]["confirmation"]["id"]});
+        let delay = if name == "Slow" { 1000 } else { 0 };
+        judge.slow.store(delay, std::sync::atomic::Ordering::SeqCst);
         let other = async {
-            if ["Stopped", "Slow"].contains(&name) {
+            if name == "Stopped" {
                 judge.hold(true);
                 judge.asked_after(before).await;
-                if name == "Stopped" {
-                    host.owner.says("stop");
-                } else {
-                    tokio::time::sleep(Duration::from_secs(1)).await;
-                }
+                host.owner.says("stop");
                 judge.hold(false);
             }
             // Another command has the session until the click is over.
