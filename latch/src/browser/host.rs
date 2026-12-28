@@ -81,6 +81,7 @@ pub(super) async fn settle_for(took: Duration) {
 
 pub struct Browsers {
     state_dir: PathBuf,
+    pub(crate) prior_safari_agents: HashSet<String>,
     /// Every session's engine runs with no window (`serve --headless-browsers`).
     headless: bool,
     /// The host's live view, which shows pending handoffs.
@@ -313,6 +314,31 @@ impl Entry {
     }
 }
 
+/// Before the sign-in switch, an agent could open Safari on a Mac that
+/// allowed its local network access. A recorded owner choice ends that
+/// compatibility even if host.json is later removed.
+pub(crate) fn prior_safari_agents(records: &[crate::audit::Record]) -> HashSet<String> {
+    let mut agents = HashSet::new();
+    for record in records {
+        if record.op != "browser"
+            || record.args["engine"] != "safari"
+            || record.decision != "allow"
+            || record.outcome != "ok"
+        {
+            continue;
+        }
+        if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
+            return HashSet::new();
+        }
+        if record.args["command"] == "open"
+            && let Some(uid) = &record.agent
+        {
+            agents.insert(uid.clone());
+        }
+    }
+    agents
+}
+
 impl Browsers {
     pub fn new(state_dir: PathBuf, vault: Arc<Vault>, headless: bool) -> Self {
         // Handoffs and sessions end with the host: none is left in a new one.
@@ -321,6 +347,7 @@ impl Browsers {
         super::opened::prune(&state_dir);
         Browsers {
             state_dir,
+            prior_safari_agents: HashSet::new(),
             started: jiff::Timestamp::now(),
             headless,
             dashboard: Default::default(),
@@ -1151,7 +1178,13 @@ async fn open(
         }
         // Record the gate even when no default engine is installed.
         if let Ok("safari") = engine {
-            if !caller.device && !granted {
+            // An upgrade preserves earlier use, never automatic sign-in routing.
+            let prior = settings.get("agent_safari").is_none()
+                && caller
+                    .gate
+                    .is_some_and(|gate| browsers.prior_safari_agents.contains(gate.caller.key()))
+                && super::egress::local(&settings, Some("safari"))?;
+            if !caller.device && !granted && !prior {
                 let setup = "latch browser setup --engine safari --agent-sign-ins on";
                 return Err(Failure::new(
                     code::not_enabled,
