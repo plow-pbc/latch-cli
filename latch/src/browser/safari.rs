@@ -46,6 +46,7 @@ const JXA: &str = r#"
 function run() {
   const [op, w, arg] = REQUEST;
   const s = Application('Safari');
+  const soleBlank = win => win.tabs.length === 1 && win.currentTab.url() === 'about:blank';
   if (op === 'start') return JSON.stringify(s.windows.length);
   if (op === 'open') {
     const before = s.windows.id();
@@ -53,10 +54,10 @@ function run() {
     const opened = s.windows().filter(w => !before.includes(w.id()));
     if (opened.length !== 1) throw Error('ambiguous new Safari window');
     const win = opened[0];
-    if (win.tabs.length !== 1) throw Error('window now shared');
+    if (win.tabs.length !== 1) throw Error('Safari needs exactly one tab in the new window. Show the tab bar and check for pinned tabs.');
     win.currentTab.url = 'about:blank';
     for (let i = 0; i < 50 && win.currentTab.url() !== 'about:blank'; i++) delay(0.05);
-    if (win.tabs.length !== 1 || win.currentTab.url() !== 'about:blank')
+    if (!soleBlank(win))
       throw Error('expected one blank Safari tab');
     let marked;
     try {
@@ -66,7 +67,7 @@ function run() {
       marked = null;
     }
     if (marked === arg) return JSON.stringify(win.id());
-    if (win.tabs.length === 1 && win.currentTab.url() === 'about:blank') win.close();
+    if (soleBlank(win)) win.close();
     return 'null';
   }
   const win = s.windows.byId(w);
@@ -80,9 +81,8 @@ function run() {
     case 'raise': win.index = 1; break;
     case 'front': win.index = 1; s.activate(); break;
     case 'discard':
-      if (win.tabs.length === 1 && tab.url() === 'about:blank' && tab.name() === arg) win.close();
+      if (soleBlank(win) && tab.name() === arg) win.close();
       break;
-    case 'close': if (win.tabs.length !== 1) throw Error('window now shared'); win.close(); break;
   }
   return JSON.stringify(out === undefined ? null : out);
 }
@@ -493,30 +493,34 @@ impl Driver for Safari {
         Err(failure)
     }
 
-    /// Closes the session's window; Safari itself keeps running.
+    /// Only press the original tab’s own close control. A window-wide
+    /// command could reach a replacement tab after the ownership check.
     fn close(&mut self) -> Value {
-        // A pending navigation can already be waiting for Leave Page.
-        // The close event itself can also produce a sheet and block on it.
-        let deadline = Instant::now() + EVENT;
-        let window = self.window;
-        let owned = &self.ax;
-        let Some(tab) = super::leave::owned_tab(Some(&self.original_tab), single_tab(owned)) else {
-            return json!({"closed":false, "forced":false});
+        let window = &self.ax;
+        let tab = &self.original_tab;
+        let open = json!({"closed": false, "forced": false});
+        let Some(button) = ax_children(tab, "AXChildren")
+            .into_iter()
+            .find(|child| ax_text(child, "AXSubrole").as_deref() == Some("AXCloseButton"))
+        else {
+            return open;
         };
-        press_leave(owned, tab);
-        let closing = std::thread::spawn(move || jxa(json!(["close", window, null]), deadline));
-        // The Apple Event may return before Safari presents its sheet.
+        // A pending navigation may already be waiting for Leave Page.
+        press_leave(window, tab);
+        if !super::leave::owned_tab(tab, single_tab(window)) || ax_press(&button) != 0 {
+            return open;
+        }
+        let deadline = Instant::now() + EVENT;
         while Instant::now() < deadline {
-            if closing.is_finished() && ax_text(owned, "AXRole").is_none() {
-                break;
+            if ax_text(tab, "AXRole").is_none() {
+                return json!({"closed": true, "forced": false});
+            }
+            if press_leave(window, tab) {
+                return json!({"closed": true, "forced": false});
             }
             std::thread::sleep(Duration::from_millis(100));
-            if press_leave(owned, tab) {
-                break;
-            }
         }
-        let closed = matches!(closing.join(), Ok(Ok(_)));
-        json!({"closed": closed, "forced": false})
+        open
     }
 }
 
@@ -825,7 +829,7 @@ fn press_leave(window: &CFType, tab: &CFType) -> bool {
     else {
         return false;
     };
-    super::leave::owned_tab(Some(tab), single_tab(window)).is_some() && ax_press(button) == 0
+    super::leave::owned_tab(tab, single_tab(window)) && ax_press(button) == 0
 }
 
 fn ax_press(element: &CFType) -> i32 {
@@ -928,9 +932,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn refused_javascript_closes_the_blank_window_before_returning() {
+    fn only_the_failed_blank_launch_can_close_a_window_by_id() {
         let fixture = r#"
-const REQUEST = ['open', 0, 'marker'];
+let REQUEST = ['open', 0, 'marker'];
 function exercise(Application) {
 __JXA__
   return run();
@@ -944,7 +948,11 @@ function run() {
     Document: () => ({make() {}}),
     doJavaScript() { throw Error('denied'); }
   }));
-  return JSON.stringify([JSON.parse(answer), closed]);
+  const blankClosed = closed;
+  closed = false;
+  REQUEST = ['close', 1, null];
+  exercise(() => ({windows: {byId: () => win}}));
+  return JSON.stringify([JSON.parse(answer), blankClosed, closed]);
 }
 "#;
         let result = Command::new("/usr/bin/osascript")
@@ -958,7 +966,7 @@ function run() {
         );
         assert_eq!(
             serde_json::from_slice::<Value>(&result.stdout).unwrap(),
-            json!([null, true])
+            json!([null, true, false])
         );
     }
 

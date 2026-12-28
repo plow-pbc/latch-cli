@@ -159,8 +159,9 @@ An owner can close an existing session by hash.
 On close, Latch can choose **Leave Page** on the session window’s native
 English confirmation sheet. Unsaved edits there can be lost. Latch requires JavaScript from Apple
 Events and a single identifiable native tab before opening a session.
-Without a match to the original sole tab, Latch ends the session and leaves
-the window open. The owner handles any unrecognized dialog.
+Show the tab bar and check for pinned tabs. If Safari no longer shows the
+original sole tab or exposes no close button on it, Latch ends the session
+and leaves the window open. The owner handles any unrecognized dialog.
 
 The gatekeeper judges even a blank Safari window because it keeps the display awake.
 To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**

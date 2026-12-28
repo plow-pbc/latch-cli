@@ -1,7 +1,7 @@
 //! Recognize Safari's native beforeunload sheet, never a web page's controls.
 
-pub(super) fn owned_tab<T: PartialEq>(original: Option<&T>, current: Option<T>) -> Option<&T> {
-    original.filter(|tab| Some(*tab) == current.as_ref())
+pub(super) fn owned_tab<T: PartialEq>(original: &T, current: Option<T>) -> bool {
+    current.as_ref() == Some(original)
 }
 
 pub(super) fn leave_button<'a, T>(title: &str, buttons: &'a [(String, T)]) -> Option<&'a T> {
@@ -24,11 +24,9 @@ mod tests {
 
     #[test]
     fn closing_requires_the_original_tab() {
-        assert_eq!(owned_tab(Some(&1), Some(1)), Some(&1));
-        assert_eq!(owned_tab(Some(&1), Some(2)), None);
-        assert_eq!(owned_tab(Some(&1), None), None);
-        assert_eq!(owned_tab(None, Some(1)), None);
-        assert_eq!(owned_tab::<i32>(None, None), None);
+        assert!(owned_tab(&1, Some(1)));
+        assert!(!owned_tab(&1, Some(2)));
+        assert!(!owned_tab(&1, None));
     }
 
     #[test]

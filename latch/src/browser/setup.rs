@@ -76,7 +76,7 @@ pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result
     }
     if matches!(engine, EngineArg::Safari) {
         let setup = format!(
-            "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."
+            "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events. Show the tab bar and check for pinned tabs so Safari exposes exactly one tab in the new window."
         );
         return Ok(json!({"engine": "safari", "setup": setup}));
     }
