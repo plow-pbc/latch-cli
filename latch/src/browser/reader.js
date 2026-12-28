@@ -787,7 +787,9 @@
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-    const text = f.localName === 'select' ? item.value || '' : String(fieldText(f) || ariaValue(f) || '');
+    const text = f.localName === 'select'
+      ? JSON.stringify([...f.selectedOptions].map((o) => ({ label: o.label, value: o.value, disabled: o.matches(':disabled') })))
+      : String(fieldText(f) || ariaValue(f) || '');
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
@@ -823,9 +825,11 @@
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
   // With `fields`, also the fields it submits, and what submitting sends.
-  const review = (snap, index, enter, fields) => {
+  const review = (snap, index, enter, fields, point) => {
     const el = element(snap, index);
     if (!el) return null;
+    const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label');
+    if (point && (!nativeButton || document.elementFromPoint(...point)?.closest(INTERACTIVE) !== el)) return null;
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
@@ -843,7 +847,7 @@
       ...(native || region.querySelectorAll(NATIVE)),
       ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
     ] : [];
-    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    return { nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
   };

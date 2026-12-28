@@ -1396,7 +1396,7 @@ impl Driver for Cft {
         }
     }
 
-    fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
+    fn move_pointer(&mut self, x: f64, y: f64) -> Result<(), Failure> {
         let (from_x, from_y) = self.share.mouse;
         for step in 1..=4 {
             let t = f64::from(step) / 4.0;
@@ -1407,6 +1407,10 @@ impl Driver for Cft {
             pause(8, 16);
         }
         self.share.mouse = (x, y);
+        Ok(())
+    }
+
+    fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
         let press =
             |kind: &str| json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
         self.input("Input.dispatchMouseEvent", press("mousePressed"))?;

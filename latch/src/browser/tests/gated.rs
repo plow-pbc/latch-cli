@@ -427,6 +427,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     )]);
     let html = format!(
         r#"<form method="post">Refundable until one week before arrival<button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
+        <form><button onmouseenter="this.formAction='https://elsewhere.example'">Hover</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
     let port = super::serve(vec![("/review".into(), html.into_bytes())]);
@@ -470,9 +471,13 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             .unwrap_err();
         assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
     }
-    for use_original in [false, true] {
+    for (name, use_original, request) in [
+        ("Save", false, "r123456789abd"),
+        ("Hover", true, "r123456789abe"),
+        ("Save", true, "r123456789abc"),
+    ] {
         let page = host.look("observe", id, json!({})).await;
-        let save = find(&page, "button", "Save");
+        let save = find(&page, "button", name);
         let paused = host
             .run(caller, "do", id, act(&format!("click {save}")), None)
             .await
@@ -482,8 +487,8 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         assert!(paused.message.contains("--intent"));
         assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
         assert!(paused.details["stop"]["confirmation"]["id"].is_string());
-        assert_eq!(judge.judged(), 0);
-        let args = json!({"request":if use_original {"r123456789abc"} else {"r123456789abd"},"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
+        assert_eq!(judge.judged(), usize::from(use_original && name == "Save"));
+        let args = json!({"request":request,"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
         let (result, audit) = host
             .run(
                 if use_original {
@@ -497,7 +502,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
                 None,
             )
             .await;
-        if use_original {
+        if use_original && name == "Save" {
             result.unwrap();
             assert_eq!(audit["gate"]["standing"], revision);
         } else {

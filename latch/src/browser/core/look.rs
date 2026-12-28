@@ -163,6 +163,7 @@ impl<D: Driver> Core<D> {
                 &button.target,
                 false,
                 !self.driver.reader_in_page(),
+                None,
                 &mut Map::new(),
             )
         {
@@ -214,17 +215,31 @@ impl<D: Driver> Core<D> {
         target: &str,
         enter: bool,
         fields: bool,
+        point: Option<&mut super::Located>,
         audit: &mut Map<String, Value>,
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let page = self.page(audit)?;
         let (snapshot, position) = self.bound(snapshot, target)?;
         let (frame, index) = self.reference(&snapshot, position)?;
+        let hit = point
+            .as_ref()
+            .filter(|_| !self.driver.reader_in_page())
+            .map(|at| json!([at.x, at.y]));
         let read = self.driver.run(
             &frame,
-            &format!("__latch.review({snapshot:?}, {index}, {enter}, {fields})"),
+            &format!(
+                "__latch.review({snapshot:?}, {index}, {enter}, {fields}, {})",
+                json!(hit)
+            ),
         )?;
         if read.is_null() {
+            if hit.is_some() {
+                return Err(Failure::new(
+                    code::context_changed,
+                    "The pointer no longer reaches the reviewed control.".into(),
+                ));
+            }
             return Err(super::stale());
         }
         let mut reviewed = json!({
@@ -246,6 +261,9 @@ impl<D: Driver> Core<D> {
         if self.driver.reader_in_page() {
             let at = self.locate(&snapshot, position)?;
             let witness = self.driver.witness(at.x, at.y)?;
+            if let Some(point) = point {
+                *point = at;
+            }
             reviewed["lines"] = witness["lines"].clone();
             reviewed["witness"] = witness;
         }
@@ -256,6 +274,17 @@ impl<D: Driver> Core<D> {
             {
                 reviewed["payment"] = payment;
             }
+            let submitted = &read["submitted"];
+            reviewed["complete_fields"] =
+                json!(
+                    submitted
+                        .as_array()
+                        .is_some_and(|fields| fields.len() <= VALUE_FIELDS
+                            && fields.iter().all(|f| f["text"]
+                                .as_str()
+                                .is_none_or(|t| t.chars().count() <= VALUE_CHARS)))
+                );
+            reviewed["native_button"] = read["nativeButton"].clone();
             reviewed["same_origin"] = read["sent"]["sameOrigin"].clone();
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
@@ -689,7 +718,12 @@ fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
 
 /// The terms include visible labels, even when their submitted values are unchanged.
 pub fn standing_context(reviewed: &Value) -> String {
-    let shown = json!([fingerprint(reviewed, false), reviewed["values"]]);
+    let shown = json!([
+        fingerprint(reviewed, false),
+        reviewed["values"],
+        reviewed["complete_fields"],
+        reviewed["native_button"]
+    ]);
     to_hex(&Sha256::digest(shown.to_string().as_bytes()))
 }
 

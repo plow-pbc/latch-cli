@@ -814,10 +814,13 @@ impl Run<'_> {
         let reviewed = self.review(literal, enter).await?;
         let standing = self.gate.and_then(|g| g.caller.standing());
         if standing.is_some()
-            && (reviewed["isolated_top"] != true || reviewed["same_origin"] != true)
+            && (reviewed["isolated_top"] != true
+                || reviewed["same_origin"] != true
+                || reviewed["complete_fields"] != true
+                || reviewed["native_button"] != true)
         {
             return Err(usage(
-                "A standing decision needs an isolated top-level page and a same-origin submission.".into(),
+                "A standing decision needs a native button, complete fields and a same-origin submission on an isolated top-level page.".into(),
             ));
         }
         if standing.is_some_and(|s| {

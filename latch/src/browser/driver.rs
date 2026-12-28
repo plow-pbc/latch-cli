@@ -158,6 +158,11 @@ pub trait Driver {
         Ok(false)
     }
 
+    /// Move first so hover handlers run before a guarded press.
+    fn move_pointer(&mut self, _x: f64, _y: f64) -> Result<(), Failure> {
+        Ok(())
+    }
+
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure>;
     /// Types `text` key by key, at a person's pace, into the focused element.
     fn type_text(&mut self, text: &str) -> Result<(), Failure>;
