@@ -142,6 +142,9 @@ async fn send(
         Err(mut failure) => {
             let mut worker = Map::new();
             take_audit(&mut failure, &mut worker);
+            if worker.get("dispatched").is_some() {
+                failure = after_input(failure);
+            }
             (Err(failure), worker)
         }
     };
@@ -151,6 +154,17 @@ async fn send(
         }
     }
     outcome.map(|result| (result, worker))
+}
+
+/// What a failure after an action's input means: a refusal then was of what
+/// the page did next, so the action itself may have gone through.
+fn after_input(failure: Failure) -> Failure {
+    if !refused(&failure) {
+        return failure;
+    }
+    let mut unknown = Failure::new(code::outcome_unknown, failure.message);
+    unknown.details = failure.details;
+    unknown
 }
 
 fn usage(message: String) -> Failure {
@@ -1656,6 +1670,20 @@ mod tests {
         assert!(request_id(&json!({})).is_err());
         assert!(request_id(&json!({"request": "r 1"})).is_err());
         assert_eq!(request_id(&json!({"request": "r1a2"})).unwrap(), "r1a2");
+    }
+
+    #[test]
+    fn a_refusal_after_the_input_leaves_its_outcome_unknown() {
+        for (code, after) in [
+            (code::url_refused, "outcome_unknown"),
+            (code::dialog_open, "outcome_unknown"),
+            (code::get_form, "get_form"),
+            (code::browser_gone, "browser_gone"),
+        ] {
+            let failure = after_input(Failure::new(code, "why".into()));
+            assert_eq!((failure.code.as_str(), refused(&failure)), (after, false));
+            assert_eq!(failure.message, "why");
+        }
     }
 
     #[test]

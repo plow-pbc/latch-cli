@@ -2285,9 +2285,9 @@ async fn no_secret_goes_into_a_form_sent_by_get(engine: &str) {
         println!("{button}: {} ({})", refused.code, refused.message);
         assert_eq!(
             (refused.exit, refused.code.as_str()),
-            (crate::failure::Exit::Denied, "get_form")
+            (crate::failure::Exit::Unknown, "get_form")
         );
-        // Nothing was sent: every tab is still on the page, none on the
+        // That GET was stopped: every tab is still on the page, none on the
         // address that would carry a secret, and the agent is back.
         let seen = h.call("observe", json!({})).await.unwrap();
         for tab in seen["tabs"].as_array().unwrap() {

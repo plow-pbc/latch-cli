@@ -222,11 +222,12 @@ carries it as a query parameter (as its field formats it too, "123 456"),
 as a form sent by GET would, or carries a part of it typed so far that is
 at least four characters long (a shorter one, like `v=1`, is in many an
 ordinary address); the press, or the agent's own click, then fails
-`get_form`, and nothing was sent. The failure and its audit record name the
-stopped request's host and parameter (`blocked_get`), never the value; a
-host or name that holds a filled value itself is left out (null). A
-username is no secret: an email-first sign-in may carry it to the password
-page in the address.
+`get_form` (exit 5): that request was stopped, but the page may have sent
+others, so check what happened before retrying. The failure and its audit
+record name the stopped request's host and parameter (`blocked_get`), never
+the value; a host or name that holds a filled value itself is left out
+(null). A username is no secret: an email-first sign-in may carry it to the
+password page in the address.
 
 - **login:** both must match a saved registrable domain (public-suffix list,
   private suffixes included): `shop.example` fills on `login.shop.example`,
