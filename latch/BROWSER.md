@@ -654,7 +654,10 @@ matching sha256 (Safari has no screenshot). In Safari, whose page can reach
 latch's reader, the target's name and the lines reviewed and bound are the
 ones macOS Accessibility shows at the action's point and around it, which no
 page script can change: the largest part of the page around the target that
-shows at most 60 lines. A total there that the page reprices makes the
+shows at most 60 lines. For a longer target, latch shows the first and last
+30 lines with a hash of the whole reading and asks the model to treat omitted
+content as risky. Reaching the 2,000-node limit on the target stops the action.
+A total there that the page reprices makes the
 confirmation `confirm_stale`. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
