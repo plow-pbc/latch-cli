@@ -150,9 +150,9 @@ value, at most 50 at a time, searches included; `more` says when some are
 left out. While it does, don't say an item is missing: narrow further, or
 list with `--all`.
 
-If a site sent you to another domain to sign in, look for the login under
-the first site too. Before it can fill there, the owner has to add that
-domain to the login's sites. Ask them, naming both domains, to check for
+If a site sent you to another domain to sign in and no saved login matches
+it, look under the first site too. Before that login can fill there, the
+owner has to add the new domain to its sites. Ask them, naming both, to check for
 themselves that the second one takes this same password. "Sign in with
 Google" and the like don't: that is a different account.
 
