@@ -347,6 +347,7 @@ impl Reader {
             is_owner_dm: true,
             shared: true,
             closed: false,
+            changed: false,
             redacted: false,
             complete: true,
         })))

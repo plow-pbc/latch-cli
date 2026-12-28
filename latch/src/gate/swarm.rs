@@ -244,24 +244,24 @@ fn thread(
         serde_json::from_value::<Read>(read.clone())
             .map_err(|err| format!("swarm read gave an answer latch can't read: {err}"))
     };
-    let mut read = parse(read)?;
-    let mut earlier = earlier.map(parse).transpose()?;
-    // The root read is newer. A cancellation may have arrived between reads.
-    if let Some(root) = &mut earlier {
-        read.complete &= root.complete
+    let read = parse(read)?;
+    let earlier = earlier.map(parse).transpose()?;
+    // The root read is newer: what it says after the cited reply holds, if
+    // it still shows that reply and all that followed it. An older message
+    // this device can't decrypt says nothing about the citation.
+    let latest = earlier.as_ref().unwrap_or(&read);
+    let cited_at = latest.messages.iter().position(|m| m == &read.event);
+    let (preceding, messages) = match (&earlier, cited_at) {
+        (Some(root), Some(i)) => (&root.messages[..i], &root.messages[i + 1..]),
+        _ => (&[][..], &read.messages[..]),
+    };
+    let confirmed = earlier.as_ref().is_none_or(|root| {
+        cited_at.is_some()
             && root.room == read.room
             && root.device_id == read.device_id
-            && root.event.event_id == read.thread_root;
-        if let Some(i) = root.messages.iter().position(|m| m == &read.event) {
-            let later = root.messages.split_off(i + 1);
-            read.complete &= later.starts_with(&read.messages);
-            read.messages = later;
-        } else {
-            read.complete = false;
-        }
-        read.members = std::mem::take(&mut root.members);
-        read.root_reactions.append(&mut root.root_reactions);
-    }
+            && root.event.event_id == read.thread_root
+            && messages.starts_with(&read.messages)
+    });
     // What latch's own device sent is no one's word: anyone who can read
     // its token could have sent it. A message as the owner's account counts
     // only from a device decryption names, and not that one; their phone
@@ -273,10 +273,11 @@ fn thread(
     let is_owner = |m: &Message| as_owner(m) && !unnamed(m) && !own_device(&m.device_id);
     let at = |s: i64| Timestamp::from_second(s).unwrap_or(Timestamp::UNIX_EPOCH);
     let speaks_for_owner: Vec<&str> = std::iter::once((&read.event.sender, &read.event.speaks_for))
-        .chain(read.messages.iter().map(|m| (&m.sender, &m.speaks_for)))
+        .chain(messages.iter().map(|m| (&m.sender, &m.speaks_for)))
         .chain(
             read.root_reactions
                 .iter()
+                .chain(&latest.root_reactions)
                 .map(|r| (&r.sender, &r.speaks_for)),
         )
         .filter(|(_, speaks_for)| speaks_for.as_deref() == Some(owner))
@@ -286,7 +287,7 @@ fn thread(
     let bridge = owner
         .split_once(':')
         .map(|(_, server)| format!("@{BRIDGE}:{server}"));
-    let members: Vec<&Member> = read
+    let members: Vec<&Member> = latest
         .members
         .iter()
         .filter(|m| Some(&m.user_id) != bridge.as_ref())
@@ -306,9 +307,11 @@ fn thread(
         && members.iter().any(|m| m.user_id == agent)
         && !others.is_empty()
         && others.iter().all(|id| owners(id));
-    let closed = read.root_reactions.iter().any(|r| {
+    let closes = |r: &Reaction| {
         CLOSED.contains(&r.key.as_str()) && owners(&r.sender) && !own_device(&r.device_id)
-    });
+    };
+    let closed = read.root_reactions.iter().any(closes);
+    let changed = !confirmed || !closed && latest.root_reactions.iter().any(closes);
     // A redaction of someone else's message or reaction (the owner's "stop",
     // or their ✅) took back what they said, and leaves nothing to read. One
     // as the owner may be anyone holding latch's token, so it counts too.
@@ -321,8 +324,7 @@ fn thread(
     // its replies still counts. Every owner message counts; others' are
     // context, in the room kept to the last day and the newest 50.
     let in_thread = read.event.event_id != read.thread_root;
-    let after: Vec<&Message> = read
-        .messages
+    let after: Vec<&Message> = messages
         .iter()
         .filter(|m| match m.thread_root.as_deref() {
             Some(root) => root == read.thread_root,
@@ -349,14 +351,12 @@ fn thread(
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
         _ if relay => vec![],
-        Some(earlier) => std::iter::once(&earlier.event)
+        Some(root) => std::iter::once(&root.event)
             .chain(
-                earlier
-                    .messages
+                preceding
                     .iter()
                     .filter(|m| m.thread_root.as_deref() == Some(&read.thread_root)),
             )
-            .take_while(|m| m.event_id != read.event.event_id)
             .collect(),
         None if !in_thread => read
             .before
@@ -417,6 +417,7 @@ fn thread(
         is_owner_dm,
         shared,
         closed,
+        changed,
         redacted,
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
@@ -778,23 +779,25 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn root_refresh_catches_owner_cancellation() {
+    fn a_newer_root_read_adds_a_stop_and_shows_a_changed_thread() {
         let mut root = read(&[OWNER, AGENT], vec![]);
         let mut cited = root.clone();
         cited["event"] = message("$yes", AGENT, 10, "pay", Some("$ask"));
-        root["messages"] = json!([
-            cited["event"],
-            message("$stop", OWNER, 11, "stop", Some("$ask"))
-        ]);
-        root["root_reactions"] = json!([{"key":"❌","sender":OWNER}]);
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
-        assert!(t.complete && t.closed && !t.later_owner.is_empty());
-        root["messages"][0]["text"] = json!("changed");
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
-        assert!(!t.complete);
-        root["messages"] = json!([]);
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
-        assert!(!t.complete);
+        let stop = message("$stop", OWNER, 11, "stop", Some("$ask"));
+        root["messages"] = json!([cited["event"], stop]);
+        root["complete"] = json!(false);
+        let of = |root: &Value| thread(&cited, Some(root), OWNER, AGENT, Timestamp::now()).unwrap();
+        let t = of(&root);
+        assert!(t.complete && !t.changed && t.later_owner.len() == 1);
+        let mut closed = root.clone();
+        closed["root_reactions"] = json!([{"key":"❌","sender":OWNER}]);
+        let mut edited = root.clone();
+        edited["messages"][0]["text"] = json!("changed");
+        let mut removed = root;
+        removed["messages"] = json!([]);
+        for newer in [closed, edited, removed] {
+            assert!(of(&newer).changed);
+        }
     }
 
     #[test]

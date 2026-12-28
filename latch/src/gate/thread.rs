@@ -117,6 +117,9 @@ pub struct Thread {
     pub shared: bool,
     /// Whether the owner closed the thread (✅ or ❌ on its root).
     pub closed: bool,
+    /// Whether the owner closed the thread, or its messages changed, while
+    /// the host was reading it.
+    pub changed: bool,
     /// Whether someone redacted another's message or reaction after the
     /// cited message (or the root it replies in).
     pub redacted: bool,

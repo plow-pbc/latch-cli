@@ -354,6 +354,7 @@ impl Gatekeeper {
                 is_owner_dm: true,
                 shared: true,
                 closed: false,
+                changed: false,
                 redacted: false,
                 complete: true,
             });
@@ -465,6 +466,10 @@ impl Gatekeeper {
         });
         if unread.is_some() {
             let required = match shown["kind"].as_str() {
+                _ if unread == Some("thread_changed") => Some((
+                    "The owner closed or changed this thread while the host was checking it.",
+                    Some("Stop. Read the thread again and follow what the owner says now."),
+                )),
                 Some("open_safari") => Some((
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
@@ -736,7 +741,9 @@ fn unusable(thread: &Thread) -> Option<&'static str> {
 }
 
 fn unusable_history(thread: &Thread) -> Option<&'static str> {
-    if thread.redacted {
+    if thread.changed {
+        Some("thread_changed")
+    } else if thread.redacted {
         Some("thread_redacted")
     } else if !thread.complete {
         Some("history_incomplete")
