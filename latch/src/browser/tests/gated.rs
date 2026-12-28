@@ -477,6 +477,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         ("Save", true, "r123456789abc"),
     ] {
         let page = host.look("observe", id, json!({})).await;
+        let before = judge.judged();
         let save = find(&page, "button", name);
         let paused = host
             .run(caller, "do", id, act(&format!("click {save}")), None)
@@ -487,7 +488,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         assert!(paused.message.contains("--intent"));
         assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
         assert!(paused.details["stop"]["confirmation"]["id"].is_string());
-        assert_eq!(judge.judged(), usize::from(use_original && name == "Save"));
+        assert_eq!(judge.judged(), before);
         let args = json!({"request":request,"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
         let (result, audit) = host
             .run(

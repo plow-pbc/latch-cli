@@ -325,6 +325,7 @@ pub struct Answer {
 
 pub struct Core<D: Driver> {
     pub driver: D,
+    pub(super) proxy: Option<super::egress::Proxy>,
     snapshots: VecDeque<Snapshot>,
     next_snapshot: u32,
     /// Bytes the current call sends after its answer: a screenshot, a download.
@@ -364,6 +365,7 @@ impl<D: Driver> Core<D> {
     pub fn new(driver: D) -> Self {
         Core {
             driver,
+            proxy: None,
             snapshots: VecDeque::new(),
             next_snapshot: 0,
             bytes: None,
@@ -959,10 +961,16 @@ impl<D: Driver> Core<D> {
                     target,
                     guard.enter,
                     guard.form,
-                    point.filter(|_| guard.context.is_some() || core.driver.reader_in_page()),
+                    point.map(|at| (at, guard.context.is_some())),
                     &mut Map::new(),
                 )?;
-                if !guard.matches(&now) {
+                if !guard.matches(&now)
+                    || (guard.context.is_some()
+                        && !core
+                            .proxy
+                            .as_ref()
+                            .is_some_and(|p| p.restrict(now["url"].as_str().unwrap_or_default())))
+                {
                     return Err(Failure::new(
                         code::context_changed,
                         "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),

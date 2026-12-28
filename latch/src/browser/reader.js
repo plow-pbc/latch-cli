@@ -759,18 +759,23 @@
   // dialog, section, article or main part `around` is in, else the form
   // `around` is in; or, when those lines miss a shown aside within that
   // part holding both `around` and its whole `form`, that aside.
-  const linesOf = (region) => region.innerText.split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  const linesOf = (region) => {
+    const full = region.innerText.split('\n').map((line) => clean(line, Infinity)).filter(Boolean);
+    return { region, lines: full.slice(0, 20).map((line) => clean(line, 160)),
+      complete: full.length <= 20 && full.every((line) => line.length <= 160) };
+  };
   const contextOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const region = part || around.closest('form') || document.body;
-    const lines = linesOf(region);
+    const shown = linesOf(region);
     const aside = form?.closest('aside');
     if (part && aside?.contains(around) && part.contains(aside) && rendered(aside)) {
       const panel = linesOf(aside);
-      const covers = lines.some((_, start) => panel.every((line, at) => lines[start + at] === line));
-      if (!covers) return { region: aside, lines: panel };
+      const covers = shown.lines.some((_, start) => panel.lines.every((line, at) => shown.lines[start + at] === line));
+      if (!covers) return panel;
+      shown.complete &&= panel.complete;
     }
-    return { region, lines };
+    return shown;
   };
   // The native controls `form` owns, in document order, wherever they are drawn.
   const NATIVE = 'input, select, textarea, button';
@@ -782,7 +787,8 @@
   const ariaValue = (f) => f.getAttribute('aria-valuenow');
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
-  const submitted = (controls) => controls.filter((f) => rendered(f) && isField(f)).map((f) => {
+  const reviewedField = (f) => rendered(f) && (isField(f) || f.localName === 'select');
+  const submitted = (controls) => controls.filter(reviewedField).map((f) => {
     const item = describe(f);
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
@@ -830,7 +836,11 @@
     const el = element(snap, index);
     if (!el) return null;
     const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label');
-    if (point && (!nativeButton || document.elementFromPoint(...point)?.closest(INTERACTIVE) !== el)) return null;
+    if (point) {
+      const [x, y, standing] = point;
+      const hit = document.elementFromPoint(x, y);
+      if (!hit || (standing ? !nativeButton || hit.closest(INTERACTIVE) !== el : !hitsTarget(hit, el))) return null;
+    }
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
@@ -840,7 +850,7 @@
     const by = button.form && isSubmit(button) ? button : (enter && native?.find(isSubmit)) || null;
     const around = enter ? by || form || el : el;
     const actsOn = enter && by ? { role: role(by), name: name(by) } : form && (enter || by) ? formOf(form) : null;
-    const { region, lines } = contextOf(around, form);
+    const { region, lines, complete } = contextOf(around, form);
     // The controls it submits, whole: the native ones its form owns and any
     // custom field drawn in it; else both in the part of the page it is in.
     // Links are none, so a rotating ad is not bound.
@@ -848,7 +858,13 @@
       ...(native || region.querySelectorAll(NATIVE)),
       ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
     ] : [];
-    return { nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    // Unknown form-associated elements, hidden values and named submitters
+    // cannot authorize a standing action based on the visible labels alone.
+    const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
+      .every((f) => f.matches(':disabled') || (!f.name && f.localName !== 'object') ||
+        (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !secret(f) && !filled.has(f)
+          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
+    return { complete: complete && reviewable, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
   };

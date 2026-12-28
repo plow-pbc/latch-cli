@@ -215,17 +215,27 @@ impl<D: Driver> Core<D> {
         target: &str,
         enter: bool,
         fields: bool,
-        point: Option<&mut super::Located>,
+        point: Option<(&mut super::Located, bool)>,
         audit: &mut Map<String, Value>,
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let page = self.page(audit)?;
         let (snapshot, position) = self.bound(snapshot, target)?;
         let (frame, index) = self.reference(&snapshot, position)?;
-        let hit = point
-            .as_ref()
-            .filter(|_| !self.driver.reader_in_page())
-            .map(|at| json!([at.x, at.y]));
+        let hit = if let Some((at, standing)) = &point
+            && !self.driver.reader_in_page()
+        {
+            let (dx, dy) = self.driver.frame_offset(&frame)?;
+            if !self.driver.reaches(&frame, at.x, at.y)? {
+                return Err(Failure::new(
+                    code::context_changed,
+                    "The pointer no longer reaches the frame.".into(),
+                ));
+            }
+            Some(json!([at.x - dx, at.y - dy, standing]))
+        } else {
+            None
+        };
         let read = self.driver.run(
             &frame,
             &format!(
@@ -261,7 +271,7 @@ impl<D: Driver> Core<D> {
         if self.driver.reader_in_page() {
             let at = self.locate(&snapshot, position)?;
             let witness = self.driver.witness(at.x, at.y)?;
-            if let Some(point) = point {
+            if let Some((point, _)) = point {
                 *point = at;
             }
             reviewed["lines"] = witness["lines"].clone();
@@ -274,19 +284,11 @@ impl<D: Driver> Core<D> {
             {
                 reviewed["payment"] = payment;
             }
-            let submitted = &read["submitted"];
-            reviewed["complete_fields"] =
-                json!(
-                    submitted
-                        .as_array()
-                        .is_some_and(|fields| fields.len() <= VALUE_FIELDS
-                            && fields.iter().all(|f| f["text"]
-                                .as_str()
-                                .is_none_or(|t| t.chars().count() <= VALUE_CHARS)))
-                );
+            let (values, complete) = value_lines(&read["submitted"]);
+            reviewed["complete_fields"] = json!(complete && read["complete"] == true);
             reviewed["native_button"] = read["nativeButton"].clone();
             reviewed["same_origin"] = read["sent"]["sameOrigin"].clone();
-            reviewed["values"] = json!(value_lines(&read["submitted"]));
+            reviewed["values"] = json!(values);
             reviewed["values_print"] =
                 json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
         }
@@ -654,8 +656,11 @@ const VALUE_FIELDS: usize = 20;
 
 /// The fields an action submits (`__latch.review`'s `submitted`) as lines:
 /// the first [`VALUE_FIELDS`], each text cut to [`VALUE_CHARS`], saying so.
-fn value_lines(submitted: &Value) -> Vec<String> {
-    let all = submitted.as_array().map(Vec::as_slice).unwrap_or_default();
+fn value_lines(submitted: &Value) -> (Vec<String>, bool) {
+    let Some(all) = submitted.as_array() else {
+        return (vec![], false);
+    };
+    let mut complete = all.len() <= VALUE_FIELDS;
     let mut lines: Vec<String> = all
         .iter()
         .take(VALUE_FIELDS)
@@ -668,6 +673,7 @@ fn value_lines(submitted: &Value) -> Vec<String> {
             let kept: String = text.chars().take(VALUE_CHARS).collect();
             let mut line = format!("{label}: {}", json!(kept));
             if count > VALUE_CHARS {
+                complete = false;
                 line.push_str(&format!(" (cut short: the field holds {count} characters)"));
             }
             line
@@ -677,7 +683,7 @@ fn value_lines(submitted: &Value) -> Vec<String> {
         let more = all.len() - VALUE_FIELDS;
         lines.push(format!("({more} more fields not shown)"));
     }
-    lines
+    (lines, complete)
 }
 
 /// The reviewed payment endpoint accepts a native POST to itself with
