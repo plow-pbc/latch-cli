@@ -960,8 +960,16 @@ async fn answer(
             &prepared
         }
         "upload" if caller.gate.is_some() => {
-            let pin = json!({"op":"pin","snapshot":args["snapshot"],"target":args["target"]});
-            let (pinned, _) = super::steps::call(&entry, pin, audit).await?;
+            let pin = json!({"op":"pin","reading":true,"snapshot":args["snapshot"],"target":args["target"]});
+            let (pinned, _) = match super::steps::call(&entry, pin, audit).await {
+                Ok(reply) => reply,
+                Err(failure) => {
+                    entry
+                        .check_read(browsers, caller.gate, &failure.details, audit)
+                        .await?;
+                    return Err(failure);
+                }
+            };
             if !pinned["snapshot"].is_string() || !pinned["origin"].is_string() {
                 return Err(Failure::new(code::stale_snapshot, "observe again".into()));
             }

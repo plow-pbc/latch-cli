@@ -83,6 +83,8 @@ pub enum Call {
     /// The snapshot a ref is read in (`snapshot`, else the latest shown),
     /// checked to hold it: how a plan pins its refs before it runs.
     Pin {
+        #[serde(default)]
+        reading: bool,
         snapshot: Option<String>,
         target: String,
     },
@@ -431,14 +433,16 @@ impl<D: Driver> Core<D> {
                 | Call::View { .. }
                 | Call::Shot
                 | Call::Wait { .. }
-                | Call::Pin { .. }
+                | Call::Pin { reading: false, .. }
                 | Call::Named { .. }
                 | Call::Review { .. }
                 | Call::FillInventory { .. }
         );
         let result = match call {
             Call::Resolve { role, name } => self.resolve(&role, &name, &mut audit),
-            Call::Pin { snapshot, target } => self.pin(snapshot.as_deref(), &target),
+            Call::Pin {
+                snapshot, target, ..
+            } => self.pin(snapshot.as_deref(), &target),
             Call::Named { targets } => Ok(self.named(&targets)),
             Call::Review {
                 snapshot,
@@ -1513,9 +1517,11 @@ impl<D: Driver> Core<D> {
         Ok((entry.frame.clone(), entry.index))
     }
 
-    /// The snapshot and position `target` names, checked against the page as
-    /// it is now: same tab, same frame document.
-    fn bound(&mut self, snapshot: Option<&str>, target: &str) -> Result<(String, usize), Failure> {
+    fn resolve_ref(
+        &self,
+        snapshot: Option<&str>,
+        target: &str,
+    ) -> Result<(&Snapshot, usize), Failure> {
         let number = target
             .strip_prefix('e')
             .and_then(|n| n.parse::<usize>().ok())
@@ -1526,17 +1532,21 @@ impl<D: Driver> Core<D> {
                     format!("{target:?} is not a ref; refs look like e7"),
                 )
             })?;
-        let latest = self.last_shown.clone();
-        let snapshot = match snapshot.or(latest.as_deref()) {
-            Some(id) => self.snapshot(id)?,
-            None => return Err(stale()),
-        };
+        let id = snapshot.or(self.last_shown.as_deref()).ok_or_else(stale)?;
+        let snapshot = self.snapshot(id)?;
         let Some(position) = snapshot.refs.iter().position(|r| r.number == number) else {
             return Err(Failure::new(
                 code::no_such_target,
                 format!("snapshot {} has no {target}", snapshot.id),
             ));
         };
+        Ok((snapshot, position))
+    }
+
+    /// The snapshot and position `target` names, checked against the page as
+    /// it is now: same tab, same frame document.
+    fn bound(&mut self, snapshot: Option<&str>, target: &str) -> Result<(String, usize), Failure> {
+        let (snapshot, position) = self.resolve_ref(snapshot, target)?;
         let entry = &snapshot.refs[position];
         if snapshot.tab != self.driver.active_tab() {
             return Err(stale());

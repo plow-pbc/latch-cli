@@ -408,6 +408,14 @@ async fn an_upload_is_judged_on_the_frame_that_gets_the_file(engine: &str) {
     let target = find(&page, "button", "Attachment");
     let args = json!({"target":target, "name":"notes.txt", "size":1, "destination":site});
     let file = super::super::runtime::upload_file(b"x");
+    let mut expired = args.clone();
+    expired["snapshot"] = json!("o999");
+    let (result, _) = host.agent("upload", id, expired, Some(&file)).await;
+    let stale = result.unwrap_err();
+    assert_eq!(stale.code, "stale_snapshot");
+    assert!(stale.details["elements"].is_array());
+    assert_eq!(judge.judged(), 0);
+
     let result = host.agent("upload", id, args, Some(&file)).await;
     refused(&result, "unconnected");
     assert_eq!(judge.last_action()["destination"], other);
