@@ -759,7 +759,8 @@
     if (!uids.has(el)) uids.set(el, ++nextUid);
     return uids.get(el);
   };
-  const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
+  const formName = (form) => normalize(form.getAttribute('aria-label') || form.getAttribute('name'));
+  const formOf = (form) => ({ role: 'form', name: clean(formName(form)) });
   // The part of the page an action is judged in, and its first lines: the
   // dialog, section, article or main part `around` is in, else the form
   // `around` is in; or, when those lines miss a shown aside within that
@@ -790,12 +791,12 @@
   // native one's even where its text is editable.
   const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText : f.value ?? '';
   const ariaValue = (f) => f.getAttribute('aria-valuenow');
-  // The fields among them as the judge is shown them: a secret or
-  // vault-filled one only as hidden.
-  const reviewedField = (f) => rendered(f) && (isField(f) || f.localName === 'select');
-  const submitted = (controls) => controls.filter((f) => reviewedField(f) && !f.matches(':disabled')).map((f) => {
+  // `fields` as the judge is shown them: a secret or vault-filled one only
+  // as hidden, and a native one with the name it is submitted under.
+  const submitted = (fields) => fields.map((f) => {
     const item = describe(f);
-    const label = `${item.role} "${item.name}"`;
+    const sentAs = f.matches(NATIVE) && f.name ? ` (submitted as "${f.name.slice(0, MAX_TEXT)}")` : '';
+    const label = `${item.role} "${item.name}"${sentAs}`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
     const text = f.localName === 'select'
@@ -810,19 +811,17 @@
   // attributes and its submitter's overrides, against the document's base
   // and address. Read without running any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
-  const sameOrigin = (form, by) => {
-    if (!form) return true;
+  const destination = (form, by) => {
     const [override] = attrs(by, ['formaction']);
     const action = override ?? attrs(form, ['action'])[0];
     try {
-      const url = new URL(action || location.href, document.baseURI);
-      return url.protocol === location.protocol && url.origin === location.origin;
+      return new URL(action || location.href, document.baseURI);
     } catch {
-      return false;
+      return null;
     }
   };
-  const sent = (controls, form, by, el) => ({
-    sameOrigin: sameOrigin(form, by),
+  const sent = (controls, form, by, el, to) => ({
+    sameOrigin: !form || (to?.protocol === location.protocol && to.origin === location.origin),
     utf8: document.characterSet === 'UTF-8' && (!form || (attrs(form, ['accept-charset'])[0] ?? 'utf-8').toLowerCase() === 'utf-8'),
     form: form && uid(form),
     by: controls.indexOf(by),
@@ -862,17 +861,21 @@
       ...(native || region.querySelectorAll(NATIVE)),
       ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
     ] : [];
+    const shown = controls.filter((f) => rendered(f) && (isField(f) || f.localName === 'select') && !f.matches(':disabled'));
+    const to = form && destination(form, by);
     // Unknown form-associated elements, hidden values, named submitters and
-    // clipped labels cannot authorize a standing action: the judge would not
+    // clipped labels or names cannot authorize a standing action: the judge would not
     // see all that is submitted.
-    const clipped = (f) => fullName(f).length > MAX_TEXT;
+    const clipped = (f) => fullName(f).length > MAX_TEXT || f.name?.length > MAX_TEXT;
     const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
       .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && !f.name) ||
-        (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !clipped(f) && !secret(f) && !filled.has(f)
+        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
-    return { complete: complete && reviewable && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      region: uid(region), submitted: fields ? submitted(controls) : undefined,
-      sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
+    const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
+    const elsewhere = (enter || by) && to && to.href !== location.href ? [{ label: 'submitted to', text: to.href }] : [];
+    return { complete: complete && reviewable && named && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+      region: uid(region), submitted: fields ? [...submitted(shown), ...elsewhere] : undefined,
+      sent: fields ? sent(controls, form, by, el, to) : undefined, secret: secret(el) };
   };
 
   // --- What a plan's decision sees ----------------------------------------

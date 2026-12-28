@@ -435,17 +435,24 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
         assert!(judgment.gate.get("intent").is_none(), "{unread}");
     }
     // Withdrawn while the host was checking it: refused, never judged on less.
-    let closing = thread(|t| (t.closed, t.changed) = (true, true));
-    let withdrawn = host(Judge::new(by_words), closing);
-    let refused = withdrawn.agent(Some(CITED), send_mail()).await;
-    assert_eq!(reason(&refused), "intent_required");
-    assert_eq!(refused.gate["chat"], "thread_changed");
-    assert_eq!(withdrawn.judge.calls(), 0);
-    // A relay's own thread is held to the same: open when last read, but
-    // not readable again.
-    let mut stale = asked("latch relay");
-    stale.changed = true;
-    assert_eq!(unusable_history(&stale), Some("thread_changed"));
+    // It closed, the agent left the room, or it could not be read again.
+    let closed = thread(|t| (t.closed, t.changed) = (true, true));
+    let left = thread(|t| (t.shared, t.changed) = (false, true));
+    let stale = || thread(|t| t.changed = true);
+    for (intent, read) in [
+        (CITED, closed),
+        (CITED, left),
+        (CITED, stale()),
+        (plow::RELAY, stale()),
+    ] {
+        let withdrawn = host(Judge::new(by_words), read);
+        let refused = withdrawn.agent(Some(intent), send_mail()).await;
+        assert_eq!(reason(&refused), "intent_required");
+        assert_eq!(refused.gate["chat"], "thread_changed");
+        assert_eq!(withdrawn.judge.calls(), 0);
+        let next = refused.verdict.unwrap_err().next.unwrap();
+        assert!(next.contains("Read the thread again"), "{next}");
+    }
     // With a device rule, both checks are asked; a refusal says the
     // citation gave no conversation.
     let host = host(Judge::new(by_words), Err("never read".into()));

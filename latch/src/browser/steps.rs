@@ -1519,6 +1519,13 @@ fn reviewed_target(reviewed: &Value) -> &Value {
     reviewed.get("witness").unwrap_or(&reviewed["element"])
 }
 
+fn submits_form(reviewed: &Value) -> String {
+    match reviewed["acts_on"]["name"].as_str() {
+        Some(name) if !name.is_empty() => format!(", which submits its form {name:?}"),
+        _ => ", which submits its form".into(),
+    }
+}
+
 fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
     let element = reviewed_target(reviewed);
     let state = &reviewed["element"];
@@ -1540,7 +1547,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         };
         match reviewed["acts_on"].as_object() {
             Some(_) if reviewed["acts_on"]["role"] == "form" => {
-                line.push_str(", which submits its form")
+                line.push_str(&submits_form(reviewed))
             }
             Some(_) => line.push_str(&format!(
                 ", which submits its form with {}",
@@ -1563,7 +1570,7 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
             _ => {}
         }
         if reviewed["acts_on"]["role"] == "form" {
-            line.push_str(", which submits its form");
+            line.push_str(&submits_form(reviewed));
         }
         line
     };
@@ -1783,6 +1790,9 @@ mod tests {
             action_line(&submit, false, false),
             "click button \"Pay $52.40\", which submits its form"
         );
+        let mut terms = submit;
+        terms["acts_on"]["name"] = json!("No refunds in July");
+        assert!(action_line(&terms, false, false).ends_with("its form \"No refunds in July\""));
         let method =
             json!({"element": {"role": "button", "name": "Pay with card", "expanded": false}});
         assert_eq!(

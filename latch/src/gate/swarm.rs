@@ -775,7 +775,9 @@ pub(super) mod tests {
         closed["root_reactions"] = json!([{"key": "❌", "sender": OWNER}]);
         let mut unread = then.clone();
         unread["complete"] = json!(false);
-        for now in [closed.clone(), unread, json!("unreadable")] {
+        let mut left = then.clone();
+        left["members"] = read(&[OWNER], vec![])["members"].clone();
+        for now in [closed.clone(), unread, left, json!("unreadable")] {
             assert!(reread(stopped.clone(), now).await.changed);
         }
         let t = reread(closed.clone(), closed).await;
