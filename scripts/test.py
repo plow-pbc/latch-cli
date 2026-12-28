@@ -320,7 +320,8 @@ def steps(where, suites, gate, shard, archive=None, ci=False, only=None):
         out.append(("rust", rust, ["cargo", "nextest", "run", *source, *profile, "--no-fail-fast",
                                    *partition, "-E", union], LATCH))
     if "messages" in suites and first_shard:
-        out.append(("swift reader", ["messages"], ["env", "LATCH_FUZZ_ITERATIONS=50000", "swift", "test"],
+        out.append(("swift reader", ["messages"], ["env", "TZ=America/Los_Angeles", "LATCH_FUZZ_ITERATIONS=50000",
+                                                   "swift", "test"],
                     LATCH / "messages-reader"))
     if "core" in suites and first_shard:
         out.append(("test.py", ["core"], ["python3", "scripts/test_test.py"], ROOT))

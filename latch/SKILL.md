@@ -106,6 +106,7 @@ then read each account's `status` too.
   Keep the session and use its refs (`latch browser --host H --session ID observe`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
+  Messages timestamps are ISO 8601 in UTC with a trailing `Z`.
   `--from` takes a handle, never a name: `latch contacts search --host M
   Ada` gives Ada's, for `latch messages search --host M --from HANDLE`.
   A message with `attachments` above 0 has files: `latch messages
