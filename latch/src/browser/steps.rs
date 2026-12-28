@@ -115,7 +115,10 @@ pub(super) async fn call(
     call: Value,
     audit: &mut Map<String, Value>,
 ) -> Result<(Value, Map<String, Value>), Failure> {
-    let mut session = entry.agent_session().await?;
+    let mut session = match call["guard"]["context"].is_null() {
+        true => entry.agent_session().await?,
+        false => entry.idle_session()?,
+    };
     send(&mut session, call, audit).await
 }
 

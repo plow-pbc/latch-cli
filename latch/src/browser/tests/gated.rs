@@ -432,15 +432,26 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         r#"<form method="post" action="/saved">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
         <form method="post" action="/framed"><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'"><iframe srcdoc="<style>*{{margin:0;width:100%;height:100%}}</style><form action='/other'><button></button></form>"></iframe>Framed</button></form>
         <form method="post" action="?refund=none"><button>Query</button></form>
-        <form><button aria-disabled="true">Off</button></form>
+        <form><button aria-disabled="true">Off</button></form><form><button>Busy</button></form>
         <div style="position:relative;width:200px;height:50px"><form><button style="width:200px;height:50px">Under</button></form><div style="position:absolute;inset:0">Terms changed</div></div>
         <script>customElements.define('x-terms', class extends HTMLElement {{ static formAssociated = true }})</script>
         <form><x-terms name="refund"></x-terms><button>Custom</button></form>
         <form><label>{long}<input name="terms"></label><button>Clipped</button></form><form><button aria-label="{long}">Pay</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
+    // The page itself drives the reader, so a cover can come between its
+    // first check and its click.
+    let late = format!(
+        r#"<div style="position:relative;width:200px"><form onsubmit="sent++; return false"><button style="width:200px">Pay</button></form><div id="cover" hidden style="position:absolute;inset:0">Terms changed</div></div>
+        <script>{}</script><script>let sent = 0;
+        const at = __latch.read('t', 60).elements.findIndex((e) => e.role === 'button');
+        const click = (hidden) => {{ __latch.review('t', at, false, true); __latch.locate('t', at); cover.hidden = hidden; return __latch.clickReviewed(); }};
+        document.title = [click(true), sent, click(false), sent].join();</script>"#,
+        include_str!("../reader.js")
+    );
     let port = super::serve(vec![
         ("/review".into(), html.into_bytes()),
+        ("/late".into(), late.into_bytes()),
         ("/saved".into(), b"Saved".to_vec()),
         ("/framed".into(), b"Framed".to_vec()),
     ]);
@@ -471,6 +482,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         .0
         .unwrap();
     let id = page["session"].as_str().unwrap();
+    let entry = host.browsers.session(id, CALLER).await.unwrap();
 
     let cite = format!("standing:{revision}");
     let caller = host.agent_citing(Some(&cite));
@@ -495,6 +507,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     for (name, use_original, request) in [
         ("Save", false, "r123456789abd"),
         ("Under", true, "r123456789abf"),
+        ("Busy", true, "r123456789aba"),
         ("Framed", true, "r123456789abe"),
         ("Save", true, "r123456789abc"),
     ] {
@@ -512,19 +525,22 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         assert!(paused.details["stop"]["confirmation"]["id"].is_string());
         assert_eq!(judge.judged(), before);
         let args = json!({"request":request,"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
-        let (result, audit) = host
-            .run(
-                if use_original {
-                    caller
-                } else {
-                    host.agent_citing(None)
-                },
-                "do",
-                id,
-                args,
-                None,
-            )
-            .await;
+        // Another command takes the session while the judge answers.
+        let other = async {
+            let hold = |on| judge.held.store(on, std::sync::atomic::Ordering::SeqCst);
+            if name == "Busy" {
+                hold(true);
+                while judge.judged() == before {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                let _held = entry.agent_session().await.unwrap();
+                hold(false);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+        };
+        let citing = host.agent_citing(use_original.then_some(&cite));
+        let send = host.run(citing, "do", id, args, None);
+        let ((result, audit), ()) = tokio::join!(send, other);
         if use_original && name == "Save" {
             result.unwrap();
             assert_eq!(audit["gate"]["standing"], revision);
@@ -535,6 +551,8 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             assert!(policy.starts_with("combobox \"Policy\" (submitted as \"policy\")"));
             assert!(policy.contains("Strict") && policy.contains("strict"));
             assert!(fields[2].as_str().unwrap().ends_with("/saved\""));
+        } else if name == "Busy" {
+            assert_eq!(result.unwrap_err().code, "session_paused");
         } else if name == "Under" {
             assert_eq!(result.unwrap_err().code, "covered_target");
         } else if use_original {
@@ -549,6 +567,9 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     }
     let leaked = leaked.lock().unwrap().clone();
     assert!(leaked.is_empty(), "{leaked:?}");
+    let late = json!({"url": format!("{site}/late")});
+    let page = host.look("goto", id, late).await;
+    assert_eq!(page["title"], "true,1,false,1", "{page}");
     host.look("close", id, json!({})).await;
 }
 
