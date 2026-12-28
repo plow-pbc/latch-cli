@@ -149,10 +149,8 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
             other => *other = json!(["safari"]),
         }
     }
-    settings
-        .as_object_mut()
-        .unwrap()
-        .remove("prior_safari_agents");
+    let fields = settings.as_object_mut().unwrap();
+    fields.remove("prior_safari_agents");
     settings["agent_safari"] = json!(on);
     let path = state.path.join("host.json");
     if settings != before {

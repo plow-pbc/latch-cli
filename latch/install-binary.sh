@@ -283,7 +283,9 @@ if [ -n "$app" ]; then
   fi
   # What a run cut short left beside a copy, which this run restores or
   # removes, must be latch's app too.
+  ambiguous=""
   for staged in "$installed.new" "$installed.old" "${other:-$installed}.new" "${other:-$installed}.old"; do
+    if [ -d "$staged" ]; then ambiguous=1; fi
     if unrelated_at "$staged"; then
       die "$staged is not latch's app, so nothing was installed; move it out of $(dirname "$staged"), then install again"
     fi
@@ -295,6 +297,7 @@ if [ -n "$app" ]; then
   [ "$own" -ef "$shared" ] || ! ours_at "$own/Plow Latch.app" || legacy_own="$own/Plow Latch.app"
   old="$installed/Contents/MacOS/$(basename "$inner")"
   for copy in "$other" "$legacy_shared" "$legacy_own"; do
+    if [ -x "$old" ] && [ -d "$copy" ]; then ambiguous=1; fi
     if [ ! -x "$old" ] && [ -n "$copy" ]; then
       old="$copy/Contents/MacOS/$(basename "$inner")"
     fi
@@ -391,8 +394,8 @@ esac
 
 # Only migrate from a verified pre-switch app. A missing setting on
 # later builds cannot distinguish a restored backup from a first upgrade.
-if [ -n "$app" ] && [ -z "$client_only$left_running" ] && [ -x "$old" ] && [ -f "$state_dir/host.json" ] &&
-   ! { [ -d "$installed" ] && [ -n "$moving" ]; }; then
+if [ -n "$app" ] && [ -z "$client_only$left_running$ambiguous" ] &&
+   [ -x "$old" ] && [ -f "$state_dir/host.json" ]; then
   previous=$(plutil -extract CFBundleVersion raw -o - "${old%/MacOS/*}/Info.plist" 2>/dev/null || true)
   if [ "$previous" -gt 0 ] 2>/dev/null && [ "$previous" -lt 226 ]; then
     "$src" --state-dir "$state_dir" migrate-safari
