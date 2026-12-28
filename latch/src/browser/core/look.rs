@@ -433,6 +433,8 @@ impl<D: Driver> Core<D> {
         for frame in self.driver.frames()?.iter().skip(1) {
             if let Ok(found) = self.driver.run(frame, &read)
                 && let (Some(x), Some(y)) = (found[0].as_f64(), found[1].as_f64())
+                && x > 0.0
+                && y > 0.0
                 && let Ok((dx, dy)) = self.driver.frame_offset(frame)
                 && let Ok(true) = self.driver.reaches(frame, x + dx, y + dy)
             {
