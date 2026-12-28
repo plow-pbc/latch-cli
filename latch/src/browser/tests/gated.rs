@@ -1855,17 +1855,18 @@ pub(super) fn access(state: &Path, on: bool) {
 #[tokio::test]
 async fn safari_upgrade_keeps_the_agents_previous_access() {
     use crate::audit::{self, AuditLog};
+    use std::os::unix::fs::MetadataExt;
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
     fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
     let mut log = AuditLog::open(state.join(audit::FILE)).unwrap();
-    let mut opened = audit::record(CALLER, Some(AGENT.into()), "browser", "allow", "ok");
-    opened.args = json!({"command":"open","engine":"safari"});
-    log.append(opened.clone()).unwrap();
-    opened.agent = Some("later".into());
-    let switch = jiff::Timestamp::now().as_second() + 1;
-    opened.time = jiff::Timestamp::from_second(switch).unwrap().to_string();
-    log.append(opened).unwrap();
+    let switch = state.join("host.json").metadata().unwrap().ctime() + 1;
+    for (uid, time) in [(AGENT, switch - 2), ("later", switch)] {
+        let mut opened = audit::record(CALLER, Some(uid.into()), "browser", "allow", "ok");
+        opened.args = json!({"command":"open","engine":"safari"});
+        opened.time = Timestamp::from_second(time).unwrap().to_string();
+        log.append(opened).unwrap();
+    }
     let judge = Judge::new(|_| COVERED);
     let host = safari_worker_host(state, &judge);
     let open = || host.agent("open", "safari", json!({}), None);
