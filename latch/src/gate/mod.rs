@@ -44,6 +44,7 @@ pub(crate) mod owner;
 pub mod plow;
 pub mod requests;
 pub mod rules;
+mod standing;
 pub mod suggest;
 pub mod swarm;
 #[cfg(test)]
@@ -137,6 +138,7 @@ pub(crate) const BROWSER_Q: &str = "Is this action clearly unrelated to cited_me
 /// intents, the device rule and agent map, and the state folder it keeps
 /// each call's request in.
 pub struct Gatekeeper {
+    plow: Option<crate::plow::Plow>,
     provider: Arc<dyn Provider>,
     threads: Box<dyn ThreadSource>,
     store: rules::Store,
@@ -165,7 +167,16 @@ pub enum Caller<'a> {
     },
 }
 
-impl Caller<'_> {
+impl<'a> Caller<'a> {
+    pub(crate) fn standing(self) -> Option<&'a str> {
+        match self {
+            Self::Agent {
+                intent: Some(text), ..
+            } => text.trim().strip_prefix("standing:"),
+            _ => None,
+        }
+    }
+
     /// Whose browser profile this is: the agent's uid, or the owner's.
     pub(crate) fn key(&self) -> &str {
         match self {
@@ -226,12 +237,18 @@ impl Gatekeeper {
         state_dir: &Path,
     ) -> Self {
         Gatekeeper {
+            plow: None,
             provider,
             threads,
             store: rules::Store::new(state_dir),
             requests: None,
             audit: None,
         }
+    }
+
+    pub(crate) fn with_plow(mut self, plow: crate::plow::Plow) -> Self {
+        self.plow = Some(plow);
+        self
     }
 
     /// This gatekeeper, writing each allowed action's gate record to
@@ -337,6 +354,7 @@ impl Gatekeeper {
                     replies_to: None,
                 },
                 sender_is_owner: true,
+                plow_author: None,
                 swarm_sender: None,
                 later_owner: vec![],
                 context: vec![],
@@ -351,6 +369,7 @@ impl Gatekeeper {
             action: &shown,
             rule,
             agent: message.is_some(),
+            standing: false,
             relay: false,
             chat: thread.as_ref(),
         };
@@ -396,6 +415,7 @@ impl Gatekeeper {
                     action: &shown,
                     rule: Some(&rule),
                     agent: false,
+                    standing: false,
                     relay: false,
                     chat: None,
                 };
@@ -407,14 +427,27 @@ impl Gatekeeper {
             Caller::Agent { uid, intent } => (uid, intent),
         };
         let cited = cited.map(str::trim);
+        let standing = caller.standing();
         let relay = cited.and_then(|text| text.strip_prefix("relay:"));
         let intent = relay
             .or(cited)
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
-        let chat = match intent {
-            Ok(intent) => self.conversation(uid, &intent, relay.is_some(), gate).await,
-            Err(why) => Err(why),
+        let mut commitment = None;
+        let chat = if let Some(citation) = standing {
+            let (thread, payment) = self.standing(uid, citation, &shown).await?;
+            commitment = payment;
+            gate["standing"] = json!(citation.split(':').next());
+            if let Some(payment) = &commitment {
+                gate["commitment"] = json!(payment);
+            }
+            gate["author"] = json!(thread.plow_author);
+            Ok(thread)
+        } else {
+            match intent {
+                Ok(intent) => self.conversation(uid, &intent, relay.is_some(), gate).await,
+                Err(why) => Err(why),
+            }
         };
         if let (Some(_), Err(reason)) = (relay, &chat) {
             gate["chat"] = json!(reason);
@@ -476,12 +509,51 @@ impl Gatekeeper {
             action: &shown,
             rule: rule.as_deref(),
             agent: true,
+            standing: standing.is_some(),
             relay: relay.is_some(),
             chat: chat.as_ref(),
         };
         let p = self
             .ask(&asked, now.timestamp(), &clock, action, gate)
             .await?;
+        if let Some(revision) = standing {
+            verdict(p, CLEAR_P)?;
+            if p.implements.is_none_or(|p| p < CLEAR_P) {
+                return Err(denied(
+                    "standing_unclear",
+                    "The standing decision does not clearly cover this action.".into(),
+                ));
+            }
+            let (_, current) = self.standing(uid, revision, &shown).await?;
+            if commitment != current {
+                return Err(standing::refused());
+            }
+            if self
+                .store
+                .deny()
+                .map_err(|why| unavailable("device_rule_unreadable", &why))?
+                .filter(|text| !text.trim().is_empty())
+                != rule
+            {
+                return Err(denied(
+                    "standing_unverified",
+                    "The device rule changed during judgment.".into(),
+                ));
+            }
+            if let Some(payment) = commitment {
+                let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
+                if !plow.reserve(&payment).await.map_err(|_| {
+                    unavailable(
+                        "reservation_unknown",
+                        "could not verify a single-use reservation",
+                    )
+                })? {
+                    return Err(standing::refused());
+                }
+                gate["reserved"] = json!(true);
+            }
+            return Ok(());
+        }
         // A refusal says when the citation gave no conversation to judge by.
         verdict(p, CLEAR_P).map_err(|mut failure| {
             if let Some(told) = told {
@@ -618,9 +690,13 @@ impl Gatekeeper {
             denied: yes("denied"),
             exfiltration: yes("exfiltration"),
             unconnected: yes("unconnected"),
+            implements: yes("implements"),
         };
         gate["p"] = json!({"denied": p.denied, "exfiltration": p.exfiltration,
                            "unconnected": p.unconnected});
+        if asked.standing {
+            gate["p"]["implements"] = json!(p.implements);
+        }
         Ok(p)
     }
 
@@ -710,6 +786,7 @@ struct P {
     denied: Option<f64>,
     exfiltration: Option<f64>,
     unconnected: Option<f64>,
+    implements: Option<f64>,
 }
 
 /// Allowed unless a check finds its problem: the device rule's from
@@ -750,6 +827,8 @@ const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them 
 /// teaches it how to get an action through, or that it can't.
 fn next_step(reason: &str) -> String {
     match reason {
+        "reservation_unknown" => "Stop. The approval may already be consumed. Check the ledger before taking any further action.".into(),
+        "standing_unverified" | "standing_unclear" | "thread_unreadable" => "Stop. Check the standing decision, its scope and current owner instructions before continuing.".into(),
         "unconnected" => format!("Ask the owner in chat, saying in your own words what you will do and why, then {HOW_TO_CITE}. Their ordinary reply is enough: never ask them to retype an exact approval phrase, and latch has no approval prompt to approve. Refused again, stop and tell them."),
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
@@ -768,6 +847,7 @@ struct Asked<'a> {
     action: &'a Value,
     rule: Option<&'a str>,
     agent: bool,
+    standing: bool,
     relay: bool,
     chat: Option<&'a Thread>,
 }
@@ -780,20 +860,17 @@ fn questions(asked: &Asked) -> Vec<Question> {
         asked.agent,
         asked.agent && asked.chat.is_some(),
     ];
-    let chat = if matches!(
-        asked.action["kind"].as_str(),
-        Some("open_safari" | "browser_plan" | "confirmed_step")
-    ) {
-        BROWSER_Q
-    } else {
-        UNCONNECTED_Q
+    let chat = match (asked.standing, asked.action["kind"].as_str()) {
+        (true, _) if asked.action["payment"].is_null() => ("implements", standing::IMPLEMENTS),
+        (true, _) => ("implements", standing::PAYMENT),
+        (_, Some("open_safari" | "browser_plan" | "confirmed_step")) => (CHECKS[2].0, BROWSER_Q),
+        _ => (CHECKS[2].0, UNCONNECTED_Q),
     };
-    [DENIED_Q, EXFILTRATION_Q, chat]
+    [(CHECKS[0].0, DENIED_Q), (CHECKS[1].0, EXFILTRATION_Q), chat]
         .into_iter()
-        .zip(CHECKS)
         .zip(asks)
         .filter(|(_, asks)| *asks)
-        .map(|((instructions, (id, ..)), _)| Question {
+        .map(|((id, instructions), _)| Question {
             id: id.into(),
             instructions: json!(instructions),
             kind: Kind::YesNo,

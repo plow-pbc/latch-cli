@@ -102,6 +102,8 @@ pub struct Thread {
     /// phone account that speaks for the owner) sent it.
     pub cited: Said,
     pub sender_is_owner: bool,
+    /// The server-recorded Plow member uid, independent of its display name.
+    pub plow_author: Option<String>,
     /// The verified Swarm sender when present in the room on a named device.
     pub swarm_sender: Option<String>,
     /// The owner's messages after the cited one, oldest first.

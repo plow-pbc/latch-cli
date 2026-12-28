@@ -227,6 +227,9 @@ impl Call {
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Guard {
     pub fingerprint: String,
+    /// A standing decision also depends on the displayed terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     #[serde(default)]
     pub enter: bool,
     /// For a confirmation: bound to the values its form submits, not the
@@ -815,7 +818,12 @@ impl<D: Driver> Core<D> {
                         guard.form,
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.form) != guard.fingerprint {
+                    if fingerprint(&now, guard.form) != guard.fingerprint
+                        || guard
+                            .context
+                            .as_ref()
+                            .is_some_and(|hash| hash != &fingerprint(&now, false))
+                    {
                         return Err(Failure::new(
                             code::context_changed,
                             "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),

@@ -43,6 +43,7 @@ fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
 }
 
 conformance!(
+    standing_click_needs_the_same_citation,
     a_refused_command_sends_nothing_to_the_page,
     reads_scrolls_and_opens_ask_the_judge_nothing,
     a_fill_inside_a_plan_is_judged_as_a_fill,
@@ -151,7 +152,7 @@ impl Provider for Judge {
                 )
             );
         }
-        let [_, u, f] = (self.answers.lock().unwrap())(&state);
+        let [connected, u, f] = (self.answers.lock().unwrap())(&state);
         self.shown.lock().unwrap().push(state);
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
         let slow = self.slow.load(std::sync::atomic::Ordering::SeqCst);
@@ -170,6 +171,7 @@ impl Provider for Judge {
                     let p = match q.id.as_str() {
                         "denied" => f,
                         "unconnected" => u,
+                        "implements" => connected,
                         _ => 0.0,
                     };
                     (q.id.clone(), Answer::Yes(p))
@@ -392,6 +394,72 @@ fn two_clicks(link: &str) -> Value {
         "request": format!("r{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff),
         "plan": crate::browser::plan::Plan { steps: vec![step.clone(), step], ..Default::default() },
     })
+}
+
+async fn standing_click_needs_the_same_citation(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let html=br#"<form method="post">Refundable until one week before arrival<button>Save</button></form>"#;
+    let port = super::serve(vec![("/review".into(), html.to_vec())]);
+    let site = format!("http://127.0.0.1:{port}");
+    let judge = Judge::new(|_| COVERED);
+    let host = Host::start(&state, &site, &judge);
+    let text = "Always allow refunds until seven days before arrival.";
+    {
+        let mut thread = host.owner.0.lock().unwrap();
+        thread.room = "cht_policy".into();
+        thread.event = "msg_approve".into();
+        thread.plow_author = Some("owner".into());
+        thread.cited.text = text.into();
+    }
+    let note=json!({"agent":AGENT,"author":"owner","citation":"cht_policy/msg_approve","page":"https://shop.example/review","text":text}).to_string();
+    let revision = crate::gate::rules::revision(&note);
+    let folder = state.join("gatekeeper/standing");
+    std::fs::create_dir(&folder).unwrap();
+    crate::state::write_private(&folder.join(&revision), note.as_bytes()).unwrap();
+    let page = host
+        .agent(
+            "open",
+            named(engine),
+            json!({"url":format!("{site}/review")}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let save = find(&page, "button", "Save");
+    let cite = format!("standing:{revision}");
+    let caller = host.agent_citing(Some(&cite));
+    for use_original in [false, true] {
+        let paused = host
+            .run(caller, "do", id, act(&format!("click {save}")), None)
+            .await
+            .0
+            .unwrap_err();
+        assert_eq!(paused.code, "confirm_needed", "{paused:?}");
+        assert_eq!(judge.judged(), 0);
+        let args = json!({"request":if use_original {"r123456789abc"} else {"r123456789abd"},"plan":{"steps":[]},"confirm":paused.details["confirmation"]["id"]});
+        let (result, audit) = host
+            .run(
+                if use_original {
+                    caller
+                } else {
+                    host.agent_citing(None)
+                },
+                "do",
+                id,
+                args,
+                None,
+            )
+            .await;
+        if use_original {
+            result.unwrap();
+            assert_eq!(audit["gate"]["standing"], revision);
+        } else {
+            assert_eq!(result.unwrap_err().code, "confirm_stale");
+        }
+    }
+    host.look("close", id, json!({})).await;
 }
 
 async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {

@@ -951,6 +951,27 @@ async fn answer(
             .await
             .map_err(before_execution)?;
     }
+    if command == "do"
+        && let Some(citation) = caller.gate.and_then(|g| g.caller.standing())
+    {
+        // Preparation can only read the form and return a confirmation.
+        // The second call must carry that confirmation alone.
+        let plan: super::plan::Plan =
+            serde_json::from_value(args["plan"].clone()).map_err(|_| {
+                Failure::new(code::bad_arguments, "invalid standing decision plan".into())
+            })?;
+        plan.validate()
+            .map_err(|why| Failure::new(code::bad_arguments, why))?;
+        if !args["confirm"].is_string() {
+            return Err(super::steps::prepare_standing(&entry, &plan, citation, audit).await);
+        }
+        if !plan.steps.is_empty() {
+            return Err(Failure::new(
+                code::bad_arguments,
+                "confirm a standing decision without other steps".into(),
+            ));
+        }
+    }
     // A plan's items are found before any of it is judged, as a fill's are.
     let planned;
     let args = match command {

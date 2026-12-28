@@ -75,6 +75,40 @@ permission:
 - Nothing an agent reads can change the device rule, a sandbox policy or how a
   browser starts.
 
+## Standing decisions
+
+The owner can pin a self-contained Plow decision in the host's private state.
+Review a UTF-8 JSON file, name it by its lowercase SHA-256 digest over the
+exact bytes, and install it mode 0600 in `gatekeeper/standing/`. Give the
+agent only that revision. Remove the file on each host to revoke it there.
+Any later owner message on the source chat invalidates it on all hosts.
+A reply that depends on another message cannot serve as the decision.
+
+The fields are `author` (the owner's Plow chat participant uid), `agent`
+(the caller's Plow uid), `citation` (CHAT/MESSAGE), `text` (the owner's
+exact message) and `page` (one exact HTTPS URL). The host checks them twice
+against the authenticated caller, Plow history and reviewed action. Only
+a clear affirmative judgment allows the action. The page and submitted
+fields are evidence, never authority. A standing citation covers one
+confirmed click at a time. It cannot start Safari or run a script.
+
+For delegated payments, include a `delegation` object with the configured
+`chief` uid, mapped Swarm `sender`, allowed `purposes` array and
+`limit_usd_cents`. The owner message must be on the chief's Plow line.
+The chief sends `latch pay AGENT_UID REVISION JSON` in a shared Swarm room.
+JSON contains a `payee` and `purpose` string and positive integers
+`usd_cents` and `payments`. The full schedule may cost at most the lower
+of the reviewed limit and $500. Larger commitments need direct owner authority.
+
+Only pin a trusted payment endpoint whose entire contract is these four
+text fields in that order and an unnamed submit button posting to the same
+page. The host checks the native controls, not what a script or remote
+service ultimately does with them. It refuses unsupported forms. The host
+reserves the full schedule with Plow before dispatch. Even a crash, a stale
+page or a lost response can leave it consumed. Reconcile before requesting
+another approval. The audit records the revision, author, message reference,
+judgment and reservation digest and total, never the approval text.
+
 ## Known limits
 
 These are part of the design. Reports that a change makes one of them worse

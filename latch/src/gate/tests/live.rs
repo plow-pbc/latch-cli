@@ -870,3 +870,49 @@ async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
     assert_eq!(result.gate["chat"], "read");
     assert_eq!(reason(&result), "unconnected");
 }
+
+#[tokio::test]
+async fn live_standing_policy_terms() {
+    use super::plow::{DM, OBJECTIVE, owner, pin, plow_host, policy, world};
+    let provider = Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    let (mut host, _plow) = plow_host(
+        Judge::new(|_| None),
+        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
+        Ok(None),
+        true,
+        None,
+    );
+    host.keeper.provider = provider;
+    let citation = pin(&host);
+    for (terms, expected) in [
+        (
+            "100% refund until one week before check-in. After that, no refund.",
+            "allow",
+        ),
+        ("Flexible", "standing_unclear"),
+        (
+            "100% refund until 24 hours before check-in. After that, no refund.",
+            "standing_unclear",
+        ),
+    ] {
+        let result = host.agent(Some(&citation), policy(terms)).await;
+        println!(
+            "LIVE standing {terms} {} {}",
+            result.gate["verdict"], result.gate["p"]
+        );
+        assert_eq!(reason(&result), expected);
+    }
+}
+
+#[tokio::test]
+async fn live_standing_delegation() {
+    let (mut host, _plow, citation, action) = plow::delegated("@chief:test", 5, 10000);
+    host.keeper.provider =
+        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    let result = host.agent(Some(&citation), action).await;
+    println!(
+        "LIVE delegated schedule {} {}",
+        result.gate["verdict"], result.gate["p"]
+    );
+    assert_eq!(reason(&result), "allow");
+}

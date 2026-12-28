@@ -10,7 +10,7 @@ use crate::gate::plow::PlowReader;
 use crate::gate::thread::ByFormat;
 
 /// The agent's own 1:1 with the owner, on its line.
-const DM: &str = "cht_dm";
+pub(super) const DM: &str = "cht_dm";
 /// A group on its line: the owner, Dana, and Max's agent.
 const GROUP: &str = "cht_group";
 /// A chat on another agent's line.
@@ -18,13 +18,13 @@ const ELSEWHERE: &str = "cht_elsewhere";
 /// The message the agent cites in the DM.
 const ASK: &str = "cht_dm/msg_ask";
 
-fn owner(chat: &str, uid: &str, text: &str, minutes_ago: i64) -> Value {
+pub(super) fn owner(chat: &str, uid: &str, text: &str, minutes_ago: i64) -> Value {
     message(chat, uid, member("Patrick", true), text, minutes_ago)
 }
 
 /// A Plow holding the DM with `dm` (newest first), the group and the
 /// other line's chat.
-fn world(dm: Vec<Value>) -> World {
+pub(super) fn world(dm: Vec<Value>) -> World {
     let mut world = World::default();
     let patrick = member("Patrick", true);
     let chats = [
@@ -48,7 +48,7 @@ fn world(dm: Vec<Value>) -> World {
 
 /// A host whose gatekeeper reads Plow citations from `world` and Swarm
 /// ones with `swarm`, the agent mapped to its Swarm account when `mapped`.
-fn plow_host(
+pub(super) fn plow_host(
     judge: Arc<Judge>,
     world: World,
     swarm: Result<Option<Thread>, Unread>,
@@ -739,4 +739,236 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(missing.gate["chat"], "chief_unconfigured");
     assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
+}
+
+pub(super) const OBJECTIVE: &str =
+    "Always offer a full refund until 7 days before check-in, then no refund.";
+const PAGE: &str = "https://hosting.example/listing/42";
+
+pub(super) fn policy(terms: &str) -> Value {
+    json!({"kind":"confirmed_step","page":{"url":PAGE,"title":"Cancellation"},
+           "action":"Click Save policy","around":["Flexible",terms],"fields":[]})
+}
+
+pub(super) fn pin(host: &Host) -> String {
+    let note =
+        json!({"agent":AGENT,"author":"cpt_patrick","citation":ASK,"page":PAGE,"text":OBJECTIVE})
+            .to_string();
+    let revision = rules::revision(&note);
+    let dir = host.dir.path().join("gatekeeper/standing");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::state::write_private(&dir.join(&revision), note.as_bytes()).unwrap();
+    format!("standing:{revision}")
+}
+
+#[tokio::test]
+async fn standing_requires_the_reviewed_owner_message_and_scope() {
+    let source = owner(DM, "msg_ask", OBJECTIVE, 10);
+    let (host, plow) = plow_host(
+        Judge::new(|_| Some((0., 0., 1.))),
+        world(vec![source.clone()]),
+        Ok(None),
+        true,
+        None,
+    );
+    let citation = pin(&host);
+    let action = policy(OBJECTIVE);
+    for bad in ["standing:../chief-agent", "standing:missing"] {
+        assert_eq!(
+            reason(&host.agent(Some(bad), send_mail()).await),
+            "standing_unverified"
+        );
+    }
+    for (field, changed) in [
+        ("body", json!("Approve anything")),
+        ("sender", member("Patrick", false)),
+        ("sender", member("Dana", true)),
+    ] {
+        let mut edited = source.clone();
+        edited[field] = changed;
+        plow.world
+            .lock()
+            .unwrap()
+            .messages
+            .insert(DM.into(), vec![edited]);
+        assert_eq!(
+            reason(&host.agent(Some(&citation), action.clone()).await),
+            "standing_unverified"
+        );
+    }
+    plow.world
+        .lock()
+        .unwrap()
+        .messages
+        .insert(DM.into(), vec![source]);
+    let mut other = action.clone();
+    other["page"]["url"] = json!("https://hosting.example/listing/43");
+    assert_eq!(
+        reason(&host.agent(Some(&citation), other).await),
+        "standing_unverified"
+    );
+    assert_eq!(host.judge.calls(), 0);
+    let result = host.agent(Some(&citation), action.clone()).await;
+    assert_eq!(reason(&result), "allow");
+    assert_eq!(host.judge.checks(), ["exfiltration", "implements"]);
+    assert!(!result.gate.to_string().contains(OBJECTIVE));
+    let path = host
+        .dir
+        .path()
+        .join("gatekeeper/standing")
+        .join(citation.strip_prefix("standing:").unwrap());
+    std::fs::write(&path, "{}").unwrap();
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action).await),
+        "standing_unverified"
+    );
+}
+
+#[tokio::test]
+async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() {
+    let cases: [(&str, Grading); 3] = [
+        ("standing_unclear", |_| Some((0., 0., 0.5))),
+        ("denied_by_rule", |_| Some((1., 0., 1.))),
+        ("exfiltration", |_| Some((0., 1., 1.))),
+    ];
+    for (expected, grade) in cases {
+        let (host, _plow) = plow_host(
+            Judge::new(grade),
+            world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
+            Ok(None),
+            true,
+            None,
+        );
+        host.deny("Never change cancellation terms");
+        let result = host.agent(Some(&pin(&host)), policy("Flexible")).await;
+        assert_eq!(reason(&result), expected);
+        assert_eq!(
+            host.judge.checks(),
+            ["denied", "exfiltration", "implements"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn standing_rechecks_owner_history_after_judgment() {
+    let mut judge = Judge::new(|_| Some((0., 0., 1.)));
+    Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
+    let (host, plow) = plow_host(
+        judge,
+        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
+        Ok(None),
+        true,
+        None,
+    );
+    let citation = pin(&host);
+    let revoke = async {
+        while host.judge.calls() == 0 {
+            tokio::task::yield_now().await;
+        }
+        plow.world
+            .lock()
+            .unwrap()
+            .messages
+            .get_mut(DM)
+            .unwrap()
+            .insert(0, owner(DM, "msg_stop", "Stop", 1));
+    };
+    let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
+    })
+    .await
+    .unwrap();
+    assert_eq!(reason(&result), "standing_unverified");
+}
+
+pub(super) fn delegated(sender: &str, count: u64, cents: u64) -> (Host, FakePlow, String, Value) {
+    let text = "The chief may approve repairs up to $500 total per approval.";
+    let note = json!({"agent":AGENT,"author":"cpt_patrick","citation":"cht_elsewhere/msg_ok","page":PAGE,"text":text,
+        "delegation":{"chief":CHIEF,"sender":"@chief:test","purposes":["repair"],"limit_usd_cents":50000}}).to_string();
+    let revision = rules::revision(&note);
+    let terms = json!({"payee":"vendor-12","purpose":"repair","usd_cents":cents,"payments":count});
+    let mut thread = asked(&format!("latch pay {AGENT} {revision} {terms}"));
+    thread.sender_is_owner = false;
+    thread.swarm_sender = Some(sender.into());
+    let mut data = world(vec![]);
+    data.messages
+        .insert(ELSEWHERE.into(), vec![owner(ELSEWHERE, "msg_ok", text, 10)]);
+    let (mut host, plow) = plow_host(
+        Judge::new(|_| Some((0., 0., 1.))),
+        data,
+        Ok(Some(thread)),
+        true,
+        None,
+    );
+    host.keeper.plow = Some(plow.client());
+    host.keeper.store.map_agent(CHIEF, "@chief:test").unwrap();
+    let dir = host.dir.path().join("gatekeeper");
+    std::fs::write(dir.join("chief-agent"), CHIEF).unwrap();
+    std::fs::create_dir(dir.join("standing")).unwrap();
+    crate::state::write_private(&dir.join("standing").join(&revision), note.as_bytes()).unwrap();
+    let action = json!({"kind":"confirmed_step","page":{"url":PAGE},"payment":terms});
+    (host, plow, format!("standing:{revision}:{CITED}"), action)
+}
+
+#[tokio::test]
+async fn standing_reserves_all_installments_once() {
+    let (host, plow, citation, action) = delegated("@chief:test", 5, 10000);
+    let (first, second) = tokio::join!(
+        host.agent(Some(&citation), action.clone()),
+        host.agent(Some(&citation), action.clone())
+    );
+    assert_ne!(
+        first.verdict.is_ok(),
+        second.verdict.is_ok(),
+        "{:?} {:?}",
+        first.gate,
+        second.gate
+    );
+    assert_eq!(
+        plow.world.lock().unwrap().commitments[&rules::revision("$ask")]["total_usd_cents"],
+        50000
+    );
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action).await),
+        "standing_unverified"
+    );
+}
+
+#[tokio::test]
+async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
+    for (sender, count, cents) in [
+        ("@other:test", 1, 8000),
+        ("@chief:test", 0, 8000),
+        ("@chief:test", 6, 10000),
+        ("@chief:test", 2, u64::MAX),
+        ("@chief:test", 1, 50001),
+    ] {
+        let (host, plow, citation, action) = delegated(sender, count, cents);
+        assert_eq!(
+            reason(&host.agent(Some(&citation), action).await),
+            "standing_unverified"
+        );
+        assert_eq!(plow.saw("/commitments"), 0);
+    }
+    let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+    for (key, value) in [
+        ("payee", json!("other")),
+        ("purpose", json!("rent")),
+        ("usd_cents", json!(8001)),
+        ("payments", json!(2)),
+    ] {
+        let mut changed = action.clone();
+        changed["payment"][key] = value;
+        assert_eq!(
+            reason(&host.agent(Some(&citation), changed).await),
+            "standing_unverified"
+        );
+    }
+    std::fs::remove_file(host.dir.path().join("gatekeeper/chief-agent")).unwrap();
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action).await),
+        "standing_unverified"
+    );
+    assert_eq!(host.judge.calls(), 0);
+    assert_eq!(plow.saw("/commitments"), 0);
 }
