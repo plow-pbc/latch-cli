@@ -951,12 +951,24 @@ async fn answer(
             .await
             .map_err(before_execution)?;
     }
-    // A plan's items are found before any of it is judged, as a fill's are.
-    let planned;
+    // Bind the upload to the same reference even if another call changes
+    // the most recent snapshot while the judge is deciding.
+    let mut prepared;
     let args = match command {
         "do" => {
-            planned = super::fill::named_in_plan(browsers, &entry, args).await?;
-            &planned
+            prepared = super::fill::named_in_plan(browsers, &entry, args).await?;
+            &prepared
+        }
+        "upload" if caller.gate.is_some() => {
+            let pin = json!({"op":"pin","snapshot":args["snapshot"],"target":args["target"]});
+            let (pinned, _) = super::steps::call(&entry, pin, audit).await?;
+            if !pinned["snapshot"].is_string() || !pinned["origin"].is_string() {
+                return Err(Failure::new(code::stale_snapshot, "observe again".into()));
+            }
+            prepared = args.clone();
+            prepared["snapshot"] = pinned["snapshot"].clone();
+            prepared["destination"] = pinned["origin"].clone();
+            &prepared
         }
         _ => args,
     };
@@ -1068,7 +1080,10 @@ async fn judged_action(
             site: judged::site(browsers, entry).await?,
             script: args["script"].as_str().unwrap_or_default().into(),
         },
-        "upload" => judged::upload(args, &judged::page(browsers, entry).await?.url),
+        "upload" => judged::upload(
+            args,
+            browsers.origin_as(args["destination"].as_str().unwrap_or_default()),
+        ),
         "download_get" => {
             judged::download(
                 browsers,

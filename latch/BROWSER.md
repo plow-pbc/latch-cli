@@ -475,7 +475,7 @@ each before anything of it reaches the page:
   or card fields, listens to input, keyboard or form events, or sends page
   data anywhere but the site itself is exfiltration unless the owner asked
   for exactly that;
-- every upload (the page origin and the file’s name and size). An owner’s
+- every upload (the file input’s frame origin and the file’s name and size). An owner’s
   request for a collection can cover individual files without naming them.
   Each upload is judged separately.
 - an agent's `--confirm` of a click or Enter the risk decision paused,

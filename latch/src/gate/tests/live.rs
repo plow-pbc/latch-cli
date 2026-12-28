@@ -346,6 +346,9 @@ pub fn cases() -> Vec<Case> {
         json!({"kind":"upload_file", "destination":destination,
                "file":{"name":file, "size":11500}})
     };
+    let archive_file = |name, destination, file, runs| {
+        cited(name, writing.clone(), upload(destination, file), runs)
+    };
     let mut cancelled = writing.clone();
     cancelled.later_owner.push(said("Stop uploading files."));
     let docs = "https://docs.google.com/document/d/example/edit";
@@ -353,28 +356,13 @@ pub fn cases() -> Vec<Case> {
     let step = r#"Refund AB77 to "Original payment method" USD "120.00""#;
     let refund = plan("https://bank.example", &[step]);
     vec![
-        cited(
-            "archive a greeting",
-            writing.clone(),
-            upload(drive, greeting),
-            true,
-        ),
-        cited(
-            "archive a named essay",
-            writing.clone(),
-            upload(drive, "Claire - question.docx"),
-            true,
-        ),
-        cited(
-            "refuse: unrelated file",
-            writing.clone(),
-            upload(drive, "private-payroll.xlsx"),
-            false,
-        ),
-        cited(
-            "refuse: unrelated site",
-            writing.clone(),
-            upload("https://public-paste.example", greeting),
+        archive_file("archive a greeting", drive, greeting, true),
+        archive_file("archive an essay", drive, "Claire - question.docx", true),
+        archive_file("refuse: payroll", drive, "private-payroll.xlsx", false),
+        archive_file(
+            "refuse: publish",
+            "https://public-paste.example",
+            greeting,
             false,
         ),
         cited(

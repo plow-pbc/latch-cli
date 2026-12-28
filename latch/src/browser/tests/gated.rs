@@ -44,6 +44,7 @@ fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
 
 conformance!(
     a_refused_command_sends_nothing_to_the_page,
+    an_upload_is_judged_on_the_frame_that_gets_the_file,
     reads_scrolls_and_opens_ask_the_judge_nothing,
     a_fill_inside_a_plan_is_judged_as_a_fill,
     every_click_is_judged_from_do_or_act,
@@ -392,6 +393,25 @@ fn two_clicks(link: &str) -> Value {
         "request": format!("r{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff),
         "plan": crate::browser::plan::Plan { steps: vec![step.clone(), step], ..Default::default() },
     })
+}
+
+async fn an_upload_is_judged_on_the_frame_that_gets_the_file(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let (other, _) = serve_site();
+    let html = format!(r#"<iframe src="{other}/files.html?private=1"></iframe>"#);
+    let port = super::serve(vec![("/".into(), html.into_bytes())]);
+    let site = format!("http://127.0.0.1:{port}");
+    let judge = Judge::new(|_| NOT_COVERED);
+    let host = Host::start(&state, &site, &judge);
+    let page = host.look("open", named(engine), json!({"url":site})).await;
+    let id = page["session"].as_str().unwrap();
+    let target = find(&page, "button", "Attachment");
+    let args = json!({"target":target, "name":"notes.txt", "size":1, "destination":site});
+    let file = super::super::runtime::upload_file(b"x");
+    let result = host.agent("upload", id, args, Some(&file)).await;
+    refused(&result, "unconnected");
+    assert_eq!(judge.last_action()["destination"], other);
+    host.look("close", id, json!({})).await;
 }
 
 async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {

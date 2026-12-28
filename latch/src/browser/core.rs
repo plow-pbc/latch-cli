@@ -697,9 +697,16 @@ impl<D: Driver> Core<D> {
         fs::create_dir_all(&folder)
             .and_then(|()| file?.persist(folder.join(&name)).map_err(|err| err.error))
             .map_err(|err| Failure::new(code::upload_failed, err.to_string()))?;
+        // Check the effective origin in the same evaluation that obtains
+        // the element handle. A replaced frame must never get the file.
+        let origin = &self.snapshot(&snapshot)?.refs[position].origin;
+        let expected = if origin == "opaque" { "null" } else { origin };
         self.driver.set_files(
             &frame,
-            &format!("__latch.elementAt({snapshot:?}, {index})"),
+            &format!(
+                "self.origin === {} ? __latch.elementAt({snapshot:?}, {index}) : null",
+                json!(expected)
+            ),
             &[folder.join(&name)],
         )?;
         let events = self.settle()?;
@@ -1967,6 +1974,20 @@ mod tests {
             }],
         });
         core
+    }
+
+    #[test]
+    fn upload_pin_names_the_receiving_frame_and_expires_with_its_document() {
+        let mut core = field_snapshot();
+        core.last_shown = Some("s1".into());
+        core.snapshots[0].refs[0].origin = "https://files.example".into();
+        let pin = core.pin(None, "e1").unwrap();
+        assert_eq!(pin["origin"], "https://files.example");
+        assert_eq!(pin["snapshot"], "s1");
+        core.last_shown = None;
+        core.driver.documents.push_back("replacement".into());
+        let result = core.bound(pin["snapshot"].as_str(), "e1");
+        assert_eq!(result.unwrap_err().code, "stale_snapshot");
     }
 
     #[test]

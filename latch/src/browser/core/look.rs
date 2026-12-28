@@ -191,13 +191,13 @@ impl<D: Driver> Core<D> {
         let latest = self.last_shown.clone();
         let id = snapshot.or(latest.as_deref()).ok_or_else(super::stale)?;
         let found = self.snapshot(id)?;
-        if !found.refs.iter().any(|r| r.number == number) {
+        let Some(reference) = found.refs.iter().find(|r| r.number == number) else {
             return Err(Failure::new(
                 code::no_such_target,
                 format!("snapshot {id} has no {target}"),
             ));
-        }
-        Ok(json!({"snapshot": id}))
+        };
+        Ok(json!({"snapshot": id, "origin": reference.origin}))
     }
 
     /// What acting on `target` would act on: the element, or for Enter its
