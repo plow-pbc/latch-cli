@@ -213,8 +213,8 @@ async fn pages_back_from_the_oldest_message_read() {
         assert_eq!(earlier.last().unwrap().uid, format!("msg_{}", at + 1));
         assert_eq!(from.len(), at + 2);
         assert_eq!(from[0].uid, "msg_cited");
-        assert_eq!(from[at].uid, "msg_0");
-        assert_eq!(from[at + 1].uid, "msg_late");
+        assert_eq!(from[at].uid, "msg_late");
+        assert_eq!(from[at + 1].uid, "msg_0");
         assert_eq!(pages(&plow), expected);
     }
 }

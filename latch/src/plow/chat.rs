@@ -295,9 +295,9 @@ impl<'a> Read<'a> {
                     }
                     // One delivered late can sort among those already read.
                     let later = page.data.into_iter().take_while(|m| m.uid != message_uid);
-                    let new = |m: &Message| !read.iter().any(|known| known.uid == m.uid);
-                    let new: Vec<Message> = later.filter(new).collect();
-                    read.extend(new.into_iter().rev());
+                    let later: Vec<Message> = later.collect();
+                    read.retain(|m| !later.iter().any(|again| again.uid == m.uid));
+                    read.extend(later.into_iter().rev());
                 }
                 return Ok(History::Found {
                     earlier,
