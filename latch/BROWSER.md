@@ -156,16 +156,13 @@ requires opt-in. To block new agent sessions, run
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 
-The gatekeeper judges an agent’s explicit Safari close against the opening
-request. Idle expiry, termination by hash and shutdown leave the window open. On explicit
-close, Latch can choose **Leave Page** on the session window’s native
-English confirmation sheet. Unsaved edits there can be lost. Latch requires JavaScript from Apple
-Events and a single identifiable native tab before opening a session.
-Show the tab bar and check for pinned tabs. If Safari no longer shows the
-original sole tab or exposes no close button on it, Latch ends the session
-and leaves the window open. Failed setup can leave a blank window open.
-Once Safari is handed to the owner, ending the session always leaves the
-window and any edits for the owner, even after handback or timeout.
+Show the tab bar, check for pinned tabs and allow JavaScript from Apple Events.
+Failed setup can leave a blank window open. The gatekeeper checks an agent’s
+Safari close against the opening request. Latch can discard unsaved edits by
+choosing **Leave Page** on the native English sheet only with the original
+sole tab and its close button. Otherwise the window stays open. Handoff
+leaves it with the owner even after handback or timeout. Idle expiry,
+termination by hash and host shutdown also leave it open.
 
 The gatekeeper judges even a blank Safari window because it keeps the display awake.
 To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**

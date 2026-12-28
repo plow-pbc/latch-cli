@@ -275,7 +275,7 @@ outside Safari), listing the vault, and writing Gmail drafts
 Starting Safari keeps the display awake and is judged. Cite the owner's
 request with `--intent CHAT/MESSAGE` even for a blank window or when
 Safari is the default engine. The host requires this citation and reads
-the request again to judge each new origin (scheme, host and port) you name in Safari.
+it again for each new origin (scheme, host and port) and for Safari close, which can discard unsaved edits.
 
 Everything else is judged, and runs unless the judge clearly finds one of
 three things: it sends the owner's data, files, credentials or secrets
@@ -349,8 +349,9 @@ the one thing to do:
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
-- `intent_required` on a relay: verify the handoff with the chief and
-  retry with the corrected Swarm event. The owner need not repeat the request.
+- For `intent_required` on Safari close, restore access to the opening citation
+  or ask the owner to end the session by hash. For other relay failures, verify
+  the handoff with the chief and retry with the corrected Swarm event.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat whether you should create the account, naming the
   site (if `error.chat` says `agent_unmapped`, they map you first, as
