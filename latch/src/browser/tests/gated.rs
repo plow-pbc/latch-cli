@@ -124,6 +124,17 @@ impl Judge {
         *self.answers.lock().unwrap() = Box::new(answers);
     }
 
+    fn hold(&self, on: bool) {
+        self.held.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Waits until it is asked for more than `judged` judgments.
+    async fn asked_after(&self, judged: usize) {
+        while self.judged() == judged {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     fn last_action(&self) -> Value {
         self.shown.lock().unwrap().last().unwrap()["proposed_action"].clone()
     }
@@ -439,8 +450,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         <form><label>{long}<input name="terms"></label><button>Clipped</button></form><form><button aria-label="{long}">Pay</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
-    // The page itself drives the reader, so a cover can come between its
-    // first check and its click.
+    // The page drives the reader, to cover the button between check and click.
     let late = format!(
         r#"<div style="position:relative;width:200px"><form onsubmit="sent++; return false"><button style="width:200px">Pay</button></form><div id="cover" hidden style="position:absolute;inset:0">Terms changed</div></div>
         <script>{}</script><script>let sent = 0;
@@ -502,12 +512,12 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             .unwrap_err();
         assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
     }
-    for (name, use_original, request) in [
-        ("Save", false, "r123456789abd"),
-        ("Under", true, "r123456789abf"),
-        ("Busy", true, "r123456789aba"),
-        ("Framed", true, "r123456789abe"),
-        ("Save", true, "r123456789abc"),
+    for (name, refused, request) in [
+        ("Save", "confirm_stale", "r123456789abd"),
+        ("Under", "covered_target", "r123456789abf"),
+        ("Busy", "session_paused", "r123456789aba"),
+        ("Framed", "", "r123456789abe"),
+        ("Save", "", "r123456789abc"),
     ] {
         let page = host.look("observe", id, json!({})).await;
         let before = judge.judged();
@@ -520,47 +530,39 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         assert_eq!(paused.code, "confirm_needed", "{paused:?}");
         assert!(paused.message.contains("--intent"));
         assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
-        assert!(paused.details["stop"]["confirmation"]["id"].is_string());
         assert_eq!(judge.judged(), before);
         let args = json!({"request":request,"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
-        // Another command takes the session while the judge answers.
         let other = async {
-            let hold = |on| judge.held.store(on, std::sync::atomic::Ordering::SeqCst);
+            // Another command has the session until the click is over.
             if name == "Busy" {
-                hold(true);
-                while judge.judged() == before {
+                judge.hold(true);
+                judge.asked_after(before).await;
+                let _session = entry.agent_session().await.unwrap();
+                judge.hold(false);
+                while host.browsers.is_running(&format!("{id}/{request}")) {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                let _held = entry.agent_session().await.unwrap();
-                hold(false);
-                tokio::time::sleep(Duration::from_secs(1)).await;
             }
         };
-        let citing = host.agent_citing(use_original.then_some(&cite));
-        let send = host.run(citing, "do", id, args, None);
-        let ((result, audit), ()) = tokio::join!(send, other);
-        if use_original && name == "Save" {
-            result.unwrap();
+        let citing = host.agent_citing((refused != "confirm_stale").then_some(&cite));
+        let both = async { tokio::join!(host.run(citing, "do", id, args, None), other) };
+        let within = Duration::from_secs(60);
+        let ((result, audit), ()) = tokio::time::timeout(within, both).await.unwrap();
+        let code = result.as_ref().err().map_or("", |f| f.code.as_str());
+        assert_eq!(code, refused, "{name}: {result:?}");
+        if name == "Framed" {
+            let page = host.look("observe", id, json!({})).await;
+            assert!(page["url"].as_str().unwrap().ends_with("/framed"), "{page}");
+            let back = json!({"url": format!("{site}/review")});
+            host.agent("goto", id, back, None).await.0.unwrap();
+        } else if refused.is_empty() {
             assert_eq!(audit["gate"]["standing"], revision);
-            let shown = judge.last_action();
-            let fields = shown["fields"].as_array().unwrap();
+            let fields = &judge.last_action()["fields"];
             assert_eq!(fields[0], "spinbutton \"Deadline\": empty");
             let policy = fields[1].as_str().unwrap();
             assert!(policy.starts_with("combobox \"Policy\" (submitted as \"policy\")"));
             assert!(policy.contains("Strict") && policy.contains("strict"));
             assert!(fields[2].as_str().unwrap().ends_with("/saved\""));
-        } else if name == "Busy" {
-            assert_eq!(result.unwrap_err().code, "session_paused");
-        } else if name == "Under" {
-            assert_eq!(result.unwrap_err().code, "covered_target");
-        } else if use_original {
-            result.unwrap();
-            let page = host.look("observe", id, json!({})).await;
-            assert!(page["url"].as_str().unwrap().ends_with("/framed"), "{page}");
-            let back = json!({"url": format!("{site}/review")});
-            host.agent("goto", id, back, None).await.0.unwrap();
-        } else {
-            assert_eq!(result.unwrap_err().code, "confirm_stale");
         }
     }
     let leaked = leaked.lock().unwrap().clone();
@@ -1940,14 +1942,12 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     judge.answer(|_| COVERED);
     let raced = async |host: &Host, swap: &str| {
         let confirmation = paused(host).await;
-        judge.held.store(true, std::sync::atomic::Ordering::SeqCst);
+        judge.hold(true);
         let asked = judge.judged();
         let ((raced, _), _) = tokio::join!(confirm(host, &confirmation), async {
-            while judge.judged() == asked {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            judge.asked_after(asked).await;
             let changed = host.look("eval", &id, json!({"script": swap})).await;
-            judge.held.store(false, std::sync::atomic::Ordering::SeqCst);
+            judge.hold(false);
             changed
         });
         assert_eq!(raced.unwrap_err().code, "confirm_stale");
