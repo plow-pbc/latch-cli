@@ -49,16 +49,15 @@ nonisolated struct LocalStatus: Decodable, Equatable {
         var reason: String?
 
         /// What the host is doing about it, in words; nil when the switch
-        /// says it all. `willRun`: a host not running yet is about to start.
-        func said(willRun: Bool = false) -> String? {
+        /// says it all.
+        func said() -> String? {
             guard enabled, held != nil else { return nil }
             if held == true { return "Plow is keeping this Mac awake while it's plugged in." }
             return switch reason {
-            case "not_serving" where willRun: "Once Plow is running, it keeps this Mac awake while it's plugged in."
             case "not_serving": "Plow isn't running, so this Mac sleeps as usual."
-            case "on_battery": "This setting is inactive on battery."
+            case "on_battery": "On battery, this Mac sleeps as usual."
             case "refused": "macOS didn't let Plow keep this Mac awake."
-            case "unknown": "This setting is inactive because Plow can't tell whether this Mac is plugged in."
+            case "unknown": "Plow can't tell whether this Mac is plugged in, so it sleeps as usual."
             case "unsupported": "This Mac can't be kept awake by Plow."
             default: nil
             }
@@ -198,17 +197,6 @@ nonisolated struct RulesShow: Decodable, Equatable {
     var older = false
 }
 
-/// `latch rules try`: one ruling for each action, in order.
-nonisolated struct RulesTry: Decodable {
-    var verdicts: [Ruling]
-}
-
-/// What the gate rules on a request: whether the message it cites asks
-/// for it.
-nonisolated struct Ruling: Decodable, Equatable, Sendable {
-    var covered: Bool
-}
-
 nonisolated extension RulesShow {
     private enum Keys: String, CodingKey { case deviceRule, denyExec }
 
@@ -226,6 +214,9 @@ nonisolated struct AgentsList: Decodable, Equatable {
     struct Agent: Decodable, Equatable, Identifiable {
         struct Line: Decodable, Equatable {
             var number: String?
+            /// The name its texts arrive under, as its contact card says;
+            /// nil for an unnamed line.
+            var name: String?
             /// Its persona's contact card (a vCard, photo included); nil
             /// for an unnamed line.
             var cardUrl: String?

@@ -15,6 +15,13 @@ final class AppModel {
     private(set) var status: LocalStatus? {
         didSet {
             if status?.thisMachine.hosting.state == "serving", let name = status?.thisMachine.name { feeds[name]?.retry() }
+            // Logged out, here or in Terminal, or in as another login:
+            // the agents were the last login's.
+            if let was = Self.login(oldValue), Self.login(status) != was {
+                agents = nil
+                agentsReadAt = nil
+                standings = [:]
+            }
         }
     }
     private(set) var statusError: LatchError?
@@ -41,9 +48,6 @@ final class AppModel {
     /// Turns "Start when you log in" on or off; a test build records it.
     var setLoginItem: (Bool) throws -> Void = { try LoginItem.set($0) }
     var loginItemIsOn: () -> Bool = { LoginItem.isOn }
-    /// System Settings at Login Items, only ever on a click; a test build
-    /// records it.
-    var openLoginItems: () -> Void = { LoginItem.openSettings() }
     /// The login item starts latch's default state folder, so it's offered
     /// only when the app runs on that folder, never on a `--state-dir` one.
     let loginItemOffered: Bool
@@ -752,6 +756,8 @@ final class AppModel {
     }
     private(set) var savingSleep: SleepSetting?
     private(set) var keepAwakeError: LatchError?
+    /// For snapshots: a keep-awake save that failed.
+    func stage(keepAwakeError: LatchError) { self.keepAwakeError = keepAwakeError }
 
     func setSleepSetting(_ option: SleepSetting, _ on: Bool) async {
         // One save at a time; a click meanwhile is dropped.
@@ -1153,11 +1159,20 @@ final class AppModel {
     /// When `latch agents` last answered.
     private var agentsReadAt: Date?
 
+    /// This Mac's login, told apart by its key; nil logged out.
+    private static func login(_ status: LocalStatus?) -> String? {
+        status?.login == nil ? nil : status?.thisMachine.key ?? ""
+    }
+
     /// Reads the account's agents, without their standing on each host;
-    /// false when cancelled.
+    /// false when cancelled, or when the login changed meanwhile, so the
+    /// answer was the last login's.
     @discardableResult
     func refreshAgentList() async -> Bool {
-        switch await Self.result({ try await self.client.agents(host: nil).agents }) {
+        let login = Self.login(status)
+        let read = await Self.result({ try await self.client.agents(host: nil).agents })
+        guard Self.login(status) == login else { return false }
+        switch read {
         case nil: return false
         case let .success(listed)?:
             agents = listed
@@ -1501,11 +1516,12 @@ final class AppModel {
     }
 
     /// Starts this Mac's host the way `setup --status` says (with the last
-    /// serve's flags when there were any). Nothing to do when it isn't
-    /// needed. A host latch says can't start now throws, with latch's reason
-    /// as detail.
+    /// serve's flags when there were any).
+    /// Nothing to do when it isn't needed. A host latch says can't start
+    /// now throws, with latch's reason as detail.
     func startHost() async throws {
-        guard let host = try await client.setupStatus().step("host") else { return }
+        let setup = try await client.setupStatus()
+        guard let host = setup.step("host") else { return }
         switch host.state {
         case "needed": if let args = host.args { try await client.perform(args) }
         case "blocked": throw LatchError.unreachable("Plow can't start on this Mac right now.", detail: host.reason)

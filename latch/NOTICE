@@ -51,3 +51,8 @@ Copyright (c) 2026 Bruno Guidolim and contributors. Licensed under the MIT
 license (LICENSE-PhoneNumberKit).
 The Mac app's window (gui/) links it too, to write agents' phone numbers,
 its metadata embedded the same way.
+
+The Mac app's window (gui/) draws icons from Phosphor
+(phosphor-icons/core, commit 2b75f3a), regular weight, their SVG paths
+copied into gui/Sources/PlowLatchUI/Theme/Phosphor.swift. Copyright (c) 2023
+Phosphor Icons. Licensed under the MIT license (LICENSE-Phosphor).

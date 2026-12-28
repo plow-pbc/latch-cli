@@ -23,9 +23,18 @@ nonisolated struct FakeLatchClient: LatchClient {
     var shotsKept = true
     /// Google's step in `setup --status`, when not the default.
     var google: String?
-    func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google)) }
+    /// The status read never answers until it's cancelled.
+    var setupHangs = false
+    func setupStatus() async throws -> SetupStatus {
+        if setupHangs { try await Task.sleep(for: .seconds(3600)) }
+        return try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google))
+    }
     func vaultList(host: String?) async throws -> VaultList { try Fixtures.decode(#"{"items":[]}"#) }
-    func setupStatusCheckingAccess() async throws -> SetupStatus { try await setupStatus() }
+    /// What `--check-access` says of Full Disk Access, when it's asked.
+    var access: String?
+    func setupStatusCheckingAccess() async throws -> SetupStatus {
+        try Fixtures.decode(Fixtures.setup(on: connectorsOn, google: google, access: access))
+    }
     func enable(_ plugin: String) async throws -> GoogleEnabled? { nil }
     func signInGoogle(addAccount: Bool) -> AsyncThrowingStream<GoogleSignInEvent, Error> { AsyncThrowingStream { _ in } }
     func statusFollow() -> AsyncThrowingStream<LocalStatus, Error> {
@@ -54,12 +63,6 @@ nonisolated struct FakeLatchClient: LatchClient {
         Fixtures.keptCalls[id] ?? #"{"id": "\#(id)", "request": {"model": "typesafe/jev-1.14"}, "answer": null}"#
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    /// The samples the first message asks for, as the gate rules.
-    static let coveredActions = SampleRequest.all.prefix(3).map(\.action)
-    func rulesTry(message: String, action: String) async throws -> Ruling {
-        guard message == SampleRequest.message else { throw LatchError.unreachable("not scripted") }
-        return Ruling(covered: Self.coveredActions.contains(action))
-    }
     /// What latch suggests for studio's records, as `audit suggest` checks
     /// them with the judge.
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest {
@@ -145,14 +148,18 @@ nonisolated enum Fixtures {
 
     /// `latch setup --status` on a logged-in Mac whose host is stopped,
     /// with these connectors on.
-    static func setup(on: [String], google: String? = nil, access: String? = nil,
+    /// `blocked`: a connector whose setup failed (latch's `needs_setup`),
+    /// as against one turned off (`needed`).
+    static func setup(on: [String], blocked: [String] = [], google: String? = nil, access: String? = nil,
                       host: String = #"{"step":"host","state":"needed","reason":"latch is not running.","args":["serve","-d","--again"]}"#) -> String {
         let connectors = ["google", "messages", "contacts"].map { name in
             if name == "google", let google { return google }
             let checked = name != "google" ? access.map { #","access":"\#($0)""# } ?? "" : ""
-            return on.contains(name)
-                ? #"{"step":"\#(name)","state":"done","reason":"The \#(name.capitalized) connector is on; agents can use it once latch is running.","args":null,"enabled":true,"ready":false\#(checked)}"#
-                : #"{"step":"\#(name)","state":"needed","reason":"The \#(name.capitalized) connector is off.","args":["plugins","enable","\#(name)"],"enabled":false,"ready":false\#(checked)}"#
+            if on.contains(name) && !blocked.contains(name) {
+                return #"{"step":"\#(name)","state":"done","reason":"The \#(name.capitalized) connector is on; agents can use it once latch is running.","args":null,"enabled":true,"ready":false\#(checked)}"#
+            }
+            let (state, reason) = blocked.contains(name) ? ("blocked", "needs setup") : ("needed", "is off")
+            return #"{"step":"\#(name)","state":"\#(state)","reason":"The \#(name.capitalized) connector \#(reason).","args":["plugins","enable","\#(name)"],"enabled":false,"ready":false\#(checked)}"#
         }
         return #"{"steps":[{"step":"login","state":"done","reason":"Logged in as studio.","args":null},"#
             + connectors.joined(separator: ",")
@@ -165,10 +172,14 @@ nonisolated enum Fixtures {
     /// `setup --status`'s Google step with these accounts connected in Plow
     /// (the plugin off here).
     static let threeAccounts = ["alex@example.com", "alex.work@example.com", "family@example.com"]
-    static func googleConnected(_ accounts: [String], needsSignIn: [String] = []) -> String {
+    /// Google's step with these accounts in Plow, its connector off here
+    /// unless `on`.
+    static func googleConnected(_ accounts: [String], needsSignIn: [String] = [], on: Bool = false) -> String {
         func list(_ names: [String]) -> String { "[" + names.map { "\"\($0)\"" }.joined(separator: ",") + "]" }
         let again = needsSignIn.isEmpty ? "" : #","needs_sign_in":\#(list(needsSignIn))"#
-        return #"{"step":"google","state":"needed","reason":"Google is connected in Plow (\#(accounts.joined(separator: ", "))); the Google connector is off.","args":["plugins","enable","google"],"enabled":false,"ready":false,"accounts":\#(list(accounts))\#(again)}"#
+        let state = on ? #""state":"done","reason":"the Google connector is on.","args":null,"enabled":true"#
+            : #""state":"needed","reason":"Google is connected in Plow (\#(accounts.joined(separator: ", "))); the Google connector is off.","args":["plugins","enable","google"],"enabled":false"#
+        return #"{"step":"google",\#(state),"ready":false,"accounts":\#(list(accounts))\#(again)}"#
     }
 
     /// `status`, its host's keep-awake switch as latch says it (off, as
@@ -357,6 +368,15 @@ nonisolated enum Fixtures {
         return team
     }
     static let agentsKitchenOffline = #"{"error":{"code":"host_offline","message":"host \"pi-kitchen\" is offline; nothing was sent. Start `latch serve` there"}}"#
+    /// Setup couldn't download what it installs.
+    static let setupOffline = LatchError.failed(LatchFailure(code: "releases_unreachable",
+        message: "could not download https://releases.plow.co/latch-cli/releases/v0.1.0-1342/SHA256SUMS: error sending request"))
+    /// A reason with no words of latch's own, so no Details.
+    static let setupNoNetwork = LatchError.failed(LatchFailure(code: "plow_unreachable", message: ""))
+    /// A sentence too long for the bar's line, with nothing more from latch.
+    static let setupLong = LatchError.failed(LatchFailure(code: "messages_not_installed", message: ""))
+    /// Neither a reason nor Details.
+    static let setupBare = LatchError.failed(LatchFailure(code: "unknown_code", message: ""))
     static let code = #"{"type":"code","code":"JFO3S","send_to":"+15550000001","send_to_display":"+1 555-000-0001","smsto":"SMSTO:+15550000001:JFO3S","sms_link":"sms:+15550000001?&body=JFO3S","expires_at":null}"#
 
     static func decode<T: Decodable>(_ json: String) throws -> T {
@@ -387,22 +407,38 @@ package enum SnapshotRunner {
         typealias Stage = (Onboarding) async -> Void
         let states: [(String, Step, String, Progress, Stage)] = [
             ("01-welcome", .welcome, Fixtures.loggedOut, Progress(), { _ in }),
+            // Setup in Welcome's bottom bar: the app's own install, what teams
+            // run on, each failing, and done (Get started).
+            ("01-welcome-setup-installing", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app)) }),
+            ("01-welcome-setup-teams", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude)) }),
+            ("01-welcome-setup-app-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupOffline)) }),
+            ("01-welcome-setup-teams-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupOffline)) }),
+            ("01-welcome-setup-app-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupNoNetwork)) }),
+            ("01-welcome-setup-teams-failed-reason", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupNoNetwork)) }),
+            ("01-welcome-setup-app-failed-cut", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupLong)) }),
+            ("01-welcome-setup-app-failed-bare", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupBare)) }),
+            ("01-welcome-setup-done", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: nil) }),
             ("02-login-starting", .login, Fixtures.loggedOut, Progress(), { $0.login = .starting }),
             ("02-login-waiting", .login, Fixtures.loggedOut, Progress(), { $0.login = .waiting(code) }),
             ("02-login-expired", .login, Fixtures.loggedOut, Progress(), { $0.login = .expired(code) }),
             ("02-login-error", .login, Fixtures.loggedOut, Progress(), {
                 $0.login = .failed(LatchError.failed(LatchFailure(code: "plow_unreachable", message: "could not reach Plow at http://127.0.0.1:18934: error sending request for url (http://127.0.0.1:18934/v1/latch/login)")))
             }),
-            ("02-login-name-taken", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: "studio", lastSeen: nil); $0.loginName = "studio-2" }),
+            ("02-login-name-taken", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: "studio", lastSeen: LatchJSON.parseTimestamp("2026-10-21T04:44:15Z")); $0.loginName = "studio-2" }),
             ("02-login-verified", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio") }),
-            ("03-privacy", .privacy, Fixtures.stopped, Progress(), { await $0.checkSignedIn() }),
-            ("04-gatekeeper", .gatekeeper, Fixtures.stopped, Progress(), {
-                $0.stage(signedIn: true, verdicts: SampleRequest.all.map { Ruling(covered: FakeLatchClient.coveredActions.contains($0.action)) })
-            }),
-            // Signed out: no judge, so no marks.
-            ("04-gatekeeper-signed-out", .gatekeeper, Fixtures.stopped, Progress(), {
-                $0.stage(signedIn: false, verdicts: [nil, nil, nil, nil, nil])
-            }),
+            // Signed in just now: the check holds, then Privacy, with nothing to press.
+            ("02-login-verified-advancing", .login, Fixtures.serving, Progress(), { $0.login = .verified(name: "studio"); $0.stage(advancing: true) }),
+            ("02-login-name-taken-unnamed", .login, Fixtures.loggedOut, Progress(), { $0.login = .nameTaken(existing: nil, lastSeen: nil) }),
+            ("03-privacy", .privacy, Fixtures.stopped, Progress(), { _ in }),
+            ("03-privacy-not-read", .privacy, Fixtures.loggedOut, Progress(), { _ in }),
+            // The demonstration, each deck judged, mid-run and with a verdict opened.
+            ("04-gatekeeper-email", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 4) }),
+            ("04-gatekeeper-code", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .code, verdicts: 4) }),
+            ("04-gatekeeper-personal", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .personal, verdicts: 4) }),
+            ("04-gatekeeper-entering", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 0, analyzing: false) }),
+            ("04-gatekeeper-analyzing", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 0) }),
+            ("04-gatekeeper-midway", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .code, verdicts: 2) }),
+            ("04-gatekeeper-expanded", .gatekeeper, Fixtures.stopped, Progress(), { $0.stagedGate = .init(deck: .email, verdicts: 4, open: [2, 3]) }),
             ("05-grant-google-checking", .access, Fixtures.stopped, Progress(), { _ in }),
             ("05-grant-google-not-connected", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-waiting", .access, Fixtures.stopped, Progress(), {
@@ -412,26 +448,50 @@ package enum SnapshotRunner {
                 await $0.checkGoogle(); $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: false)
             }),
             ("05-grant-google-connected-turned-on", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
-            ("05-grant-google-three-accounts", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-three-accounts", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle(); $0.google = .connected }),
             ("05-grant-google-adding-waiting", .access, Fixtures.stopped, Progress(), {
                 await $0.checkGoogle(); $0.google = .waiting; $0.stage(googleSignInLink: Fixtures.signInLink)
             }),
-            ("05-grant-google-adding-timed-out", .access, Fixtures.stopped, Progress(), {
-                await $0.checkGoogle(); $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: true)
+            ("05-grant-google-waiting-no-link", .access, Fixtures.stopped, Progress(), {
+                await $0.checkGoogle(); $0.google = .waiting
             }),
-            ("05-grant-google-some-need-sign-in", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
+            ("05-grant-google-adding-timed-out", .access, Fixtures.stopped, Progress(), {
+                await $0.checkGoogle(); $0.google = .connected
+                $0.googleWaitEnded = GoogleSignIn.problem(.failed(LatchFailure(code: "sign_in_timeout", message: "")), adding: true)
+            }),
+            ("05-grant-google-some-need-sign-in", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle(); $0.google = .connected }),
             ("05-grant-google-all-need-sign-in", .access, Fixtures.stopped, Progress(), {
                 $0.googleAccounts = GoogleAccounts(accounts: Fixtures.threeAccounts, needsSignIn: Fixtures.threeAccounts); $0.google = .notConnected
             }),
             ("05-grant-google-rerun-connected", .access, Fixtures.serving, Progress(rerun: true), { await $0.checkGoogle() }),
+            // Set up again, Google off on this Mac though connected in Plow:
+            // a new install's card, until Connect Google turns it on.
+            ("05-grant-google-rerun-off-here", .access, Fixtures.serving, Progress(rerun: true), { await $0.checkGoogle() }),
+            // ... with every account there needing a sign-in again: Connect
+            // Google runs latch's sign-in.
+            ("05-grant-google-rerun-signing-in", .access, Fixtures.serving, Progress(rerun: true), {
+                await $0.checkGoogle(); $0.connectGoogle(); $0.stage(googleSignInLink: Fixtures.signInLink)
+            }),
             ("05-grant-google-plow-unreachable", .access, Fixtures.stopped, Progress(), { await $0.checkGoogle() }),
             ("05-grant-google-tools-missing", .access, Fixtures.stopped, Progress(), { $0.google = .failed(Onboarding.toolsMissing) }),
             ("05-grant-access-not-checked", .access, Fixtures.stopped, Progress(), { _ in }),
+            ("05-grant-access-already-granted", .access, Fixtures.stopped, Progress(), { $0.fullDiskAccess = "granted" }),
+            // Set up again with Messages and Contacts turned off here, Full
+            // Disk Access still granted: as 05-grant-access-not-checked.
+            ("05-grant-access-rerun-turned-off", .access, Fixtures.stopped, Progress(rerun: true), { await $0.accessAppeared() }),
+            // ... Contacts alone turned off, Messages still on: as Messages is.
+            ("05-grant-access-rerun-contacts-off", .access, Fixtures.stopped, Progress(rerun: true), { await $0.accessAppeared() }),
             ("05-grant-access-waiting", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access"); $0.waitingForAccess = true
             }),
             ("05-grant-access-allowed", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .done; $0.contacts = .done
+            }),
+            ("05-grant-access-returned", .access, Fixtures.stopped, Progress(), {
+                $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
+            }),
+            ("05-grant-both-connected", .access, Fixtures.stopped, Progress(), {
+                await $0.checkGoogle(); $0.messages = .done; $0.contacts = .done
             }),
             ("05-grant-access-restart-latch", .access, Fixtures.serving, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
@@ -443,37 +503,64 @@ package enum SnapshotRunner {
             ("05-grant-access-terminal-host", .access, Fixtures.servingAttached, Progress(), {
                 $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
             }),
+            // Full Disk Access granted: Messages & contacts shows as on, also
+            // where Contacts can't turn on (no address book) ...
+            ("05-grant-access-granted-no-address-book", .access, Fixtures.stopped, Progress(), {
+                $0.fullDiskAccess = "granted"; $0.messages = .done
+                $0.contacts = .failed(LatchError.failed(LatchFailure(code: "needs_setup", message: "contacts: no address book on this Mac")))
+            }),
+            // ... but not while the host must restart to use it.
+            ("05-grant-access-granted-restart-needed", .access, Fixtures.serving, Progress(), {
+                $0.fullDiskAccess = "granted"
+                $0.messages = .needed("Waiting for access"); $0.contacts = .needed("Waiting for access")
+            }),
+            ("05-grant-access-granted-both-on", .access, Fixtures.stopped, Progress(), {
+                $0.fullDiskAccess = "granted"; $0.messages = .done; $0.contacts = .done
+            }),
             ("05-grant-access-unavailable", .access, Fixtures.stopped, Progress(), {
                 $0.messages = .failed(LatchError.failed(LatchFailure(code: "messages_not_installed", message: "the Messages reader is not installed at /Users/me/.latch/plugins/messages/0.1.0/latch-messages; run install.sh")))
                 $0.contacts = .done
             }),
             ("07-start", .start, Fixtures.stopped, Progress(), { _ in }),
-            ("07-start-starting", .start, Fixtures.stopped, Progress(), { $0.starting = true }),
-            ("07-start-background-off", .start, Fixtures.stopped, Progress(), { $0.runInBackground = false }),
+            ("07-start-text-agent", .start, Fixtures.stopped, Progress(), {
+                $0.app.stage(agents: try! Fixtures.decode(Fixtures.agents), standings: [:])
+            }),
+            ("07-start-starting", .start, Fixtures.stopped, Progress(), {
+                $0.app.stage(agents: try! Fixtures.decode(Fixtures.agents), standings: [:]); $0.starting = true
+            }),
             ("07-start-already-running", .start, Fixtures.serving, Progress(), { _ in }),
             ("07-start-keep-awake-held", .start, Fixtures.keepAwake(#"{"enabled":true,"held":true,"reason":null}"#), Progress(), { _ in }),
             // Kept awake once it runs; Run Latch now is on but not yet done.
             ("07-start-keep-awake-not-running", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"not_serving"}"#, in: Fixtures.stopped), Progress(), { _ in }),
             ("07-start-keep-awake-off", .start, Fixtures.keepAwake(#"{"enabled":false,"held":false,"reason":"disabled"}"#, in: Fixtures.stopped), Progress(), { _ in }),
             ("07-start-other-version", .start, Fixtures.otherVersion, Progress(), { _ in }),
+            ("07-start-keep-awake-refused", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"refused"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-on-battery", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"on_battery"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-power-unknown", .start, Fixtures.keepAwake(#"{"enabled":true,"held":false,"reason":"unknown"}"#), Progress(), { _ in }),
+            ("07-start-keep-awake-save-failed", .start, Fixtures.stopped, Progress(), {
+                $0.app.stage(keepAwakeError: .failed(LatchFailure(code: "plow_error", message: "pmset: permission denied")))
+            }),
             ("07-start-error", .start, Fixtures.stopped, Progress(), {
                 $0.startError = LatchError.failed(LatchFailure(code: "serve_failed", message: "the host did not answer within 30 seconds (`latch logs` has its log)"))
-            }),
-            ("07-start-login-item-needs-approval", .start, Fixtures.serving, Progress(), { $0.startError = LoginItem.needsApproval }),
-            ("08-done-all-set", .done, Fixtures.serving, full, { _ in }),
-            ("08-done-text-agent", .done, Fixtures.serving, full, {
-                $0.app.stage(agents: try! Fixtures.decode(Fixtures.agents), standings: [:])
             }),
         ]
 
         for dark in [false, true] {
             for (name, step, status, progress, stage) in states {
-                let app = AppModel(client: FakeLatchClient(status: status, google: Self.google[name]), still: true)
+                let app = AppModel(client: FakeLatchClient(status: status, connectorsOn: Self.access[name]?.on ?? [], google: Self.google[name], access: Self.access[name]?.permission), still: true)
                 app.stage(status: try Fixtures.decode(status))
                 let flow = app.stage(step, progress: progress)
                 await stage(flow)
-                try await render(OnboardingView(entranceTime: step == .welcome ? 10 : nil).environment(app),
-                                 size: Brand.windowSize, dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
+                // As the window server shows the window, its traffic lights included.
+                try await renderWindow(size: Brand.windowSize, dark: dark, file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png")) { window in
+                    let host = NSHostingView(rootView: OnboardingView(entranceTime: step == .welcome ? 10 : nil).environment(app))
+                    // As `.hiddenTitleBar` has it: the content under a clear title bar, the window its size.
+                    host.sizingOptions = []
+                    window.titlebarAppearsTransparent = true
+                    window.titleVisibility = .hidden
+                    window.contentView = host
+                    return host
+                }
             }
             let mains: [(String, String?, Progress)] = [
                 ("09-main-running", Fixtures.serving, full),
@@ -486,7 +573,7 @@ package enum SnapshotRunner {
                 app.stage(status: try status.map { try Fixtures.decode($0) },
                           error: status == nil ? .unreachable("Plow couldn't start.", detail: "The file “latch” doesn't exist.") : nil)
                 app.stage(account: try Fixtures.decode(Fixtures.studioHosts))
-                _ = app.stage(.done, progress: progress)
+                _ = app.stage(.start, progress: progress)
                 try await renderWindow(app, size: mainSize, dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -514,7 +601,7 @@ package enum SnapshotRunner {
                 app.chosenHost = chosen
                 app.place = place
                 stageActivity(app)
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: mainSize, dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -527,7 +614,7 @@ package enum SnapshotRunner {
                                                vault: .success(try Fixtures.decode(Fixtures.piVault))), for: "studio")
                 app.place = .host(.home)
                 stageActivity(app)
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: mainSize, dark: dark,
                                  file: output.appending(path: "10-home-this-mac-empty-vault-\(dark ? "dark" : "light").png"))
             }
@@ -545,7 +632,7 @@ package enum SnapshotRunner {
                     app.chosenHost = chosen
                     app.place = .host(.home)
                     stageActivity(app)
-                    _ = app.stage(.done, progress: full)
+                    _ = app.stage(.start, progress: full)
                     try await renderWindow(app, size: size, dark: dark, file: file)
                 }
             }
@@ -574,7 +661,7 @@ package enum SnapshotRunner {
                 if let kitchen = app.hosts.first(where: { $0.name == "pi-kitchen" }) {
                     app.feed(for: kitchen).stage("", error: stopped)
                 }
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: mainSize, dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -607,7 +694,7 @@ package enum SnapshotRunner {
                     // A refusal's inspector offers the edit that lets it through.
                     if record.outcome == "gatekeeper_denied" { await app.suggest(for: record, on: host) }
                 }
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: CGSize(width: 1180, height: 640), dark: dark,
                                  file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -623,7 +710,7 @@ package enum SnapshotRunner {
                     let stops = Fixtures.studioAudit.replacingOccurrences(of: #"{"cursor":"afe3958"#, with: Fixtures.stops + #"{"cursor":"afe3958"#)
                     app.feed(for: studio).stage(stops)
                 }
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: CGSize(width: 1180, height: 640), dark: dark,
                                        file: output.appending(path: "14-activity-studio-stops-\(dark ? "dark" : "light").png"))
             }
@@ -708,7 +795,7 @@ package enum SnapshotRunner {
                     app.place = .account(.activity)
                     guard let studio = app.host else { continue }
                     stage(app, studio)
-                    _ = app.stage(.done, progress: full)
+                    _ = app.stage(.start, progress: full)
                     try await renderWindow(app, size: size, dark: dark,
                                            file: output.appending(path: "\(name)-\(label)-\(dark ? "dark" : "light").png"))
                 }
@@ -773,7 +860,7 @@ package enum SnapshotRunner {
                 app.stage(photo: Fixtures.photo(hue: 0.08), card: "https://plow.co/aspen.vcf")
                 app.stage(photo: Fixtures.photo(hue: 0.38), card: "https://plow.co/willow.vcf")
                 app.place = .account(.agents)
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 return app
             }
             let mode = dark ? "dark" : "light"
@@ -895,7 +982,7 @@ package enum SnapshotRunner {
                         await app.suggest(for: record, on: host)
                     }
                 }
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 try await renderWindow(app, size: CGSize(width: 1180, height: 760), dark: dark,
                                        file: output.appending(path: "\(name)-\(dark ? "dark" : "light").png"))
             }
@@ -954,7 +1041,7 @@ package enum SnapshotRunner {
                     app.stage(summary: HostSummary(vault: .failure(.failed(LatchFailure(code: "state_busy",
                         message: "another latch is changing /Users/me/.latch; try again")))), for: "studio")
                 }
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 for (label, size) in [("default", CGSize(width: 1120, height: 640)), ("narrow", narrowSize)] {
                     try await renderWindow(app, size: size, dark: dark,
                                            file: output.appending(path: "\(name)-\(label)-\(dark ? "dark" : "light").png"))
@@ -1045,7 +1132,7 @@ package enum SnapshotRunner {
                 app.stage(connections: Connections(try Fixtures.decode(Fixtures.setup(on: [], google: google)) as SetupStatus))
                 app.chosenHost = chosen
                 app.place = .host(.settings)
-                _ = app.stage(.done, progress: full)
+                _ = app.stage(.start, progress: full)
                 return app
             }
             for (name, status, account, chosen, checked) in screens {
@@ -1183,9 +1270,17 @@ package enum SnapshotRunner {
     private static let narrowSize = CGSize(width: 1040, height: 600)
 
     /// What `setup --status` says of Google for each Connect Google still.
+    /// Full Disk Access as `--check-access` says it, and the connectors on,
+    /// where a state reads them.
+    private static let access: [String: (permission: String, on: [String])] = [
+        "05-grant-access-rerun-turned-off": ("granted", []),
+        "05-grant-access-rerun-contacts-off": ("granted", ["messages"]),
+    ]
+
     private static let google: [String: String] = [
         "05-grant-google-not-connected": Fixtures.googleNotConnected,
         "05-grant-google-waiting": Fixtures.googleNotConnected,
+        "05-grant-google-waiting-no-link": Fixtures.googleNotConnected,
         "05-grant-google-wait-ended": Fixtures.googleNotConnected,
         "05-grant-google-connected-turned-on": Fixtures.googleConnectedOff,
         "05-grant-google-three-accounts": Fixtures.googleConnected(Fixtures.threeAccounts),
@@ -1193,6 +1288,9 @@ package enum SnapshotRunner {
         "05-grant-google-adding-timed-out": Fixtures.googleConnected(Fixtures.threeAccounts),
         "05-grant-google-some-need-sign-in": Fixtures.googleConnected(Fixtures.threeAccounts, needsSignIn: ["family@example.com"]),
         "05-grant-google-rerun-connected": Fixtures.googleOn,
+        "05-grant-google-rerun-off-here": Fixtures.googleConnectedOff,
+        "05-grant-google-rerun-signing-in": Fixtures.googleConnected(["testuser@plow.test"], needsSignIn: ["testuser@plow.test"]),
+        "05-grant-both-connected": Fixtures.googleOn,
         "05-grant-google-plow-unreachable": Fixtures.googleUnreachable,
     ]
 

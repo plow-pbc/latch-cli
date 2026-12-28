@@ -24,6 +24,9 @@ final class Onboarding {
         case done
         case needed(String)
         case failed(LatchError)
+        /// Set up again: turned off on this Mac when Connect first read it.
+        /// Only Grant access turns it on.
+        case heldOff
 
         var isNeeded: Bool { if case .needed = self { true } else { false } }
     }
@@ -47,19 +50,17 @@ final class Onboarding {
     private(set) var step: Step
     private(set) var progress: Progress
     var login: Login = .starting
+    /// A sign-in that just happened moves on to Privacy by itself.
+    private(set) var advancing = false
+    /// Verified, reading the status: Continue waits, so moving on can't
+    /// cut the read short.
+    var readingStatus: Bool { statusRead != nil }
+    /// The sign-in whose read that is: an earlier one, gone Back from,
+    /// finishing late can't end a newer one's wait.
+    private var statusRead: UUID?
+    private var advanceTask: Task<Void, Never>?
     /// "Use another name": what the person typed.
     var loginName = ""
-    /// Whether this Mac is signed in to Plow, which judging the sample
-    /// requests needs: nil until read, or when it couldn't be.
-    private(set) var signedIn: Bool?
-    // The gatekeeper screen.
-    /// The message the samples are judged as citing: a demo, never saved.
-    var sampleMessage = SampleRequest.message
-    /// Each sample request's ruling against the message; nil until judged,
-    /// or when it couldn't be.
-    private(set) var verdicts = [Ruling?](repeating: nil, count: SampleRequest.all.count)
-    private var judging: Task<Void, Never>?
-    var judgeDelay: Duration = .milliseconds(800)
     // Connect Google.
     var google: Google = .checking
     var googleAccounts = GoogleAccounts(accounts: [])
@@ -82,16 +83,10 @@ final class Onboarding {
     var restarting = false
     /// Why Restart Latch failed, while it shows.
     var restartError: LatchError?
-    // Start Latch.
-    /// Starting at login runs `serve -d --again`, which needs a host this
-    /// Mac started in the background before; so it's only on with it.
-    var runInBackground = true {
-        didSet { if !runInBackground { startAtLogin = false } }
-    }
+    // Keep Plow ready.
     var startAtLogin = true
     var starting = false
     var startError: LatchError?
-    var started = false
 
     let app: AppModel
     private var loginTask: Task<Void, Never>?
@@ -118,15 +113,9 @@ final class Onboarding {
     /// Continue: records the screen as passed and shows the next one.
     func next() { leave(.continued) }
 
-    /// While Continue starts Latch, Back and Skip wait: its answer moves
-    /// on from the screen it was asked on.
+    /// While the last screen starts Plow, Back waits: its answer moves on
+    /// from the screen it was asked on.
     var busy: Bool { starting }
-
-    /// Skip for now, on the optional screens.
-    func skip() {
-        guard step.skippable, !busy else { return }
-        leave(.skipped)
-    }
 
     func back() {
         guard !busy, let index = Step.allCases.firstIndex(of: step), index > 0 else { return }
@@ -145,9 +134,10 @@ final class Onboarding {
         step = next
     }
 
-    /// Leaving Done, texting an agent or not: onboarding is finished; the main window takes over.
+    /// Leaving Keep Plow ready, texting an agent or not: onboarding is
+    /// finished; the main window takes over.
     func finish() {
-        progress.passed[.done] = .continued
+        progress.passed[.start] = .continued
         progress.finished = true
         app.store.save(progress)
         stopWork()
@@ -156,8 +146,18 @@ final class Onboarding {
 
     /// Stops what a screen started: leaving it, or closing the window.
     func stopWork() {
-        judging?.cancel()
-        judging = nil
+        // Closing the window drops a Start press still waiting on the
+        // connections read: nothing starts, texts or opens a window after.
+        if pressTask != nil { starting = false }
+        pressTask?.cancel()
+        pressTask = nil
+        // A read from this visit is this visit's alone.
+        connectionsRead?.cancel()
+        connectionsRead = nil
+        connected = nil
+        advanceTask?.cancel()
+        advanceTask = nil
+        advancing = false
         loginTask?.cancel()
         loginTask = nil
         googleTask?.cancel()
@@ -168,6 +168,8 @@ final class Onboarding {
         if google == .waiting { google = .notConnected }
         accessTask?.cancel()
         accessTask = nil
+        // A check cut short is unknown again, as it was before it began.
+        for plugin in Self.accessPlugins where check(plugin) == .checking { set(plugin, .unknown) }
         grantGuide?.stop()
         grantGuide = nil
         waitingForAccess = false
@@ -178,18 +180,20 @@ final class Onboarding {
     var primaryTitle: String {
         switch step {
         case .welcome: "Get started"
-        case .login, .privacy, .gatekeeper: "Continue"
-        case .access: accessDone || accessFailed ? "Continue" : accessGranted ? "Turn on" : "Open System Settings"
-        case .start: starting ? "Starting…" : runInBackground && app.status?.thisMachine.hosting.ready != true ? "Start Plow" : "Continue"
-        case .done: textAgent.map { "Text \($0.name)" } ?? "Explore the app"
+        case .login, .privacy, .gatekeeper, .access: "Continue"
+        case .start: starting ? "Starting…" : readyTitle
         }
+    }
+
+    /// The last screen's button when it isn't busy: Text ‹agent›, as its
+    /// line names it, else by its own name, or Start Plow.
+    var readyTitle: String {
+        textAgent.map { "Text \($0.line?.name ?? $0.name)" } ?? "Start Plow"
     }
 
     var primaryEnabled: Bool {
         switch step {
-        case .login: verified
-        // Continue never skips: until Google is on too, Skip for now does that.
-        case .access: accessDone || accessFailed ? google == .connected : !waitingForAccess
+        case .login: verified && !readingStatus
         case .start: !starting
         default: true
         }
@@ -199,39 +203,92 @@ final class Onboarding {
         guard primaryEnabled else { return }
         switch step {
         case .welcome, .login, .privacy, .gatekeeper: next()
-        case .access:
-            if accessDone { next() } else if accessFailed { skip() } else if accessGranted { checkAccess() } else { requestAccess() }
-        case .start: Task { await startLatch() }
-        case .done:
-            if let textAgent { text(textAgent) }
-            finish()
+        // Connections are optional: Continue moves on with or without them.
+        case .access: leave(stepDone ? .continued : .skipped)
+        case .start:
+            // Busy at once, so a second press can't open a second draft.
+            starting = true
+            // Texting is the press's: the agent the button named, with the
+            // starter for what is connected, once latch has said what is.
+            // With no agent to text there is no starter to wait for.
+            let agent = textAgent
+            if agent != nil, let read = connectionsRead {
+                pressTask = Task {
+                    // `startWait` at most: a status read that hangs is
+                    // cancelled (stopping latch), and Start goes on with
+                    // what the cards show. A group waits for every child,
+                    // so the timer cancels the read itself; not when the
+                    // press itself was dropped.
+                    let wait = startWait
+                    await withTaskGroup(of: Void.self) { group in
+                        group.addTask { _ = await read.value }
+                        group.addTask {
+                            try? await Task.sleep(for: wait)
+                            if !Task.isCancelled { read.cancel() }
+                        }
+                        await group.next()
+                        group.cancelAll()
+                    }
+                    guard !Task.isCancelled else { return }
+                    // Ended by now: its answer, or nil when it was cut short.
+                    connected = await read.value
+                    pressTask = nil
+                    go(texting: agent)
+                }
+            } else {
+                go(texting: agent)
+            }
         }
     }
 
-    /// The agent Done offers to text: the newest with a phone line that is
-    /// past provisioning.
+    /// Start pressed: the draft to the agent, for what is connected now,
+    /// then Plow started.
+    private func go(texting agent: AgentsList.Agent?) {
+        let link = agent?.line?.number.map { Self.smsLink(to: $0, body: starter) }
+        Task { await startLatch(texting: link) }
+    }
+
+    /// The agent the last screen offers to text: the newest with a phone
+    /// line that is past provisioning.
     var textAgent: AgentsList.Agent? {
         (app.agents ?? []).filter { $0.line?.number != nil && $0.status != "provisioning" }
             .max { ($0.createdAt ?? "") < ($1.createdAt ?? "") }
     }
 
-    /// The first thing to ask an agent: Messages opens with it filled in,
-    /// to the agent's line.
-    static let demoRequest = #"Use Latch to say "hello world" out loud on my Mac."#
-
-    /// "Text ‹agent›": Messages, to its line, with the demo request.
-    func text(_ agent: AgentsList.Agent) {
-        guard let number = agent.line?.number else { return }
-        app.open(Self.smsLink(to: number))
+    /// The first thing to ask an agent, by what is connected: Messages
+    /// opens with it filled in, to the agent's line, unsent.
+    static func starter(google: Bool, messages: Bool) -> String {
+        switch (google, messages) {
+        // Another option, pending confirmation: "Did I make any plans over
+        // text that I forgot to put on my calendar?"
+        case (true, true): "Help me get organized for tomorrow. What’s coming up, and what do I need to follow up on?"
+        // Another option: "Catch me up on today’s emails. Anything I need to reply to?"
+        case (true, false): "What’s on my calendar tomorrow?"
+        // Another option: "What plans have I been texting about this week?"
+        case (false, true): "What did I miss in my texts today?"
+        case (false, false): #"Use Plow to say "hello world" out loud on my Mac."#
+        }
     }
 
-    static func smsLink(to number: String) -> URL {
+    /// The starter for what is connected now, as latch said at Keep Plow
+    /// ready: Google on here with an account that works, Messages and
+    /// Contacts both on. Without that answer, as the cards show it.
+    var starter: String {
+        guard let connected else {
+            return Self.starter(google: google == .connected && googleAccounts.addsAccount, messages: accessDone)
+        }
+        let google = connected.step("google")
+        return Self.starter(google: google?.state == "done" && GoogleAccounts(google)?.addsAccount == true,
+                            messages: Self.accessPlugins.allSatisfy { connected.step($0)?.state == "done" })
+    }
+
+    static func smsLink(to number: String, body: String) -> URL {
         // Only URL-unreserved characters stay as they are.
-        let body = demoRequest.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
+        let body = body.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? ""
         return URL(string: "sms:\(number)?&body=\(body)")!
     }
 
-    private var verified: Bool {
+    var verified: Bool {
         if case .verified = login { true } else { false }
     }
 
@@ -240,23 +297,39 @@ final class Onboarding {
     /// on needs no trip to System Settings.
     var accessGranted: Bool { fullDiskAccess == "granted" }
 
-    /// A step already set up shows Continue alone, not Skip for now.
-    var stepDone: Bool {
-        switch step {
-        case .access: accessDone && google == .connected
-        default: false
-        }
+    /// The connectors Full Disk Access serves, in the order they're asked.
+    private static let accessPlugins = ["messages", "contacts"]
+
+    /// Full Disk Access shows as granted: not while both connectors are
+    /// held off, whose card is then a new install's before the grant.
+    var accessShownGranted: Bool { accessGranted && [messages, contacts].contains { $0 != .heldOff } }
+
+    /// Messages & contacts shows as on: both are, or Full Disk Access is
+    /// granted, all they need, even where one can't turn on yet (a Mac
+    /// with no address book), once turning them on has settled: leaving
+    /// before then is skipping. Not while the host must restart to use it,
+    /// couldn't, or is restarting: the restart is the way on then.
+    var accessOn: Bool {
+        !restarting && restartError == nil
+            && (accessDone || (accessShownGranted && accessSettled && !backgroundHostNeedsRestart && !terminalHostNeedsRestart))
     }
-    /// Continue moves on without Contacts & Messages: they couldn't be set
-    /// up here, and checking again is the screen's own button. Only once
-    /// Google is on, since Continue never skips it; Skip for now would then
-    /// say the same thing twice.
-    var primarySkips: Bool {
-        switch step {
-        case .access: !accessDone && accessFailed && google == .connected
-        default: false
-        }
+
+    /// The Messages & contacts card's pill. Granted but still turning on
+    /// is waiting too, until it settles.
+    var messagesStatus: String {
+        if accessOn { return "Enabled" }
+        if waitingForAccess || (accessShownGranted && !accessSettled) { return "Waiting for access" }
+        return "Not enabled"
     }
+
+    /// Both have been asked to turn on and answered.
+    private var accessSettled: Bool {
+        !waitingForAccess && [messages, contacts].allSatisfy { $0 != .unknown && $0 != .checking }
+    }
+
+    /// Connect has both connections on: leaving it is continuing, not
+    /// skipping.
+    var stepDone: Bool { accessOn && google == .connected }
 
     /// A connector failed for a reason other than access: System Settings
     /// won't help.
@@ -275,14 +348,26 @@ final class Onboarding {
         login = .starting
         let events = client.login(name: name, replace: replace)
         loginTask = Task {
+            // Signed in just now, by the text or by settling a taken name;
+            // not a Mac that was signed in already.
+            var fresh = name != nil
             do {
                 for try await event in events {
                     switch event {
-                    case let .code(code): login = .waiting(code)
+                    case let .code(code):
+                        fresh = true
+                        login = .waiting(code)
                     case .waiting: break
                     case let .verified(name):
                         login = .verified(name: name)
+                        // Read before moving on: moving on ends this task,
+                        // which would cut the read short and leave the
+                        // status logged out.
+                        let read = UUID()
+                        statusRead = read
                         await app.refreshStatus()
+                        if statusRead == read { statusRead = nil }
+                        if fresh && !Task.isCancelled { advanceAfterSignIn() }
                     case .expired:
                         if case let .waiting(code) = login { login = .expired(code) } else { login = .failed(.unreachable("This code expired.")) }
                     case let .error(failure) where failure.code == "conflict":
@@ -300,6 +385,19 @@ final class Onboarding {
         }
     }
 
+    /// The check holds about a second, after its 0.55 s morph, then
+    /// Privacy; under Reduce Motion, Privacy at once.
+    private func advanceAfterSignIn() {
+        advancing = true
+        advanceTask = Task {
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+                try? await Task.sleep(for: .seconds(1.55))
+            }
+            guard !Task.isCancelled, step == .login else { return }
+            next()
+        }
+    }
+
     /// "Use this name": logs in again under the name typed.
     func useAnotherName() {
         let name = loginName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -314,7 +412,7 @@ final class Onboarding {
         startLogin(name: existing, replace: true)
     }
 
-    /// The person clicked the code: Messages opens with the text filled in.
+    /// Open Messages: Messages opens with the sign-in text filled in, unsent.
     func openMessages() {
         switch login {
         case let .waiting(code), let .expired(code): app.open(code.smsLink)
@@ -322,52 +420,12 @@ final class Onboarding {
         }
     }
 
-    // MARK: The gatekeeper screen
-
-    /// Reads whether this Mac is signed in, then judges the samples.
-    func loadGatekeeper() async {
-        await checkSignedIn()
-        judge(after: .zero)
-    }
-
-    /// Reads whether this Mac is signed in to Plow, as `setup --status` says.
-    func checkSignedIn() async {
-        signedIn = try? await client.setupStatus().step("login").map { $0.state == "done" }
-    }
-
-    /// The message changed: the samples are judged again once typing pauses.
-    func messageChanged() { judge(after: judgeDelay) }
-
-    /// Judges every sample with the real gate, as an agent's request citing
-    /// the message. Signed out, there's no judge, and a blank message cites
-    /// nothing (the gate would judge each as a request with no message), so
-    /// no rulings.
-    private func judge(after delay: Duration) {
-        judging?.cancel()
-        verdicts = verdicts.map { _ in nil }
-        let message = sampleMessage
-        guard signedIn == true, !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        judging = Task {
-            try? await Task.sleep(for: delay)
-            guard !Task.isCancelled else { return }
-            await withTaskGroup(of: (Int, Ruling?).self) { group in
-                for (index, sample) in SampleRequest.all.enumerated() {
-                    group.addTask { [client] in
-                        (index, try? await client.rulesTry(message: message, action: sample.action))
-                    }
-                }
-                for await (index, ruling) in group where !Task.isCancelled {
-                    verdicts[index] = ruling
-                }
-            }
-        }
-    }
-
     // MARK: Connect Google
 
     /// What latch says of Google now: on arrival, on every return to the
     /// app, and on Try again. An account connected in Plow turns Google on
-    /// here, with no press.
+    /// here, with no press, except when setting up again: then only the
+    /// press does.
     func checkGoogle() async {
         guard !lookingAtGoogle else { return }
         lookingAtGoogle = true
@@ -393,6 +451,10 @@ final class Onboarding {
     /// `googleAccounts` offers: latch gets a sign-in link from Plow, which
     /// opens in the browser, and waits (up to 5 minutes, while the screen
     /// shows) for the account, then turns Google on; only ever on a click.
+    ///
+    /// Set up again shows no accounts while Google is off here, so its
+    /// Connect Google is the plain sign-in: latch turns Google on at once
+    /// when an account in Plow works, and signs in otherwise.
     func connectGoogle() {
         let adding = googleAccounts.addsAccount
         googleWaitEnded = nil
@@ -431,10 +493,12 @@ final class Onboarding {
 
     var canOpenGoogleSignInAgain: Bool { googleSignInLink != nil }
 
-    /// For snapshots: the sign-in as read, and the samples' marks.
-    func stage(signedIn: Bool?, verdicts: [Ruling?]) {
-        self.signedIn = signedIn
-        self.verdicts = verdicts
+    /// For snapshots: the gatekeeper demonstration held at one moment.
+    var stagedGate: GateDemo.Staged?
+
+    /// For snapshots: a fresh sign-in moving on by itself.
+    func stage(advancing: Bool) {
+        self.advancing = advancing
     }
 
     /// For snapshots: latch has given a sign-in link.
@@ -458,11 +522,20 @@ final class Onboarding {
         // Logged in as the owner, Google's step lacks accounts only when
         // Plow couldn't be asked.
         guard let accounts = GoogleAccounts(step) else { return .unreachable }
+        // Setting up again with Google off here: a new install's card, and
+        // nothing turns on until Connect Google.
+        if progress.rerun, step.enabled == false, step.state != "done", google != .waiting {
+            googleAccounts = GoogleAccounts(accounts: [])
+            return .notConnected
+        }
         googleAccounts = accounts
         if step.state == "done" { return .connected }
         // While latch waits for a sign-in, turning Google on is its to do.
         if google == .waiting { return .waiting }
-        guard !accounts.accounts.isEmpty else { return .notConnected }
+        // Only a working account turns on unasked: latch would save a refused
+        // enable as Google turned off here. With none, the card offers the
+        // sign-in.
+        guard accounts.addsAccount else { return .notConnected }
         // Turning Google on is this screen's alone: not once it was left.
         guard !Task.isCancelled, self.step == .access else { return nil }
         do {
@@ -473,16 +546,16 @@ final class Onboarding {
         }
     }
 
-    static let notLoggedIn = "This Mac isn't logged in to Plow. Go back to log in, then try again."
-    static let couldNotCheck = "Plow couldn't check Google just now. Try again."
-    static let toolsMissing = "Plow's Google tools are missing from this Mac. Install Plow again, then try again."
+    static let notLoggedIn = "This Mac isn’t logged in to Plow. Go back to log in, then try again."
+    static let couldNotCheck = "Plow couldn’t check Google just now. Try again."
+    static let toolsMissing = "Plow’s Google tools are missing from this Mac. Install Plow again, then try again."
 
     /// latch's refusal, said plainly: decided on its code, never shown.
     private static func googleProblem(_ error: Error) -> Google {
         switch (error as? LatchError)?.code {
         case "plow_unreachable": .unreachable
         case "not_logged_in": .failed(notLoggedIn)
-        case "plow_error": .failed("Plow couldn't answer just now. Try again in a moment.")
+        case "plow_error": .failed("Plow couldn’t answer just now. Try again in a moment.")
         case "gog_not_configured": .failed(toolsMissing)
         // No connected account works until the owner signs in again:
         // Connect Google runs latch's sign-in, as for none connected.
@@ -498,6 +571,9 @@ final class Onboarding {
     /// while this screen shows, as `latch setup` does. The helper says when access lands, and
     /// goes when the checks stop.
     func requestAccess() {
+        // Asked at once, so Connect's own read, if it answers later, holds
+        // none of them off again.
+        for plugin in Self.accessPlugins where check(plugin) != .done { set(plugin, .checking) }
         accessTask?.cancel()
         grantGuide?.stop()
         grantGuide = nil
@@ -517,7 +593,7 @@ final class Onboarding {
         }
         let deadline = ContinuousClock.now + .seconds(180)
         while !Task.isCancelled {
-            for plugin in ["messages", "contacts"] where check(plugin) != .done {
+            for plugin in Self.accessPlugins where check(plugin) != .done {
                 let result = await enableAccess(plugin)
                 // Left the screen meanwhile: a late answer changes nothing.
                 guard !Task.isCancelled else { return }
@@ -541,21 +617,41 @@ final class Onboarding {
     var accessRecheck: Duration = .seconds(2)
 
     /// Arriving at Contacts & Messages: what latch says is on shows as on,
-    /// and whether Full Disk Access is granted already. Looking never runs
-    /// `plugins enable`; turning one on is the person's click.
+    /// and whether Full Disk Access is granted already. Granted, the
+    /// connectors not on yet turn on with no press, as they would once
+    /// Grant access saw it land.
+    ///
+    /// Setting up again, as with Google: one turned off here stays off
+    /// until Grant access (with access granted, that turns it on). Both off,
+    /// the card is a new install's before access is granted; one, the other
+    /// shows as it is. Coming back to Connect keeps what this visit found;
+    /// one turned on meanwhile, as latch says, shows as on.
     func accessAppeared() async {
+        // Set up again: one latch says is off is held off, unless the read
+        // raced a change or a press, or it is only `blocked` by a setup a
+        // press already tried (that one is asked again).
+        let before = Self.accessPlugins.map(check)
         guard let setup = try? await client.setupStatusCheckingAccess() else { return }
         fullDiskAccess = setup.step("messages")?.access
-        for plugin in ["messages", "contacts"] where setup.step(plugin)?.state == "done" {
-            set(plugin, .done)
+        for (plugin, was) in zip(Self.accessPlugins, before) {
+            let step = setup.step(plugin)
+            if step?.state == "done" {
+                set(plugin, .done)
+            } else if progress.rerun && check(plugin) == was && was != .checking && step?.enabled == false
+                        && (step?.state == "needed" || was == .unknown || was == .done) {
+                set(plugin, .heldOff)
+            }
         }
+        // A press already under way stands for it.
+        if accessGranted && !accessDone && !waitingForAccess { checkAccess() }
     }
 
-    /// One check of each connector not on yet, opening nothing.
+    /// One check of each connector not on yet and not held off, opening
+    /// nothing.
     func checkAccess() {
         accessTask?.cancel()
         accessTask = Task {
-            for plugin in ["messages", "contacts"] where check(plugin) != .done {
+            for plugin in Self.accessPlugins where check(plugin) != .done && check(plugin) != .heldOff {
                 set(plugin, .checking)
                 let result = await enableAccess(plugin)
                 guard !Task.isCancelled else { return }
@@ -590,14 +686,18 @@ final class Onboarding {
     /// The person's "Restart Latch": stops the background host and starts
     /// it again as latch says to, then checks access again. A failure stays
     /// on screen, with Try again, which starts it (stopping it first only
-    /// if it is still running).
+    /// if it is still running); it stays, as Restarting…, while that runs.
     func restartLatch() async {
         restarting = true
         defer { restarting = false }
-        restartError = nil
+        // A wait for access still running would turn both on with no host
+        // meanwhile; the restart checks again once the host is up.
+        accessTask?.cancel()
+        accessTask = nil
         do {
             if app.status?.thisMachine.hosting.running == true { try await client.stop() }
             try await app.startHost()
+            restartError = nil
             await app.refreshStatus()
             checkAccess()
         } catch {
@@ -623,38 +723,51 @@ final class Onboarding {
         if plugin == "messages" { messages = check } else { contacts = check }
     }
 
-    // MARK: Start Latch
+    // MARK: Keep Plow ready
 
-    /// Starts the host in the background and sets the login item, as the
-    /// toggles say.
-    func startLatch() async {
+    /// Text ‹agent› or Start Plow: starts the host in the background, sets
+    /// the login item as its switch says, then finishes onboarding; texting
+    /// opens Messages to the agent with the starter, unsent.
+    func startLatch(texting link: URL?) async {
         starting = true
         defer { starting = false }
         startError = nil
         do {
-            if runInBackground, app.status?.thisMachine.hosting.ready != true { try await app.startHost() }
-            if app.loginItemOffered { try app.setLoginItem(runInBackground && startAtLogin) }
-            started = runInBackground
+            // Started as latch says now, never from the screen's earlier read:
+            // its flags may be stale.
+            if app.status?.thisMachine.hosting.ready != true { try await app.startHost() }
+            if app.loginItemOffered { try app.setLoginItem(startAtLogin) }
             await app.refreshStatus()
-            next()
+            if let link { app.open(link) }
+            finish()
         } catch {
             startError = .from(error)
             await app.refreshStatus()
         }
     }
 
-    /// Start showing: this Mac's status, followed while the screen shows, so
-    /// the keep-awake line changes as the Mac is plugged in or unplugged.
+    /// Keep Plow ready showing: the agents, for Text ‹agent›, and this
+    /// Mac's status, followed while the screen shows.
     func startAppeared() async {
+        readConnections()
+        _ = await app.refreshAgentList()
         await app.followStatus()
     }
 
-    /// Start is waiting for the login item to be allowed in Login Items.
-    var loginItemNeedsApproval: Bool { startError == LoginItem.needsApproval }
+    /// What latch says is connected, read beside the agents; a press made
+    /// meanwhile waits for it. Leaving the screen cancels it.
+    private(set) var connectionsRead: Task<SetupStatus?, Never>?
+    /// Its answer, as the press took it, which the starter counts and
+    /// starting the host reuses; nil when latch didn't give one.
+    private(set) var connected: SetupStatus?
+    /// A press waiting on that read.
+    private var pressTask: Task<Void, Never>?
+    /// The longest a press waits on that read.
+    var startWait: Duration = .seconds(3)
 
-    /// "Open Login Items Settings…".
-    func openLoginItemsSettings() {
-        app.openLoginItems()
+    func readConnections() {
+        guard connectionsRead == nil else { return }
+        connectionsRead = Task { [client] in try? await client.setupStatus() }
     }
 
     /// Puts the flow at a given point without running it, for snapshots.
@@ -672,36 +785,31 @@ enum LoginItem {
         .agent(plistName: "\(Bundle.main.bundleIdentifier ?? "co.plow.latch.cli").login.plist")
     }
 
-    static var isOn: Bool { service.status == .enabled }
+    static var isOn: Bool { isOn(service.status) }
+
+    /// Registered, whether or not the person has allowed it yet: Set up
+    /// again starts its switch on, so finishing doesn't unregister an item
+    /// still waiting in Login Items.
+    static func isOn(_ status: SMAppService.Status) -> Bool {
+        status == .enabled || status == .requiresApproval
+    }
 
     static func set(_ on: Bool) throws {
         try set(on, status: { service.status }, register: { try service.register() }, unregister: { try service.unregister() })
     }
 
     /// macOS can register the agent but hold it until the person allows it
-    /// in Login Items (`requiresApproval`): then it hasn't started at login,
-    /// so this throws `needsApproval` and leaves it registered, as Login
-    /// Items lists it only while it is.
+    /// in Login Items (`requiresApproval`). That isn't a failure: it stays
+    /// registered, so Login Items lists it for them to allow, and Start goes
+    /// on. Settings shows whether it's on.
     static func set(_ on: Bool, status: () -> SMAppService.Status, register: () throws -> Void,
                     unregister: () throws -> Void) throws {
-        switch (on, status()) {
-        case (true, .enabled), (false, .notRegistered), (false, .notFound): return
-        case (true, .requiresApproval): throw needsApproval
-        case (true, _):
-            do {
-                try register()
-            } catch where status() == .requiresApproval {
-                throw needsApproval
-            }
-            if status() == .requiresApproval { throw needsApproval }
-        case (false, _): try unregister()
+        guard on != isOn(status()) else { return }
+        guard on else { return try unregister() }
+        do {
+            try register()
+        } catch where status() == .requiresApproval {
+            return
         }
-    }
-
-    static let needsApproval = LatchError.unreachable(
-        "Plow is running now. To start it when you log in, allow \(AppName.shown) in Login Items & Extensions. Then click Continue, or turn off “Start when you log in”.")
-
-    static func openSettings() {
-        SMAppService.openSystemSettingsLoginItems()
     }
 }
