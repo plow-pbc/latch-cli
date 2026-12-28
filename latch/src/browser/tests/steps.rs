@@ -1335,6 +1335,7 @@ async fn a_container_drawn_over_its_target_still_covers_it(engine: &str) {
         ("button", "Send"),
         ("checkbox", "Gift wrap"),
         ("button", "Preview"),
+        ("button", "Options"),
     ] {
         let target = find(&page, role, name);
         let failure = h.short(&[&format!("click {target}")]).await.unwrap_err();

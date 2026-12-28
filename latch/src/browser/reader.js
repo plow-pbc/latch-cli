@@ -237,7 +237,7 @@
   };
 
   // A layer may cover the centre but leave part of the control exposed.
-  // Stop at a nested control, frame or dialog before reaching the target.
+  // Require a direct hit: a descendant can activate a different control.
   const exposedPoint = (el) => {
     for (const line of el.getClientRects()) {
       const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
@@ -246,7 +246,7 @@
       const dx = Math.min(4, (right - left) / 2), dy = Math.min(4, (bottom - top) / 2);
       for (const px of [left + dx, right - dx, (left + right) / 2]) {
         for (const py of [top + dy, bottom - dy, (top + bottom) / 2]) {
-          if (document.elementFromPoint(px, py)?.closest(LAYERS) === el) {
+          if (document.elementFromPoint(px, py) === el) {
             return { x: px, y: py };
           }
         }
