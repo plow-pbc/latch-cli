@@ -358,15 +358,20 @@ impl<D: Driver> Core<D> {
             .iter()
             .map(|r| (r.frame.clone(), r.index))
             .collect();
+        let main = self.main_frame()?;
+        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
-                let found = self
+                let mut found = self
                     .driver
                     .run(frame, &format!("__latch.viewOf({:?})", reading.snapshot))
                     .ok()
                     .and_then(|found| found.as_array().cloned())
                     .unwrap_or_default();
+                if frame.parent.is_some() && self.never_shows(frame, &scrolled) {
+                    found.iter_mut().for_each(|e| e["hidden"] = json!(true));
+                }
                 extras.insert(frame.id.clone(), found);
             }
         }
@@ -379,7 +384,6 @@ impl<D: Driver> Core<D> {
                 element[key] = value.clone();
             }
         }
-        let main = self.main_frame()?;
         let screen = self.driver.run(
             &main,
             &format!("__latch.screenView({PAGE_LINES}, {}, {begin})", json!(step)),
@@ -419,6 +423,22 @@ impl<D: Driver> Core<D> {
         result.insert("controls".into(), controls["controls"].clone());
         result.insert("state".into(), json!(state));
         Ok(Value::Object(result))
+    }
+
+    /// Whether no scroll brings `frame` on screen: it has no size, or ends
+    /// above or left of where the page starts, as an invisible CAPTCHA's
+    /// does. Its controls read the same as those of one that shows.
+    fn never_shows(&mut self, frame: &Frame, scrolled: &Value) -> bool {
+        let (Ok(size), Ok((x, y))) = (
+            self.driver.run(frame, "[innerWidth, innerHeight]"),
+            self.driver.frame_offset(frame),
+        ) else {
+            return true;
+        };
+        [(0, x), (1, y)].into_iter().any(|(axis, at)| {
+            let long = size[axis].as_f64().unwrap_or(0.0);
+            long <= 0.0 || at + long + scrolled[axis].as_f64().unwrap_or(0.0) <= 0.0
+        })
     }
 
     /// The title and lines on screen of each frame embedded in the page that
