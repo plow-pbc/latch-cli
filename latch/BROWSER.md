@@ -640,7 +640,9 @@ Changed displayed terms, including choice labels, invalidate confirmation.
 A POST to an address with a query the page's own lacks also stops it.
 The worker restricts the whole session to the reviewed origin, then clicks the
 button itself, not a point on the page: the page sees a script's click
-(`isTrusted` is false). A hidden, disabled or covered button is still refused. Use a new session to browse elsewhere.
+(`isTrusted` is false). A hidden, disabled or covered button is still refused,
+and so is a click that would wait for another command (`session_paused`).
+Use a new session to browse elsewhere.
 
 For ordinary clicks, latch asks the decision model whether it
 would pay, place an order, send, publish or delete something, close or

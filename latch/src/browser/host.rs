@@ -289,7 +289,20 @@ impl Entry {
     pub(super) async fn agent_session(
         &self,
     ) -> Result<tokio::sync::MutexGuard<'_, Session>, Failure> {
-        let session = self.session.lock().await;
+        self.unless_handed_off(self.session.lock().await)
+    }
+
+    /// The same for a standing click, whose owner may revoke it while it
+    /// waits: refused while another call has the session.
+    pub(super) fn idle_session(&self) -> Result<tokio::sync::MutexGuard<'_, Session>, Failure> {
+        let session = self.session.try_lock().map_err(|_| {
+            let why = "another command has this session; nothing was sent. Look at the page again";
+            Failure::new(code::session_paused, why.into())
+        })?;
+        self.unless_handed_off(session)
+    }
+
+    fn unless_handed_off<T>(&self, session: T) -> Result<T, Failure> {
         if self.handing.load(Ordering::SeqCst) {
             return Err(super::handoff::handed_off());
         }
