@@ -143,7 +143,6 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
     command
         .env("HOME", state.parent().unwrap())
         .env_remove("PLOW_API_URL")
-        .env_remove("PLOW_TOKEN_FILE")
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
@@ -1942,7 +1941,6 @@ fn exec_stdin_that_is_not_judgeable_or_never_ends_runs_nothing() {
     let run = |timeout: &str| {
         let mut command = latch_process();
         command
-            .env_remove("PLOW_TOKEN_FILE")
             .arg("--state-dir")
             .arg(&state)
             .args([
