@@ -953,9 +953,11 @@ impl<D: Driver> Core<D> {
         Ok(paced)
     }
 
-    /// Clicks the button itself, if it still reads as it was just reviewed.
+    /// Clicks the button itself, if a person could and it still reads as it
+    /// was just reviewed.
     fn click_reviewed(&mut self, snapshot: &str, position: usize) -> Result<(), Failure> {
         let (frame, _) = self.reference(snapshot, position)?;
+        self.locate(snapshot, position)?;
         match self.driver.run(&frame, "__latch.clickReviewed()") {
             Ok(Value::Bool(true)) => Ok(()),
             Ok(_) => Err(changed()),

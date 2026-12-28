@@ -839,7 +839,7 @@
   const review = (snap, index, enter, fields) => {
     const el = element(snap, index);
     if (!el) return null;
-    const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label');
+    const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label') && !isDisabled(el);
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
