@@ -149,9 +149,10 @@ All trusted agents can use your signed-in sites, including via explicit or defau
 Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
 does not grant access. Upgrades from before 226 try to preserve an agent’s explicit
 or default Safari access if its successful audited open and current LAN settings
-predate the switch. If the import fails, installation continues with a warning.
-That access stays off unless you opt in for all trusted agents.
-Owner choices override this. Automatic routing requires opt-in. With `--agent-sign-ins off` the result is
+predate the switch. If the installer cannot confirm whether access carried over,
+it warns and continues. Owner choices override imported access. Automatic routing
+requires opt-in. To block new agent sessions, run
+`latch browser setup --engine safari --agent-sign-ins off`. The result is
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 
