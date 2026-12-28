@@ -282,7 +282,7 @@ pub async fn run(
     );
     let first = usize::from(confirm.is_some()) + 1;
     let mut model = browsers.model();
-    model.filled = entry.masks.clone();
+    model.filled = entry.runtime.masks.clone();
     if let Some(n) = plan.steps.iter().position(|s| s.goal.is_some())
         && !model.is_on()
     {

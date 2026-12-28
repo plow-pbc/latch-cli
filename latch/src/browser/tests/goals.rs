@@ -127,14 +127,7 @@ fn certain(options: &[(String, String)], choice: &str, p: f64) -> Answer {
 impl Provider for Told {
     fn ask<'a>(&'a self, state: &'a Value, questions: &'a [Question]) -> Asked<'a> {
         let mut answers = HashMap::new();
-        *self.sent.lock().unwrap() += &state.to_string();
-        for question in questions {
-            let options = match &question.kind {
-                Kind::Choose(options) => options.as_slice(),
-                Kind::YesNo => &[],
-            };
-            *self.sent.lock().unwrap() += &format!("{}{options:?}", question.instructions);
-        }
+        *self.sent.lock().unwrap() += &format!("{state}{}", crate::model::system_one(questions));
         if questions.iter().any(|q| q.id == "operation") {
             self.sizes
                 .lock()
@@ -1256,6 +1249,20 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
     assert_eq!(signed["status"], "reached", "{signed:#}");
     assert!(!told.offered(0, "operation").contains(&"fill".to_string()));
+
+    // A site that shows the password back, in a frame.
+    let echo = format!("<iframe srcdoc='Your password is {PASSWORD}'></iframe>");
+    let script = format!("document.body.insertAdjacentHTML('afterbegin', {echo:?})");
+    let mut session = h.entry.agent_session().await.unwrap();
+    session
+        .call(json!({"op": "eval", "script": script}))
+        .await
+        .unwrap();
+    drop(session);
+    told.tell(|_| choose("stuck", None));
+    let _ = h.send(plan(&["open the orders"], &site, &[], &[])).await;
+    let page = told.states.lock().unwrap()[0]["page"].clone();
+    assert_eq!(page["frames"], json!(["Your password is ••••"]), "{page}");
 
     // A card the plan names: the model's choice of latch's suggestion fills
     // it, pressing nothing; its next choice, Pay, pays.
