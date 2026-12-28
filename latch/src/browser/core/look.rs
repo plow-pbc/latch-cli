@@ -427,7 +427,7 @@ impl<D: Driver> Core<D> {
     /// it draw nothing over it (a payment form loads frames it never shows).
     fn frame_lines(&mut self) -> Result<Vec<String>, Failure> {
         let read = format!(
-            "[document.documentElement.clientWidth / 2, document.documentElement.clientHeight / 2, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
+            "[visualViewport.width / 2, visualViewport.height / 2, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
         );
         let mut lines = Vec::new();
         for frame in self.driver.frames()?.iter().skip(1) {
