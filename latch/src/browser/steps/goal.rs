@@ -2,10 +2,9 @@
 //! reads the page (`view`), asks the decision model once (`Model::decide`)
 //! and then applies the stop conditions in this order:
 //!
-//! 1. a CAPTCHA page: `needs_owner`; a code stage, or a passkey stage
-//!    unless an item the plan names fits and holds a password:
-//!    `needs_fields` (latch can't tell a texted code from an
-//!    authenticator code, and its browsers offer no passkeys);
+//! 1. a code stage, or a passkey stage unless an item the plan names fits
+//!    and holds a password: `needs_fields` (latch can't tell a texted code
+//!    from an authenticator code, and its browsers offer no passkeys);
 //! 2. completion: a typed check that holds (`checked`, or `already_held`
 //!    before the first action; once the step has acted and is about to
 //!    stop, the check gets up to 10 s, and where the model judged the step
@@ -273,18 +272,6 @@ impl Run<'_> {
                 unchanged = if was == state { unchanged + 1 } else { 0 };
             }
 
-            // 1. A CAPTCHA.
-            if view["wall"] == "captcha" {
-                let mut failure = stopped(
-                    code::needs_owner,
-                    format!(
-                        "step {n} reached a CAPTCHA; {}",
-                        handoff::to_owner(self.browsers.screen(), "captcha")
-                    ),
-                );
-                failure.details = json!({"reason": "captcha"});
-                return Err(failure);
-            }
             // 1. A code or passkey stage: the agent chooses between a fill
             // of `otp` and a handoff. A passkey-first page goes on when a
             // named item can take its password path.
@@ -815,7 +802,7 @@ impl Run<'_> {
             self.choice = Some(choice_record(&decision, pick.as_ref()));
             let sent = match op.as_str() {
                 "click" => self.risky(n, &literal, false).await,
-                "press_enter" => self.risky(n, &literal, true).await,
+                _ if presses_enter(&literal) => self.risky(n, &literal, true).await,
                 "navigate" => {
                     let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
                     self.navigate(n, &url).await
@@ -1156,6 +1143,7 @@ impl Run<'_> {
             title: view["title"].as_str().unwrap_or_default().to_string(),
             on_screen: strings(&view["on_screen"]),
             lines: strings(&view["lines"]),
+            frames: strings(&view["frames"]),
             new_lines,
             fields: strings(&view["fields"]),
             scroll,

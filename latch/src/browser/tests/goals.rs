@@ -18,7 +18,10 @@ use crate::model::{Answer, Asked, CallMeta, Kind, Provider, Question};
 use crate::vault::item::{CARD, Item, LOGIN, Raw};
 use crate::vault::store::Backend;
 
-conformance!(with_no_model_an_instruction_step_sends_nothing);
+conformance!(
+    with_no_model_an_instruction_step_sends_nothing,
+    instruction_steps_offer_only_what_is_possible_and_stop_in_order,
+);
 
 /// What the stand-in model answers on one pass: the step's status, the
 /// evidence line (an option whose text holds this), the operation, and
@@ -66,6 +69,8 @@ struct Told {
     /// Each pass's request size, and its state.
     sizes: Mutex<Vec<usize>>,
     states: Mutex<Vec<Value>>,
+    /// All it was sent, one request after another: `tell` keeps this.
+    sent: Mutex<String>,
 }
 
 impl Told {
@@ -108,6 +113,7 @@ fn certain(options: &[(String, String)], choice: &str, p: f64) -> Answer {
 impl Provider for Told {
     fn ask<'a>(&'a self, state: &'a Value, questions: &'a [Question]) -> Asked<'a> {
         let mut answers = HashMap::new();
+        *self.sent.lock().unwrap() += &format!("{state}{}", crate::model::system_one(questions));
         if questions.iter().any(|q| q.id == "operation") {
             self.sizes
                 .lock()
@@ -206,23 +212,23 @@ impl Provider for Told {
                 answers.insert(question.id.clone(), certain(options, &pick, p));
             }
         } else {
+            let action = state["action"].as_str().unwrap_or_default();
             for question in questions {
                 let yes = match question.id.as_str() {
                     "risky" => {
-                        let action = state["action"].as_str().unwrap_or_default();
-                        let near = state["lines_near"].to_string();
-                        if action.contains("Place order")
-                            || action.contains("Delete my account")
-                            || near.contains("places your order")
-                        {
-                            0.95
-                        } else {
-                            0.03
-                        }
+                        ["Place order", "Delete my account", "with a line break"]
+                            .iter()
+                            .any(|risk| action.contains(risk))
+                            || state["lines_near"]
+                                .to_string()
+                                .contains("places your order")
                     }
-                    _ => 0.95,
+                    _ => true,
                 };
-                answers.insert(question.id.clone(), Answer::Yes(yes));
+                answers.insert(
+                    question.id.clone(),
+                    Answer::Yes(if yes { 0.95 } else { 0.03 }),
+                );
             }
         }
         let meta = CallMeta {
@@ -274,14 +280,13 @@ fn sent(answer: &Value) -> usize {
     answer["trail"].as_array().map_or(0, |t| t.len())
 }
 
-#[tokio::test]
-async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
-    let (_dir, state, _area) = test_state("cft");
+async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
     let site = serve_shop();
     let told = Arc::new(Told::default());
     let mut h = Harness::start_with(
         &state,
-        "cft",
+        engine,
         Some(told.clone()),
         vec![(site.clone(), "https://shop.example".into())],
     )
@@ -597,6 +602,15 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
     assert_eq!(code, "repeat", "{details:#}");
     assert_eq!(sent(&details), 2);
 
+    // Text with a line break presses Enter as it is typed: judged as one.
+    h.open(&at("contact.html")).await;
+    told.tell(|_| choose("type", Some("textbox \"Your name\"")));
+    let (code, details) = stop(
+        h.send(plan(&["give \"Ada\n\" as the name"], &site, &[], &[]))
+            .await,
+    );
+    assert_eq!(code, "confirm_needed", "{details:#}");
+
     // A same-URL wizard: the same "Next" on a changed page is progress.
     h.open(&at("reset.html")).await;
     h.open(&at("wizard.html")).await;
@@ -755,38 +769,43 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
     let (code, _) = stop(h.send(plan(&["add it to the cart"], &site, &[], &[])).await);
     assert_eq!(code, "blocked");
 
-    // A CAPTCHA, and a card form with no suggestion chosen, stop for the
-    // agent.
-    h.open(&at("recaptcha/check.html")).await;
-    let asked = told.passes();
-    let (code, _) = stop(
-        h.send(plan(&["proceed to checkout"], &site, &[], &[]))
-            .await,
-    );
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a CAPTCHA stops before the model is asked"
-    );
-    // CAPTCHA frames a page loads but does not show are no stop; one shown
-    // over the page is.
-    h.open(&at("captcha-frames.html")).await;
-    told.tell(|_| Choice {
-        status: "cannot",
-        ..choose("stuck", None)
-    });
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "blocked", "hidden CAPTCHA frames are no wall");
-    h.open(&at("captcha-frames.html?shown")).await;
-    let asked = told.passes();
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a shown CAPTCHA stops before the model is asked"
-    );
+    // The model is shown the page and the frames it shows, never one it
+    // hides.
+    told.tell(|_| choose("stuck", None));
+    for (page, shown) in [
+        ("human-check.html", true),
+        ("human-check-frames.html?shown", true),
+        ("human-check-frames.html?below", false),
+        ("human-check-frames.html", false),
+    ] {
+        h.open(&at(page)).await;
+        let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        let seen = told.states.lock().unwrap().last().unwrap()["page"].clone();
+        let lines = format!("{}{}", seen["on_screen"], seen["frames"]);
+        assert_eq!(
+            lines.contains("Verify you are human"),
+            shown,
+            "{page}: {seen}"
+        );
+    }
+    // A CAPTCHA is a page like any other, on its own or in a frame.
+    for page in ["human-check.html", "human-check-frames.html?shown"] {
+        h.open(&at(page)).await;
+        told.tell(
+            |s| match s["actions_in_this_step"].as_array().unwrap().len() {
+                0 => choose("click", Some("not a robot")),
+                1 => choose("click", Some("button \"Verify\"")),
+                _ => choose("stuck", None),
+            },
+        );
+        let (code, details) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        assert_eq!(
+            (code.as_str(), sent(&details)),
+            ("stuck", 2),
+            "{page}: {details:#}"
+        );
+    }
+    // A card form with no suggestion chosen stops for the agent.
     let card = h
         .browsers
         .vault
@@ -1017,12 +1036,12 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
     // Read through the worker, as the test's own look: the agent's eval
     // would keep the card out of this session.
-    let storage = async |h: &mut Harness, key: &str| {
+    let eval = async |h: &mut Harness, script: &str| {
         h.entry
             .agent_session()
             .await
             .unwrap()
-            .call(json!({"op": "eval", "script": format!("localStorage.getItem({key:?})")}))
+            .call(json!({"op": "eval", "script": script}))
             .await
             .unwrap()
             .result["value"]
@@ -1111,7 +1130,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
     assert!(offered.last().unwrap().starts_with("None of these"));
     assert!(
-        storage(&mut h, "user")
+        eval(&mut h, "localStorage.getItem('user')")
             .await
             .as_str()
             .unwrap()
@@ -1194,7 +1213,10 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         .unwrap();
     println!("literal otp fill: {}", verified["status"]);
     assert_eq!(verified["status"], "reached", "{verified:#}");
-    assert_eq!(storage(&mut h, "verified").await, "true");
+    assert_eq!(
+        eval(&mut h, "localStorage.getItem('verified')").await,
+        "true"
+    );
 
     // A passkey-first page: with no fitting named item that holds a
     // password, needs_fields before the model is asked; with one, the model
@@ -1247,6 +1269,15 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     assert_eq!(signed["status"], "reached", "{signed:#}");
     assert!(!told.offered(0, "operation").contains(&"fill".to_string()));
 
+    // A site that shows the password back, in a frame.
+    let echo = format!("<iframe srcdoc='Your password is {PASSWORD}'></iframe>");
+    let script = format!("document.body.insertAdjacentHTML('afterbegin', {echo:?})");
+    eval(&mut h, &script).await;
+    told.tell(|_| choose("stuck", None));
+    let _ = h.send(plan(&["open the orders"], &site, &[], &[])).await;
+    let page = told.states.lock().unwrap()[0]["page"].clone();
+    assert_eq!(page["frames"], json!(["Your password is ••••"]), "{page}");
+
     // A card the plan names: the model's choice of latch's suggestion fills
     // it, pressing nothing; its next choice, Pay, pays.
     h.open(&at(
@@ -1289,22 +1320,23 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         told.offered(1, "click")
     );
     assert!(
-        storage(&mut h, "order")
+        eval(&mut h, "localStorage.getItem('order')")
             .await
             .as_str()
             .unwrap()
             .contains("\"paid\":true")
     );
 
-    // No value in any decision request or audit record.
-    let states = told
-        .states
-        .lock()
-        .unwrap()
-        .iter()
-        .map(Value::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
+    // No value in any decision request or audit record, though the shop
+    // shows the whole card number on its page and in a frame.
+    let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
+    for (shown, line) in [
+        ("on_screen", "Paid with card •••• 4242, code ••••"),
+        ("frames", "Receipt for card •••• 4242, code ••••"),
+    ] {
+        assert!(last[shown].to_string().contains(line), "{shown}: {last}");
+    }
+    let sent = told.sent.lock().unwrap().clone();
     let audits = h
         .audits
         .iter()
@@ -1313,7 +1345,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         .join("\n");
     for value in [PASSWORD, KEY, NUMBER] {
         assert!(
-            !states.contains(value) && !audits.contains(value),
+            !sent.contains(value) && !audits.contains(value),
             "a value reached the model or the audit"
         );
     }
@@ -1363,7 +1395,7 @@ async fn a_popup_a_step_opens_is_followed() {
     h.close().await;
 }
 
-/// A plan stopped for the owner (a CAPTCHA) goes on in a new plan once the
+/// A plan stopped at a CAPTCHA it can't pass goes on in a new plan once the
 /// owner has had the session through `handoff` and handed it back.
 #[tokio::test]
 async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
@@ -1377,11 +1409,20 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     ))
     .await;
     h.open(&format!("{site}/cart.html")).await;
-    told.tell(|_| choose("click", Some("Proceed to checkout")));
+    // This model can't get past the challenge.
+    told.tell(
+        |state| match title(state).contains("Verify you are human") {
+            true => Choice {
+                status: "cannot",
+                ..choose("stuck", None)
+            },
+            false => choose("click", Some("Proceed to checkout")),
+        },
+    );
     let steps = ["proceed to checkout -> path: checkout.html"];
     let (code, details) = stop(h.send(plan(&steps, &site, &[], &[])).await);
     println!("captcha: {code} {}", details["stop"]);
-    assert_eq!(code, "needs_owner");
+    assert_eq!(code, "blocked");
 
     // The agent hands the session to the owner, who acts in its window and
     // hands it back on the host.

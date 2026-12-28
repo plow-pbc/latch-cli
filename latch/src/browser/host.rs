@@ -184,9 +184,6 @@ pub(super) struct Entry {
     judged_sites: std::sync::Mutex<HashSet<String>>,
     /// The checkout an allowed card fill opened (`judged::Checkout`).
     pub(super) checkout: std::sync::Mutex<Option<judged::Checkout>>,
-    /// The card numbers and identity secrets filled in this session: what
-    /// the gatekeeper is shown masked.
-    pub(super) masks: std::sync::Mutex<Vec<super::shown::Filled>>,
     /// The profile it runs on, until its browser has closed.
     profile: std::sync::Mutex<Option<InUse>>,
 }
@@ -279,9 +276,9 @@ impl Entry {
         self.profile.lock().expect("profile lock").take();
     }
 
-    /// The card numbers and identity secrets filled in this session.
+    /// The card numbers and secrets filled in this session.
     pub(super) fn filled(&self) -> Vec<super::shown::Filled> {
-        self.masks.lock().expect("masks lock").clone()
+        self.runtime.masks.lock().expect("masks lock").clone()
     }
 
     /// The session's worker for one agent call: refused while the owner has
@@ -534,7 +531,6 @@ impl Browsers {
             handing: Default::default(),
             judged_sites: Default::default(),
             checkout: Default::default(),
-            masks: Default::default(),
             profile: std::sync::Mutex::new(in_use),
         });
         self.sessions.lock().await.insert(id.clone(), entry.clone());

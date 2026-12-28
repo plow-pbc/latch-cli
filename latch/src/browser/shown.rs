@@ -7,9 +7,9 @@
 //! and an `observe`) shows it; the audit, the gatekeeper and reservations
 //! read full addresses from the page, never from this.
 //!
-//! A card number a session filled is shown to the gatekeeper by its last
-//! four digits only, and an identity's secret not at all (`mask_filled`),
-//! wherever the page put it. The agent's answers are not masked: latch
+//! A card number a session filled is shown to the gatekeeper and the
+//! decision model by its last four digits only, and any other secret not at
+//! all (`mask_filled`), wherever the page put it. The agent's answers are not masked: latch
 //! keeps a filled value out of its reads of the field it went into, and
 //! what the site shows of it elsewhere is the site's.
 
@@ -123,110 +123,133 @@ fn short(url: &str) -> String {
     shown
 }
 
-/// A value a session filled that the gatekeeper is never shown whole.
+/// A value a session filled that is never sent whole to a model.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filled {
     /// A card's number, digits only: shown by its last four digits.
     Card(String),
-    /// An identity's secret (an SSN, a passport number): not shown at all.
+    /// Any other secret (a password, a code, an SSN): not shown at all.
     Secret(String),
 }
 
 impl Filled {
-    /// The digits a page may print this value as, set apart by spaces or
-    /// dashes, and what stands for them: a card's by its last four, a
-    /// secret written with digits, spaces and dashes alone by nothing.
-    fn digits(&self) -> Option<(String, String)> {
+    /// What to look for, what stands for it, and whether it is digits, which
+    /// a page may set apart by spaces or dashes: a card's number, or a secret
+    /// written with those alone. Any other secret is its text, each run of
+    /// whitespace one space.
+    fn sought(&self) -> (Vec<char>, String, bool) {
+        let (Filled::Card(value) | Filled::Secret(value)) = self;
+        let digits: Vec<char> = value.chars().filter(char::is_ascii_digit).collect();
         match self {
-            Filled::Card(number) => Some((
-                number.clone(),
-                format!("•••• {}", &number[number.len().saturating_sub(4)..]),
-            )),
-            Filled::Secret(value) => value
-                .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-'))
-                .then(|| {
-                    value
-                        .chars()
-                        .filter(char::is_ascii_digit)
-                        .collect::<String>()
-                })
-                .filter(|digits| !digits.is_empty())
-                .map(|digits| (digits, "••••".to_string())),
+            Filled::Card(number) => {
+                let last = &number[number.len().saturating_sub(4)..];
+                (digits, format!("•••• {last}"), true)
+            }
+            Filled::Secret(_)
+                if !digits.is_empty() && value.chars().all(|c| c.is_ascii_digit() || apart(c)) =>
+            {
+                (digits, HIDDEN.into(), true)
+            }
+            Filled::Secret(_) => {
+                let words: Vec<&str> = value.split_whitespace().collect();
+                (words.join(" ").chars().collect(), HIDDEN.into(), false)
+            }
         }
     }
+}
+
+const HIDDEN: &str = "••••";
+
+/// Stands between two lines masked as one text. Only a card's number is
+/// found across it: a shorter value would match neighbouring numbers.
+const BREAK: char = '\u{2028}';
+
+/// Whether `c` may set a number's digits apart.
+fn apart(c: char) -> bool {
+    c.is_whitespace() || c == '-'
+}
+
+/// Where `sought`, or `CUT` or more of its start before a `…`, ends in
+/// `text` when it begins at `at`, and whether all of it is there. A space in
+/// it stands for any whitespace or none: the page's reader makes a run of
+/// it one space, and a single-line field drops line breaks.
+fn ends(text: &[char], at: usize, sought: &[char], digits: bool) -> Option<(usize, bool)> {
+    let card = digits && sought.len() >= CARD;
+    let skip = |from: usize, over: fn(char) -> bool| {
+        let over = |c: char| over(c) && (card || c != BREAK);
+        from + text[from..].iter().take_while(|c| over(**c)).count()
+    };
+    let mut end = at;
+    for (n, c) in sought.iter().enumerate() {
+        let next = match (digits, *c) {
+            (true, _) if n > 0 => skip(end, apart),
+            (false, ' ') => {
+                end = skip(end, char::is_whitespace);
+                continue;
+            }
+            _ => end,
+        };
+        if text.get(next) != Some(c) {
+            let start: usize = sought[..n].iter().map(|c| c.len_utf8()).sum();
+            return (start >= CUT && text.get(next) == Some(&'…')).then_some((end, false));
+        }
+        end = next + 1;
+    }
+    (end > at).then_some((end, true))
 }
 
 /// Every string in `value` with each value in `filled` masked (`masked`).
 pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
     match value {
         Value::String(text) => *text = masked(text, filled),
+        // A page's lines, which may break a card's number in two.
+        Value::Array(values) if !values.is_empty() && values.iter().all(Value::is_string) => {
+            let lines = values.iter().filter_map(Value::as_str);
+            let lines: Vec<String> = lines.map(|line| line.replace(BREAK, " ")).collect();
+            let shown = masked(&lines.join(&BREAK.to_string()), filled);
+            *values = shown.split(BREAK).map(Value::from).collect();
+        }
         Value::Array(values) => values.iter_mut().for_each(|v| mask_filled(v, filled)),
         Value::Object(values) => values.values_mut().for_each(|v| mask_filled(v, filled)),
         _ => {}
     }
 }
 
-/// `text` with each value in `filled` it shows put out of sight: a secret
-/// as `••••` wherever it is written as it was filled; and a card number,
-/// or a secret of digits, wherever its digits are (whole, or in groups set
-/// apart by single spaces or dashes, as a site prints one), a card's as
-/// `•••• 4242`, a secret's as `••••`. The digits around it stay.
+/// The fewest digits in a card's number.
+const CARD: usize = 12;
+/// How many bytes of a value's start tell it from other text cut there.
+const CUT: usize = 4;
+
+/// `text` with each value in `filled` it shows put out of sight (`ends` says
+/// what counts as showing it): a card's number as `•••• 4242`, anything else
+/// as `••••`. Values that overlap go as one `••••`, since a card's last four
+/// digits could show the other. The text around them stays.
 pub fn masked(text: &str, filled: &[Filled]) -> String {
-    let mut text = text.to_string();
-    for value in filled {
-        if let Filled::Secret(secret) = value
-            && !secret.is_empty()
-        {
-            text = text.replace(secret.as_str(), "••••");
-        }
-    }
-    let numbers: Vec<(String, String)> = filled.iter().filter_map(Filled::digits).collect();
     let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut at = 0;
-    while at < chars.len() {
-        if !chars[at].is_ascii_digit() {
-            out.push(chars[at]);
-            at += 1;
-            continue;
-        }
-        // The run from here: each digit and where it is.
-        let (mut end, mut digits, mut places) = (at, String::new(), Vec::new());
-        while end < chars.len() {
-            if chars[end].is_ascii_digit() {
-                digits.push(chars[end]);
-                places.push(end);
-            } else if !matches!(chars[end], ' ' | '-')
-                || !chars.get(end + 1).is_some_and(char::is_ascii_digit)
-            {
-                break;
-            }
-            end += 1;
-        }
-        // The value found earliest in the run: the digits before it hold
-        // none, whichever was filled first.
-        let found = numbers
-            .iter()
-            .filter_map(|(number, shown)| {
-                digits
-                    .find(number.as_str())
-                    .map(|from| (number, shown, from))
-            })
-            .min_by_key(|(_, _, from)| *from);
-        match found {
-            // Only the value's own digits go; the digits around them stay.
-            Some((number, shown, from)) => {
-                out.extend(&chars[at..places[from]]);
-                out.push_str(shown);
-                at = places[from + number.len() - 1] + 1;
-            }
-            None => {
-                out.extend(&chars[at..end]);
-                at = end;
-            }
+    let mut found: Vec<(usize, usize, String)> = Vec::new();
+    for value in filled {
+        let (sought, shown, digits) = value.sought();
+        found.extend((0..chars.len()).filter_map(|at| {
+            let (end, whole) = ends(&chars, at, &sought, digits)?;
+            Some((at, end, if whole { &shown } else { HIDDEN }.to_string()))
+        }));
+    }
+    found.sort_by_key(|(at, end, _)| (*at, std::cmp::Reverse(*end)));
+    let mut merged: Vec<(usize, usize, String)> = Vec::new();
+    for (at, end, shown) in found {
+        match merged.last_mut() {
+            Some(last) if at < last.1 => (last.1, last.2) = (end.max(last.1), HIDDEN.into()),
+            _ => merged.push((at, end, shown)),
         }
     }
+    let (mut out, mut from) = (String::new(), 0);
+    for (at, end, shown) in merged {
+        out.extend(&chars[from..at]);
+        out.push_str(&shown);
+        out.extend(chars[at..end].iter().filter(|c| **c == BREAK));
+        from = end;
+    }
+    out.extend(&chars[from..]);
     out
 }
 
@@ -260,6 +283,68 @@ mod tests {
         assert_eq!(
             masked("Order 123", &[Filled::Card("123".into())]),
             "Order •••• 123"
+        );
+    }
+
+    #[test]
+    fn values_that_overlap_are_cut_short_or_are_respaced_leave_none_of_themselves() {
+        let card = |number: &str| Filled::Card(number.into());
+        let secret = |value: &str| Filled::Secret(value.into());
+        let nested = [secret("hunter"), secret("hunter two")];
+        let ones = [secret("4111 11"), card("4111111111111111")];
+        let word = [secret("1111example"), card("4111111111111111")];
+        let label = [secret("Visa 4111"), card("4111111111111111")];
+        let code = [secret("424"), card("4242424242424242")];
+        let spaced = [secret("correct  horse\n")];
+        for (filled, text, shown) in [
+            (&nested[..], "Password hunter two", "Password ••••"),
+            (&nested, "Password hunter t…", "Password ••••…"),
+            (&ones, "Card 4111 1111 1111 1111", "Card ••••"),
+            (&ones, "Card 4111\u{a0}1111\u{a0}1111\n1111", "Card ••••"),
+            (&ones, "Card 4111 1111 1111 111…", "Card ••••…"),
+            (
+                &ones,
+                "\"Card 4111-1111-…\" — in: 7",
+                "\"Card ••••-…\" — in: 7",
+            ),
+            // Too little of the card's start to tell from a price.
+            (&ones, "Total $411…", "Total $411…"),
+            (
+                &[secret("12 - 34")],
+                "Code 12 - 34, or 1234",
+                "Code ••••, or ••••",
+            ),
+            (&code, "4242 4242 4242 4242, code 424", "••••, code ••••"),
+            // Digits just before the number, in one run with it.
+            (&code, "2 4242 4242 4242 4242", "2 ••••"),
+            // A word that starts as the card ends, or ends as it starts.
+            (&word, "Card 411111111111111…", "Card ••••…"),
+            (&label, "Visa 4111 1111 1111 1111", "••••"),
+            // As the page's reader, and a single-line field, respell it.
+            (&spaced, "Hi correct horse!", "Hi ••••!"),
+            (&spaced, "Hi correct  horse", "Hi ••••"),
+            (&spaced, "Hi correct ho…", "Hi ••••…"),
+            (&[secret("two\nlines")], "twolines", "••••"),
+            (&[secret("ééérest")], "It is ééé…", "It is ••••…"),
+            (&[secret("--------")], "It is --------.", "It is ••••."),
+        ] {
+            assert_eq!(masked(text, filled), shown, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_card_number_broken_over_a_pages_lines_is_masked_and_the_lines_stay() {
+        let filled = [
+            Filled::Card("4111111111111111".into()),
+            Filled::Secret("424".into()),
+        ];
+        // The code's digits on two lines are two other numbers.
+        let mut page =
+            json!({"lines": ["Card", "4111 1111", "1111 1111", "Qty 4", "24\u{2028}left"]});
+        mask_filled(&mut page, &filled);
+        assert_eq!(
+            page,
+            json!({"lines": ["Card", "•••• 1111", "", "Qty 4", "24 left"]})
         );
     }
 
