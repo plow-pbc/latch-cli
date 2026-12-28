@@ -881,12 +881,12 @@
   let last = null;
   const reviewed = (...args) => {
     const now = review(...args);
-    last = JSON.stringify(now);
+    last = { args, text: JSON.stringify(now) };
     return now;
   };
-  const clickReviewed = (snap, index) => {
-    if (JSON.stringify(review(snap, index, false, true)) !== last) return false;
-    HTMLElement.prototype.click.call(element(snap, index));
+  const clickReviewed = () => {
+    if (JSON.stringify(review(...last.args)) !== last.text) return false;
+    HTMLElement.prototype.click.call(element(...last.args));
     return true;
   };
 

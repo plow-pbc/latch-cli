@@ -955,9 +955,8 @@ impl<D: Driver> Core<D> {
 
     /// Clicks the button itself, if it still reads as it was just reviewed.
     fn click_reviewed(&mut self, snapshot: &str, position: usize) -> Result<(), Failure> {
-        let (frame, index) = self.reference(snapshot, position)?;
-        let click = format!("__latch.clickReviewed({snapshot:?}, {index})");
-        match self.driver.run(&frame, &click) {
+        let (frame, _) = self.reference(snapshot, position)?;
+        match self.driver.run(&frame, "__latch.clickReviewed()") {
             Ok(Value::Bool(true)) => Ok(()),
             Ok(_) => Err(changed()),
             // The page answered the click with a dialog.
