@@ -42,6 +42,20 @@ fn choose(operation: &'static str, target: Option<&'static str>) -> Choice {
     }
 }
 
+/// Finds a human check where the page's own text, or a frame's, shows one.
+fn human_check(state: &Value) -> Choice {
+    let page = &state["page"];
+    let shown = format!("{}{}", page["on_screen"], page["frames"]);
+    Choice {
+        status: if shown.contains("Verify you are human") {
+            "human_check"
+        } else {
+            "cannot"
+        },
+        ..choose("stuck", None)
+    }
+}
+
 fn complete(evidence: &'static str, operation: &'static str) -> Choice {
     Choice {
         status: "complete",
@@ -757,36 +771,19 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
 
     // A CAPTCHA, and a card form with no suggestion chosen, stop for the
     // agent.
-    h.open(&at("recaptcha/check.html")).await;
-    let asked = told.passes();
-    let (code, _) = stop(
-        h.send(plan(&["proceed to checkout"], &site, &[], &[]))
-            .await,
-    );
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a CAPTCHA stops before the model is asked"
-    );
-    // CAPTCHA frames a page loads but does not show are no stop; one shown
-    // over the page is.
-    h.open(&at("captcha-frames.html")).await;
-    told.tell(|_| Choice {
-        status: "cannot",
-        ..choose("stuck", None)
-    });
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "blocked", "hidden CAPTCHA frames are no wall");
-    h.open(&at("captcha-frames.html?shown")).await;
-    let asked = told.passes();
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a shown CAPTCHA stops before the model is asked"
-    );
+    // The model is shown the page and the frames it shows, never one it
+    // hides, and a page's address alone is no challenge.
+    told.tell(human_check);
+    for (page, expected) in [
+        ("human-check.html", "needs_owner"),
+        ("human-check-frames.html?shown", "needs_owner"),
+        ("human-check-frames.html", "blocked"),
+        ("deals.html?next=https://hcaptcha.com/recaptcha/", "blocked"),
+    ] {
+        h.open(&at(page)).await;
+        let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        assert_eq!(code, expected, "{page}");
+    }
     let card = h
         .browsers
         .vault
@@ -1377,7 +1374,10 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     ))
     .await;
     h.open(&format!("{site}/cart.html")).await;
-    told.tell(|_| choose("click", Some("Proceed to checkout")));
+    told.tell(|state| match human_check(state) {
+        found if found.status == "human_check" => found,
+        _ => choose("click", Some("Proceed to checkout")),
+    });
     let steps = ["proceed to checkout -> path: checkout.html"];
     let (code, details) = stop(h.send(plan(&steps, &site, &[], &[])).await);
     println!("captcha: {code} {}", details["stop"]);

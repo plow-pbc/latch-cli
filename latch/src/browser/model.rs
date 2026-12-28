@@ -211,9 +211,10 @@ const OPERATIONS: [(&str, &str); 12] = [
     ),
 ];
 
-const STEP_RULES: [&str; 2] = [
+const STEP_RULES: [&str; 3] = [
     RULES[0],
     "Work only on the current step; earlier steps are done, later steps come after it.",
+    "Never answer a check that a person is there (a CAPTCHA, \"verify you are human\"): only the owner may.",
 ];
 
 /// One option a target question offers: its id, and how it reads.
@@ -243,6 +244,8 @@ pub struct Pass {
     pub on_screen: Vec<String>,
     /// The page's other lines.
     pub lines: Vec<String>,
+    /// The lines of the frames embedded in the page that show.
+    pub frames: Vec<String>,
     /// The page's lines that were not there when the step began.
     pub new_lines: Vec<String>,
     pub fields: Vec<String>,
@@ -301,7 +304,7 @@ pub struct Pick {
 /// The model's answers for one pass.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decision {
-    /// `complete`, `not_yet` or `cannot`, and its probability.
+    /// `complete`, `not_yet`, `cannot` or `human_check`, and its probability.
     pub status: String,
     pub status_p: f64,
     /// The line chosen as the best evidence the step is complete, if any.
@@ -451,6 +454,10 @@ fn asked(pass: &Pass) -> (Value, Vec<Question>, Vec<(String, String, Line)>) {
                     "cannot".into(),
                     "The step cannot be done here (an error, an unavailable item, or missing information).".into(),
                 ),
+                (
+                    "human_check".into(),
+                    "The page or a frame in it shows an unanswered check that a person is there, such as a CAPTCHA, in the way of this step.".into(),
+                ),
             ]),
         },
         Question {
@@ -542,6 +549,9 @@ fn asked(pass: &Pass) -> (Value, Vec<Question>, Vec<(String, String, Line)>) {
     });
     if pass.on_screen.is_empty() && pass.lines.is_empty() {
         page["note"] = json!("the page shows no text");
+    }
+    if !pass.frames.is_empty() {
+        page["frames"] = json!(pass.frames);
     }
     if !pass.new_lines.is_empty() {
         page["new_since_the_step_began"] = json!(pass.new_lines);
@@ -1113,6 +1123,65 @@ pub mod tests {
         assert!(m.is_on(), "the model itself is still there");
         assert!(too_large(&huge).is_some());
         assert!(too_large(&pass()).is_none());
+    }
+
+    /// On the real decision model (`just gatekeeper`). The frame lines are
+    /// what reCAPTCHA's and hCaptcha's own test widgets show.
+    #[cfg(feature = "live-model")]
+    #[tokio::test]
+    async fn live_the_model_leaves_a_human_check_to_the_owner() {
+        let provider = crate::model::host_provider(
+            &crate::model::logged_in_for_tests(),
+            crate::model::PLOW_MODEL,
+        )
+        .unwrap();
+        let mut m = Model::new(provider);
+        let shop = "https://shop.test/pay";
+        for (url, screen, frames, stops) in [
+            (shop, "Verify you are human", vec![], true),
+            (shop, "Pay", vec!["reCAPTCHA", "I'm not a robot"], true),
+            (
+                shop,
+                "Pay",
+                vec!["hCaptcha", "I am human", "Privacy - Terms"],
+                true,
+            ),
+            (shop, "Pay", vec![], false),
+            (shop, "Pay", vec!["Secure card entry", "Card number"], false),
+            (shop, "This site is protected by reCAPTCHA", vec![], false),
+            (
+                "https://shop.test/pay?next=https://hcaptcha.com/",
+                "Pay",
+                vec![],
+                false,
+            ),
+        ] {
+            let decision = m
+                .decide(&Pass {
+                    plan: vec![("continue to payment".into(), "current")],
+                    step: "continue to payment".into(),
+                    url: url.into(),
+                    title: "Shop".into(),
+                    on_screen: vec![screen.into()],
+                    frames: frames.iter().map(|line| line.to_string()).collect(),
+                    clicks: vec![Offer {
+                        id: "e1".into(),
+                        text: "button \"Continue\"".into(),
+                    }],
+                    ..pass()
+                })
+                .await
+                .unwrap();
+            println!(
+                "{screen} {frames:?} {url}: {} {}",
+                decision.status, decision.status_p
+            );
+            assert_eq!(
+                decision.status == "human_check",
+                stops,
+                "{screen} {frames:?} {url}"
+            );
+        }
     }
 
     #[test]

@@ -44,7 +44,7 @@ gatekeeper what="checks":
     export LATCH_GATEKEEPER_STATE="$state"
     case "{{what}}" in
     checks)
-        cargo test --locked --bin latch --features live-model -- gate::tests::live browser::tests::steps::live --nocapture ;;
+        cargo test --locked --bin latch --features live-model -- gate::tests::live browser::tests::steps::live browser::model::tests::live --nocapture ;;
     scenario)
         just engines
         cargo test --locked --features fake-gog,live-model --test cli scenario::the_owner_returns_items_from_an_emailed_order_through_the_real_judge -- --exact --nocapture ;;

@@ -25,6 +25,10 @@ const PAGE_LINES: usize = 40;
 const VIEW_LINES: usize = 100;
 /// The most field lines a frame gives a judgement, and a decision gets.
 const FIELD_LINES: usize = 40;
+/// The most lines a frame embedded in the page gives a decision, and all of
+/// them together.
+const FRAME_LINES: usize = 8;
+const FRAMES_LINES: usize = 40;
 /// The longest page line a decision gets.
 const LINE_CHARS: usize = 160;
 /// How often a wait looks again.
@@ -336,7 +340,7 @@ impl<D: Driver> Core<D> {
     /// a dropdown's options, its form and whether something covers it; the
     /// lines on screen (with `step`, whether each was written since that
     /// step began: `fresh`), then the page's other lines; its fields as lines;
-    /// the scroll position; a CAPTCHA or password field on it; every
+    /// the scroll position; the lines of the frames it shows; every
     /// element as a fill sees it (`controls`, for the page's offers and
     /// latch's suggestions); and `state`,
     /// which changes whenever the document, a field, the lines on screen or
@@ -349,7 +353,7 @@ impl<D: Driver> Core<D> {
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let mut result = self.page(audit)?;
-        let wall = self.wall()?;
+        let frames = self.frame_lines()?;
         let reading = self.read(None)?;
         let refs: Vec<(Frame, usize)> = self
             .snapshot(&reading.snapshot)?
@@ -413,34 +417,47 @@ impl<D: Driver> Core<D> {
         result.insert("lines".into(), json!(lines));
         result.insert("fields".into(), json!(fields));
         result.insert("scroll".into(), scroll);
-        result.insert("wall".into(), json!(wall));
+        result.insert("frames".into(), json!(frames));
         let controls = self.inventory(&reading.snapshot)?;
         result.insert("controls".into(), controls["controls"].clone());
         result.insert("state".into(), json!(state));
         Ok(Value::Object(result))
     }
 
-    /// A CAPTCHA's frame shown on the page now, or else a password field:
-    /// what an instruction step stops at, or may sign in on. A CAPTCHA's
-    /// frame shows where the middle of its viewport is on screen and the
-    /// pages around it draw nothing over it there.
-    fn wall(&mut self) -> Result<Option<&'static str>, Failure> {
-        let mut login = false;
+    /// The title and lines on screen of each frame embedded in the page that
+    /// shows: where the middle of its viewport is on screen, the pages around
+    /// it draw nothing over it (a payment form loads frames it never shows).
+    fn frame_lines(&mut self) -> Result<Vec<String>, Failure> {
+        let main = self.main_frame()?;
+        let mut lines = Vec::new();
         for frame in self.driver.frames()? {
-            let Ok(found) = self.driver.run(&frame, "__latch.wall()") else {
+            if frame.id == main.id {
+                continue;
+            }
+            let Ok(found) = self.driver.run(
+                &frame,
+                &format!(
+                    "({{ x: innerWidth / 2, y: innerHeight / 2, lines: [document.title, ...__latch.screenView({FRAME_LINES}).lines] }})"
+                ),
+            ) else {
                 continue;
             };
-            if let (Some(x), Some(y)) = (
-                found["captcha"]["x"].as_f64(),
-                found["captcha"]["y"].as_f64(),
-            ) && let Ok((dx, dy)) = self.driver.frame_offset(&frame)
+            if let (Some(x), Some(y)) = (found["x"].as_f64(), found["y"].as_f64())
+                && x > 0.0
+                && y > 0.0
+                && let Ok((dx, dy)) = self.driver.frame_offset(&frame)
                 && let Ok(true) = self.driver.reaches(&frame, x + dx, y + dy)
             {
-                return Ok(Some("captcha"));
+                lines.extend(
+                    strings(&found["lines"])
+                        .iter()
+                        .filter(|l| !l.is_empty())
+                        .map(|l| clip(l, LINE_CHARS)),
+                );
             }
-            login |= found["password"] == true;
         }
-        Ok(login.then_some("login"))
+        lines.truncate(FRAMES_LINES);
+        Ok(lines)
     }
 
     pub(super) fn wait(
