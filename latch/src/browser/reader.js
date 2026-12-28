@@ -960,6 +960,7 @@
     const form = el.form || el.closest('form');
     if (form) item.form = [...document.forms].indexOf(form);
     if (covered(el)) item.covered = true;
+    if (el.localName === 'textarea' || el.isContentEditable) item.multiline = true;
     return item;
   };
 

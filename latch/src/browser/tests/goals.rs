@@ -216,13 +216,9 @@ impl Provider for Told {
             for question in questions {
                 let yes = match question.id.as_str() {
                     "risky" => {
-                        [
-                            "Place order",
-                            "Delete my account",
-                            "Enter, in textbox \"Your name\"",
-                        ]
-                        .iter()
-                        .any(|risk| action.contains(risk))
+                        ["Place order", "Delete my account"]
+                            .iter()
+                            .any(|risk| action.contains(risk))
                             || state["lines_near"]
                                 .to_string()
                                 .contains("places your order")
@@ -606,32 +602,38 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
     assert_eq!(code, "repeat", "{details:#}");
     assert_eq!(sent(&details), 2);
 
-    // Text with a line break presses Enter as it is typed: judged as one.
-    h.open(&at("contact.html")).await;
-    told.tell(|_| choose("type", Some("textbox \"Your name\"")));
-    let (code, details) = stop(
-        h.send(plan(&["give \"Ada\n\" as the name"], &site, &[], &[]))
-            .await,
-    );
-    assert_eq!(code, "confirm_needed", "{details:#}");
-
-    // It is a try of the control it submits: Enter after it is a second.
+    // A line break in a supplied text is not an Enter of its own in a field
+    // of one line: the one Enter after it puts two in the cart, not four.
+    h.open(&at("reset.html")).await;
     h.open(&at("product.html?id=greek")).await;
     told.tell(
         |s| match s["actions_in_this_step"].as_array().unwrap().len() {
             0 => choose("type", Some("Quantity")),
-            _ => choose("press_enter", None),
+            1 => choose("press_enter", None),
+            _ => choose("stuck", None),
         },
     );
-    let (code, details) = stop(
+    let _ = stop(
         h.send(plan(&["put \"2\n\" in the cart"], &site, &[], &[]))
             .await,
     );
-    assert_eq!(
-        (code.as_str(), sent(&details)),
-        ("repeat", 1),
-        "{details:#}"
+    let script = "JSON.parse(localStorage.getItem('cart'))[0].qty";
+    let cart = h.call("eval", json!({"script": script})).await;
+    assert_eq!(cart["value"], 2);
+    // In a message it is part of the text, and Send is still untried.
+    h.open(&at("contact.html")).await;
+    told.tell(
+        |s| match s["actions_in_this_step"].as_array().unwrap().len() {
+            0 => choose("type", Some("Message")),
+            1 => choose("click", Some("button \"Send message\"")),
+            _ => choose("stuck", None),
+        },
     );
+    let (code, details) = stop(
+        h.send(plan(&["send \"Hello\nAda\""], &site, &[], &[]))
+            .await,
+    );
+    assert_eq!((code.as_str(), sent(&details)), ("stuck", 2), "{details:#}");
 
     // A same-URL wizard: the same "Next" on a changed page is progress.
     h.open(&at("reset.html")).await;
@@ -1322,7 +1324,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         move |_| match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
             0 => choose("fill", Some("Test Visa")),
             1 => choose("click", Some("Pay $")),
-            _ => complete("Order GL-1042 is placed", "done"),
+            _ => complete("[screen] Receipt for card •••• 4242", "done"),
         },
     );
     let sent = h
@@ -1361,11 +1363,14 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     // No value in any decision request or audit record, though the shop
     // shows the whole card number on its page and in a frame.
     let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
-    for shown in ["Paid with", "Receipt for"] {
-        let line = format!("{shown} card •••• 4242, code ••••");
-        assert!(last["on_screen"].to_string().contains(&line), "{last}");
+    for line in [
+        "Paid with card •••• 4242, code ••••",
+        "Receipt for card •••• 4242\"",
+    ] {
+        assert!(last["on_screen"].to_string().contains(line), "{last}");
     }
     let sent = told.sent.lock().unwrap().clone();
+    assert!(!sent.contains("42424242"), "half of the card's number");
     let audits = h
         .audits
         .iter()

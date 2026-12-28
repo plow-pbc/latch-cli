@@ -292,18 +292,7 @@ impl<D: Driver> Core<D> {
     pub(super) fn lines(&mut self, audit: &mut Map<String, Value>) -> Result<Value, Failure> {
         self.no_dialog()?;
         let page = self.page(audit)?;
-        let main = self.main_frame()?;
-        let text = self
-            .driver
-            .run(&main, &format!("__latch.text({TEXT_CHARS})"))?;
-        let lines: Vec<&str> = text["text"]
-            .as_str()
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .take(MAX_LINES)
-            .collect();
+        let lines = self.first_lines(MAX_LINES)?;
         let fields = self.field_lines()?;
         let (origin, path) = super::origin_and_path(page["url"].as_str().unwrap_or_default());
         Ok(json!({
@@ -321,13 +310,7 @@ impl<D: Driver> Core<D> {
                 .driver
                 .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
             {
-                fields.extend(
-                    listed
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|line| line.as_str().map(str::to_string)),
-                );
+                fields.extend(strings(&listed));
             }
         }
         Ok(fields)
@@ -390,6 +373,7 @@ impl<D: Driver> Core<D> {
         )?;
         let mut on_screen = strings(&screen["lines"]);
         on_screen.extend(self.frame_lines()?);
+        on_screen.truncate(VIEW_LINES);
         let mut seen: HashSet<String> = on_screen.iter().cloned().collect();
         let mut lines = Vec::new();
         for line in self.first_lines(usize::MAX)? {

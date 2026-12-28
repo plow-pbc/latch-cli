@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 use super::shown::mask_lines;
 use crate::model::{Answer, Kind, Model, Question, REQUEST_BUDGET, request_size};
 
+/// The most lines a pass marks as new since its step began.
+const NEW_LINES: usize = 20;
+
 /// A sentence counts as met at this yes or above, with an evidence line
 /// chosen while "none" stays below `NONE_P`.
 pub const MET_P: f64 = 0.7;
@@ -592,6 +595,7 @@ impl Model {
         ] {
             *lines = mask_lines(lines, &filled);
         }
+        pass.new_lines.truncate(NEW_LINES);
         let (pass, trimmed) = fit(&pass, REQUEST_BUDGET).map_err(|size| {
             format!(
                 "the decision request is too large: {size} bytes even with every element and page line left out, and at most {REQUEST_BUDGET} are sent; nothing was sent"
@@ -1103,40 +1107,6 @@ pub mod tests {
         let (elements, lines) = trimmed.unwrap();
         assert_eq!(elements, 250 - clicks);
         assert!(lines >= 60, "the page's other lines go first: {lines}");
-    }
-
-    #[tokio::test]
-    async fn a_filled_card_broken_over_two_lines_is_in_neithers_evidence() {
-        let page = Pass {
-            on_screen: vec!["Card 4111 1111".into(), "1111 1111 paid".into()],
-            lines: Vec::new(),
-            fields: Vec::new(),
-            operations: vec!["stuck"],
-            ..pass()
-        };
-        let lines = [
-            ("t0", 0.0),
-            ("a1", 0.0),
-            ("s2", 0.5),
-            ("s3", 0.5),
-            ("none", 0.0),
-        ];
-        let mut m = model(vec![vec![
-            (
-                "status",
-                chose(
-                    "not_yet",
-                    &[("complete", 0.0), ("not_yet", 1.0), ("cannot", 0.0)],
-                ),
-            ),
-            ("evidence", chose("s2", &lines)),
-            ("operation", chose("stuck", &[("stuck", 1.0)])),
-        ]]);
-        let card = crate::browser::shown::Filled::Card("4111111111111111".into());
-        m.filled.lock().unwrap().push(card);
-        let shown = json!(m.decide(&page).await.unwrap().top_lines).to_string();
-        assert!(shown.contains("Card •••• 1111"), "{shown}");
-        assert!(!shown.contains("1111 1111"), "{shown}");
     }
 
     #[tokio::test]

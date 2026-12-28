@@ -15,6 +15,10 @@
 
 use serde_json::{Map, Value, json};
 
+use super::cdp::SEPARATORS;
+use super::core::strings;
+use crate::vault::item::MIN_CARD_DIGITS;
+
 /// The most elements one answer shows. A heavy page reads
 /// the 200 a snapshot holds, about 18 KB of JSON, of which 24 are on
 /// screen; 60 leaves room for a denser screen at about 6 KB.
@@ -184,9 +188,9 @@ fn apart(c: char) -> bool {
 /// it stands for any whitespace or none: the page's reader makes a run of
 /// it one space, and a single-line field drops line breaks.
 fn ends(text: &[char], at: usize, sought: &[char], digits: bool) -> Option<(usize, bool)> {
-    let card = digits && sought.len() >= CARD;
+    let card = digits && sought.len() >= MIN_CARD_DIGITS;
     let skip = |from: usize, over: fn(char) -> bool| {
-        let over = |c: char| over(c) && (card || c != BREAK);
+        let over = |c: char| (over(c) && (card || c != BREAK)) || (card && SEPARATORS.contains(&c));
         from + text[from..].iter().take_while(|c| over(**c)).count()
     };
     let mut end = at;
@@ -213,12 +217,8 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
     match value {
         Value::String(text) => *text = masked(text, filled),
         // A page's lines, which may break a card's number in two.
-        Value::Array(values) if !values.is_empty() && values.iter().all(Value::is_string) => {
-            let lines: Vec<String> = values.iter().map(|v| v.as_str().unwrap().into()).collect();
-            *values = mask_lines(&lines, filled)
-                .into_iter()
-                .map(Value::from)
-                .collect();
+        Value::Array(values) if values.iter().all(Value::is_string) => {
+            *value = json!(mask_lines(&strings(value), filled));
         }
         Value::Array(values) => values.iter_mut().for_each(|v| mask_filled(v, filled)),
         Value::Object(values) => values.values_mut().for_each(|v| mask_filled(v, filled)),
@@ -236,8 +236,6 @@ pub fn mask_lines(lines: &[String], filled: &[Filled]) -> Vec<String> {
     shown.split(BREAK).map(str::to_string).collect()
 }
 
-/// The fewest digits in a card's number.
-const CARD: usize = 12;
 /// How many bytes of a value's start tell it from other text cut there.
 const CUT: usize = 4;
 
@@ -325,6 +323,7 @@ mod tests {
             (&nested, "Password hunter t…", "Password ••••…"),
             (&ones, "Card 4111 1111 1111 1111", "Card ••••"),
             (&ones, "Card 4111\u{a0}1111\u{a0}1111\n1111", "Card ••••"),
+            (&ones[1..], "Card 4111.1111/1111.1111", "Card •••• 1111"),
             (&ones, "Card 4111 1111 1111 111…", "Card ••••…"),
             (
                 &ones,

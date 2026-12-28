@@ -60,7 +60,7 @@ pub fn carries(url: &str, values: &[String]) -> Option<Value> {
 
 /// The characters a field may add between a value's own as it formats it,
 /// the same in `reader.js` and `helper.mjs`.
-const SEPARATORS: &[char] = &[' ', '\u{a0}', '-', '/', '.', '(', ')', '+'];
+pub(super) const SEPARATORS: &[char] = &[' ', '\u{a0}', '-', '/', '.', '(', ')', '+'];
 
 /// Whether `held` holds `wanted`: the same characters in order, the
 /// [`SEPARATORS`] either puts between them aside, as `reader.js`'s

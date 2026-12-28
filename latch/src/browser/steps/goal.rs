@@ -68,8 +68,6 @@ const MAX_OFFERS: usize = 250;
 /// take up to 8 actions, and most are steps on the way (typing before
 /// Enter, opening a menu), whose check is not meant to hold yet.
 const AFTER_ACTION: Duration = Duration::from_secs(2);
-/// The most lines a pass marks as new since its step began.
-const NEW_LINES: usize = 20;
 
 /// What every instruction step of a plan sees of the plan.
 pub(super) struct Context {
@@ -266,7 +264,6 @@ impl Run<'_> {
                 .enumerate()
                 .filter(|(k, line)| fresh.get(*k) == Some(&true) || !began.contains(*line))
                 .map(|(_, line)| line.clone())
-                .take(NEW_LINES)
                 .collect();
             if let Some(was) = before.take() {
                 unchanged = if was == state { unchanged + 1 } else { 0 };
@@ -672,13 +669,7 @@ impl Run<'_> {
                         snapshot: snapshot.clone(),
                         ..Literal::click(&t.at)
                     };
-                    let key = if presses_enter(&literal) {
-                        let read = snapshot.as_deref().unwrap_or_default();
-                        self.submits(view, read, &t.at, &form_key(view, &t.at))
-                            .await
-                    } else {
-                        format!("type|{}|{text}", identity(view, &t.at))
-                    };
+                    let key = format!("type|{}|{text}", identity(view, &t.at));
                     (literal, format!("typed {text:?} into {}", t.label), key)
                 }
                 ("select", Some(t)) => {
@@ -767,7 +758,7 @@ impl Run<'_> {
             // 10. Without a typed check, a control is clicked or submitted
             // once: whether that did the step is the model's to say, not a
             // second try's.
-            let control = (op == "click" || presses_enter(&literal)).then(|| key.clone());
+            let control = matches!(op.as_str(), "click" | "press_enter").then(|| key.clone());
             if typed.is_none()
                 && let Some(control) = &control
                 && tried.contains(control)
@@ -905,13 +896,19 @@ impl Run<'_> {
                 Some("file") => {}
                 Some("text") if e["secret"] != true && e["filled"] != true => {
                     for (k, (name, text)) in values.iter().enumerate() {
+                        // A line break would press Enter in a field of one
+                        // line, which is an operation of its own.
+                        let text = match e["multiline"] == true {
+                            true => text.clone(),
+                            false => text.lines().collect::<Vec<_>>().join(" "),
+                        };
                         types.push(Target {
                             offer: Offer {
                                 id: format!("{at}#{k}"),
                                 text: format!("{label}  ←  {text:?} ({name})"),
                             },
                             at: at.clone(),
-                            text: Some(text.clone()),
+                            text: Some(text),
                             label: label.clone(),
                             role: e["role"].clone(),
                             name: e["name"].clone(),

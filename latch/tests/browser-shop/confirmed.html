@@ -6,5 +6,5 @@ const main = document.querySelector('main');
 main.innerHTML = `<h1>Thank you! Order GL-1042 is placed.</h1><p>Your groceries arrive today.</p>`;
 // A careless shop shows the whole card number, on its page and in a frame.
 const card = (store.get("order") || {}).card;
-if (card) main.innerHTML += `<p>Paid with card ${card}</p><iframe srcdoc="Receipt for card ${card}"></iframe>`;
+if (card) main.innerHTML += `<p>Paid with card ${card}</p><iframe srcdoc="<p>Receipt for card ${card.slice(0, 8)}</p><p>${card.slice(8)}</p>"></iframe>`;
 </script></body></html>
