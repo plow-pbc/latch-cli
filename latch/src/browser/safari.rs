@@ -243,15 +243,13 @@ impl Safari {
     fn on_screen(&self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
         let area = find_web_area(&self.ax)
             .ok_or_else(|| failed("Safari shows no page in the session's window".into()))?;
-        let (origin, size) = super::safari_viewport::frame(
-            &area,
-            |at| {
-                let parent = ax_attribute(at, "AXParent")?;
-                let role = ax_text(&parent, "AXRole")?;
-                Some((parent, role))
-            },
-            ax_frame,
-        )
+        let (origin, size) = super::safari_viewport::viewport(&area, |at| {
+            let parent = ax_attribute(at, "AXParent")?;
+            let role = ax_text(&parent, "AXRole")?;
+            Some((parent, role))
+        })
+        .as_ref()
+        .and_then(ax_frame)
         .ok_or_else(|| failed("no page frame".into()))?;
         let css_width = self.js("innerWidth")?.as_f64().unwrap_or(size.x);
         Ok((to_screen(origin, size.x, css_width, x, y), area))
