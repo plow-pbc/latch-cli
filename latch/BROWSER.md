@@ -495,7 +495,11 @@ fill and pause checks above still hold. A refusal is exit 4,
 nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
 `denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
-is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
+is exit 4 with reason `intent_required`. A standing citation has its own
+reasons: exit 4 with `standing_unverified` once the decision, its message or
+the device rule no longer holds, or `standing_unclear` when it does not clearly
+cover the action, and exit 3 with `thread_unreadable` when its chat can't be
+read. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
 Read `steps` and `trail` and check what happened before resending. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the

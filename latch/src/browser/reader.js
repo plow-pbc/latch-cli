@@ -49,13 +49,12 @@
     return el.isContentEditable ? 'textbox' : 'generic';
   };
 
+  const namedSecret = (el) => SECRET.test([el.getAttribute('autocomplete'), el.name, el.id].join(' '));
   // A field whose value latch never reads back: passwords, and fields
   // marked or named as secrets.
   const secret = (el) => {
     if (el.localName !== 'input' && el.localName !== 'textarea') return false;
-    if ((el.getAttribute('type') || '').toLowerCase() === 'password') return true;
-    const marks = [el.getAttribute('autocomplete'), el.name, el.id].join(' ');
-    return SECRET.test(marks);
+    return (el.getAttribute('type') || '').toLowerCase() === 'password' || namedSecret(el);
   };
 
   // A label or row's text without the options of a dropdown inside it,
@@ -800,7 +799,7 @@
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
     const text = f.localName === 'select'
-      ? JSON.stringify([...f.selectedOptions].map((o) => ({ label: o.label, value: o.value, disabled: o.matches(':disabled') })))
+      ? JSON.stringify([...f.selectedOptions].map((o) => ({ label: o.label, value: namedSecret(f) ? '(hidden)' : o.value, disabled: o.matches(':disabled') })))
       : String(fieldText(f) || (!f.matches(NATIVE) && ariaValue(f)) || '');
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
@@ -864,9 +863,9 @@
     // see all that is submitted.
     const clipped = (f) => fullName(f).length > MAX_TEXT || f.name?.length > MAX_TEXT;
     const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
-      .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && !f.name) ||
-        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
-          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
+      .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && (!f.name ||
+        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !namedSecret(f) && !filled.has(f)
+          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')))));
     const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
     const elsewhere = (enter || by) && to && place(to) !== place(location) ? [{ label: 'submitted to', text: place(to) }] : [];
     // A GET form replaces its action's query with its fields; a POST sends it.
