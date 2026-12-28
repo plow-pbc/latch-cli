@@ -161,7 +161,9 @@ English confirmation sheet. Unsaved edits there can be lost. Latch requires Java
 Events and a single identifiable native tab before opening a session.
 Show the tab bar and check for pinned tabs. If Safari no longer shows the
 original sole tab or exposes no close button on it, Latch ends the session
-and leaves the window open. The owner handles any unrecognized dialog.
+and leaves the window open. Failed setup can leave a blank window open.
+Once Safari is handed to the owner, ending the session always leaves the
+window and any edits for the owner, even after handback or timeout.
 
 The gatekeeper judges even a blank Safari window because it keeps the display awake.
 To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**

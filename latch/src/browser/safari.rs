@@ -46,7 +46,6 @@ const JXA: &str = r#"
 function run() {
   const [op, w, arg] = REQUEST;
   const s = Application('Safari');
-  const soleBlank = win => win.tabs.length === 1 && win.currentTab.url() === 'about:blank';
   if (op === 'start') return JSON.stringify(s.windows.length);
   if (op === 'open') {
     const before = s.windows.id();
@@ -57,7 +56,7 @@ function run() {
     if (win.tabs.length !== 1) throw Error('Safari needs exactly one tab in the new window. Show the tab bar and check for pinned tabs.');
     win.currentTab.url = 'about:blank';
     for (let i = 0; i < 50 && win.currentTab.url() !== 'about:blank'; i++) delay(0.05);
-    if (!soleBlank(win))
+    if (win.tabs.length !== 1 || win.currentTab.url() !== 'about:blank')
       throw Error('expected one blank Safari tab');
     let marked;
     try {
@@ -67,7 +66,6 @@ function run() {
       marked = null;
     }
     if (marked === arg) return JSON.stringify(win.id());
-    if (soleBlank(win)) win.close();
     return 'null';
   }
   const win = s.windows.byId(w);
@@ -80,9 +78,6 @@ function run() {
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
     case 'front': win.index = 1; s.activate(); break;
-    case 'discard':
-      if (soleBlank(win) && tab.name() === arg) win.close();
-      break;
   }
   return JSON.stringify(out === undefined ? null : out);
 }
@@ -116,7 +111,7 @@ pub struct Safari {
     _display: crate::keep_awake::Idle,
     pid: i32,
     window: i64,
-    original_tab: CFType,
+    closable_tab: Option<CFType>,
     /// The session's window as accessibility sees it.
     ax: CFType,
     deadline: Option<Instant>,
@@ -163,7 +158,6 @@ impl Safari {
                 break pair;
             }
             if Instant::now() >= until {
-                jxa(json!(["discard", window, marker]), Instant::now() + EVENT)?;
                 return Err(needs_setup(
                     "Safari must expose a single tab in the new window. Show the tab bar and check for pinned tabs.",
                 ));
@@ -174,7 +168,7 @@ impl Safari {
             _display: display,
             pid,
             window,
-            original_tab,
+            closable_tab: Some(original_tab),
             ax,
             deadline: None,
             pace: Pace::default(),
@@ -294,6 +288,9 @@ impl Driver for Safari {
     }
 
     fn front(&mut self) -> Result<(), Failure> {
+        // Once offered to the owner, the tab can contain their unfinished
+        // edits even after handback, timeout, or loss of the host.
+        self.closable_tab = None;
         self.safari("front", Value::Null).map(drop)
     }
 
@@ -497,8 +494,10 @@ impl Driver for Safari {
     /// command could reach a replacement tab after the ownership check.
     fn close(&mut self) -> Value {
         let window = &self.ax;
-        let tab = &self.original_tab;
         let open = json!({"closed": false, "forced": false});
+        let Some(tab) = &self.closable_tab else {
+            return open;
+        };
         let Some(button) = ax_children(tab, "AXChildren")
             .into_iter()
             .find(|child| ax_text(child, "AXSubrole").as_deref() == Some("AXCloseButton"))
@@ -512,10 +511,7 @@ impl Driver for Safari {
         }
         let deadline = Instant::now() + EVENT;
         while Instant::now() < deadline {
-            if ax_text(tab, "AXRole").is_none() {
-                return json!({"closed": true, "forced": false});
-            }
-            if press_leave(window, tab) {
+            if ax_text(tab, "AXRole").is_none() || press_leave(window, tab) {
                 return json!({"closed": true, "forced": false});
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -932,7 +928,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_failed_blank_launch_can_close_a_window_by_id() {
+    fn refusing_javascript_never_closes_a_window_by_id() {
         let fixture = r#"
 let REQUEST = ['open', 0, 'marker'];
 function exercise(Application) {
@@ -966,7 +962,7 @@ function run() {
         );
         assert_eq!(
             serde_json::from_slice::<Value>(&result.stdout).unwrap(),
-            json!([null, true, false])
+            json!([null, false, false])
         );
     }
 
