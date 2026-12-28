@@ -1,8 +1,8 @@
 //! Reading a cited Plow message (`cht_…/msg_…`) from Plow chat, as the host
 //! with its own login, never the agent's. The cited chat counts only when
 //! its own agent is on the calling agent's line. Its messages are read
-//! from the newest back to the cited one, within `PAGES` pages and one
-//! deadline (`crate::plow::chat`).
+//! from the newest back to the cited one, within one deadline
+//! (`crate::plow::chat`).
 //!
 //! Plow identifies the owner by member role. The judge reads the citation,
 //! every later owner message, and the past day's context: up to 50 later

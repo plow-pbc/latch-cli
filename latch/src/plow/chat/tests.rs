@@ -183,14 +183,13 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
 }
 
 #[tokio::test]
-async fn pages_back_from_the_oldest_message_read() {
-    // A citation inside a page, and one at its end requiring a further read.
-    for (at, oldest, count) in [(230, 249, 19), (99, 149, 50)] {
+async fn one_answer_holds_the_cited_message_and_all_around_it() {
+    // A citation past the first limit, one whose earlier messages are, and
+    // one with all it needs within it.
+    for (at, oldest, count, requests) in [(230, 249, 19, 2), (99, 149, 50, 2), (49, 99, 50, 1)] {
         let mut messages = filler(250);
         messages[at] = message(CHAT, "msg_cited", member("Patrick", true), "go", 5);
         let plow = plow_with(messages);
-        let stop = message(CHAT, "msg_stop", member("Patrick", true), "stop", 0);
-        plow.world.lock().unwrap().arriving = Some(stop);
         let History::Found { earlier, from } = Read::new(&plow.client(), WITHIN)
             .back_to(CHAT, "msg_cited")
             .await
@@ -203,9 +202,9 @@ async fn pages_back_from_the_oldest_message_read() {
         assert_eq!(earlier.last().unwrap().uid, format!("msg_{}", at + 1));
         let mut expected: Vec<String> = (0..at).rev().map(|n| format!("msg_{n}")).collect();
         expected.insert(0, "msg_cited".into());
-        expected.insert(at, "msg_stop".into());
         let from: Vec<&str> = from.iter().map(|m| m.uid.as_str()).collect();
         assert_eq!(from, expected);
+        assert_eq!(pages(&plow).len(), requests);
     }
 }
 
@@ -215,8 +214,8 @@ async fn pages_back_from_the_oldest_message_read() {
 async fn a_missing_message_is_read_for_to_the_history_end_or_page_limit() {
     for (count, limited, requests) in [
         (150, false, 2),
-        (PAGES * PAGE, false, PAGES),
-        (PAGES * PAGE + 1, true, PAGES),
+        (LIMITS[1], false, 2),
+        (LIMITS[1] + 1, true, 2),
     ] {
         let plow = plow_with(filler(count));
         let client = plow.client();

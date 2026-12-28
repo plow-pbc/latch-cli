@@ -1,8 +1,7 @@
 //! Reading Plow chat as a host, with the host's own login: which line an
 //! agent serves, one chat, and a chat's messages from the newest back to
-//! one of them. A whole read is bounded twice: by `PAGES` pages of `PAGE`
-//! messages, and by one deadline over every request it makes, so a citation
-//! costs at most two fixed requests, `PAGES` pages and the newest one again.
+//! one of them. A whole read is bounded twice: by `LIMITS`, and by one
+//! deadline over every request it makes.
 //!
 //! A failure here says what went wrong in Plow's status alone: never
 //! Plow's body, a token or a message's text, since the gatekeeper logs it.
@@ -18,10 +17,9 @@ use tokio::time::Instant;
 use super::{Plow, bad_answer};
 use crate::failure::Failure;
 
-/// The messages one page asks for: the most Plow gives.
-const PAGE: usize = 100;
-/// The most pages a read asks for before it gives up on finding a message.
-const PAGES: usize = 10;
+/// How many of the newest messages a read asks for, then asks for again if
+/// that isn't enough: the most Plow gives.
+const LIMITS: [usize; 2] = [100, 1000];
 /// The most messages just before the found one a read keeps.
 pub const EARLIER: usize = 50;
 
@@ -153,8 +151,7 @@ pub enum History {
     },
     /// The chat's whole history was read, and the message isn't in it.
     Exhausted,
-    /// `PAGES` pages were read, there are more, and it wasn't in them; or
-    /// the first page, read again, no longer joins the rest.
+    /// The most Plow gives was read, there are more, and it wasn't in them.
     PageLimit,
 }
 
@@ -211,16 +208,12 @@ impl Plow {
         response.json().await.map_err(|_| bad_answer())
     }
 
-    /// The page of `chat_uid`'s messages just older than `after`, or its
-    /// newest page.
-    pub async fn messages(&self, chat_uid: &str, after: Option<&str>) -> Result<Page, Failure> {
-        let mut url = format!(
-            "{}/v1/chats/{chat_uid}/messages?limit={PAGE}&format=text_decorations",
+    /// `chat_uid`'s newest `limit` messages, newest first.
+    pub async fn messages(&self, chat_uid: &str, limit: usize) -> Result<Page, Failure> {
+        let url = format!(
+            "{}/v1/chats/{chat_uid}/messages?limit={limit}&format=text_decorations",
             self.api_url
         );
-        if let Some(after) = after {
-            url.push_str(&format!("&starting_after={after}"));
-        }
         let response = self.send(self.http.get(url)).await?;
         response.json().await.map_err(|_| bad_answer())
     }
@@ -259,58 +252,28 @@ impl<'a> Read<'a> {
         self.within(self.plow.chat(checked(chat_uid)?)).await
     }
 
-    /// `chat_uid`'s messages from the newest back to `message_uid`.
+    /// `chat_uid`'s messages from the newest back to `message_uid`, all from
+    /// one answer: between two, a late stop could arrive unseen.
     pub async fn back_to(&self, chat_uid: &str, message_uid: &str) -> Result<History, Unread> {
         let chat_uid = checked(chat_uid)?;
-        let mut read: Vec<Message> = Vec::new();
-        for asked in 1..=PAGES {
-            let after = read.last().map(|oldest| oldest.uid.as_str());
-            let page = self.within(self.plow.messages(chat_uid, after)).await?;
-            let more = page.has_more && !page.data.is_empty();
-            if let Some(at) = page.data.iter().position(|m| m.uid == message_uid) {
-                let mut data = page.data.into_iter();
-                read.extend(data.by_ref().take(at + 1));
-                read.reverse();
-                let mut earlier: Vec<Message> = data.take(EARLIER).collect();
-                let context = earlier.len() < EARLIER && more && asked < PAGES;
-                if context {
-                    let oldest = earlier.last().unwrap_or(&read[0]).uid.clone();
-                    // Earlier messages are context only: the read stands
-                    // without them.
-                    if let Ok(next) = self
-                        .within(self.plow.messages(chat_uid, Some(&oldest)))
-                        .await
-                    {
-                        let wanted = EARLIER - earlier.len();
-                        earlier.extend(next.data.into_iter().take(wanted));
-                    }
+        for limit in LIMITS {
+            let page = self.within(self.plow.messages(chat_uid, limit)).await?;
+            let mut read = page.data;
+            let all = !page.has_more || limit == LIMITS[1];
+            match read.iter().position(|m| m.uid == message_uid) {
+                Some(at) if all || read.len() > at + EARLIER => {
+                    let mut earlier = read.split_off(at + 1);
+                    earlier.truncate(EARLIER);
+                    earlier.reverse();
+                    read.reverse();
+                    return Ok(History::Found {
+                        earlier,
+                        from: read,
+                    });
                 }
-                earlier.reverse();
-                // What arrived while older pages were read, such as a stop, is
-                // on the first, wherever the time it was sent puts it.
-                if asked > 1 || context {
-                    let first = self.within(self.plow.messages(chat_uid, None)).await?;
-                    let mut fresh = first.data;
-                    if let Some(at) = fresh.iter().position(|m| m.uid == message_uid) {
-                        fresh.truncate(at + 1);
-                    }
-                    let Some(at) = fresh
-                        .last()
-                        .and_then(|oldest| read.iter().position(|m| m.uid == oldest.uid))
-                    else {
-                        return Ok(History::PageLimit);
-                    };
-                    read.splice(at.., fresh.into_iter().rev());
-                }
-                return Ok(History::Found {
-                    earlier,
-                    from: read,
-                });
+                None if !page.has_more => return Ok(History::Exhausted),
+                _ => {}
             }
-            if !more {
-                return Ok(History::Exhausted);
-            }
-            read.extend(page.data);
         }
         Ok(History::PageLimit)
     }
