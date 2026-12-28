@@ -907,17 +907,27 @@ async fn standing_reserves_all_installments_once() {
         first.gate,
         second.gate
     );
-    // The one refused can't tell who spent the approval.
-    let spent = [&first, &second].map(|judged| judged.gate["reserved"].clone());
-    assert!(spent.contains(&json!(true)) && spent.contains(&json!("unknown")));
     let reserved = plow.world.lock().unwrap().commitments[&rules::revision("$ask")].clone();
     assert_eq!(reserved["total_usd_cents"], 50000);
     assert_eq!(reserved["chat"], ELSEWHERE);
     assert_eq!(reserved["message"], "msg_ok");
-    assert_eq!(
-        reason(&host.agent(Some(&citation), action).await),
-        "standing_unverified"
-    );
+    let replay = host.agent(Some(&citation), action.clone()).await;
+    plow.world.lock().unwrap().broken = Some("/v1/latch/commitments".into());
+    let unavailable = host.agent(Some(&citation), action).await;
+    let (won, lost) = match first.verdict.is_ok() {
+        true => (first, second),
+        false => (second, first),
+    };
+    // One refused can't tell who spent the approval.
+    for (judged, verdict, spent) in [
+        (won, "allow", json!(true)),
+        (lost, "standing_unverified", json!("unknown")),
+        (replay, "standing_unverified", json!("unknown")),
+        (unavailable, "reservation_unknown", json!("unknown")),
+    ] {
+        assert_eq!(reason(&judged), verdict);
+        assert_eq!(judged.gate["reserved"], spent);
+    }
 }
 
 #[tokio::test]
