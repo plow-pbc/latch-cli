@@ -1127,16 +1127,28 @@ pub mod tests {
         )
         .unwrap();
         let mut m = Model::new(provider);
-        for (screen, frames, stops) in [
-            ("Verify you are human", vec![], true),
-            ("Pay", vec!["reCAPTCHA", "I'm not a robot"], true),
+        for (screen, frames, offscreen, stops) in [
+            ("Verify you are human", vec![], vec![], true),
+            ("Pay", vec!["reCAPTCHA", "I'm not a robot"], vec![], true),
             (
                 "Pay",
                 vec!["hCaptcha", "I am human", "Privacy - Terms"],
+                vec![],
                 true,
             ),
-            ("Pay", vec!["Secure card entry", "Card number"], false),
-            ("Pay. Protected by reCAPTCHA", vec![], false),
+            (
+                "Pay",
+                vec!["Secure card entry", "Card number"],
+                vec![],
+                false,
+            ),
+            ("Pay. Protected by reCAPTCHA", vec![], vec![], false),
+            (
+                "Pay",
+                vec![],
+                vec!["checkbox \"I'm not a robot\": not checked"],
+                false,
+            ),
         ] {
             let shown = Pass {
                 plan: vec![("continue to payment".into(), "current")],
@@ -1145,6 +1157,7 @@ pub mod tests {
                 title: "Checkout".into(),
                 on_screen: vec![screen.into()],
                 frames: frames.iter().map(|line| line.to_string()).collect(),
+                fields: offscreen.iter().map(|line| line.to_string()).collect(),
                 scroll: "top",
                 operations: vec!["click", "wait", "stuck"],
                 clicks: vec![Offer {
@@ -1155,13 +1168,13 @@ pub mod tests {
             };
             let decision = m.decide(&shown).await.unwrap();
             println!(
-                "{screen:?} {frames:?}: {} {}",
+                "{screen:?} {frames:?} {offscreen:?}: {} {}",
                 decision.status, decision.status_p
             );
             assert_eq!(
                 decision.status == "human_check",
                 stops,
-                "{screen:?} {frames:?}"
+                "{screen:?} {frames:?} {offscreen:?}"
             );
         }
     }

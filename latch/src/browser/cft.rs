@@ -1345,38 +1345,6 @@ impl Driver for Cft {
         }
     }
 
-    fn shows(&mut self, frame: &Frame) -> Result<bool, Failure> {
-        let deadline = self.by(COMMAND);
-        let mut current = Some(frame.id.clone());
-        while let Some(id) = current {
-            let place = self.placements.get(&id).cloned().ok_or_else(stale)?;
-            let Some(session) = place.owner_session else {
-                break;
-            };
-            let mut ask = |method: &str, params: Value| {
-                self.frame_command(method, params, &session, deadline)
-                    .map_err(|_| stale())
-            };
-            let owner = ask("DOM.getFrameOwner", json!({"frameId": id}))?;
-            let node = ask(
-                "DOM.resolveNode",
-                json!({"backendNodeId": owner["backendNodeId"]}),
-            )?;
-            let object = &node["object"]["objectId"];
-            let drawn = ask(
-                "Runtime.callFunctionOn",
-                json!({"objectId": object, "returnByValue": true, "functionDeclaration":
-                    "function () { return this.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && this.clientWidth > 0 && this.clientHeight > 0; }"}),
-            )?;
-            let _ = ask("Runtime.releaseObject", json!({"objectId": object}));
-            if drawn["result"]["value"] != true {
-                return Ok(false);
-            }
-            current = place.parent;
-        }
-        Ok(true)
-    }
-
     fn reaches(&mut self, frame: &Frame, x: f64, y: f64) -> Result<bool, Failure> {
         self.owners_hold(frame, Some((x, y)))
     }

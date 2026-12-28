@@ -142,11 +142,6 @@ pub trait Driver {
     /// arguments rather than as script text: how a vault value is handed
     /// to the page.
     fn call(&mut self, frame: &Frame, function: &str, args: Vec<Value>) -> Result<Value, Failure>;
-    /// Whether `frame` shows on the page, scrolled to or not: its own element
-    /// and each one around it is drawn, with a size and not transparent.
-    fn shows(&mut self, _frame: &Frame) -> Result<bool, Failure> {
-        Ok(true)
-    }
     /// Whether a click at (`x`, `y`) in the tab's viewport reaches `frame`
     /// through every ancestor: each parent document has that frame's own
     /// element there, not something of its own drawn over it.

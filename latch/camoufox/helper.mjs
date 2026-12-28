@@ -307,8 +307,8 @@ const checked = (document) =>
   `if (globalThis.__latchDocument !== ${JSON.stringify(document)}) throw new Error("latch:stale");\n${reader}\n`;
 
 /// Whether `check(parent, element)` holds in each parent of `frame`, of
-/// that frame's own `<iframe>` element there: it is drawn (`shows`), at a
-/// point there (`reaches`), or the parent's active element (`holds_focus`).
+/// that frame's own `<iframe>` element there: it is at a point there
+/// (`reaches`), or it is the parent's active element (`holds_focus`).
 async function ownersHold(frame, check) {
   let current = frameOf(frame);
   for (let parent = current.parentFrame(); parent; parent = current.parentFrame()) {
@@ -592,13 +592,6 @@ const ops = {
     // the script's text.
     const body = `${checked(document)}return (${declaration})(...args);`;
     return inFrame(frame, (f) => f.evaluate(new Function("args", body), args));
-  },
-
-  shows({ frame }) {
-    return ownersHold(frame, (parent, element) => inFrame(frameId(parent), (f) => f.evaluate(
-      (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.clientWidth > 0 && el.clientHeight > 0,
-      element,
-    )));
   },
 
   reaches({ frame, x, y }) {
