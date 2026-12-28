@@ -1525,6 +1525,9 @@ fn reviewed_json(id: &str, reviewed: &Value) -> Value {
     }
     let mut shown =
         json!({"id": id, "target": target, "title": reviewed["title"], "lines": reviewed["lines"]});
+    if reviewed["witness"]["truncated"] == true {
+        shown["truncated"] = json!(true);
+    }
     if !reviewed["acts_on"].is_null() {
         shown["acts_on"] = reviewed["acts_on"].clone();
     }
@@ -1707,6 +1710,10 @@ mod tests {
             reviewed_json("c1", &witnessed)["target"]["name"],
             "Pay $90.00"
         );
+        let complete = fingerprint(&witnessed, true);
+        witnessed["witness"]["truncated"] = json!(true);
+        assert_ne!(complete, fingerprint(&witnessed, true));
+        assert_eq!(reviewed_json("c1", &witnessed)["truncated"], true);
         let submit = json!({"element": {"role": "button", "name": "Pay $52.40"},
                             "acts_on": {"role": "form", "name": ""}});
         assert_eq!(

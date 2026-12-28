@@ -239,6 +239,8 @@
   // A layer may cover the centre but leave part of the control exposed.
   // Require a direct hit: a descendant can activate a different control.
   const exposedPoint = (el) => {
+    const control = el.closest('label')?.control;
+    if (control && control !== el) return null;
     for (const line of el.getClientRects()) {
       const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
       const top = Math.max(0, line.top), bottom = Math.min(innerHeight, line.bottom);

@@ -450,7 +450,7 @@ impl Driver for Safari {
             std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
                 .take_while(|at| !same(at, &area))
                 .chain([area.clone()]);
-        let lines = witness_lines(regions.map(|at| ax_lines(&at, &element)));
+        let (lines, truncated) = witness_lines(regions.map(|at| ax_lines(&at, &element)));
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
@@ -458,7 +458,7 @@ impl Driver for Safari {
             "AXRadioButton" => "radio".to_string(),
             _ => role.trim_start_matches("AX").to_lowercase(),
         });
-        Ok(json!({"role": role, "name": name, "lines": lines}))
+        Ok(json!({"role": role, "name": name, "lines": lines, "truncated": truncated}))
     }
 
     /// No Screen Recording: Safari sessions have no screenshots.
@@ -672,7 +672,9 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 
 /// Keep the largest complete region. Only the target itself can use a
 /// partial reading: a parent's prefix might not even contain the target.
-fn witness_lines(regions: impl Iterator<Item = Result<Vec<String>, Vec<String>>>) -> Vec<String> {
+fn witness_lines(
+    regions: impl Iterator<Item = Result<Vec<String>, Vec<String>>>,
+) -> (Vec<String>, bool) {
     let mut lines = Vec::new();
     for (depth, region) in regions.enumerate() {
         match region {
@@ -680,12 +682,12 @@ fn witness_lines(regions: impl Iterator<Item = Result<Vec<String>, Vec<String>>>
             Err(mut prefix) if depth == 0 => {
                 prefix.truncate(WITNESS_LINES);
                 prefix.push("… (additional content omitted)".into());
-                return prefix;
+                return (prefix, true);
             }
             Err(_) => break,
         }
     }
-    lines
+    (lines, false)
 }
 
 /// The text `element` shows, in reading order, one line per static text
@@ -852,7 +854,8 @@ mod tests {
     fn only_an_oversized_target_uses_a_partial_review() {
         let mut large = vec![TARGET.to_string()];
         large.extend((0..WITNESS_LINES).map(|n| n.to_string()));
-        let lines = witness_lines([Err(large.clone())].into_iter());
+        let (lines, truncated) = witness_lines([Err(large.clone())].into_iter());
+        assert!(truncated);
         assert_eq!(lines[0], TARGET);
         assert!(lines.last().unwrap().contains("omitted"));
         assert!(lines.len() <= WITNESS_LINES + 1);
@@ -860,7 +863,7 @@ mod tests {
         let small = vec![TARGET.to_string(), "Choose".into()];
         assert_eq!(
             witness_lines([Ok(small.clone()), Err(large)].into_iter()),
-            small
+            (small, false)
         );
     }
 

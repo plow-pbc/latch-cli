@@ -657,9 +657,9 @@ latch's reader, the target's name and the lines reviewed and bound are the
 ones macOS Accessibility shows at the action's point and around it, which no
 page script can change: the largest part of the page around the target that
 shows at most 60 lines. If the target itself exceeds the text or traversal
-budget, latch reviews the first lines and marks the omission. A change to a
-reviewed total makes the
-confirmation `confirm_stale`. The agent confirms
+budget, latch reviews the first lines, marks the omission and sets
+`truncated: true` on the confirmation. A change to a reviewed total makes
+the confirmation `confirm_stale`. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new
 confirmation if it still looks consequential. A confirmation is used once, in the same session and document, and
