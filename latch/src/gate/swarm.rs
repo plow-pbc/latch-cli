@@ -206,7 +206,7 @@ struct Redaction {
     redacts_sender: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq)]
 struct Message {
     event_id: String,
     sender: String,
@@ -244,8 +244,24 @@ fn thread(
         serde_json::from_value::<Read>(read.clone())
             .map_err(|err| format!("swarm read gave an answer latch can't read: {err}"))
     };
-    let read = parse(read)?;
-    let earlier = earlier.map(parse).transpose()?;
+    let mut read = parse(read)?;
+    let mut earlier = earlier.map(parse).transpose()?;
+    // The root read is newer. A cancellation may have arrived between reads.
+    if let Some(root) = &mut earlier {
+        read.complete &= root.complete
+            && root.room == read.room
+            && root.device_id == read.device_id
+            && root.event.event_id == read.thread_root;
+        if let Some(i) = root.messages.iter().position(|m| m == &read.event) {
+            let later = root.messages.split_off(i + 1);
+            read.complete &= later.starts_with(&read.messages);
+            read.messages = later;
+        } else {
+            read.complete = false;
+        }
+        read.members = std::mem::take(&mut root.members);
+        read.root_reactions.append(&mut root.root_reactions);
+    }
     // What latch's own device sent is no one's word: anyone who can read
     // its token could have sent it. A message as the owner's account counts
     // only from a device decryption names, and not that one; their phone
@@ -757,8 +773,28 @@ pub(super) mod tests {
             ],
         );
         let mut cited = read(&[OWNER, AGENT], vec![]);
-        cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
+        cited["event"] = root["messages"][2].clone();
         thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    #[test]
+    fn root_refresh_catches_owner_cancellation() {
+        let mut root = read(&[OWNER, AGENT], vec![]);
+        let mut cited = root.clone();
+        cited["event"] = message("$yes", AGENT, 10, "pay", Some("$ask"));
+        root["messages"] = json!([
+            cited["event"],
+            message("$stop", OWNER, 11, "stop", Some("$ask"))
+        ]);
+        root["root_reactions"] = json!([{"key":"❌","sender":OWNER}]);
+        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        assert!(t.complete && t.closed && !t.later_owner.is_empty());
+        root["messages"][0]["text"] = json!("changed");
+        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        assert!(!t.complete);
+        root["messages"] = json!([]);
+        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        assert!(!t.complete);
     }
 
     #[test]
