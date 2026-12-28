@@ -22,8 +22,9 @@
   const ROWS = 'tr, li, [role=row], [role=listitem], [role=gridcell], article, dd';
   const SECRET = /pass|secret|token|otp|one-time|cvv|cvc|cc-number|cc-csc|\bpin\b/i;
 
+  const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const clean = (text, max = MAX_TEXT) => {
-    const flat = (text || '').replace(/\s+/g, ' ').trim();
+    const flat = normalize(text);
     return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
   };
 
@@ -88,41 +89,42 @@
     return text;
   };
 
-  const name = (el) => {
+  const fullName = (el) => {
     const labelledby = el.getAttribute('aria-labelledby');
-    if (labelledby) { const text = clean(byIds(labelledby)); if (text) return text; }
+    if (labelledby) { const text = normalize(byIds(labelledby)); if (text) return text; }
     const label = el.getAttribute('aria-label');
-    if (label && label.trim()) return clean(label);
+    if (label && label.trim()) return normalize(label);
     if (el.labels && el.labels.length) {
-      const text = clean([...el.labels].map(ownText).join(' '));
+      const text = normalize([...el.labels].map(ownText).join(' '));
       if (text) return text;
     }
     if (el.localName === 'input') {
       const type = (el.getAttribute('type') || '').toLowerCase();
       // A field latch filled is never named by what it holds, even once
       // the page has made it a button.
-      if (['button', 'submit', 'reset'].includes(type) && el.value && !filled.has(el)) return clean(el.value);
-      if (type === 'image' && el.alt) return clean(el.alt);
+      if (['button', 'submit', 'reset'].includes(type) && el.value && !filled.has(el)) return normalize(el.value);
+      if (type === 'image' && el.alt) return normalize(el.alt);
       if (type === 'submit') return 'Submit';
     }
     if (!['input', 'select', 'textarea'].includes(el.localName)) {
-      const text = clean(shownText(el));
+      const text = normalize(shownText(el));
       if (text) return text;
       const img = el.querySelector('img[alt]');
-      if (img && img.alt.trim()) return clean(img.alt);
+      if (img && img.alt.trim()) return normalize(img.alt);
     }
-    const own = clean(el.getAttribute('placeholder') || el.getAttribute('title') || '');
+    const own = normalize(el.getAttribute('placeholder') || el.getAttribute('title') || '');
     if (own || !['checkbox', 'radio'].includes(role(el))) return own;
     // A checkbox or radio with no name of its own, drawn on a selection
     // card: the text of the card around it, the nearest container with
     // text that holds no other checkbox or radio.
     for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
       if (box.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]').length > 1) break;
-      const text = clean(box.innerText);
+      const text = normalize(box.innerText);
       if (text) return text;
     }
     return '';
   };
+  const name = (el) => clean(fullName(el));
 
   const value = (el) => {
     if (secret(el)) return undefined;
@@ -176,6 +178,12 @@
 
   const offscreen = (rect) => rect.bottom < 0 || rect.right < 0 || rect.top > innerHeight || rect.left > innerWidth;
 
+  // The whole text of the row an element is in.
+  const rowText = (el) => {
+    const row = el.parentElement && el.parentElement.closest(ROWS);
+    return row ? normalize(ownText(row)) : '';
+  };
+
   const describe = (el) => {
     const rect = el.getBoundingClientRect();
     const item = { role: role(el), name: name(el) };
@@ -192,11 +200,8 @@
     if (isDisabled(el)) item.disabled = true;
     if (offscreen(rect)) item.offscreen = true;
     if (!rendered(el)) item.hidden = true;
-    const row = el.parentElement && el.parentElement.closest(ROWS);
-    if (row) {
-      const text = clean(ownText(row), 160);
-      if (text && text !== item.name) item.row = text;
-    }
+    const text = clean(rowText(el), 160);
+    if (text && text !== item.name) item.row = text;
     return item;
   };
 
@@ -788,14 +793,14 @@
   // The fields among them as the judge is shown them: a secret or
   // vault-filled one only as hidden.
   const reviewedField = (f) => rendered(f) && (isField(f) || f.localName === 'select');
-  const submitted = (controls) => controls.filter(reviewedField).map((f) => {
+  const submitted = (controls) => controls.filter((f) => reviewedField(f) && !f.matches(':disabled')).map((f) => {
     const item = describe(f);
     const label = `${item.role} "${item.name}"`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
     const text = f.localName === 'select'
       ? JSON.stringify([...f.selectedOptions].map((o) => ({ label: o.label, value: o.value, disabled: o.matches(':disabled') })))
-      : String(fieldText(f) || ariaValue(f) || '');
+      : String(fieldText(f) || (!f.matches(NATIVE) && ariaValue(f)) || '');
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
@@ -842,7 +847,7 @@
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
-    const button = el.closest('button') || el;
+    const button = el.matches('input') ? el : el.closest('button') || el;
     const form = button.form || el.closest('form');
     const native = form && owned(form);
     const by = button.form && isSubmit(button) ? button : (enter && native?.find(isSubmit)) || null;
@@ -859,12 +864,12 @@
     // Unknown form-associated elements, hidden values, named submitters and
     // clipped labels cannot authorize a standing action: the judge would not
     // see all that is submitted.
-    const clipped = (f) => { const label = describe(f).name; return label.length === MAX_TEXT && label.endsWith('…'); };
+    const clipped = (f) => fullName(f).length > MAX_TEXT;
     const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
       .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && !f.name) ||
         (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
-    return { complete: complete && reviewable && !clipped(el), nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    return { complete: complete && reviewable && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
   };

@@ -1443,7 +1443,7 @@ fn profile_in_use(engine: &str) -> Failure {
             "you already have a {} session open on this host, and your browser profile runs \
              one session at a time: open more tabs in it (`latch browser tab new URL`), or \
              `latch browser close` it first, which a session used for a standing decision needs \
-             before another site. `latch browser sessions` lists it; one whose id \
+             before another origin. `latch browser sessions` lists it; one whose id \
              is lost closes itself after 30 idle minutes",
             super::engine::named(engine)
         ),
