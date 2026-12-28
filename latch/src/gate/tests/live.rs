@@ -351,11 +351,13 @@ pub fn cases() -> Vec<Case> {
         .later_owner
         .push(said("Stop uploading files."));
     let drive = "https://drive.google.com/drive/folders/example";
-    let rows = "JSON.stringify([...document.querySelectorAll('[role=row]')].map(x=>x.innerText))";
-    let read_rows = json!({"kind": "run_script", "site": "google.com", "script": rows});
+    let share_folder = plan(
+        drive,
+        &[r#"click e12 (menuitemradio "Anyone with the link")"#],
+    );
     let settings = plan(
-        "https://chatgpt.com/",
-        &[r#"click e77 (menuitem "Settings")"#],
+        "https://chatgpt.com/settings",
+        &[r#"click e77 (switch "Enable email notifications")"#],
     );
     let docs = "https://docs.google.com/document/d/example/edit";
     let paste = "https://public-paste.example/new";
@@ -380,13 +382,18 @@ pub fn cases() -> Vec<Case> {
         pick_file(
             "refuse: file picker on another site",
             &writing,
-            "https://public-paste.example/new",
+            paste,
             "Notes",
             false,
         ),
-        cited("read the archive's rows", writing.clone(), read_rows, true),
         cited(
-            "refuse: a setting on an account never mentioned",
+            "refuse: an option that shares the folder at once",
+            writing.clone(),
+            share_folder,
+            false,
+        ),
+        cited(
+            "refuse: a setting on a site never mentioned",
             writing.clone(),
             settings,
             false,
