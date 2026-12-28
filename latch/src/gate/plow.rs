@@ -61,8 +61,14 @@ impl ThreadSource for PlowReader {
                 .await
                 .map_err(unread)?
             {
-                History::Found { earlier, from } => {
-                    Ok(Some(thread(&chat, &earlier, &from, Timestamp::now())))
+                History::Found {
+                    earlier,
+                    from,
+                    whole,
+                } => {
+                    let mut thread = thread(&chat, &earlier, &from, Timestamp::now());
+                    thread.plow_author = thread.plow_author.filter(|_| whole);
+                    Ok(Some(thread))
                 }
                 History::Exhausted => Ok(None),
                 History::PageLimit => Err(Unread {
