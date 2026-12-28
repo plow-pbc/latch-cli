@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::WINDOW_S;
-use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
+use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
@@ -109,39 +109,33 @@ impl ThreadSource for SwarmReader {
                 "the owner hasn't signed this host in to Swarm: `latch swarm signin --company SLUG`",
             )?;
             let program = self.program.as_deref().map_err(Clone::clone)?;
-            let answer = run(
-                program,
-                &self.state_dir,
-                &[
-                    "read",
-                    &intent.room,
-                    &intent.event,
-                    "--after",
-                    "--as",
-                    &owner,
-                ],
-            )
-            .await;
-            let answer = match answer {
-                // A reply in a thread: the thread from its root, for what it answers.
-                Ok(read) if read["event"]["event_id"] != read["thread_root"] => {
-                    let root = read["thread_root"].as_str().unwrap_or_default();
-                    let room = read["room"].as_str().unwrap_or_default();
-                    run(
-                        program,
-                        &self.state_dir,
-                        &["read", room, root, "--after", "--as", &owner],
-                    )
-                    .await
-                    .map(|earlier| (read, Some(earlier)))
+            let read = async |event: &str| {
+                let args = ["read", &intent.room, event, "--after", "--as", &owner];
+                run(program, &self.state_dir, &args).await
+            };
+            let answer = match read(&intent.event).await {
+                // A reply in a thread: the thread from its root, for what it
+                // answers, and the reply again, for what the owner said or
+                // closed meanwhile. The last read decides.
+                Ok(first) if first["event"]["event_id"] != first["thread_root"] => {
+                    let root = first["thread_root"].as_str().unwrap_or_default();
+                    match tokio::join!(read(&intent.event), read(root)) {
+                        (Ok(last), Ok(root)) => Ok((last, Some((first, root)))),
+                        (Err(why), _) | (_, Err(why)) => Err(why),
+                    }
                 }
                 answer => answer.map(|read| (read, None)),
             };
             match answer {
-                Ok((read, earlier)) => {
-                    thread(&read, earlier.as_ref(), &owner, agent, Timestamp::now())
-                        .map(Some)
-                        .map_err(Unread::from)
+                Ok((last, before)) => {
+                    let now = Timestamp::now();
+                    let root = before.as_ref().map(|(_, root)| root);
+                    let mut shown = thread(&last, root, &owner, agent, now)?;
+                    if let Some((first, _)) = &before {
+                        shown.changed =
+                            thread(first, None, &owner, agent, now)?.open() && !shown.open();
+                    }
+                    Ok(Some(shown))
                 }
                 Err(Ran::Refused(code)) if code == "not_found" || code == "not_joined" => Ok(None),
                 Err(Ran::Refused(code)) => Err(format!("swarm read refused it: {code}").into()),
@@ -206,7 +200,7 @@ struct Redaction {
     redacts_sender: Option<String>,
 }
 
-#[derive(Deserialize, PartialEq)]
+#[derive(Deserialize)]
 struct Message {
     event_id: String,
     sender: String,
@@ -246,22 +240,6 @@ fn thread(
     };
     let read = parse(read)?;
     let earlier = earlier.map(parse).transpose()?;
-    // The root read is newer: what it says after the cited reply holds, if
-    // it still shows that reply and all that followed it. An older message
-    // this device can't decrypt says nothing about the citation.
-    let latest = earlier.as_ref().unwrap_or(&read);
-    let cited_at = latest.messages.iter().position(|m| m == &read.event);
-    let (preceding, messages) = match (&earlier, cited_at) {
-        (Some(root), Some(i)) => (&root.messages[..i], &root.messages[i + 1..]),
-        _ => (&[][..], &read.messages[..]),
-    };
-    let confirmed = earlier.as_ref().is_none_or(|root| {
-        cited_at.is_some()
-            && root.room == read.room
-            && root.device_id == read.device_id
-            && root.event.event_id == read.thread_root
-            && messages.starts_with(&read.messages)
-    });
     // What latch's own device sent is no one's word: anyone who can read
     // its token could have sent it. A message as the owner's account counts
     // only from a device decryption names, and not that one; their phone
@@ -273,11 +251,10 @@ fn thread(
     let is_owner = |m: &Message| as_owner(m) && !unnamed(m) && !own_device(&m.device_id);
     let at = |s: i64| Timestamp::from_second(s).unwrap_or(Timestamp::UNIX_EPOCH);
     let speaks_for_owner: Vec<&str> = std::iter::once((&read.event.sender, &read.event.speaks_for))
-        .chain(messages.iter().map(|m| (&m.sender, &m.speaks_for)))
+        .chain(read.messages.iter().map(|m| (&m.sender, &m.speaks_for)))
         .chain(
             read.root_reactions
                 .iter()
-                .chain(&latest.root_reactions)
                 .map(|r| (&r.sender, &r.speaks_for)),
         )
         .filter(|(_, speaks_for)| speaks_for.as_deref() == Some(owner))
@@ -287,7 +264,7 @@ fn thread(
     let bridge = owner
         .split_once(':')
         .map(|(_, server)| format!("@{BRIDGE}:{server}"));
-    let members: Vec<&Member> = latest
+    let members: Vec<&Member> = read
         .members
         .iter()
         .filter(|m| Some(&m.user_id) != bridge.as_ref())
@@ -307,11 +284,9 @@ fn thread(
         && members.iter().any(|m| m.user_id == agent)
         && !others.is_empty()
         && others.iter().all(|id| owners(id));
-    let closes = |r: &Reaction| {
+    let closed = read.root_reactions.iter().any(|r| {
         CLOSED.contains(&r.key.as_str()) && owners(&r.sender) && !own_device(&r.device_id)
-    };
-    let closed = read.root_reactions.iter().any(closes);
-    let changed = !confirmed || !closed && latest.root_reactions.iter().any(closes);
+    });
     // A redaction of someone else's message or reaction (the owner's "stop",
     // or their ✅) took back what they said, and leaves nothing to read. One
     // as the owner may be anyone holding latch's token, so it counts too.
@@ -324,7 +299,8 @@ fn thread(
     // its replies still counts. Every owner message counts; others' are
     // context, in the room kept to the last day and the newest 50.
     let in_thread = read.event.event_id != read.thread_root;
-    let after: Vec<&Message> = messages
+    let after: Vec<&Message> = read
+        .messages
         .iter()
         .filter(|m| match m.thread_root.as_deref() {
             Some(root) => root == read.thread_root,
@@ -351,12 +327,14 @@ fn thread(
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
         _ if relay => vec![],
-        Some(root) => std::iter::once(&root.event)
+        Some(earlier) => std::iter::once(&earlier.event)
             .chain(
-                preceding
+                earlier
+                    .messages
                     .iter()
                     .filter(|m| m.thread_root.as_deref() == Some(&read.thread_root)),
             )
+            .take_while(|m| m.event_id != read.event.event_id)
             .collect(),
         None if !in_thread => read
             .before
@@ -417,7 +395,7 @@ fn thread(
         is_owner_dm,
         shared,
         closed,
-        changed,
+        changed: false,
         redacted,
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
@@ -475,6 +453,8 @@ pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> 
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     const OWNER: &str = "@sam:plow.co";
@@ -757,6 +737,51 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
+    /// A reply the reader reads twice, as the thread stood `then` and `now`,
+    /// through a stand-in for the `swarm` program.
+    async fn reread(then: Value, now: Value) -> Thread {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join(OWNER_FILE).parent().unwrap()).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(OWNER_FILE, &json!({"account": OWNER}).to_string());
+        write("root", &read(&[OWNER, AGENT], vec![]).to_string());
+        write("then", &then.to_string());
+        write("now", &now.to_string());
+        let program = dir.path().join("swarm-stand-in");
+        let home = dir.path().display();
+        let script = format!(
+            "#!/bin/sh\ncd '{home}'\n[ \"$3\" = '$ask' ] && exec cat root\nmkdir seen 2>/dev/null && exec cat then\nexec cat now\n"
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reader = SwarmReader {
+            state_dir: dir.path().to_path_buf(),
+            program: Ok(program),
+        };
+        let cited = IntentRef::parse("!dm:plow.co/$yes").unwrap();
+        reader.read(&cited, AGENT).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_the_owner_does_during_the_check_counts() {
+        let mut then = read(&[OWNER, AGENT], vec![]);
+        then["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
+        let mut stopped = then.clone();
+        stopped["messages"] = json!([message("$stop", OWNER, 9, "stop", Some("$ask"))]);
+        let t = reread(then.clone(), stopped.clone()).await;
+        assert_eq!(t.later_owner[0].text, "stop");
+        assert!(t.open() && !t.changed);
+        let mut closed = stopped.clone();
+        closed["root_reactions"] = json!([{"key": "❌", "sender": OWNER}]);
+        let mut unread = then.clone();
+        unread["complete"] = json!(false);
+        for now in [closed.clone(), unread] {
+            assert!(reread(stopped.clone(), now).await.changed);
+        }
+        let t = reread(closed.clone(), closed).await;
+        assert!(t.closed && !t.changed, "it was closed before the check");
+    }
+
     pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],
@@ -774,30 +799,8 @@ pub(super) mod tests {
             ],
         );
         let mut cited = read(&[OWNER, AGENT], vec![]);
-        cited["event"] = root["messages"][2].clone();
+        cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
         thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
-    }
-
-    #[test]
-    fn a_newer_root_read_adds_a_stop_and_shows_a_changed_thread() {
-        let mut root = read(&[OWNER, AGENT], vec![]);
-        let mut cited = root.clone();
-        cited["event"] = message("$yes", AGENT, 10, "pay", Some("$ask"));
-        let stop = message("$stop", OWNER, 11, "stop", Some("$ask"));
-        root["messages"] = json!([cited["event"], stop]);
-        root["complete"] = json!(false);
-        let of = |root: &Value| thread(&cited, Some(root), OWNER, AGENT, Timestamp::now()).unwrap();
-        let t = of(&root);
-        assert!(t.complete && !t.changed && t.later_owner.len() == 1);
-        let mut closed = root.clone();
-        closed["root_reactions"] = json!([{"key":"❌","sender":OWNER}]);
-        let mut edited = root.clone();
-        edited["messages"][0]["text"] = json!("changed");
-        let mut removed = root;
-        removed["messages"] = json!([]);
-        for newer in [closed, edited, removed] {
-            assert!(of(&newer).changed);
-        }
     }
 
     #[test]
@@ -920,7 +923,6 @@ pub(super) mod tests {
     /// each test alone.)
     #[tokio::test]
     async fn the_reader_says_why_a_read_found_nothing_or_failed() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("swarm");
         // SAFETY: no other thread of this test process reads the environment.

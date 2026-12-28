@@ -733,6 +733,8 @@ fn unusable(thread: &Thread) -> Option<&'static str> {
         Some("not_shared")
     } else if !thread.sender_is_owner {
         Some("intent_not_owner")
+    } else if thread.changed {
+        Some("thread_changed")
     } else if thread.closed {
         Some("thread_closed")
     } else {
@@ -741,9 +743,7 @@ fn unusable(thread: &Thread) -> Option<&'static str> {
 }
 
 fn unusable_history(thread: &Thread) -> Option<&'static str> {
-    if thread.changed {
-        Some("thread_changed")
-    } else if thread.redacted {
+    if thread.redacted {
         Some("thread_redacted")
     } else if !thread.complete {
         Some("history_incomplete")
