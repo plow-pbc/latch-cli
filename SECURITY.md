@@ -92,6 +92,10 @@ a clear affirmative judgment allows the action. The page and submitted
 fields are evidence, never authority. A standing citation covers one
 confirmed click at a time. It cannot start Safari or run a script.
 
+Pin only a page you trust. The host checks what the page shows and its form
+holds. The page's own scripts and server decide what a click finally sends or
+means. The decision model is sent the page's full address, as for any action.
+
 This path excludes payments. The audit records the revision, author,
 message reference and judgment, never the decision text.
 
