@@ -1296,7 +1296,16 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
             .contains("\"paid\":true")
     );
 
-    // No value in any decision request or audit record.
+    // No value in any decision request or audit record, though the shop
+    // shows the whole card number on its page and in a frame.
+    let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
+    for (shown, line) in [
+        ("on_screen", "Paid with card •••• 4242"),
+        ("frames", "Receipt for card •••• 4242"),
+    ] {
+        assert!(last[shown].to_string().contains(line), "{shown}: {last}");
+    }
+    let options = format!("{:?}", told.asked.lock().unwrap());
     let states = told
         .states
         .lock()
@@ -1313,7 +1322,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         .join("\n");
     for value in [PASSWORD, KEY, NUMBER] {
         assert!(
-            !states.contains(value) && !audits.contains(value),
+            !states.contains(value) && !options.contains(value) && !audits.contains(value),
             "a value reached the model or the audit"
         );
     }

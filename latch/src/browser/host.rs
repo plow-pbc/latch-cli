@@ -185,8 +185,8 @@ pub(super) struct Entry {
     /// The checkout an allowed card fill opened (`judged::Checkout`).
     pub(super) checkout: std::sync::Mutex<Option<judged::Checkout>>,
     /// The card numbers and identity secrets filled in this session: what
-    /// the gatekeeper is shown masked.
-    pub(super) masks: std::sync::Mutex<Vec<super::shown::Filled>>,
+    /// the gatekeeper and the decision model are shown masked.
+    pub(super) masks: Arc<std::sync::Mutex<Vec<super::shown::Filled>>>,
     /// The profile it runs on, until its browser has closed.
     profile: std::sync::Mutex<Option<InUse>>,
 }
