@@ -948,6 +948,16 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
             "standing_unverified"
         );
     }
+    let close = |closed| {
+        let mut read = host.threads.read.lock().unwrap();
+        read.as_mut().unwrap().as_mut().unwrap().closed = closed;
+    };
+    close(true);
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action.clone()).await),
+        "standing_unverified"
+    );
+    close(false);
     std::fs::remove_file(host.dir.path().join("gatekeeper/chief-agent")).unwrap();
     assert_eq!(
         reason(&host.agent(Some(&citation), action).await),
