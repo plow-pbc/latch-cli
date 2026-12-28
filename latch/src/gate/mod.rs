@@ -438,7 +438,9 @@ impl Gatekeeper {
                 Err(why) => Err(why),
             }
         };
-        if let (Some(_), Err(reason)) = (relay, &chat) {
+        if let (Some(_), Err(reason)) = (relay, &chat)
+            && *reason != "thread_changed"
+        {
             gate["chat"] = json!(reason);
             let mut failure = denied(
                 "intent_required",
@@ -578,9 +580,6 @@ impl Gatekeeper {
         let mut thread = result.map_err(unread)?.ok_or("intent_not_found")?;
         if relay {
             gate["relay"] = json!(thread.key());
-            if !thread.shared {
-                return Err("not_shared");
-            }
             if let Some(reason) = unusable_history(&thread) {
                 return Err(reason);
             }
@@ -726,18 +725,14 @@ fn site_bound(shown: &Value, gate: &mut Value) -> Result<(), Failure> {
 /// count. A group's counts like a 1:1's: a conversation can only add a
 /// reason to refuse, never grant anything.
 fn unusable(thread: &Thread) -> Option<&'static str> {
-    if !thread.shared {
-        Some("not_shared")
-    } else if !thread.sender_is_owner {
-        Some("intent_not_owner")
-    } else {
-        unusable_history(thread)
-    }
+    unusable_history(thread).or((!thread.sender_is_owner).then_some("intent_not_owner"))
 }
 
 fn unusable_history(thread: &Thread) -> Option<&'static str> {
     if thread.changed {
         Some("thread_changed")
+    } else if !thread.shared {
+        Some("not_shared")
     } else if thread.closed {
         Some("thread_closed")
     } else if thread.redacted {
