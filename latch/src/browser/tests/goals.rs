@@ -240,6 +240,14 @@ impl Provider for Told {
                             0.03
                         }
                     }
+                    "human_check" => {
+                        let action = state["action"].as_str().unwrap_or_default();
+                        if action.contains("not a robot") {
+                            0.95
+                        } else {
+                            0.03
+                        }
+                    }
                     _ => 0.95,
                 };
                 answers.insert(question.id.clone(), Answer::Yes(yes));
@@ -789,6 +797,21 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
         h.open(&at(page)).await;
         let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
         assert_eq!(code, expected, "{page}");
+    }
+    // A model that picks the check's own checkbox instead: never clicked.
+    told.tell(|_| choose("click", Some("not a robot")));
+    for page in ["human-check.html", "human-check-frames.html?shown"] {
+        h.open(&at(page)).await;
+        let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        let script =
+            "[document, ...[...document.querySelectorAll('iframe')].map(f => f.contentDocument)]
+            .some(d => d?.getElementById('human')?.checked)";
+        let ticked = h.call("eval", json!({"script": script})).await["value"].clone();
+        assert_eq!(
+            (code.as_str(), ticked),
+            ("needs_owner", json!(false)),
+            "{page}"
+        );
     }
     let card = h
         .browsers

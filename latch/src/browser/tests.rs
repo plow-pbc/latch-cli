@@ -2247,7 +2247,7 @@ impl crate::model::Provider for Calm {
         let answers = questions
             .iter()
             .map(|question| match question.id.as_str() {
-                "risky" => (question.id.clone(), crate::model::Answer::Yes(0.02)),
+                "risky" | "human_check" => (question.id.clone(), crate::model::Answer::Yes(0.02)),
                 id => panic!("the calm model has no answer for {id}"),
             })
             .collect();

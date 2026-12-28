@@ -581,7 +581,8 @@ password path, and otherwise says to use a password
 or code the page offers, else stop and tell the owner: latch's browsers
 offer no passkey, to the agent or to the owner in a handoff), a check that
 a person is there, such as a CAPTCHA, that the model reads on the page or
-in a frame it shows (`needs_owner`), `blocked`,
+in a frame it shows (`needs_owner`; a click or Enter that would answer one
+stops the same way, in a literal step too), `blocked`,
 `unconfirmed`, `stuck` or `already_true`, a budget (8 actions a step, 30 a
 plan, 2 waits a step: `step_budget`, `plan_budget`, `deadline`), a target
 below p 0.5 (`ambiguous_target`, with candidate refs), text that was not

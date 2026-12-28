@@ -376,15 +376,7 @@ impl Run<'_> {
 
             // 1. A check that a person is there: the owner's to pass.
             if decision.status == "human_check" {
-                let mut failure = stopped(
-                    code::needs_owner,
-                    format!(
-                        "step {n} reached a check only a person can pass; {}",
-                        handoff::to_owner(self.browsers.screen(), "captcha")
-                    ),
-                );
-                failure.details = json!({"reason": "captcha"});
-                return Err(failure);
+                return Err(self.human_check(n));
             }
             // 2. The model's completion. With a typed check it is the check's
             // to decide: once the step has acted, it gets its wait (`goal`).

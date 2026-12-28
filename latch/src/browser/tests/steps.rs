@@ -182,6 +182,7 @@ impl Provider for Fake {
                     let risky = FAKE_RISKY.iter().any(|r| action.contains(r));
                     Answer::Yes(if risky { 0.92 } else { 0.04 })
                 }
+                ("human_check", Kind::YesNo) => Answer::Yes(0.02),
                 (id, Kind::YesNo) => {
                     let n: usize = id.trim_start_matches('c').parse().unwrap();
                     let sentence = state["conditions"][n].as_str().unwrap_or_default();

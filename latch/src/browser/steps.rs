@@ -805,7 +805,10 @@ impl Run<'_> {
             )
             .await;
         record_model(&self.model, self.audit);
-        let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+        let (p, check) = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+        if check >= RISKY_P {
+            return Err(self.human_check(n));
+        }
         if p < RISKY_P {
             let guard = Guard {
                 fingerprint: fingerprint(&reviewed, false),
@@ -845,6 +848,19 @@ impl Run<'_> {
         shown["risk_p"] = json!(model::round(p));
         failure.details = json!({"confirmation": shown});
         Err(failure)
+    }
+
+    /// A check that a person is there: the owner's to pass.
+    fn human_check(&self, n: usize) -> Failure {
+        let mut failure = stopped(
+            code::needs_owner,
+            format!(
+                "step {n} reached a check only a person can pass; {}",
+                super::handoff::to_owner(self.browsers.screen(), "captcha")
+            ),
+        );
+        failure.details = json!({"reason": "captcha"});
+        failure
     }
 
     /// Check the page that supplied a model input before sharing its contents.

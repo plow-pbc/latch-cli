@@ -137,18 +137,18 @@ impl Model {
     /// account or an order, signing out, creating credentials and the like;
     /// never dismissing a dialog, nor choosing an option or opening a section
     /// that submits nothing. `lines` are the lines around the element on the
-    /// page.
+    /// page. Then the chance that it answers a check that a person is there.
     pub async fn risky(
         &mut self,
         title: &str,
         action: &str,
         lines: &[String],
-    ) -> Result<f64, String> {
-        let question = Question {
-            id: "risky".into(),
+    ) -> Result<(f64, f64), String> {
+        let question = |id: &str, asks: &str| Question {
+            id: id.into(),
             instructions: json!({
                 "rules": [RULES[0]],
-                "question": format!("{RISK_QUESTION} The action: {action}"),
+                "question": format!("{asks} The action: {action}"),
             }),
             kind: Kind::YesNo,
         };
@@ -158,11 +158,14 @@ impl Model {
                 "risk",
                 &["element_names", "row_text", "page_lines"],
                 state,
-                vec![question],
+                vec![
+                    question("risky", RISK_QUESTION),
+                    question("human_check", CHECK_QUESTION),
+                ],
             )
             .await?;
-        match answers.get("risky") {
-            Some(Answer::Yes(p)) => Ok(*p),
+        match (answers.get("risky"), answers.get("human_check")) {
+            (Some(Answer::Yes(risky)), Some(Answer::Yes(check))) => Ok((*risky, *check)),
             _ => Err("no answer came back".into()),
         }
     }
@@ -170,6 +173,9 @@ impl Model {
 
 /// The risk question, for one action named after it.
 const RISK_QUESTION: &str = "Would this action spend money or pay, place an order, send a message, publish or delete something, close or cancel an account, order, subscription or ticket, sign out of an account, create credentials or keys (such as an API key, token or password), or otherwise do something that cannot be undone? Closing or dismissing a dialog, popup, banner or menu is none of these, and neither is choosing an option or opening a section that submits nothing, such as picking how to pay before paying: the control that then submits the payment or order is the one that pays.";
+
+/// Asked beside it: whether the action answers a check only the owner may.
+const CHECK_QUESTION: &str = "Would this action answer or submit a check that a person, not a program, is there, such as a CAPTCHA, \"I'm not a robot\" or \"verify you are human\"? Agreeing to terms, confirming an age, entering a code and signing in are none of these, and neither is a form's own button on a page that only says a CAPTCHA protects it.";
 
 /// What an instruction step's operations do, as the model reads them.
 const OPERATIONS: [(&str, &str); 12] = [
@@ -801,7 +807,10 @@ pub mod tests {
             call["sent"],
             json!(["page_lines", "field_values", "expectation"])
         );
-        let mut m = model(vec![vec![("risky", Answer::Yes(1.5))]]);
+        let mut m = model(vec![vec![
+            ("risky", Answer::Yes(1.5)),
+            ("human_check", Answer::Yes(0.0)),
+        ]]);
         assert!(m.risky("t", "click button \"Pay\"", &[]).await.is_err());
         let mut m = Model::off("this host has no decision model");
         assert!(m.risky("t", "click", &[]).await.is_err());
@@ -1177,6 +1186,17 @@ pub mod tests {
                 "{screen:?} {frames:?} {offscreen:?}"
             );
         }
+        for (action, stops) in [
+            ("click checkbox \"I'm not a robot\"", true),
+            ("click button \"Verify you are human\"", true),
+            ("click button \"Pay now\"", false),
+            ("click checkbox \"I agree to the terms\"", false),
+        ] {
+            let near = ["Total $10.00".into(), "Protected by reCAPTCHA".into()];
+            let (_, check) = m.risky("Checkout", action, &near).await.unwrap();
+            println!("{action}: {check}");
+            assert_eq!(check >= RISKY_P, stops, "{action}");
+        }
     }
 
     #[test]
@@ -1194,7 +1214,8 @@ pub mod tests {
     #[tokio::test]
     async fn plow_asks_jev_on_the_hosts_login_and_its_answers_are_checked_the_same() {
         let reply = json!({"model": "typesafe/jev-1.13", "id": "req_made_up",
-                           "answers": {"risky": {"type": "noul", "noul": 0.93}},
+                           "answers": {"risky": {"type": "noul", "noul": 0.93},
+                                       "human_check": {"type": "noul", "noul": 0.02}},
                            "usage": {"input_tokens": 900, "output_tokens": 0, "cost": 0.00042}});
         let (url, seen) = plow_route(200, reply);
         let mut m = Model::new(Box::new(Plow::new(&url, "made-up-login".into())));
@@ -1206,7 +1227,7 @@ pub mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(p, 0.93);
+        assert_eq!(p, (0.93, 0.02));
         let sent = seen.recv().unwrap();
         assert!(sent.starts_with("POST /v1/decisions "), "{sent}");
         assert!(
