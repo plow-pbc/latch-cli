@@ -792,24 +792,26 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
     assert_eq!(code, "blocked");
 
     // The model is shown the page and the frames it shows, never one it
-    // hides.
+    // hides, and offered no control in a frame no scroll could bring up.
     told.tell(|_| choose("stuck", None));
-    for (page, shown) in [
-        ("human-check.html", true),
-        ("human-check-frames.html?shown", true),
-        ("human-check-frames.html?below", false),
-        ("human-check-frames.html", false),
+    for (page, shown, boxes) in [
+        ("human-check.html", true, 1),
+        ("human-check-frames.html?shown", true, 1),
+        ("human-check-frames.html?below", false, 1),
+        ("human-check-frames.html", false, 0),
     ] {
         h.open(&at(page)).await;
         let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
         let seen = told.states.lock().unwrap().last().unwrap()["page"].clone();
+        let read = seen["on_screen"].to_string();
         assert_eq!(
-            seen["on_screen"]
-                .to_string()
-                .contains("Verify you are human"),
+            read.contains("Verify you are human"),
             shown,
             "{page}: {seen}"
         );
+        let offered = told.offered(told.passes() - 1, "click");
+        let found = offered.iter().filter(|o| o.contains("not a robot")).count();
+        assert_eq!(found, boxes, "{page}: {offered:?}");
     }
     // A CAPTCHA is a page like any other, on its own or in a frame.
     for page in ["human-check.html", "human-check-frames.html?shown"] {
