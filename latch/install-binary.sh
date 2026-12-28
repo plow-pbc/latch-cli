@@ -398,7 +398,7 @@ if [ -n "$app" ] && [ -z "$client_only$left_running$ambiguous" ] &&
    [ -x "$old" ] && [ -f "$state_dir/host.json" ]; then
   previous=$(plutil -extract CFBundleVersion raw -o - "${old%/MacOS/*}/Info.plist" 2>/dev/null || true)
   if [ "$previous" -gt 0 ] 2>/dev/null && [ "$previous" -lt 226 ]; then
-    "$src" --state-dir "$state_dir" migrate-safari || say "could not migrate Safari access. Continuing installation."
+    "$src" --state-dir "$state_dir" migrate-safari || say "could not carry over agents’ Safari access. Continuing installation."
   fi
 fi
 

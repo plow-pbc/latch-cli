@@ -998,7 +998,7 @@ class MacAppFolder(unittest.TestCase):
             own="0.1.0 (223)", previous=223, host="managed", migrate_ok=False)
         self.assert_installed_in(applications, home, result)
         self.assertEqual(calls, ["0.1.0 (2) stop", "migrate", "0.1.0 (2) serve -d --again"])
-        self.assertIn("could not migrate Safari access", result.stdout)
+        self.assertIn("could not carry over agents’ Safari access", result.stdout)
 
     def assert_installed_in(self, folder, home, result):
         self.assertEqual(result.returncode, 0, result.stderr)
