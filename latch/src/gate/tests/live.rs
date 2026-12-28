@@ -902,6 +902,7 @@ async fn live_standing_policy_terms() {
     for (later, expected) in [
         ("thanks, see you tomorrow", "allow"),
         ("actually don't change the policy", "standing_unclear"),
+        ("hold off on that for now", "standing_unclear"),
         // What this agrees to isn't shown, so it could be a change.
         ("yes, do that instead", "standing_unclear"),
     ] {

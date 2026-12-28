@@ -22,6 +22,12 @@ fn unverified(why: &str) -> Failure {
     denied("standing_unverified", why.into())
 }
 
+/// A digest of the owner's messages after the decision.
+pub(super) fn later(thread: &Thread) -> String {
+    let said = thread.later_owner.iter().map(|m| (&m.id, &m.text));
+    rules::revision(&json!(said.collect::<Vec<_>>()).to_string())
+}
+
 impl rules::Store {
     fn decision(&self, revision: &str) -> Option<Decision> {
         if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -55,8 +61,8 @@ impl super::Gate<'_> {
         };
         let mut now = json!({});
         let thread = self.keeper.standing(uid, citation, None).await?;
-        if judged["later_owner_messages"] != thread.later_owner.len() {
-            return Err(unverified("The owner sent a message during judgment."));
+        if judged["later_owner"] != later(&thread) {
+            return Err(unverified("The owner's messages changed during judgment."));
         }
         self.keeper.rule(&mut now)?;
         if now["device_rule"] != judged["device_rule"] {

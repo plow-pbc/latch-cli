@@ -885,25 +885,39 @@ async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() 
 
 #[tokio::test]
 async fn standing_rechecks_owner_history_after_judgment() {
-    let mut judge = Judge::new(|_| Some((0., 0., 1.)));
-    Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
-    let (host, plow, citation) = standing_host(judge);
-    let revoke = async {
-        while host.judge.calls() == 0 {
-            tokio::task::yield_now().await;
-        }
-        plow.world
-            .lock()
-            .unwrap()
-            .messages
-            .get_mut(DM)
-            .unwrap()
-            .insert(0, owner(DM, "msg_stop", "Stop", 1));
-    };
-    let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
-    })
-    .await
-    .unwrap();
-    assert_eq!(reason(&result), "standing_unverified");
+    let ask = || owner(DM, "msg_ask", OBJECTIVE, 10);
+    let thanks = owner(DM, "msg_later", "thanks", 1);
+    // A stop is added, edited into an earlier message, or put in its place.
+    for (before, after) in [
+        (vec![ask()], owner(DM, "msg_stop", "Stop", 1)),
+        (
+            vec![thanks.clone(), ask()],
+            owner(DM, "msg_later", "Stop", 1),
+        ),
+        (vec![thanks, ask()], owner(DM, "msg_stop", "Stop", 1)),
+    ] {
+        let mut judge = Judge::new(|_| Some((0., 0., 1.)));
+        Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
+        let (host, plow, citation) = standing_host(judge);
+        let say = |messages| {
+            plow.world
+                .lock()
+                .unwrap()
+                .messages
+                .insert(DM.into(), messages)
+        };
+        say(before);
+        let revoke = async {
+            while host.judge.calls() == 0 {
+                tokio::task::yield_now().await;
+            }
+            say(vec![after, ask()]);
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reason(&result), "standing_unverified");
+    }
 }
