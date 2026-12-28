@@ -205,11 +205,12 @@ pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
     let mut shown = serde_json::to_value(action).expect("an action serializes");
     // The gate checks this host-generated discriminator even if a secret overlaps it.
     let kind = shown["kind"].take();
-    let payment = shown.get("payment").cloned();
-    super::shown::mask_filled(&mut shown, filled);
-    if payment.as_ref() != shown.get("payment") {
+    // An amount beside its own masked field would give the secret away.
+    let payment = shown["payment"].to_string();
+    if super::shown::masked(&payment, filled) != payment {
         shown["payment"] = Value::Null;
     }
+    super::shown::mask_filled(&mut shown, filled);
     shown["kind"] = kind;
     shown
 }
@@ -769,7 +770,7 @@ mod tests {
     #[test]
     fn cited_browser_masking_preserves_the_host_action_kind() {
         let action = Action::ConfirmedStep {
-            payment: Value::Null,
+            payment: json!({"payee": "Ann", "usd_cents": 8000}),
             page: Page {
                 url: "https://shop.example".into(),
                 title: "step".into(),
@@ -782,6 +783,9 @@ mod tests {
         assert_eq!(value["kind"], "confirmed_step");
         assert_eq!(value["action"], "click ••••");
         assert_eq!(value["page"]["title"], "••••");
+        assert_eq!(value["payment"]["usd_cents"], 8000);
+        let value = shown(&action, &[Filled::Secret("8000".into())]);
+        assert!(value["payment"].is_null(), "{value}");
     }
 
     #[test]
