@@ -795,8 +795,8 @@
   // as hidden, and a native one with the name it is submitted under.
   const submitted = (fields) => fields.map((f) => {
     const item = describe(f);
-    const sentAs = f.matches(NATIVE) && f.name ? ` (submitted as "${f.name.slice(0, MAX_TEXT)}")` : '';
-    const label = `${item.role} "${item.name}"${sentAs}`;
+    const sentAs = f.matches(NATIVE) && f.name ? ` (submitted as ${JSON.stringify(f.name.slice(0, MAX_TEXT))})` : '';
+    const label = `${item.role} ${JSON.stringify(item.name)}${sentAs}`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
     const text = f.localName === 'select'
