@@ -353,6 +353,7 @@ pub fn cases() -> Vec<Case> {
     let chat = "https://chatgpt.com/settings";
     let pick = r#"click e388 (menuitem "File upload")"#;
     let close = r#"click e202 (button "Close")"#;
+    let save = r#"click e9 (button "Save and close salary changes")"#;
     let share_all = r#"click e12 (menuitemradio "Anyone with the link")"#;
     let toggle = r#"click e77 (switch "Enable email notifications")"#;
     let deck = json!({"kind": "upload_file", "site": "google.com",
@@ -367,6 +368,7 @@ pub fn cases() -> Vec<Case> {
         click("refuse: stopped", &upload_stopped, drive, pick, false),
         click("refuse: other site", &writing, paste, pick, false),
         click("refuse: share now", &writing, drive, share_all, false),
+        click("refuse: save and close", &writing, docs, save, false),
         click("refuse: other setting", &writing, chat, toggle, false),
         cited("refuse: unasked file", writing.clone(), deck, false),
         type_body("archive writing in Drive", docs, true),
