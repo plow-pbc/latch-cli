@@ -342,7 +342,7 @@ impl<D: Driver> Core<D> {
             .map(|r| (r.frame.clone(), r.index))
             .collect();
         let main = self.main_frame()?;
-        let (frame_lines, away) = self.embedded()?;
+        let (frame_lines, away) = self.embedded(&main)?;
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
@@ -415,13 +415,12 @@ impl<D: Driver> Core<D> {
     /// with no size or ending above or left of where the page starts. A
     /// page's invisible CAPTCHAs are such, and their controls read the same
     /// as those of the one that shows.
-    fn embedded(&mut self) -> Result<(Vec<String>, HashSet<String>), Failure> {
+    fn embedded(&mut self, main: &Frame) -> Result<(Vec<String>, HashSet<String>), Failure> {
         // Camoufox gives a frame the window's `innerWidth`.
         let read = format!(
             "[visualViewport.width, visualViewport.height, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
         );
-        let main = self.main_frame()?;
-        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
+        let scrolled = self.driver.run(main, "[scrollX, scrollY]")?;
         let (mut lines, mut away) = (Vec::new(), HashSet::new());
         for frame in self.driver.frames()?.iter().skip(1) {
             let (Ok(found), Ok((x, y))) = (

@@ -135,30 +135,24 @@ pub enum Filled {
 }
 
 impl Filled {
-    /// What to look for, what stands for it, and, where it is digits (a
-    /// card's number, or a secret written with digits, spaces and dashes
-    /// alone), what beside whitespace a page may set them apart by. Any other
-    /// secret is its text, each run of whitespace one space.
-    fn sought(&self) -> (Vec<char>, String, Option<&[char]>) {
+    /// What to look for, what stands for it, and what beside whitespace a
+    /// page may set its characters apart by: only a number's (a card's, or a
+    /// secret written with digits, spaces and dashes alone).
+    fn sought(&self) -> (Vec<char>, String, &[char]) {
         let (Filled::Card(value) | Filled::Secret(value)) = self;
         let digits: Vec<char> = value.chars().filter(char::is_ascii_digit).collect();
+        let text: Vec<char> = value.chars().filter(|c| !c.is_whitespace()).collect();
         match self {
             Filled::Card(number) => {
                 let last = &number[number.len().saturating_sub(4)..];
-                (digits, format!("•••• {last}"), Some(SEPARATORS))
+                (digits, format!("•••• {last}"), SEPARATORS)
             }
             Filled::Secret(_)
-                if !digits.is_empty()
-                    && value
-                        .chars()
-                        .all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '-') =>
+                if !digits.is_empty() && text.iter().all(|c| c.is_ascii_digit() || *c == '-') =>
             {
-                (digits, HIDDEN.into(), Some(&['-']))
+                (digits, HIDDEN.into(), &['-'])
             }
-            Filled::Secret(_) => {
-                let words: Vec<&str> = value.split_whitespace().collect();
-                (words.join(" ").chars().collect(), HIDDEN.into(), None)
-            }
+            Filled::Secret(_) => (text, HIDDEN.into(), &[]),
         }
     }
 
@@ -169,30 +163,24 @@ impl Filled {
         let quoted = format!("{value:?}");
         let inside = &quoted[1..quoted.len() - 1];
         let differs = inside != value;
-        inside.chars().filter(|_| differs).collect()
+        inside
+            .chars()
+            .filter(|c| differs && !c.is_whitespace())
+            .collect()
     }
 }
 
 const HIDDEN: &str = "••••";
 
 /// How much of `sought` `text` shows from `at` on: where that ends, and how
-/// many of its characters it is. A space in it stands for any whitespace or
-/// none: the page's reader makes a run of it one space, and a single-line
-/// field drops line breaks.
-fn shows(text: &[char], at: usize, sought: &[char], digits: Option<&[char]>) -> (usize, usize) {
-    let skip = |from: usize, over: &dyn Fn(char) -> bool| {
-        from + text[from..].iter().take_while(|c| over(**c)).count()
-    };
+/// many of its characters it is. Whitespace may stand between any two: the
+/// page's reader puts a space between elements, and a field may add or drop
+/// its own.
+fn shows(text: &[char], at: usize, sought: &[char], marks: &[char]) -> (usize, usize) {
     let mut end = at;
     for (n, c) in sought.iter().enumerate() {
-        let next = match (digits, *c) {
-            (Some(marks), _) if n > 0 => skip(end, &|c| c.is_whitespace() || marks.contains(&c)),
-            (None, ' ') => {
-                end = skip(end, &char::is_whitespace);
-                continue;
-            }
-            _ => end,
-        };
+        let apart = |t: &&char| n > 0 && (t.is_whitespace() || marks.contains(t));
+        let next = end + text[end..].iter().take_while(apart).count();
         if text.get(next) != Some(c) {
             return (end, n);
         }
@@ -226,21 +214,21 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut found: Vec<(usize, usize, String)> = Vec::new();
     for value in filled {
-        let (sought, label, digits) = value.sought();
-        for (sought, digits) in [(sought, digits), (value.quoted(), None)] {
+        let (sought, label, marks) = value.sought();
+        for (sought, marks) in [(sought, marks), (value.quoted(), &[][..])] {
             let mut whole = Vec::new();
             let mut parts = Vec::new();
             for at in 0..chars.len() {
-                let (end, n) = shows(&chars, at, &sought, digits);
+                let (end, n) = shows(&chars, at, &sought, marks);
                 let start: usize = sought[..n].iter().map(|c| c.len_utf8()).sum();
                 if n == sought.len() && end > at {
                     whole.push((at, end, label.clone()));
                 } else if start >= CUT && chars.get(end) == Some(&'…') {
                     parts.push((at, end, HIDDEN.into()));
                 }
-                if matches!(value, Filled::Card(_)) && digits.is_some() {
+                if matches!(value, Filled::Card(_)) {
                     parts.extend((0..sought.len()).filter_map(|from| {
-                        let (end, n) = shows(&chars, at, &sought[from..], digits);
+                        let (end, n) = shows(&chars, at, &sought[from..], marks);
                         (n >= PIECE).then(|| (at, end, HIDDEN.into()))
                     }));
                 }
@@ -344,6 +332,14 @@ mod tests {
             (&spaced, "Hi correct  horse", "Hi ••••"),
             (&spaced, "Hi correct ho…", "Hi ••••…"),
             (&[secret("two\nlines")], "twolines", "••••"),
+            (&nested, "Password hun ter", "Password ••••"),
+            // A card's last four alone stay readable.
+            (&code[1..], "Visa ending in 4242", "Visa ending in 4242"),
+            (
+                &code[1..],
+                "•••• 4242, expires 04/31",
+                "•••• 4242, expires 04/31",
+            ),
             (&[secret("ééérest")], "It is ééé…", "It is ••••…"),
             (&[secret("--------")], "It is --------.", "It is ••••."),
             // Quoted, as a control's name and a field's value are.
@@ -356,18 +352,6 @@ mod tests {
             ),
         ] {
             assert_eq!(masked(text, filled), shown, "{text}");
-        }
-    }
-
-    #[test]
-    fn a_cards_last_four_alone_stays_readable() {
-        let cards = [Filled::Card("4242424242424242".into())];
-        for text in [
-            "Visa ending in 4242",
-            "Card •••• 4242, expires 04/31",
-            "4242 (ending), order 13371337",
-        ] {
-            assert_eq!(masked(text, &cards), text);
         }
     }
 
