@@ -313,6 +313,14 @@ the chief's line. The recipient cites that Swarm message with
 An invalid relay refuses the action. Never copy the owner's words in place
 of the citation.
 
+For a [configured delegated payment](../SECURITY.md#delegating-a-payment),
+cite the chief's original Swarm approval with `--intent chief:ROOM/EVENT`
+on a single submit click, then on `browser do --confirm ID` alone. Check
+the transfer before confirming. This citation cannot authorize setup,
+sign-in, typing, scripts or other steps. If the form is unsupported or the
+amount is over the delegation, use the owner's own request. Never retry a
+payment whose outcome is unknown.
+
 A later "stop" counts in the cited chat and the relay thread, if any. It
 has no effect on a call you don't cite, a citation of another chat, a
 citation the host can't use, or a read, which is never judged.

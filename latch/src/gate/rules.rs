@@ -46,7 +46,7 @@ pub fn revision(text: &str) -> String {
 /// The device rule and agent map of one state folder.
 #[derive(Clone)]
 pub struct Store {
-    state: PathBuf,
+    pub(super) state: PathBuf,
 }
 
 impl Store {
@@ -56,7 +56,7 @@ impl Store {
         }
     }
 
-    fn dir(&self) -> PathBuf {
+    pub(super) fn dir(&self) -> PathBuf {
         self.state.join(DIR)
     }
 

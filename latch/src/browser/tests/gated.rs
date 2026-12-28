@@ -43,6 +43,7 @@ fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
 }
 
 conformance!(
+    a_chief_payment_requires_the_bound_confirmation,
     a_refused_command_sends_nothing_to_the_page,
     reads_scrolls_and_opens_ask_the_judge_nothing,
     a_fill_inside_a_plan_is_judged_as_a_fill,
@@ -392,6 +393,47 @@ fn two_clicks(link: &str) -> Value {
         "request": format!("r{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff),
         "plan": crate::browser::plan::Plan { steps: vec![step.clone(), step], ..Default::default() },
     })
+}
+
+async fn a_chief_payment_requires_the_bound_confirmation(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let html=br#"<form method="post"><input name=payee value=vendor-12><input name=purpose value=repair><input name=usd_cents value=8000><input name=payments value=1><button>Pay</button></form>"#;
+    let port = super::serve(vec![("/review".into(), html.to_vec())]);
+    let site = format!("http://127.0.0.1:{port}");
+    let judge = Judge::new(|_| COVERED);
+    let host = Host::start(&state, &site, &judge);
+    let terms = json!({"payee":"vendor-12","purpose":"repair","usd_cents":8000,"payments":1});
+    *host.owner.0.lock().unwrap() = fake::payment(
+        &crate::state::StateDir { path: state },
+        "https://shop.example/review",
+        &terms,
+    );
+    let page = host
+        .agent(
+            "open",
+            named(engine),
+            json!({"url":format!("{site}/review")}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let pay = find(&page, "button", "Pay");
+    let caller = host.agent_citing(Some("chief:!dm:test/$asked"));
+    let paused = host
+        .run(caller, "do", id, act(&format!("click {pay}")), None)
+        .await
+        .0
+        .unwrap_err();
+    assert_eq!(paused.code, "confirm_needed", "{paused:?}");
+    assert_eq!(judge.judged(), 0);
+    let args = json!({"request":"r123456789abc","plan":{"steps":[]},"confirm":paused.details["confirmation"]["id"]});
+    let (sent, audit) = host.run(caller, "do", id, args, None).await;
+    sent.unwrap();
+    assert_eq!(judge.last_action()["payment"], terms);
+    assert_eq!(audit["gate"]["commitment_usd_cents"], 8000);
+    host.look("close", id, json!({})).await;
 }
 
 async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {

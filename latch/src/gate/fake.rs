@@ -362,3 +362,32 @@ impl crate::gate::thread::ThreadSource for Reader {
         Box::pin(async move { read })
     }
 }
+
+/// A reviewed note and its chief's approval, on a test host.
+pub fn payment(
+    device: &crate::state::StateDir,
+    page: &str,
+    terms: &serde_json::Value,
+) -> super::thread::Thread {
+    let (key, _) = device.load_or_create_key().unwrap();
+    let store = super::rules::Store::new(&device.path);
+    store.map_agent(AGENT, AGENT_SWARM).unwrap();
+    store.map_agent(CHIEF, "@chief:test").unwrap();
+    let note=serde_json::json!({"chief":CHIEF,"sender":"@chief:test","agent":AGENT,"host":key.to_string(),"page":page,
+        "limit_usd_cents":50000,"purposes":["repair"]}).to_string();
+    let digest = super::rules::revision(&note);
+    for (name, value) in [
+        ("chief-agent", CHIEF),
+        ("payments.json", &note),
+        ("payments.sha256", &digest),
+    ] {
+        crate::state::write_private(&store.dir().join(name), value.as_bytes()).unwrap();
+    }
+    let mut thread = Reader::asked(&format!("latch pay {AGENT} {digest} {terms}"))
+        .0
+        .unwrap()
+        .unwrap();
+    thread.sender_is_owner = false;
+    thread.swarm_sender = Some("@chief:test".into());
+    thread
+}

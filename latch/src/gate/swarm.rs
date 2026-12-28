@@ -377,7 +377,9 @@ fn thread(
         sender_is_owner: is_owner(&read.event),
         swarm_sender: (read.event.device_id.is_some()
             && !own_device(&read.event.device_id)
-            && joined(&|id| id == read.event.sender))
+            && joined(&|id| id == read.event.sender)
+            // A later message from the approving chief can revoke the payment.
+            && !(read.event.text.starts_with("latch pay ") && after.iter().any(|m|m.sender==read.event.sender)))
         .then(|| read.event.sender.clone()),
         later_owner: after
             .iter()
@@ -492,6 +494,16 @@ pub(super) mod tests {
         let mut room = read(&[OWNER, AGENT, chief], replies);
         room["event"] = message("$ask", chief, 5, text, None);
         of(&room)
+    }
+
+    #[test]
+    fn a_chief_payment_is_withdrawn_by_a_later_chief_reply() {
+        let chief = "@chief:test";
+        let mut room = read(&[OWNER, AGENT, chief], vec![]);
+        room["event"] = message("$ask", chief, 2, "latch pay agent revision terms", None);
+        assert_eq!(of(&room).swarm_sender.as_deref(), Some(chief));
+        room["messages"] = json!([message("$stop", chief, 1, "stop", Some("$ask"))]);
+        assert!(of(&room).swarm_sender.is_none());
     }
 
     #[test]

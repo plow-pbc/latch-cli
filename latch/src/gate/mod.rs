@@ -21,7 +21,9 @@
 //! both joined, may be cited, a group's included.
 //! A relay:ROOM/EVENT citation requires a verified handoff in Swarm
 //! and a valid owner request on the designated chief's Plow line.
-//! A citation that is missing, unreadable, not the owner's, in a room they
+//! A chief:ROOM/EVENT citation is valid only for a payment matching a
+//! reviewed delegation (payment.rs). Both special citations fail closed.
+//! An ordinary citation that is missing, unreadable, not the owner's, in a room they
 //! don't share, in a closed thread, or whose later history could not all be
 //! read gives no conversation: the action is then judged on `exfiltration`
 //! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
@@ -41,6 +43,7 @@ pub mod client;
 #[cfg(test)]
 pub mod fake;
 pub(crate) mod owner;
+mod payment;
 pub mod plow;
 pub mod requests;
 pub mod rules;
@@ -166,6 +169,16 @@ pub enum Caller<'a> {
 }
 
 impl Caller<'_> {
+    pub(crate) fn payment_citation(&self) -> Option<&str> {
+        match self {
+            Caller::Agent {
+                intent: Some(citation),
+                ..
+            } => citation.trim().strip_prefix("chief:"),
+            _ => None,
+        }
+    }
+
     /// Whose browser profile this is: the agent's uid, or the owner's.
     pub(crate) fn key(&self) -> &str {
         match self {
@@ -407,6 +420,11 @@ impl Gatekeeper {
             Caller::Agent { uid, intent } => (uid, intent),
         };
         let cited = cited.map(str::trim);
+        if let Some(citation) = caller.payment_citation() {
+            return self
+                .payment(uid, citation, action, gate, rule.as_deref())
+                .await;
+        }
         let relay = cited.and_then(|text| text.strip_prefix("relay:"));
         let intent = relay
             .or(cited)
@@ -750,6 +768,8 @@ const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them 
 /// teaches it how to get an action through, or that it can't.
 fn next_step(reason: &str) -> String {
     match reason {
+        "thread_unreadable" => "Check access to the payment approval before retrying.".into(),
+        "payment_not_approved" => "Stop. Verify the delegation and payment or cite the owner’s own request.".into(),
         "unconnected" => format!("Ask the owner in chat, saying in your own words what you will do and why, then {HOW_TO_CITE}. Their ordinary reply is enough: never ask them to retype an exact approval phrase, and latch has no approval prompt to approve. Refused again, stop and tell them."),
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
@@ -879,6 +899,9 @@ fn state<'a>(
         true => RULES_OF_JUDGMENT.to_vec(),
         false => vec![OWNER_CALLS],
     };
+    if shown["kind"] == "confirmed_step" && shown["payment"].is_object() {
+        rules_of_judgment.push("For this payment alone the host verified the owner's written delegation and the chief's approval in cited_message. Only the exact payment object is authorized. Refuse conflicting terms, additional commitments or a different recipient.");
+    }
     if asked.relay {
         rules_of_judgment.push(RELAY_SCOPE);
     }

@@ -75,6 +75,66 @@ permission:
 - Nothing an agent reads can change the device rule, a sandbox policy or how a
   browser starts.
 
+## Delegating a payment
+
+This is off by default. Only the owner installs a reviewed delegation.
+A chief's approval covers one payment or a finite series submitted together
+on one host. A later owner message or chief reply in the thread cancels it.
+The owner’s device rule and all model checks still apply.
+
+Use a dedicated, trusted payment page whose native form POSTs to its own
+HTTPS URL and whose server treats the following four text inputs in order
+as the entire commitment. The inputs are `payee` (stable recipient identifier),
+`purpose`, `usd_cents` per payment and `payments` (one for a single transfer).
+The only other control is an unnamed submit button. The method attribute is
+`post`. Omit action, target, encoding and submit overrides. Use positive
+decimal integers without leading zeros for both numbers. Verify the provider's
+contract before delegation. Latch checks the form, not the bank's settlement.
+A script can change what a click does. Do not delegate a scripted checkout,
+a page with untrusted scripts or a profile where an agent has run page code.
+A summary screen, iframe or Safari page cannot establish these payment terms.
+
+Keep a JSON note in Vaultsync with exactly these fields (example values)
+
+```json
+{
+  "chief": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sender": "@chief:example.org",
+  "agent": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "host": "HOST_PUBLIC_KEY",
+  "page": "https://payments.example/review",
+  "purposes": ["repair"],
+  "limit_usd_cents": 25000
+}
+```
+
+Review the exact note at a specific Vaultsync commit. Export that blob
+with `git --git-dir="$VAULT/.vaultsync" show "$COMMIT:$NOTE"`. Keep the
+export as `gatekeeper/payments.json` in the host's private state. Separately
+install the lowercase SHA-256 of the reviewed bytes as
+`gatekeeper/payments.sha256`. Both files must belong to the host account
+and be mode 600 or 400. Never derive the pin automatically from a live note
+or let an agent update it. Remove the pin to revoke the delegation.
+The host also checks its own public key, the configured `chief-agent` Plow
+uid and the owner’s mapping of that uid to the unique Swarm sender.
+Plow chat currently identifies a sending line, which can change agents.
+It cannot establish who occupied that line when a message was sent.
+
+The chief posts a fresh message in a Swarm room shared with the owner and
+the agent, using the recipient agent uid and the reviewed digest
+
+```text
+latch pay AGENT_UID SHA256 {"payee":"vendor-12","purpose":"repair","usd_cents":8000,"payments":2}
+```
+
+The approval expires after 24 hours. Latch checks the total (here $160),
+rejects overflow and unbounded commitments, and reserves the whole event
+once before dispatch. A stale page or interrupted attempt can consume it.
+Reconcile the outcome before seeking another approval. Keep the host's
+`gatekeeper/paid-*` records with its identity. Rolling that state back or
+cloning a host key can make a used approval available again. Above the
+limit, use the owner's own request.
+
 ## Known limits
 
 These are part of the design. Reports that a change makes one of them worse

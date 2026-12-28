@@ -15,6 +15,7 @@ use crate::model::{Asked, CallFailed, CallMeta};
 
 #[cfg(feature = "live-model")]
 mod live;
+mod payment;
 mod plow;
 
 const AGENT: &str = "0123456789abcdef0123456789abcdef";
