@@ -464,13 +464,9 @@ impl Driver for Camoufox {
         self.ask("frame_offset", Self::frame_params(frame))
     }
 
-    fn move_pointer(&mut self, x: f64, y: f64) -> Result<(), Failure> {
-        self.ask::<Value>("move_pointer", json!({"x": x, "y": y}))
+    fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
+        self.ask::<Value>("click", json!({"x": x, "y": y}))
             .map(drop)
-    }
-
-    fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
-        self.ask::<Value>("click", json!({})).map(drop)
     }
 
     fn type_text(&mut self, text: &str) -> Result<(), Failure> {
