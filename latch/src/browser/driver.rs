@@ -19,6 +19,7 @@ use crate::failure::Failure;
 /// The version of these operations; a plugin's manifest names the one its
 /// driver speaks.
 pub const CONTRACT: u32 = 1;
+pub const WITNESS_LINES: usize = 60;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Tab {

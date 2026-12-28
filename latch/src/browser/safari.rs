@@ -16,7 +16,7 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::{CFString, CFStringRef};
 use serde_json::{Value, json};
 
-use super::driver::{Download, Driver, Event, Frame, KEY_NAMES, Runtime, Tab};
+use super::driver::{Download, Driver, Event, Frame, KEY_NAMES, Runtime, Tab, WITNESS_LINES};
 use crate::failure::{Failure, code};
 
 const READER: &str = include_str!("reader.js");
@@ -25,7 +25,6 @@ pub const PACE: Duration = Duration::from_secs(2);
 pub const AFTER_LOAD: Duration = Duration::from_secs(5);
 pub const ACTIONS: u32 = 40;
 const PER_KEY: Duration = Duration::from_millis(80);
-const WITNESS_LINES: usize = 60;
 const WITNESS_NODES: usize = 2000;
 /// Marks where the target is among a witness's lines, so two alike
 /// controls in different rows are told apart.
@@ -449,7 +448,7 @@ impl Driver for Safari {
             .take_while(|at| !same(at, &area))
             .chain([area.clone()])
             .map_while(|at| ax_lines(&at, &element))
-            .last()
+            .max_by_key(Vec::len)
             .ok_or_else(|| failed("the element exceeds the Accessibility node limit".into()))?;
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
@@ -679,14 +678,6 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
     let mut stack = vec![element.clone()];
     for _ in 0..WITNESS_NODES {
         let Some(at) = stack.pop() else {
-            if shown_lines > WITNESS_LINES {
-                use sha2::{Digest, Sha256};
-                let digest =
-                    crate::state::to_hex(&Sha256::digest(serde_json::to_vec(&lines).ok()?));
-                let half = WITNESS_LINES / 2;
-                let middle = 1 + half..lines.len() - half;
-                lines.splice(middle, [format!("… content omitted (SHA-256 {digest})")]);
-            }
             return Some(lines);
         };
         let role = ax_text(&at, "AXRole").unwrap_or_default();
