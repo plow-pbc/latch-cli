@@ -613,14 +613,10 @@ const ops = {
     return inFrame(frame, offset);
   },
 
-  async move_pointer({ x, y }) {
-    await guarded(activePage().mouse.move(x, y, { steps: 4 }), { onDialog: "ignore" });
-    return {};
-  },
-
-  async click() {
+  async click({ x, y }) {
     const mouse = activePage().mouse;
     const input = { onDialog: "ignore" };
+    await guarded(mouse.move(x, y, { steps: 4 }), input);
     await guarded(mouse.down(), input);
     await pause(40, 90);
     await guarded(mouse.up(), input);

@@ -820,6 +820,8 @@
       return null;
     }
   };
+  // An address as the judge is shown it: a query can hold a site's credential.
+  const place = (url) => url.host ? url.origin + url.pathname : url.protocol;
   const sent = (controls, form, by, el, to) => ({
     sameOrigin: !form || (to?.protocol === location.protocol && to.origin === location.origin),
     form: form && uid(form),
@@ -834,15 +836,10 @@
   // A click is judged with the element's state (a collapsed section, an
   // unchecked option) and, on a form's submit control, the form it submits.
   // With `fields`, also the fields it submits, and what submitting sends.
-  const review = (snap, index, enter, fields, point) => {
+  const review = (snap, index, enter, fields) => {
     const el = element(snap, index);
     if (!el) return null;
     const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label');
-    if (point) {
-      const [x, y, standing] = point;
-      const hit = document.elementFromPoint(x, y);
-      if (!hit || (standing ? !nativeButton || hit.closest(INTERACTIVE) !== el : !hitsTarget(hit, el))) return null;
-    }
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
@@ -871,10 +868,26 @@
         (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
     const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
-    const elsewhere = (enter || by) && to && to.href !== location.href ? [{ label: 'submitted to', text: to.href }] : [];
-    return { complete: complete && reviewable && named && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    const elsewhere = (enter || by) && to && place(to) !== place(location) ? [{ label: 'submitted to', text: place(to) }] : [];
+    // A GET form replaces its action's query with its fields; a POST sends it.
+    const method = attrs(by, ['formmethod'])[0] ?? attrs(form, ['method'])[0];
+    const unseen = method?.toLowerCase() === 'post' && to?.search && to.search !== location.search;
+    return { complete: complete && reviewable && named && !unseen && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? [...submitted(shown), ...elsewhere] : undefined,
       sent: fields ? sent(controls, form, by, el, to) : undefined, secret: secret(el) };
+  };
+  // Clicks the button itself if it still reads as last reviewed, in one task:
+  // no frame, label or hover handler under a pointer can take the click.
+  let last = null;
+  const reviewed = (...args) => {
+    const now = review(...args);
+    last = JSON.stringify(now);
+    return now;
+  };
+  const clickReviewed = (snap, index) => {
+    if (JSON.stringify(review(snap, index, false, true)) !== last) return false;
+    HTMLElement.prototype.click.call(element(snap, index));
+    return true;
   };
 
   // --- What a plan's decision sees ----------------------------------------
@@ -1004,7 +1017,8 @@
     screenView,
     viewOf,
     scroll,
-    review,
+    review: reviewed,
+    clickReviewed,
     wall,
     read,
     locate,
