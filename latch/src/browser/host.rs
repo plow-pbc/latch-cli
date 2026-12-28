@@ -203,10 +203,6 @@ struct InUse {
 
 impl Drop for InUse {
     fn drop(&mut self) {
-        #[cfg(target_os = "macos")]
-        if let Some(ended) = self.safari.take() {
-            let _ = ended.send(());
-        }
         self.set.lock().expect("in use lock").remove(&self.profile);
     }
 }
@@ -537,7 +533,7 @@ impl Browsers {
         let session = Session::new(runtime.clone());
         let id = format!("s{}", letters(&rand::random::<[u8; 16]>()));
         if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller.key) {
-            let _ = close_runtime(&runtime).await;
+            let _ = close_runtime(&runtime, None).await;
             return Err(failure);
         }
         let entry = Arc::new(Entry {
@@ -719,7 +715,7 @@ impl Browsers {
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = close_runtime(&entry.runtime).await;
+            let result = close_runtime(&entry.runtime, Some(&entry)).await;
             entry.free_profile();
             let _ = done.send(result);
         });
@@ -727,12 +723,18 @@ impl Browsers {
     }
 }
 
-async fn close_runtime(runtime: &Runtime) -> Result<(), Failure> {
-    if !matches!(
-        tokio::time::timeout(CLOSING, runtime.close()).await,
-        Ok(Ok(_))
-    ) {
-        runtime.stop().await;
+async fn close_runtime(runtime: &Runtime, _entry: Option<&Entry>) -> Result<(), Failure> {
+    match tokio::time::timeout(CLOSING, runtime.close()).await {
+        Ok(Ok(_)) => {
+            #[cfg(target_os = "macos")]
+            if let Some(entry) = _entry
+                && let Some(lease) = entry.profile.lock().expect("profile lock").as_mut()
+                && let Some(ended) = lease.safari.take()
+            {
+                let _ = ended.send(());
+            }
+        }
+        _ => runtime.stop().await,
     }
     runtime.release_tab().await
 }

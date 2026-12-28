@@ -71,7 +71,7 @@ function run() {
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
     case 'front': win.index = 1; s.activate(); break;
-    case 'close': win.close(); break;
+    case 'close': if (win.tabs.length !== 1) throw Error('window now shared'); win.close(); break;
   }
   return JSON.stringify(out === undefined ? null : out);
 }
@@ -107,6 +107,7 @@ pub struct Safari {
     pid: i32,
     window: i64,
     pub(super) marker: Option<String>,
+    original_tab: Option<CFType>,
     /// The session's window as accessibility sees it.
     ax: CFType,
     deadline: Option<Instant>,
@@ -161,11 +162,13 @@ impl Safari {
         while !marked(&ax, &marker) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(25));
         }
+        let original_tab = single_tab(&ax).filter(|_| marked(&ax, &marker));
         Ok(Safari {
             _display: display,
             pid,
             window,
-            marker: marked(&ax, &marker).then_some(marker),
+            marker: original_tab.is_some().then_some(marker),
+            original_tab,
             ax,
             deadline: None,
             pace: Pace::default(),
@@ -364,14 +367,14 @@ impl Driver for Safari {
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
         let (element, _) = self.element_at(x, y)?;
         // SAFETY: `element` is a live AXUIElement.
-        let pressed = unsafe {
+        unsafe {
             AXUIElementSetAttributeValue(
                 element.as_CFTypeRef(),
                 cf("AXFocused").as_concrete_TypeRef(),
                 CFBoolean::true_value().as_CFTypeRef(),
             );
-            AXUIElementPerformAction(element.as_CFTypeRef(), cf("AXPress").as_concrete_TypeRef())
-        };
+        }
+        let pressed = ax_press(&element);
         if pressed != 0 {
             return Err(failed(format!(
                 "Safari would not press that element (AXError {pressed})"
@@ -496,11 +499,17 @@ impl Driver for Safari {
         let deadline = Instant::now() + EVENT;
         let window = self.window;
         let owned = &self.ax;
-        let leave = || self.marker.is_some() && press_leave(owned, None);
+        let Some(tab) = &self.original_tab else {
+            return json!({"closed":self.safari("close", Value::Null).is_ok(), "forced":false});
+        };
+        if single_tab(owned).is_some_and(|current| !same(tab, &current)) {
+            return json!({"closed":false, "forced":false});
+        }
+        let leave = || press_leave(owned, tab, None);
         leave();
         let closing = std::thread::spawn(move || jxa(json!(["close", window, null]), deadline));
         // The Apple Event may return before Safari presents its sheet.
-        while self.marker.is_some() && Instant::now() < deadline {
+        while Instant::now() < deadline {
             if closing.is_finished() && ax_text(owned, "AXRole").is_none() {
                 break;
             }
@@ -784,21 +793,44 @@ pub(super) async fn track(
     let pid = i32::try_from(ready["pid"].as_i64()?).ok()?;
     let marker = ready["marker"].as_str()?.to_owned();
     recovery
-        .track(move || {
-            let windows = ax_children(&ax_app(pid), "AXWindows");
-            let mut matches = windows.into_iter().filter(|w| marked(w, &marker));
-            let window = matches.next()?;
-            if matches.next().is_some() {
-                return None;
-            }
-            Some(move || {
-                let sheet = native_sheet(&window)?;
-                Some(move || {
-                    press_leave(&window, Some(&sheet));
-                })
-            })
-        })
+        .track(
+            move || {
+                let windows = ax_children(&ax_app(pid), "AXWindows");
+                let mut matches = windows.into_iter().filter(|w| marked(w, &marker));
+                let window = matches.next()?;
+                if matches.next().is_some() {
+                    return None;
+                }
+                let tab = single_tab(&window)?;
+                Some((window, tab))
+            },
+            |(window, tab)| {
+                let sheet = native_sheet(window)?;
+                same(tab, &single_tab(window)?).then_some(sheet)
+            },
+            |(window, tab), sheet| {
+                press_leave(window, tab, Some(sheet));
+            },
+        )
         .await
+}
+
+/// The tab bar must expose a single native tab. Never infer tab identity
+/// from page text, position, or the fact that the window is still ours.
+fn single_tab(window: &CFType) -> Option<CFType> {
+    let mut queue = std::collections::VecDeque::from([window.clone()]);
+    for _ in 0..128 {
+        let item = queue.pop_front()?;
+        match ax_text(&item, "AXRole")?.as_str() {
+            "AXWebArea" | "AXSheet" => continue,
+            "AXTabGroup" => {
+                let [tab] = <[CFType; 1]>::try_from(ax_children(&item, "AXTabs")).ok()?;
+                return Some(tab);
+            }
+            _ => queue.extend(ax_children(&item, "AXChildren")),
+        }
+    }
+    None
 }
 
 fn marked(window: &CFType, marker: &str) -> bool {
@@ -812,7 +844,7 @@ fn native_sheet(window: &CFType) -> Option<CFType> {
 }
 
 /// Never search a web area, use the focused window or post a keystroke.
-fn press_leave(window: &CFType, previous: Option<&CFType>) -> bool {
+fn press_leave(window: &CFType, tab: &CFType, previous: Option<&CFType>) -> bool {
     let Some(sheet) = native_sheet(window) else {
         return false;
     };
@@ -820,30 +852,27 @@ fn press_leave(window: &CFType, previous: Option<&CFType>) -> bool {
         return false;
     }
     let children = ax_children(&sheet, "AXChildren");
-    let mut labels = Vec::new();
     let mut buttons = Vec::new();
     let mut title = None;
     for child in &children {
         match ax_text(child, "AXRole").as_deref() {
             Some("AXButton") => {
-                labels.push(ax_text(child, "AXTitle").unwrap_or_default());
-                buttons.push(child);
+                buttons.push((ax_text(child, "AXTitle").unwrap_or_default(), child));
             }
             Some("AXStaticText") if title.is_none() => title = ax_text(child, "AXValue"),
             _ => {}
         }
     }
-    let Some(index) = super::leave::leave_button(title.as_deref().unwrap_or_default(), &labels)
+    let Some(button) = super::leave::leave_button(title.as_deref().unwrap_or_default(), &buttons)
     else {
         return false;
     };
-    // SAFETY: the button is retained by children through the call.
-    unsafe {
-        AXUIElementPerformAction(
-            buttons[index].as_CFTypeRef(),
-            cf("AXPress").as_concrete_TypeRef(),
-        ) == 0
-    }
+    single_tab(window).is_some_and(|current| same(tab, &current)) && ax_press(button) == 0
+}
+
+fn ax_press(element: &CFType) -> i32 {
+    // SAFETY: the caller retains the AX element through this call.
+    unsafe { AXUIElementPerformAction(element.as_CFTypeRef(), cf("AXPress").as_concrete_TypeRef()) }
 }
 
 fn safari_pid() -> Option<i32> {

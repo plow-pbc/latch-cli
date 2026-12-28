@@ -159,7 +159,8 @@ An owner can close an existing session by hash.
 On close, Latch can choose **Leave Page** on the session window’s native
 English confirmation sheet. Unsaved edits there can be lost. If the sheet
 survives, the same host can retry that sheet at the next Safari open.
-An unrecognized dialog or a window the host cannot identify needs the owner.
+If Safari hides the original tab’s identity or the dialog is unrecognized,
+the owner must handle the dialog.
 
 The gatekeeper judges even a blank Safari window because it keeps the display awake.
 To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**

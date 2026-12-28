@@ -2,31 +2,32 @@
 
 use tokio::sync::oneshot;
 
-pub(super) fn leave_button(title: &str, buttons: &[String]) -> Option<usize> {
-    if title != "Are you sure you want to leave this page?"
-        || buttons.len() != 2
-        || !buttons.iter().any(|label| label == "Stay on Page")
-    {
+pub(super) fn leave_button<'a, T>(title: &str, buttons: &'a [(String, T)]) -> Option<&'a T> {
+    let [(a, first), (b, second)] = buttons else {
+        return None;
+    };
+    if title != "Are you sure you want to leave this page?" {
         return None;
     }
-    buttons.iter().position(|label| label == "Leave Page")
+    match (a.as_str(), b.as_str()) {
+        ("Leave Page", "Stay on Page") => Some(first),
+        ("Stay on Page", "Leave Page") => Some(second),
+        _ => None,
+    }
 }
 
-/// Only one Safari session holds the host's lease. Its native window
-/// belongs to the tracking thread until the lease ends. Retry at most once,
-/// only if a sheet was present then and is still attached at the next open.
+/// Keep the original native handles on one thread. A dropped close signal
+/// means a dead worker, which cannot identify when a sheet appeared.
 #[derive(Default)]
 pub(super) struct Recovery(std::sync::Mutex<Option<oneshot::Sender<oneshot::Sender<()>>>>);
 
 impl Recovery {
-    pub(super) async fn track<W, S>(
+    pub(super) async fn track<W: 'static, S: 'static>(
         &self,
         find: impl FnOnce() -> Option<W> + Send + 'static,
-    ) -> Option<oneshot::Sender<()>>
-    where
-        W: FnOnce() -> Option<S>,
-        S: FnOnce(),
-    {
+        snapshot: fn(&W) -> Option<S>,
+        press: fn(&W, &S),
+    ) -> Option<oneshot::Sender<()>> {
         let (found, ready) = oneshot::channel();
         let (end, ended) = oneshot::channel();
         let (retry, next) = oneshot::channel::<oneshot::Sender<()>>();
@@ -36,10 +37,10 @@ impl Recovery {
                 if found.send(()).is_err() || ended.blocking_recv().is_err() {
                     return;
                 }
-                if let Some(sheet) = window()
+                if let Some(sheet) = snapshot(&window)
                     && let Ok(done) = next.blocking_recv()
                 {
-                    sheet();
+                    press(&window, &sheet);
                     let _ = done.send(());
                 }
             })
@@ -65,38 +66,40 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn the_next_open_retries_only_a_sheet_present_at_close() {
+    async fn only_a_confirmed_close_can_leave_a_sheet_to_retry() {
         let recovery = Recovery::default();
-        for present in [false, true] {
-            let (notify, mut pressed) = oneshot::channel();
+        for (closed, present) in [(false, true), (true, false), (true, true)] {
+            let (notify, pressed) = std::sync::mpsc::channel();
             let end = recovery
-                .track(move || {
-                    Some(move || {
-                        present.then_some(move || {
-                            notify.send(()).unwrap();
-                        })
-                    })
-                })
+                .track(
+                    move || Some((notify, present)),
+                    |(_, present)| present.then_some(7),
+                    |(notify, _), sheet| notify.send(*sheet).unwrap(),
+                )
                 .await
                 .unwrap();
+            if closed {
+                end.send(()).unwrap();
+            } else {
+                drop(end);
+            }
+            recovery.retry().await;
+            recovery.retry().await;
+            assert_eq!(pressed.try_recv().ok(), (closed && present).then_some(7));
             assert!(pressed.try_recv().is_err());
-            end.send(()).unwrap();
-            recovery.retry().await;
-            assert_eq!(pressed.await.is_ok(), present);
-            recovery.retry().await;
         }
     }
 
     #[test]
     fn only_the_leave_page_sheet_names_a_button_to_press() {
         let title = "Are you sure you want to leave this page?";
-        let buttons = ["Stay on Page".into(), "Leave Page".into()];
-        assert_eq!(leave_button(title, &buttons), Some(1));
+        let mut buttons = [("Stay on Page".into(), 0), ("Leave Page".into(), 1)];
+        assert_eq!(leave_button(title, &buttons), Some(&1));
+        buttons.reverse();
+        assert_eq!(leave_button(title, &buttons), Some(&1));
         assert_eq!(leave_button("Discard changes?", &buttons), None);
-        assert_eq!(
-            leave_button(title, &["Leave Page".into(), "Cancel".into()]),
-            None
-        );
+        buttons[1].0 = "Cancel".into();
+        assert_eq!(leave_button(title, &buttons), None);
         assert_eq!(leave_button(title, &buttons[..1]), None);
     }
 }
