@@ -144,7 +144,7 @@ impl Filled {
             )),
             Filled::Secret(value) => value
                 .chars()
-                .all(|c| c.is_ascii_digit() || matches!(c, ' ' | '-'))
+                .all(|c| c.is_ascii_digit() || c.is_whitespace() || c == '-')
                 .then(|| {
                     value
                         .chars()
@@ -200,7 +200,11 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
         .filter(|(digits, _)| !digits.is_empty())
         .collect();
     let chars: Vec<char> = text.chars().collect();
-    let next = |at: usize| chars[at..].iter().find(|c| !matches!(c, ' ' | '-'));
+    let next = |at: usize| {
+        chars[at..]
+            .iter()
+            .find(|c| !(c.is_whitespace() || **c == '-'))
+    };
     let mut out = String::new();
     let mut at = 0;
     while at < chars.len() {
@@ -215,7 +219,7 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
             if chars[end].is_ascii_digit() {
                 digits.push(chars[end]);
                 places.push(end);
-            } else if !matches!(chars[end], ' ' | '-')
+            } else if !(chars[end].is_whitespace() || chars[end] == '-')
                 || !next(end).is_some_and(char::is_ascii_digit)
             {
                 break;
@@ -314,6 +318,7 @@ mod tests {
         ];
         for (text, shown) in [
             ("Card 4111 1111 1111 1111", "Card •••• 1111"),
+            ("Card 4111\u{a0}1111\u{a0}1111\n1111", "Card •••• 1111"),
             ("Card 4111 1111 1111 111…", "Card ••••…"),
             ("\"Card 4111-1111-…\" — in: 7", "\"Card ••••-…\" — in: 7"),
             ("Password hunter two", "Password ••••"),
