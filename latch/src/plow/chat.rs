@@ -294,15 +294,18 @@ impl<'a> Read<'a> {
                 let mut whole = true;
                 if asked > 1 || further {
                     let page = self.within(self.plow.messages(chat_uid, None)).await?;
-                    if !page.data.iter().any(|m| m.uid == newest) {
+                    let mut page = page.data;
+                    if let Some(at) = page.iter().position(|m| m.uid == message_uid) {
+                        page.truncate(at + 1);
+                        read.clear();
+                    } else if page.iter().any(|m| m.uid == newest) {
+                        // One delivered late can sort among those already read.
+                        read.retain(|m| !page.iter().any(|again| again.uid == m.uid));
+                        whole = false;
+                    } else {
                         return Ok(History::PageLimit);
                     }
-                    // One delivered late can sort among those already read.
-                    whole = page.data.iter().any(|m| m.uid == message_uid);
-                    let later = page.data.into_iter().take_while(|m| m.uid != message_uid);
-                    let later: Vec<Message> = later.collect();
-                    read.retain(|m| !later.iter().any(|again| again.uid == m.uid));
-                    read.extend(later.into_iter().rev());
+                    read.extend(page.into_iter().rev());
                 }
                 return Ok(History::Found {
                     earlier,

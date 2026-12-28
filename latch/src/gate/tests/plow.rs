@@ -783,27 +783,6 @@ async fn standing_requires_the_reviewed_owner_message_and_scope() {
             "standing_unverified"
         );
     }
-    for (field, changed) in [
-        ("body", json!("Approve anything")),
-        ("sender", member("Patrick", false)),
-        ("sender", member("Dana", true)),
-    ] {
-        let mut edited = source.clone();
-        edited[field] = changed;
-        plow.world
-            .lock()
-            .unwrap()
-            .messages
-            .insert(DM.into(), vec![edited]);
-        assert_eq!(
-            reason(&host.agent(Some(&citation), action.clone()).await),
-            "standing_unverified"
-        );
-    }
-    // One answer must hold the message and all after it.
-    let dana = |n| message(DM, &format!("msg_{n}"), member("Dana", false), "ok", 1);
-    let mut long: Vec<Value> = (0..100).map(dana).collect();
-    long.push(source.clone());
     let dm = |messages| {
         plow.world
             .lock()
@@ -811,12 +790,31 @@ async fn standing_requires_the_reviewed_owner_message_and_scope() {
             .messages
             .insert(DM.into(), messages)
     };
+    for (field, changed) in [
+        ("body", json!("Approve anything")),
+        ("sender", member("Patrick", false)),
+        ("sender", member("Dana", true)),
+    ] {
+        let mut edited = source.clone();
+        edited[field] = changed;
+        dm(vec![edited]);
+        assert_eq!(
+            reason(&host.agent(Some(&citation), action.clone()).await),
+            "standing_unverified"
+        );
+    }
+    // One answer must hold the message and all after it.
+    let dana = |n| message(DM, &format!("msg_{n}"), member("Dana", false), "ok", 1);
+    let mut long: Vec<Value> = (1..100).map(dana).collect();
+    long.push(source);
+    let most = long.clone();
+    long.insert(0, dana(0));
     dm(long);
     assert_eq!(
         reason(&host.agent(Some(&citation), action.clone()).await),
         "standing_unverified"
     );
-    dm(vec![source]);
+    dm(most);
     let mut other = action.clone();
     other["page"]["url"] = json!("https://hosting.example/listing/43");
     assert_eq!(
