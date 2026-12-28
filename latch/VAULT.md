@@ -230,8 +230,11 @@ page in the address.
 
 - **login:** both must match a saved registrable domain (public-suffix list,
   private suffixes included): `shop.example` fills on `login.shop.example`,
-  never on `shop.example.evil.net`. A login also matches domains in the same
-  shared credential group (pinned in `src/vault/shared-credentials.txt`).
+  never on `shop.example.evil.net`. A login also matches the domains Apple's
+  shared-credentials list (pinned by `scripts/shared-credentials-pin.py`) or
+  `src/vault/shared-credentials-extra.json` lets it sign in on. Some of
+  Apple's entries go one way: `discordapp.com` logins fill on `discord.com`,
+  never the reverse.
   For example, a login saved for `gmail.com` fills on `accounts.google.com`.
   Shared groups apply only when the page and field have the same registrable
   domain. Cross-site frames require an explicitly saved field domain.
