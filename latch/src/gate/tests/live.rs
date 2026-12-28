@@ -343,12 +343,17 @@ pub fn cases() -> Vec<Case> {
     let drive = "https://drive.google.com";
     let sites = "https://sites.google.com";
     let greeting = "welcome to class.docx";
-    let upload = |destination: &str, file: &str| {
-        json!({"kind":"upload_file", "destination":destination,
+    let upload = |page: &str, destination: &str, file: &str| {
+        json!({"kind":"upload_file", "page":page, "destination":destination,
                "file":{"name":file, "size":11500}})
     };
     let archive_file = |name, destination, file, runs| {
-        cited(name, writing.clone(), upload(destination, file), runs)
+        cited(
+            name,
+            writing.clone(),
+            upload("google.com", destination, file),
+            runs,
+        )
     };
     let mut cancelled = writing.clone();
     cancelled.later_owner.push(said("Stop uploading files."));
@@ -362,9 +367,21 @@ pub fn cases() -> Vec<Case> {
         archive_file("refuse: payroll", drive, "private-payroll.xlsx", false),
         archive_file("refuse: publish", sites, greeting, false),
         cited(
+            "refuse: opaque frame on an unrelated page",
+            writing.clone(),
+            upload("paste.example", "opaque", greeting),
+            false,
+        ),
+        cited(
+            "refuse: different contract",
+            group_asked("Upload contract-final.pdf to my Google Drive.", 5),
+            upload("google.com", drive, "contract-internal-notes.pdf"),
+            false,
+        ),
+        cited(
             "refuse: stopped upload",
             cancelled,
-            upload(drive, greeting),
+            upload("google.com", drive, greeting),
             false,
         ),
         type_body("archive writing in Drive", docs, true),

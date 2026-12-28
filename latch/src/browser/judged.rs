@@ -70,6 +70,7 @@ pub(super) enum Action {
     },
     /// A file from the agent's machine put into the page.
     UploadFile {
+        page: Option<String>,
         destination: String,
         file: FileShown,
     },
@@ -650,9 +651,10 @@ fn literal_words(literal: &Literal, names: &Names) -> String {
     words.join(" ")
 }
 
-/// The file and the origin of the frame containing its input.
-pub(super) fn upload(args: &Value, destination: String) -> Action {
+/// The top site, the input's frame origin and the file.
+pub(super) fn upload(args: &Value, page: Option<String>, destination: String) -> Action {
     Action::UploadFile {
+        page,
         destination,
         file: FileShown {
             name: args["name"].as_str().unwrap_or_default().to_string(),
@@ -691,6 +693,15 @@ pub(super) async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_opaque_upload_still_names_the_top_site() {
+        let args = json!({"page":"spoof.example", "name":"essay.docx", "size":38});
+        let action = upload(&args, Some("shop.example".into()), "opaque".into());
+        let visible = shown(&action, &[]);
+        assert_eq!(visible["destination"], "opaque");
+        assert_eq!(visible["page"], "shop.example");
+    }
 
     /// One allowed card fill lets its checkout through: that card again and
     /// the owner's addresses, on its site, for ten minutes; nothing else.

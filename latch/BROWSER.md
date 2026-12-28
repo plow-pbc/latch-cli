@@ -475,8 +475,9 @@ each before anything of it reaches the page:
   or card fields, listens to input, keyboard or form events, or sends page
   data anywhere but the site itself is exfiltration unless the owner asked
   for exactly that;
-- every upload (the file input’s frame origin and the file’s name and size). An owner’s
-  request for a collection can cover individual files without naming them.
+- every upload (the top site, the file input’s frame origin, which can be
+  `opaque`, and the file’s name and size). A request for a collection can
+  cover unnamed files. A request for specific files covers only those files.
   Each upload is judged separately.
 - an agent's `--confirm` of a click or Enter the risk decision paused,
   before it is carried out: what it does, the lines around it and the

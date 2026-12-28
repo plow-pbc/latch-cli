@@ -1090,6 +1090,7 @@ async fn judged_action(
         },
         "upload" => judged::upload(
             args,
+            judged::site(browsers, entry).await?,
             browsers.origin_as(args["destination"].as_str().unwrap_or_default()),
         ),
         "download_get" => {
