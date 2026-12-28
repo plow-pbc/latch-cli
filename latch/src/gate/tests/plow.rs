@@ -660,13 +660,17 @@ pub(super) fn relay_host(
     citation: &str,
     reply: Option<&str>,
 ) -> (Host, FakePlow) {
-    let mut data = world(vec![]);
-    data.messages.insert(ELSEWHERE.into(), vec![source]);
     let relay = swarm::tests::relay(
         &format!("latch relay {target} {ELSEWHERE}/{citation}"),
         reply,
     );
-    let (host, plow) = plow_host(Judge::new(by_words), data, Ok(Some(relay)), true, None);
+    chief_host(Judge::new(by_words), source, relay)
+}
+
+fn chief_host(judge: Arc<Judge>, source: Value, thread: Thread) -> (Host, FakePlow) {
+    let mut data = world(vec![]);
+    data.messages.insert(ELSEWHERE.into(), vec![source]);
+    let (host, plow) = plow_host(judge, data, Ok(Some(thread)), true, None);
     rules::Store::new(host.dir.path())
         .map_agent(CHIEF, "@chief:test")
         .unwrap();
@@ -881,20 +885,13 @@ pub(super) fn delegated(sender: &str, count: u64, cents: u64) -> (Host, FakePlow
     let mut thread = asked(&format!("latch pay {AGENT} {revision} {terms}"));
     thread.sender_is_owner = false;
     thread.swarm_sender = Some(sender.into());
-    let mut data = world(vec![]);
-    data.messages
-        .insert(ELSEWHERE.into(), vec![owner(ELSEWHERE, "msg_ok", text, 10)]);
-    let (mut host, plow) = plow_host(
+    let (mut host, plow) = chief_host(
         Judge::new(|_| Some((0., 0., 1.))),
-        data,
-        Ok(Some(thread)),
-        true,
-        None,
+        owner(ELSEWHERE, "msg_ok", text, 10),
+        thread,
     );
     host.keeper.plow = Some(plow.client());
-    host.keeper.store.map_agent(CHIEF, "@chief:test").unwrap();
     let dir = host.dir.path().join("gatekeeper");
-    std::fs::write(dir.join("chief-agent"), CHIEF).unwrap();
     std::fs::create_dir(dir.join("standing")).unwrap();
     crate::state::write_private(&dir.join("standing").join(&revision), note.as_bytes()).unwrap();
     let action = json!({"kind":"confirmed_step","page":{"url":PAGE},"payment":terms});
@@ -962,4 +959,15 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
     );
     assert_eq!(host.judge.calls(), 0);
     assert_eq!(plow.saw("/commitments"), 0);
+}
+
+#[tokio::test]
+async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
+    let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+    let revision = citation.split(':').nth(1).unwrap();
+    plow.world.lock().unwrap().remove_pin_on_reserve =
+        Some(host.dir.path().join("gatekeeper/standing").join(revision));
+    let result = host.agent(Some(&citation), action).await;
+    assert_eq!(result.gate["reserved"], true);
+    assert_eq!(reason(&result), "standing_unverified");
 }

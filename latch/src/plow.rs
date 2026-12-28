@@ -34,6 +34,15 @@ pub struct Peer {
     pub this_machine: bool,
 }
 
+#[derive(Serialize, PartialEq)]
+pub(crate) struct Commitment {
+    pub(crate) chat: String,
+    pub(crate) message: String,
+    pub(crate) approval: String,
+    pub(crate) revision: String,
+    pub(crate) total_usd_cents: u64,
+}
+
 /// Body of `POST /v1/latch/peers`. Absent fields are left out of the JSON.
 #[derive(Serialize, Clone, Debug)]
 pub struct Registration {
@@ -322,10 +331,7 @@ impl Plow {
         Plow::new(&config.api_url, &token)
     }
 
-    pub(crate) async fn reserve(
-        &self,
-        commitment: &impl serde::Serialize,
-    ) -> Result<bool, Failure> {
+    pub(crate) async fn reserve(&self, commitment: &Commitment) -> Result<bool, Failure> {
         let url = format!("{}/v1/latch/commitments", self.api_url);
         let response = self.send(self.http.post(url).json(commitment)).await?;
         response.json().await.map_err(|_| bad_answer())

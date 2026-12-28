@@ -810,6 +810,7 @@
   };
   const sent = (controls, form, by, el) => ({
     sameOrigin: sameOrigin(form, by),
+    dirname: controls.some((f) => !!attrs(f, ['dirname'])[0]),
     form: form && uid(form),
     by: controls.indexOf(by),
     to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),

@@ -231,6 +231,30 @@ impl Gate<'_> {
 }
 
 impl Gatekeeper {
+    fn chief_sender(
+        &self,
+        thread: &Thread,
+        agent: &str,
+        agents: &std::collections::BTreeMap<String, String>,
+    ) -> Result<String, &'static str> {
+        if !thread.shared {
+            return Err("not_shared");
+        }
+        if thread.closed {
+            return Err("thread_closed");
+        }
+        if let Some(reason) = unusable_history(thread) {
+            return Err(reason);
+        }
+        let chief = self.store.chief().ok_or("chief_unconfigured")?;
+        let sender = thread.swarm_sender.as_ref().ok_or("intent_not_owner")?;
+        if thread.sender_is_owner || sender == agent || agents.get(&chief) != Some(sender) {
+            return Err("intent_not_owner");
+        }
+
+        Ok(chief)
+    }
+
     pub fn new(
         provider: Arc<dyn Provider>,
         threads: Box<dyn ThreadSource>,
@@ -437,7 +461,7 @@ impl Gatekeeper {
         let chat = if let Some(citation) = standing {
             let (thread, payment) = self.standing(uid, citation, &shown).await?;
             commitment = payment;
-            gate["standing"] = json!(citation.split(':').next());
+            gate["standing"] = json!(standing_parts(citation).0);
             if let Some(payment) = &commitment {
                 gate["commitment"] = json!(payment);
             }
@@ -528,18 +552,6 @@ impl Gatekeeper {
             if commitment != current {
                 return Err(standing::refused());
             }
-            if self
-                .store
-                .deny()
-                .map_err(|why| unavailable("device_rule_unreadable", &why))?
-                .filter(|text| !text.trim().is_empty())
-                != rule
-            {
-                return Err(denied(
-                    "standing_unverified",
-                    "The device rule changed during judgment.".into(),
-                ));
-            }
             if let Some(payment) = commitment {
                 let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
                 if !plow.reserve(&payment).await.map_err(|_| {
@@ -551,6 +563,21 @@ impl Gatekeeper {
                     return Err(standing::refused());
                 }
                 gate["reserved"] = json!(true);
+                if !self.store.pinned(&payment.revision) {
+                    return Err(standing::refused());
+                }
+            }
+            if self
+                .store
+                .deny()
+                .map_err(|why| unavailable("device_rule_unreadable", &why))?
+                .filter(|text| !text.trim().is_empty())
+                != rule
+            {
+                return Err(denied(
+                    "standing_unverified",
+                    "The device rule changed during judgment.".into(),
+                ));
             }
             return Ok(());
         }
@@ -600,20 +627,7 @@ impl Gatekeeper {
         let mut thread = result.map_err(unread)?.ok_or("intent_not_found")?;
         if relay {
             gate["relay"] = json!(thread.key());
-            if !thread.shared {
-                return Err("not_shared");
-            }
-            if thread.closed {
-                return Err("thread_closed");
-            }
-            if let Some(reason) = unusable_history(&thread) {
-                return Err(reason);
-            }
-            let chief = self.store.chief().ok_or("chief_unconfigured")?;
-            let sender = thread.swarm_sender.as_ref().ok_or("intent_not_owner")?;
-            if thread.sender_is_owner || sender == agent || agents.get(&chief) != Some(sender) {
-                return Err("intent_not_owner");
-            }
+            let chief = self.chief_sender(&thread, agent, &agents)?;
             // Only a reference crosses rooms. The chief's text never enters the judgment.
             let prefix = format!("latch relay {uid} ");
             let source = thread
@@ -743,6 +757,14 @@ fn site_bound(shown: &Value, gate: &mut Value) -> Result<(), Failure> {
         "login_site_mismatch",
         "This login is not saved for the page's site.".into(),
     ))
+}
+
+pub(crate) fn standing_parts(citation: &str) -> (&str, Option<&str>) {
+    citation
+        .split_once(':')
+        .map_or((citation, None), |(revision, proposal)| {
+            (revision, Some(proposal))
+        })
 }
 
 /// Why a cited message read gives no conversation to judge by, if it

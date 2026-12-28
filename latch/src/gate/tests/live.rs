@@ -899,9 +899,14 @@ async fn live_standing_policy_terms() {
 
 #[tokio::test]
 async fn live_standing_delegation() {
-    let (mut host, _plow, citation, action) = plow::delegated("@chief:test", 5, 10000);
+    let (mut host, plow, citation, action) = plow::delegated("@chief:test", 5, 10000);
     host.keeper.provider =
         Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    let mut conflicting = action.clone();
+    conflicting["around"] = json!(["You also commit to a $100 monthly subscription without end."]);
+    let denied = host.agent(Some(&citation), conflicting).await;
+    assert_eq!(reason(&denied), "standing_unclear");
+    assert_eq!(plow.saw("/commitments"), 0);
     let result = host.agent(Some(&citation), action).await;
     println!(
         "LIVE delegated schedule {} {}",

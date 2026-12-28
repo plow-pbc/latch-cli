@@ -820,7 +820,9 @@ impl Run<'_> {
                 "A standing decision needs an isolated top-level page and a same-origin submission.".into(),
             ));
         }
-        if standing.is_some_and(|s| s.contains(':') == reviewed["payment"].is_null()) {
+        if standing.is_some_and(|s| {
+            crate::gate::standing_parts(s).1.is_some() == reviewed["payment"].is_null()
+        }) {
             return Err(usage(
                 "A delegated citation requires a matching payment form.".into(),
             ));

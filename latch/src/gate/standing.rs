@@ -1,6 +1,7 @@
 //! Self-contained owner decisions pinned in the host's private state.
 //! A citation selects a revision. It supplies no authority or page text.
 use super::*;
+use crate::plow::Commitment;
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
 
@@ -23,6 +24,19 @@ pub(super) fn refused() -> Failure {
 }
 
 impl rules::Store {
+    pub(super) fn pinned(&self, revision: &str) -> bool {
+        let Some(note) = self.decision(revision) else {
+            return false;
+        };
+        note.delegation.is_none_or(|d| {
+            self.chief() == Some(d.chief.clone())
+                && self.agents().is_ok_and(|agents| {
+                    agents.get(&d.chief) == Some(&d.sender)
+                        && agents.values().filter(|s| **s == d.sender).count() == 1
+                })
+        })
+    }
+
     fn decision(&self, revision: &str) -> Option<Decision> {
         if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -52,10 +66,7 @@ impl Gatekeeper {
         citation: &str,
         shown: &Value,
     ) -> Result<(Thread, Option<Commitment>), Failure> {
-        let (revision, proposal) = match citation.split_once(':') {
-            Some((revision, proposal)) => (revision, Some(proposal)),
-            None => (citation, None),
-        };
+        let (revision, proposal) = standing_parts(citation);
         let decision = self.store.decision(revision).ok_or_else(refused)?;
         if decision.agent != uid
             || decision.text.trim().is_empty()
@@ -99,7 +110,7 @@ impl Gatekeeper {
             ),
             _ => return Err(refused()),
         };
-        if self.store.decision(revision).is_none() {
+        if !self.store.pinned(revision) {
             return Err(refused());
         }
         Ok((thread, commitment))
@@ -126,15 +137,6 @@ struct Terms {
     payments: u64,
 }
 
-#[derive(Serialize, PartialEq)]
-pub(super) struct Commitment {
-    chat: String,
-    message: String,
-    approval: String,
-    revision: String,
-    total_usd_cents: u64,
-}
-
 impl Gatekeeper {
     async fn commitment(
         &self,
@@ -150,10 +152,7 @@ impl Gatekeeper {
             .ok_or_else(refused)?;
         let agents = self.store.agents().map_err(|_| refused())?;
         let agent = agents.get(uid).ok_or_else(refused)?;
-        if agent == &d.sender
-            || agents.get(&d.chief) != Some(&d.sender)
-            || agents.values().filter(|s| **s == d.sender).count() != 1
-        {
+        if agents.values().filter(|s| **s == d.sender).count() != 1 {
             return Err(refused());
         }
         let thread = self
@@ -163,16 +162,12 @@ impl Gatekeeper {
             .map_err(|_| unavailable("thread_unreadable", "cannot verify chief approval"))?
             .ok_or_else(refused)?;
         let age = Timestamp::now().as_second() - thread.cited.at.as_second();
-        if !thread.shared
-            || thread.closed
-            || thread.sender_is_owner
-            || unusable_history(&thread).is_some()
+        if self.chief_sender(&thread, agent, &agents).as_deref() != Ok(d.chief.as_str())
             || thread.swarm_sender.as_ref() != Some(&d.sender)
             || !thread.later_owner.is_empty()
             || thread.cited.at < owner.cited.at
             || !(0..=WINDOW_S).contains(&age)
             || thread.event != intent.event
-            || self.store.chief().as_ref() != Some(&d.chief)
             || self.store.agents().as_ref().ok() != Some(&agents)
         {
             return Err(refused());
