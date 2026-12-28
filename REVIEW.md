@@ -24,7 +24,7 @@ fix must name the general class of failures and solve it. Flag any
 per-site table entry, selector or exception unless it is data consumed
 by a general mechanism and the PR explains why that mechanism cannot
 infer it.
-Site-specific data belongs only in `shared-credentials.json` and `shared-credentials-extra.json`. Code reads those lookups and never names a site.
+Browser and vault logic reads site-specific data only from `shared-credentials.json` and `shared-credentials-extra.json` and never names a site. Tests and first-party integrations may name sites.
 
 **Why** Site-specific Safari quirks illustrate the cost of chasing sites
 one at a time. Ask how the next page with the same browser behavior will
