@@ -3,8 +3,14 @@
     python3 scripts/shared-credentials-pin.py
 
 Rewrites `src/vault/shared-credentials.json` and `LICENSE-Apple` where they
-differ, and then exits 1. To take a newer list, change COMMIT first. Groups Apple doesn't
-list go in `src/vault/shared-credentials-extra.json`.
+differ, and then exits 1. To take a newer list, change COMMIT first.
+
+A group Apple doesn't list goes in `src/vault/shared-credentials-extra.json`
+only when the company itself, or Bitwarden's equivalent domains
+(`StaticStore.cs`), shows one sign-in serves all of it:
+- Google, Apple, Microsoft, Comcast, DocuSign, Atlassian: within Bitwarden's;
+- Expedia: accounts.expediagroup.com/.well-known/webauthn names all four;
+- Hostex: hostex.io's own sign-in link goes to app.hostex.ai.
 """
 
 import sys
