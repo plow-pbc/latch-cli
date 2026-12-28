@@ -178,11 +178,27 @@ impl<D: Driver> Core<D> {
         json!({"named": named, "around": around})
     }
 
-    /// The snapshot `target` is read in, if it holds that ref. The page
-    /// may have moved on since; that is checked when the step runs.
-    pub(super) fn pin(&mut self, snapshot: Option<&str>, target: &str) -> Result<Value, Failure> {
+    /// A plan pins refs without reading the page. An upload also needs
+    /// the top origin of the ref's own tab, even for an opaque input.
+    pub(super) fn pin(
+        &mut self,
+        snapshot: Option<&str>,
+        target: &str,
+        upload: bool,
+    ) -> Result<Value, Failure> {
         let (found, at) = self.resolve_ref(snapshot, target)?;
-        Ok(json!({"snapshot": found.id, "origin": found.refs[at].origin}))
+        let mut pin = json!({"snapshot": found.id});
+        if upload {
+            let tab = found.tab.clone();
+            pin["origin"] = json!(found.refs[at].origin);
+            let page = self
+                .tabs()?
+                .into_iter()
+                .find(|t| t.active && t.tab == tab)
+                .ok_or_else(super::stale)?;
+            pin["page"] = json!(super::audited(&page.url));
+        }
+        Ok(pin)
     }
 
     /// What acting on `target` would act on: the element, or for Enter its

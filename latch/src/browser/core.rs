@@ -84,7 +84,7 @@ pub enum Call {
     /// checked to hold it: how a plan pins its refs before it runs.
     Pin {
         #[serde(default)]
-        reading: bool,
+        upload: bool,
         snapshot: Option<String>,
         target: String,
     },
@@ -433,7 +433,7 @@ impl<D: Driver> Core<D> {
                 | Call::View { .. }
                 | Call::Shot
                 | Call::Wait { .. }
-                | Call::Pin { reading: false, .. }
+                | Call::Pin { upload: false, .. }
                 | Call::Named { .. }
                 | Call::Review { .. }
                 | Call::FillInventory { .. }
@@ -441,8 +441,10 @@ impl<D: Driver> Core<D> {
         let result = match call {
             Call::Resolve { role, name } => self.resolve(&role, &name, &mut audit),
             Call::Pin {
-                snapshot, target, ..
-            } => self.pin(snapshot.as_deref(), &target),
+                snapshot,
+                target,
+                upload,
+            } => self.pin(snapshot.as_deref(), &target, upload),
             Call::Named { targets } => Ok(self.named(&targets)),
             Call::Review {
                 snapshot,
@@ -1987,11 +1989,23 @@ mod tests {
     }
 
     #[test]
+    fn an_upload_cannot_borrow_another_tabs_site() {
+        let mut core = field_snapshot();
+        core.snapshots[0].tab = "t2".into();
+        core.snapshots[0].refs[0].origin = "opaque".into();
+        core.driver.url = "https://shop.example".into();
+        let pin = core.pin(Some("s1"), "e1", true);
+        assert_eq!(pin.unwrap_err().code, "stale_snapshot");
+    }
+
+    #[test]
     fn upload_pin_names_the_receiving_frame_and_expires_with_its_document() {
         let mut core = field_snapshot();
         core.last_shown = Some("s1".into());
         core.snapshots[0].refs[0].origin = "https://files.example".into();
-        let pin = core.pin(None, "e1").unwrap();
+        core.driver.url = "https://shop.example/secret?query".into();
+        let pin = core.pin(None, "e1", true).unwrap();
+        assert_eq!(pin["page"], "https://shop.example");
         assert_eq!(pin["origin"], "https://files.example");
         assert_eq!(pin["snapshot"], "s1");
         core.last_shown = None;

@@ -960,7 +960,7 @@ async fn answer(
             &prepared
         }
         "upload" if caller.gate.is_some() => {
-            let pin = json!({"op":"pin","reading":true,"snapshot":args["snapshot"],"target":args["target"]});
+            let pin = json!({"op":"pin","upload":true,"snapshot":args["snapshot"],"target":args["target"]});
             let (pinned, _) = match super::steps::call(&entry, pin, audit).await {
                 Ok(reply) => reply,
                 Err(failure) => {
@@ -970,12 +970,16 @@ async fn answer(
                     return Err(failure);
                 }
             };
-            if !pinned["snapshot"].is_string() || !pinned["origin"].is_string() {
+            if !pinned["snapshot"].is_string()
+                || !pinned["origin"].is_string()
+                || !pinned["page"].is_string()
+            {
                 return Err(Failure::new(code::stale_snapshot, "observe again".into()));
             }
             prepared = args.clone();
             prepared["snapshot"] = pinned["snapshot"].clone();
             prepared["destination"] = pinned["origin"].clone();
+            prepared["page"] = pinned["page"].clone();
             &prepared
         }
         _ => args,
@@ -1090,7 +1094,7 @@ async fn judged_action(
         },
         "upload" => judged::upload(
             args,
-            judged::site(browsers, entry).await?,
+            sites::site_of(&browsers.origin_as(args["page"].as_str().unwrap_or_default())),
             browsers.origin_as(args["destination"].as_str().unwrap_or_default()),
         ),
         "download_get" => {
