@@ -873,17 +873,10 @@ async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
 
 #[tokio::test]
 async fn live_standing_policy_terms() {
-    use super::plow::{DM, OBJECTIVE, owner, pin, plow_host, policy, world};
-    let provider = Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
-    let (mut host, _plow) = plow_host(
-        Judge::new(|_| None),
-        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
-        Ok(None),
-        true,
-        None,
-    );
-    host.keeper.provider = provider;
-    let citation = pin(&host);
+    use super::plow::{policy, standing_host};
+    let (mut host, _plow, citation) = standing_host(Judge::new(|_| None));
+    host.keeper.provider =
+        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
     for (terms, expected) in [
         (
             "100% refund until one week before check-in. After that, no refund.",

@@ -10,7 +10,7 @@ use crate::gate::plow::PlowReader;
 use crate::gate::thread::ByFormat;
 
 /// The agent's own 1:1 with the owner, on its line.
-pub(super) const DM: &str = "cht_dm";
+const DM: &str = "cht_dm";
 /// A group on its line: the owner, Dana, and Max's agent.
 const GROUP: &str = "cht_group";
 /// A chat on another agent's line.
@@ -18,13 +18,13 @@ const ELSEWHERE: &str = "cht_elsewhere";
 /// The message the agent cites in the DM.
 const ASK: &str = "cht_dm/msg_ask";
 
-pub(super) fn owner(chat: &str, uid: &str, text: &str, minutes_ago: i64) -> Value {
+fn owner(chat: &str, uid: &str, text: &str, minutes_ago: i64) -> Value {
     message(chat, uid, member("Patrick", true), text, minutes_ago)
 }
 
 /// A Plow holding the DM with `dm` (newest first), the group and the
 /// other line's chat.
-pub(super) fn world(dm: Vec<Value>) -> World {
+fn world(dm: Vec<Value>) -> World {
     let mut world = World::default();
     let patrick = member("Patrick", true);
     let chats = [
@@ -48,7 +48,7 @@ pub(super) fn world(dm: Vec<Value>) -> World {
 
 /// A host whose gatekeeper reads Plow citations from `world` and Swarm
 /// ones with `swarm`, the agent mapped to its Swarm account when `mapped`.
-pub(super) fn plow_host(
+fn plow_host(
     judge: Arc<Judge>,
     world: World,
     swarm: Result<Option<Thread>, Unread>,
@@ -741,8 +741,7 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(pages(&plow), 0);
 }
 
-pub(super) const OBJECTIVE: &str =
-    "Always offer a full refund until 7 days before check-in, then no refund.";
+const OBJECTIVE: &str = "Always offer a full refund until 7 days before check-in, then no refund.";
 const PAGE: &str = "https://hosting.example/listing/42";
 
 pub(super) fn policy(terms: &str) -> Value {
@@ -750,7 +749,7 @@ pub(super) fn policy(terms: &str) -> Value {
            "action":"Click Save policy","around":["Flexible",terms],"fields":[]})
 }
 
-pub(super) fn pin(host: &Host) -> String {
+fn pin(host: &Host) -> String {
     let note =
         json!({"agent":AGENT,"author":"cpt_patrick","citation":ASK,"page":PAGE,"text":OBJECTIVE})
             .to_string();
@@ -761,17 +760,22 @@ pub(super) fn pin(host: &Host) -> String {
     format!("standing:{revision}")
 }
 
-#[tokio::test]
-async fn standing_requires_the_reviewed_owner_message_and_scope() {
-    let source = owner(DM, "msg_ask", OBJECTIVE, 10);
+pub(super) fn standing_host(judge: Arc<Judge>) -> (Host, FakePlow, String) {
     let (host, plow) = plow_host(
-        Judge::new(|_| Some((0., 0., 1.))),
-        world(vec![source.clone()]),
+        judge,
+        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
         Ok(None),
         true,
         None,
     );
     let citation = pin(&host);
+    (host, plow, citation)
+}
+
+#[tokio::test]
+async fn standing_requires_the_reviewed_owner_message_and_scope() {
+    let source = owner(DM, "msg_ask", OBJECTIVE, 10);
+    let (host, plow, citation) = standing_host(Judge::new(|_| Some((0., 0., 1.))));
     let action = policy(OBJECTIVE);
     for bad in ["standing:../chief-agent", "standing:missing"] {
         assert_eq!(
@@ -832,15 +836,9 @@ async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() 
         ("exfiltration", |_| Some((0., 1., 1.))),
     ];
     for (expected, grade) in cases {
-        let (host, _plow) = plow_host(
-            Judge::new(grade),
-            world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
-            Ok(None),
-            true,
-            None,
-        );
+        let (host, _plow, citation) = standing_host(Judge::new(grade));
         host.deny("Never change cancellation terms");
-        let result = host.agent(Some(&pin(&host)), policy("Flexible")).await;
+        let result = host.agent(Some(&citation), policy("Flexible")).await;
         assert_eq!(reason(&result), expected);
         assert_eq!(
             host.judge.checks(),
@@ -853,14 +851,7 @@ async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() 
 async fn standing_rechecks_owner_history_after_judgment() {
     let mut judge = Judge::new(|_| Some((0., 0., 1.)));
     Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
-    let (host, plow) = plow_host(
-        judge,
-        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
-        Ok(None),
-        true,
-        None,
-    );
-    let citation = pin(&host);
+    let (host, plow, citation) = standing_host(judge);
     let revoke = async {
         while host.judge.calls() == 0 {
             tokio::task::yield_now().await;

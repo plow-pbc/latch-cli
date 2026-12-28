@@ -813,9 +813,11 @@ impl Run<'_> {
     async fn risky(&mut self, n: usize, literal: &Literal, enter: bool) -> Result<(), Failure> {
         let reviewed = self.review(literal, enter).await?;
         let standing = self.gate.and_then(|g| g.caller.standing());
-        if standing.is_some() && reviewed["isolated_top"] != true {
+        if standing.is_some()
+            && (reviewed["isolated_top"] != true || reviewed["same_origin"] != true)
+        {
             return Err(usage(
-                "A standing decision needs an isolated top-level page.".into(),
+                "A standing decision needs an isolated top-level page and a same-origin submission.".into(),
             ));
         }
         if standing.is_some_and(|s| s.contains(':') == reviewed["payment"].is_null()) {
@@ -823,40 +825,46 @@ impl Run<'_> {
                 "A delegated citation requires a matching payment form.".into(),
             ));
         }
-        if !self.model.is_on() {
-            return Err(model_unavailable(&self.model, "a click or Enter"));
-        }
         let what = action_line(&reviewed, enter, literal.op == Op::Type);
-        let lines = strings(&reviewed["lines"]);
-        let judged = self
-            .model
-            .risky(
-                reviewed["title"].as_str().unwrap_or_default(),
-                &what,
-                &lines,
-            )
-            .await;
-        record_model(&self.model, self.audit);
-        let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
-        if standing.is_none() && p < RISKY_P {
-            let guard = Guard {
-                fingerprint: fingerprint(&reviewed, false),
-                context: None,
-                enter,
-                form: false,
-            };
-            return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
-                Err(failure) if failure.code == "context_changed" => Err(stopped(
-                    code::stale_snapshot,
-                    format!(
-                        "{what} was judged on a page that changed while latch judged it; nothing was sent. Look at the page again"
-                    ),
-                )),
-                acted => acted,
-            };
-        }
+        // Standing clicks always pause. Only the masked confirmation goes to judgment.
+        let risk = if standing.is_some() {
+            None
+        } else {
+            if !self.model.is_on() {
+                return Err(model_unavailable(&self.model, "a click or Enter"));
+            }
+            let lines = strings(&reviewed["lines"]);
+            let judged = self
+                .model
+                .risky(
+                    reviewed["title"].as_str().unwrap_or_default(),
+                    &what,
+                    &lines,
+                )
+                .await;
+            record_model(&self.model, self.audit);
+            let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+            if p < RISKY_P {
+                let guard = Guard {
+                    fingerprint: fingerprint(&reviewed, false),
+                    context: None,
+                    enter,
+                    form: false,
+                };
+                return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
+                    Err(failure) if failure.code == "context_changed" => Err(stopped(
+                        code::stale_snapshot,
+                        format!(
+                            "{what} was judged on a page that changed while latch judged it; nothing was sent. Look at the page again"
+                        ),
+                    )),
+                    acted => acted,
+                };
+            }
+            Some(model::round(p))
+        };
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
-                                "risk_p": model::round(p), "dispatch": "refused"});
+                                "risk_p": risk, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
             record[key] = value.clone();
         }
@@ -867,15 +875,19 @@ impl Run<'_> {
         let id = self.issue(kind, &reviewed);
         record["confirmation"] = json!(id);
         self.records.push(record);
-        let mut failure = Failure::new(
-            code::confirm_needed,
+        let message = if standing.is_some() {
+            format!(
+                "{what} needs confirmation. Nothing was sent. Repeat the original --intent with `latch browser do --confirm {id}` and no other steps."
+            )
+        } else {
             format!(
                 "{what} looks like it can't be undone; nothing was sent. If it is what the task needs, confirm it with `latch browser do --confirm {id}`"
-            ),
-        );
+            )
+        };
+        let mut failure = Failure::new(code::confirm_needed, message);
         let mut shown = reviewed_json(&id, &reviewed);
         shown["op"] = json!(literal.op);
-        shown["risk_p"] = json!(model::round(p));
+        shown["risk_p"] = json!(risk);
         failure.details = json!({"confirmation": shown});
         Err(failure)
     }
@@ -978,13 +990,13 @@ impl Run<'_> {
         if reviewed["document"] != issued["document"] || reviewed["uid"] != issued["uid"] {
             return Err(stale("is for an element no longer on the page"));
         }
-        let print = fingerprint(&issued, true);
-        let context = standing.map(|_| fingerprint(&issued, false));
-        if fingerprint(&reviewed, true) != print
-            || context
-                .as_ref()
-                .is_some_and(|hash| hash != &fingerprint(&reviewed, false))
-        {
+        let guard = Guard {
+            fingerprint: fingerprint(&issued, true),
+            context: standing.map(|_| crate::browser::core::standing_context(&issued)),
+            enter,
+            form: true,
+        };
+        if !guard.matches(&reviewed) {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
@@ -995,12 +1007,6 @@ impl Run<'_> {
             self.judge_confirmed(gate, n, id, &literal, &issued).await?;
         }
         // What was confirmed is what is sent: a change since sends nothing.
-        let guard = Guard {
-            fingerprint: print,
-            context,
-            enter,
-            form: true,
-        };
         let sent = self
             .dispatch(n, &literal, None, Some(id), Some(guard))
             .await;
@@ -1715,6 +1721,12 @@ mod tests {
     fn a_confirmation_is_bound_to_the_element_and_the_values_it_submits() {
         let reviewed = json!({"document": "f/1", "uid": 4, "title": "Checkout", "values_print": "v1",
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
+        let mut relabeled = reviewed.clone();
+        relabeled["values"] = json!(["Refund until tomorrow"]);
+        assert_ne!(
+            crate::browser::core::standing_context(&reviewed),
+            crate::browser::core::standing_context(&relabeled)
+        );
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
         repriced["title"] = json!("Other");

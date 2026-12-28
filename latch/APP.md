@@ -262,7 +262,7 @@ updated with `latch update` there.
 Run ordinary `latch exec`, `latch file`, `latch browser` and `latch google` commands on the
 host's state folder. A saved host resolves locally, even while Plow is
 unreachable; explicitly naming this machine with `--host` also resolves
-locally. The CLI connects to `<state-dir>/serve-v4.sock`, inside the private
+locally. The CLI connects to `<state-dir>/serve-v5.sock`, inside the private
 state folder, mode 0600. It never dials its own iroh key.
 
 The socket accepts the same length-prefixed `Request` and `Response`

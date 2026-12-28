@@ -340,6 +340,29 @@ impl Host {
             .unwrap()
     }
 
+    async fn framed_element(&self, caller: Caller<'_>, id: &str, name: &str) -> (Value, Value) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let page = self
+                    .run(caller, "observe", id, json!({}), None)
+                    .await
+                    .0
+                    .unwrap();
+                if let Some(field) = page["elements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|e| e["name"] == name && e["frame"].is_string())
+                {
+                    return (page.clone(), field.clone());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
     async fn run(
         &self,
         caller: Caller<'_>,
@@ -403,7 +426,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         b"<button>Foreign</button>".to_vec(),
     )]);
     let html = format!(
-        r#"<form method="post">Refundable until one week before arrival<button>Save</button></form>
+        r#"<form method="post">Refundable until one week before arrival<button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
     let port = super::serve(vec![("/review".into(), html.into_bytes())]);
@@ -437,28 +460,16 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
 
     let cite = format!("standing:{revision}");
     let caller = host.agent_citing(Some(&cite));
-    let foreign = tokio::time::timeout(Duration::from_secs(10), async {
-        loop {
-            let page = host.look("observe", id, json!({})).await;
-            if page["elements"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|e| e["name"] == "Foreign" && e["frame"].is_string())
-            {
-                break find(&page, "button", "Foreign");
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let blocked = host
-        .run(caller, "do", id, act(&format!("click {foreign}")), None)
-        .await
-        .0
-        .unwrap_err();
-    assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
+    let (page, _) = host.framed_element(CALLER.into(), id, "Foreign").await;
+    for name in ["Foreign", "Redirect"] {
+        let target = find(&page, "button", name);
+        let blocked = host
+            .run(caller, "do", id, act(&format!("click {target}")), None)
+            .await
+            .0
+            .unwrap_err();
+        assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
+    }
     for use_original in [false, true] {
         let page = host.look("observe", id, json!({})).await;
         let save = find(&page, "button", "Save");
@@ -468,6 +479,8 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             .0
             .unwrap_err();
         assert_eq!(paused.code, "confirm_needed", "{paused:?}");
+        assert!(paused.message.contains("--intent"));
+        assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
         assert!(paused.details["stop"]["confirmation"]["id"].is_string());
         assert_eq!(judge.judged(), 0);
         let args = json!({"request":if use_original {"r123456789abc"} else {"r123456789abd"},"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
@@ -1699,19 +1712,10 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
     host.agent("goto", &id, frames, None).await.0.unwrap();
     // The provider's frames load after the page: observe until the card's
     // number field shows in its frame.
-    let (hosted, number) = 'loaded: {
-        for _ in 0..40 {
-            let hosted = host.agent("observe", &id, json!({}), None).await.0.unwrap();
-            let fields = hosted["elements"].as_array().into_iter().flatten();
-            let framed = |e: &&Value| e["name"] == "Card number" && e["frame"].is_string();
-            if let Some(field) = fields.clone().find(framed) {
-                let number = json!([["number", [field["ref"]]]]);
-                break 'loaded (hosted.clone(), number);
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        panic!("the provider's card number frame never loaded");
-    };
+    let (hosted, field) = host
+        .framed_element(host.agent_citing(Some(fake::CITED)), &id, "Card number")
+        .await;
+    let number = json!([["number", [field["ref"]]]]);
     let (framed, _) = fill(&card, &hosted, number.clone()).await;
     assert_eq!(framed.unwrap_err().code, "origin_mismatch");
     assert_eq!(judge.judged(), asked + 1);

@@ -797,7 +797,19 @@
   // attributes and its submitter's overrides, against the document's base
   // and address. Read without running any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
+  const sameOrigin = (form, by) => {
+    if (!form) return true;
+    const [override] = attrs(by, ['formaction']);
+    const action = override ?? attrs(form, ['action'])[0];
+    try {
+      const url = new URL(action || location.href, document.baseURI);
+      return url.protocol === location.protocol && url.origin === location.origin;
+    } catch {
+      return false;
+    }
+  };
   const sent = (controls, form, by, el) => ({
+    sameOrigin: sameOrigin(form, by),
     form: form && uid(form),
     by: controls.indexOf(by),
     to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),

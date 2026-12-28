@@ -256,6 +256,7 @@ impl<D: Driver> Core<D> {
             {
                 reviewed["payment"] = payment;
             }
+            reviewed["same_origin"] = read["sent"]["sameOrigin"].clone();
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
                 json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
@@ -683,6 +684,12 @@ fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
         json!({"payee":text(payee,"payee")?, "purpose":text(purpose,"purpose")?,
         "usd_cents":number(cents,"usd_cents")?, "payments":number(count,"payments")?}),
     )
+}
+
+/// The terms include visible labels, even when their submitted values are unchanged.
+pub fn standing_context(reviewed: &Value) -> String {
+    let shown = json!([fingerprint(reviewed, false), reviewed["values"]]);
+    to_hex(&Sha256::digest(shown.to_string().as_bytes()))
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
