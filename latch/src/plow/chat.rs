@@ -290,10 +290,14 @@ impl<'a> Read<'a> {
                 // An owner's stop may have come while older pages were read.
                 if asked > 1 || further {
                     let page = self.within(self.plow.messages(chat_uid, None)).await?;
-                    let Some(at) = page.data.iter().position(|m| m.uid == newest) else {
+                    if !page.data.iter().any(|m| m.uid == newest) {
                         return Ok(History::PageLimit);
-                    };
-                    read.extend(page.data.into_iter().take(at).rev());
+                    }
+                    // One delivered late can sort among those already read.
+                    let later = page.data.into_iter().take_while(|m| m.uid != message_uid);
+                    let later: Vec<Message> = later.collect();
+                    read.retain(|m| !later.iter().any(|again| again.uid == m.uid));
+                    read.extend(later.into_iter().rev());
                 }
                 return Ok(History::Found {
                     earlier,
