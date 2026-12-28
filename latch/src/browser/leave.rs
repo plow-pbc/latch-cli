@@ -2,6 +2,10 @@
 
 use tokio::sync::oneshot;
 
+pub(super) fn owned_tab<T: PartialEq>(original: Option<&T>, current: Option<T>) -> Option<&T> {
+    original.filter(|tab| Some(*tab) == current.as_ref())
+}
+
 pub(super) fn leave_button<'a, T>(title: &str, buttons: &'a [(String, T)]) -> Option<&'a T> {
     let [(a, first), (b, second)] = buttons else {
         return None;
@@ -64,6 +68,15 @@ impl Recovery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_requires_the_original_tab() {
+        assert_eq!(owned_tab(Some(&1), Some(1)), Some(&1));
+        assert_eq!(owned_tab(Some(&1), Some(2)), None);
+        assert_eq!(owned_tab(Some(&1), None), None);
+        assert_eq!(owned_tab(None, Some(1)), None);
+        assert_eq!(owned_tab::<i32>(None, None), None);
+    }
 
     #[tokio::test]
     async fn only_a_confirmed_close_can_leave_a_sheet_to_retry() {

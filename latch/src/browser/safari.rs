@@ -88,7 +88,6 @@ unsafe extern "C" {
     fn AXUIElementPerformAction(e: CFTypeRef, action: CFStringRef) -> i32;
     fn AXUIElementCopyElementAtPosition(app: CFTypeRef, x: f32, y: f32, e: *mut CFTypeRef) -> i32;
     fn AXValueGetValue(value: CFTypeRef, kind: u32, out: *mut c_void) -> u8;
-    fn CFEqual(a: CFTypeRef, b: CFTypeRef) -> u8;
     fn CGEventCreateKeyboardEvent(s: *const c_void, key: u16, down: bool) -> CFTypeRef;
     fn CGEventKeyboardSetUnicodeString(event: CFTypeRef, length: usize, text: *const u16);
     fn CGEventSetFlags(event: CFTypeRef, flags: u64);
@@ -147,7 +146,7 @@ impl Safari {
         let started = Instant::now();
         let ax = loop {
             let mut windows = ax_children(&app, "AXWindows").into_iter();
-            match windows.find(|w| !before.iter().any(|b| same(b, w))) {
+            match windows.find(|w| !before.contains(w)) {
                 Some(new) => break new,
                 None if started.elapsed() > EVENT => {
                     // Never leave the owner a window no session holds.
@@ -465,7 +464,7 @@ impl Driver for Safari {
     fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
         let (element, area) = self.element_at(x, y)?;
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
-            .take_while(|at| !same(at, &area))
+            .take_while(|at| at != &area)
             .chain([area.clone()])
             .map_while(|at| ax_lines(&at, &element))
             .last()
@@ -499,10 +498,7 @@ impl Driver for Safari {
         let deadline = Instant::now() + EVENT;
         let window = self.window;
         let owned = &self.ax;
-        let Some(tab) = self
-            .original_tab
-            .as_ref()
-            .filter(|tab| single_tab(owned).is_some_and(|current| same(tab, &current)))
+        let Some(tab) = super::leave::owned_tab(self.original_tab.as_ref(), single_tab(owned))
         else {
             return json!({"closed":false, "forced":false});
         };
@@ -543,7 +539,7 @@ impl Safari {
         };
         let window =
             ax_attribute(&app, "AXFocusedWindow").ok_or_else(|| stopped("no focused window"))?;
-        if !same(&window, &self.ax) {
+        if window != self.ax {
             return Err(stopped("another window has focus"));
         }
         let page = find_web_area(&self.ax).ok_or_else(|| stopped("couldn't find the page"))?;
@@ -649,11 +645,6 @@ fn post(pid: i32, event: CFTypeRef) {
     }
 }
 
-fn same(a: &CFType, b: &CFType) -> bool {
-    // SAFETY: both are live CF objects.
-    unsafe { CFEqual(a.as_CFTypeRef(), b.as_CFTypeRef()) != 0 }
-}
-
 fn cf(name: &'static str) -> CFString {
     CFString::from_static_string(name)
 }
@@ -728,7 +719,7 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
             return Some(lines);
         };
         let role = ax_text(&at, "AXRole").unwrap_or_default();
-        if same(&at, target) {
+        if &at == target {
             lines.push(TARGET.into());
         }
         if FIELDS.contains(&role.as_str()) {
@@ -762,7 +753,7 @@ fn web_area(element: &CFType) -> Option<bool> {
 /// frame's: the page can steer input only within its own document.
 fn in_page(element: &CFType, page: &CFType) -> bool {
     let up = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"));
-    nearest_page_is_session(up.map(|at| (web_area(&at), same(&at, page))))
+    nearest_page_is_session(up.map(|at| (web_area(&at), &at == page)))
 }
 
 /// Walking up from an element, each step a page (`None`: unknown) and
@@ -806,7 +797,7 @@ pub(super) async fn track(
             },
             |(window, tab)| {
                 let sheet = native_sheet(window)?;
-                same(tab, &single_tab(window)?).then_some(sheet)
+                super::leave::owned_tab(Some(tab), single_tab(window)).map(|_| sheet)
             },
             |(window, tab), sheet| {
                 press_leave(window, tab, Some(sheet));
@@ -848,7 +839,7 @@ fn press_leave(window: &CFType, tab: &CFType, previous: Option<&CFType>) -> bool
     let Some(sheet) = native_sheet(window) else {
         return false;
     };
-    if previous.is_some_and(|old| !same(old, &sheet)) {
+    if previous.is_some_and(|old| old != &sheet) {
         return false;
     }
     let children = ax_children(&sheet, "AXChildren");
@@ -867,7 +858,7 @@ fn press_leave(window: &CFType, tab: &CFType, previous: Option<&CFType>) -> bool
     else {
         return false;
     };
-    single_tab(window).is_some_and(|current| same(tab, &current)) && ax_press(button) == 0
+    super::leave::owned_tab(Some(tab), single_tab(window)).is_some() && ax_press(button) == 0
 }
 
 fn ax_press(element: &CFType) -> i32 {

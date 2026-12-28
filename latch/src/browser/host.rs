@@ -725,15 +725,13 @@ impl Browsers {
 }
 
 async fn close_runtime(runtime: &Runtime, _lease: Option<&mut InUse>) -> Result<(), Failure> {
-    match tokio::time::timeout(CLOSING, runtime.close()).await {
-        Ok(Ok(_)) =>
-        {
-            #[cfg(target_os = "macos")]
-            if let Some(ended) = _lease.and_then(|lease| lease.safari.take()) {
-                let _ = ended.send(());
-            }
+    if let Ok(Ok(_)) = tokio::time::timeout(CLOSING, runtime.close()).await {
+        #[cfg(target_os = "macos")]
+        if let Some(ended) = _lease.and_then(|lease| lease.safari.take()) {
+            let _ = ended.send(());
         }
-        _ => runtime.stop().await,
+    } else {
+        runtime.stop().await;
     }
     runtime.release_tab().await
 }
