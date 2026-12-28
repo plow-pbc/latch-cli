@@ -254,6 +254,21 @@
         return { rect, x: lx, y: ly, reaches: true };
       }
     }
+    // A layer may cover the centre but leave part of the control exposed.
+    // Only use a point whose nearest interactive element is this control.
+    for (const line of el.getClientRects()) {
+      const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
+      const top = Math.max(0, line.top), bottom = Math.min(innerHeight, line.bottom);
+      if (left >= right || top >= bottom) continue;
+      const dx = Math.min(4, (right - left) / 2), dy = Math.min(4, (bottom - top) / 2);
+      for (const px of [left + dx, right - dx, (left + right) / 2]) {
+        for (const py of [top + dy, bottom - dy, (top + bottom) / 2]) {
+          if (document.elementFromPoint(px, py)?.closest(INTERACTIVE) === el) {
+            return { rect, x: px, y: py, reaches: true };
+          }
+        }
+      }
+    }
     return { rect, x, y, reaches: false };
   };
 

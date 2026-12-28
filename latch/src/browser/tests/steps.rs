@@ -1348,6 +1348,9 @@ async fn a_container_drawn_over_its_target_still_covers_it(engine: &str) {
     let picked = h.short(&[&format!("click {card}")]).await.unwrap();
     assert_eq!(picked["status"], "dispatched", "{picked}");
     assert!(h.text().await.contains("card picked"));
+    let partial = find(&page, "button", "Choose");
+    h.short(&[&format!("click {partial}")]).await.unwrap();
+    assert!(h.text().await.contains("partial picked"));
     h.close().await;
 }
 

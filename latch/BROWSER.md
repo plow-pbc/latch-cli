@@ -359,7 +359,9 @@ scroll can move the page under it (a header that sticks once the page
 scrolls): one already in view is clicked where it is, one a click would not
 reach at the nearest edge (in a frame, also under the page around the frame)
 is centred, and one a scroll brought into view is found again once the page
-has moved. A target that is hidden, disabled, covered or still moving is
+has moved. If the centre is covered, latch also checks for exposed points
+near the edges that hit the same control. A target that is hidden, disabled,
+covered or still moving is
 refused with `covered_target`; a covered one's `covered_by` names what a
 click would land on instead (its role and name, or a frame's site), and
 one under a layer of the page around its frame says so. A click that lands
@@ -654,7 +656,9 @@ matching sha256 (Safari has no screenshot). In Safari, whose page can reach
 latch's reader, the target's name and the lines reviewed and bound are the
 ones macOS Accessibility shows at the action's point and around it, which no
 page script can change: the largest part of the page around the target that
-shows at most 60 lines. A total there that the page reprices makes the
+shows at most 60 lines. If the target itself exceeds the text or traversal
+budget, latch reviews the first lines and marks the omission. A change to a
+reviewed total makes the
 confirmation `confirm_stale`. The agent confirms
 with `do --confirm C [STEP…]`, and only so: a click sent any other way,
 `act click` on the same ref included, is judged again and stops with a new

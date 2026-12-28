@@ -446,14 +446,11 @@ impl Driver for Safari {
     /// reads them.
     fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
         let (element, area) = self.element_at(x, y)?;
-        let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
-            .take_while(|at| !same(at, &area))
-            .chain([area.clone()])
-            .map_while(|at| ax_lines(&at, &element))
-            .last()
-            .ok_or_else(|| {
-                failed("the element at that point shows too much text to review".into())
-            })?;
+        let regions =
+            std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
+                .take_while(|at| !same(at, &area))
+                .chain([area.clone()]);
+        let lines = witness_lines(regions.map(|at| ax_lines(&at, &element)));
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
@@ -673,17 +670,35 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
         .map(|text| text.to_string())
 }
 
+/// Keep the largest complete region. Only the target itself can use a
+/// partial reading: a parent's prefix might not even contain the target.
+fn witness_lines(regions: impl Iterator<Item = Result<Vec<String>, Vec<String>>>) -> Vec<String> {
+    let mut lines = Vec::new();
+    for (depth, region) in regions.enumerate() {
+        match region {
+            Ok(complete) => lines = complete,
+            Err(mut prefix) if depth == 0 => {
+                prefix.truncate(WITNESS_LINES);
+                prefix.push("… (additional content omitted)".into());
+                return prefix;
+            }
+            Err(_) => break,
+        }
+    }
+    lines
+}
+
 /// The text `element` shows, in reading order, one line per static text
 /// or image description, never what a field holds, with `TARGET` where
-/// `target` is; `None` when it shows more than `WITNESS_LINES` or holds
+/// `target` is; `Err(prefix)` when it shows more than `WITNESS_LINES` or holds
 /// more than `WITNESS_NODES` elements.
-fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
+fn ax_lines(element: &CFType, target: &CFType) -> Result<Vec<String>, Vec<String>> {
     let mut lines = Vec::new();
     let mut shown_lines = 0;
     let mut stack = vec![element.clone()];
     for _ in 0..WITNESS_NODES {
         let Some(at) = stack.pop() else {
-            return Some(lines);
+            return Ok(lines);
         };
         let role = ax_text(&at, "AXRole").unwrap_or_default();
         if same(&at, target) {
@@ -700,15 +715,19 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
         if let Some(text) = shown
             && !text.trim().is_empty()
         {
+            if shown_lines == WITNESS_LINES {
+                return Err(lines);
+            }
             lines.push(text.trim().to_string());
             shown_lines += 1;
-            if shown_lines > WITNESS_LINES {
-                return None;
-            }
         }
         stack.extend(ax_children(&at, "AXChildren").into_iter().rev());
     }
-    stack.is_empty().then_some(lines)
+    if stack.is_empty() {
+        Ok(lines)
+    } else {
+        Err(lines)
+    }
 }
 
 /// Whether `element` is a page, or `None` when its role can't be read.
@@ -828,6 +847,22 @@ fn locked(session: &CFDictionary<CFString, CFType>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_oversized_target_uses_a_partial_review() {
+        let mut large = vec![TARGET.to_string()];
+        large.extend((0..WITNESS_LINES).map(|n| n.to_string()));
+        let lines = witness_lines([Err(large.clone())].into_iter());
+        assert_eq!(lines[0], TARGET);
+        assert!(lines.last().unwrap().contains("omitted"));
+        assert!(lines.len() <= WITNESS_LINES + 1);
+
+        let small = vec![TARGET.to_string(), "Choose".into()];
+        assert_eq!(
+            witness_lines([Ok(small.clone()), Err(large)].into_iter()),
+            small
+        );
+    }
 
     #[test]
     fn actions_are_paced_like_a_persons_and_capped_per_session() {
