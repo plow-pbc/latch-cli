@@ -24,7 +24,6 @@ pub type Decide = fn(&Value) -> Option<[f64; 3]>;
 /// decision route answers.
 #[derive(Clone, Default)]
 pub struct World {
-    pub commitments: HashMap<String, Value>,
     /// A path answered with HTTP 500.
     pub broken: Option<String>,
     /// A path answered with HTTP 403.
@@ -134,11 +133,6 @@ impl World {
             .and_then(|key| self.callers.get(key))
         {
             return (200, identity.clone());
-        }
-        if method == "POST" && path == "/v1/latch/commitments" {
-            let record: Value = serde_json::from_slice(body).unwrap();
-            let key = record["approval"].as_str().unwrap().to_owned();
-            return (200, json!(self.commitments.insert(key, record).is_none()));
         }
         if method == "GET" && path == "/v1/connectors" {
             let accounts: Vec<Value> = self

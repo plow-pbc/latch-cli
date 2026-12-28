@@ -317,11 +317,8 @@ For an owner-pinned standing decision on a managed browser, use
 `--intent standing:REVISION` with one literal click. Check the returned
 confirmation and repeat the citation with `do --confirm ID` alone. The
 host checks the actual terms, including cancellation deadlines and refunds.
-For a delegated payment, use `standing:REVISION:ROOM/EVENT` on both calls.
-The event must be the configured chief's own approval of the exact payee,
-purpose, amount and finite payment count. The entire schedule consumes the
-approval once across hosts. Stop on refusal or an unknown outcome. Never
-retry a payment with a different citation to get past the gate.
+Do not use standing decisions for payments. Stop on refusal or an unknown
+outcome.
 
 A later "stop" counts in the cited chat and the relay thread, if any. It
 has no effect on a call you don't cite, a citation of another chat, a

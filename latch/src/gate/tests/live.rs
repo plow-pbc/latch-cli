@@ -903,16 +903,3 @@ async fn live_standing_policy_terms() {
         assert_eq!(reason(&result), expected);
     }
 }
-
-#[tokio::test]
-async fn live_standing_delegation() {
-    let (mut host, _plow, citation, action) = plow::delegated("@chief:test", 5, 10000);
-    host.keeper.provider =
-        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
-    let result = host.agent(Some(&citation), action).await;
-    println!(
-        "LIVE delegated schedule {} {}",
-        result.gate["verdict"], result.gate["p"]
-    );
-    assert_eq!(reason(&result), "allow");
-}

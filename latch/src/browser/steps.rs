@@ -75,70 +75,11 @@ pub struct Confirmation {
 
 #[derive(Clone)]
 enum Confirms {
-    Click,
     Standing(String),
+    Click,
     /// Keys that activate: `press` Enter or Space, or `type` text with a
     /// line break; the op and its text as written.
     Keys(Op, String),
-}
-
-/// A new confirmation, bound to what `reviewed` shows.
-fn issue(entry: &Entry, kind: Confirms, reviewed: &Value) -> String {
-    let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
-    let confirmation = Confirmation {
-        id: id.clone(),
-        kind,
-        reviewed: reviewed.clone(),
-        used: false,
-    };
-    entry
-        .confirmations
-        .lock()
-        .expect("confirmations lock")
-        .push(confirmation);
-    id
-}
-
-pub(super) async fn prepare_standing(
-    entry: &Entry,
-    plan: &Plan,
-    citation: &str,
-    audit: &mut Map<String, Value>,
-) -> Failure {
-    let [
-        Step {
-            literal: Some(literal),
-            check: None,
-            ..
-        },
-    ] = plan.steps.as_slice()
-    else {
-        return usage("a standing decision needs a single click".into());
-    };
-    if literal.op != Op::Click || entry.runtime.ready["engine"] == "safari" {
-        return usage(
-            "a standing decision needs a single click with an isolated form reader".into(),
-        );
-    }
-    let _serial = entry.serial.lock().await;
-    let request = json!({"op":"review","snapshot":literal.snapshot,"target":literal.target,"enter":false,"fields":true});
-    let reviewed = match call(entry, request, audit).await {
-        Ok((reviewed, _)) => reviewed,
-        Err(failure) => return failure,
-    };
-    let payment = !reviewed["payment"].is_null();
-    if citation.contains(':') != payment {
-        return usage("the form does not match the standing decision type".into());
-    }
-    let id = issue(entry, Confirms::Standing(citation.into()), &reviewed);
-    let mut failure = Failure::new(
-        code::confirm_needed,
-        format!(
-            "Review the action and confirm with --confirm {id} and the same standing citation. Nothing was sent."
-        ),
-    );
-    failure.details = json!({"confirmation":reviewed_json(&id,&reviewed)});
-    failure
 }
 
 /// Waits until `deadline` for `condition`, checking it a few times a
@@ -332,6 +273,27 @@ pub async fn run(
     plan.validate().map_err(usage)?;
     plan.resolve_facts();
     let confirm = args["confirm"].as_str().map(str::to_string);
+    if gate.is_some_and(|g| g.caller.standing().is_some()) {
+        match (confirm.as_ref(), plan.steps.as_slice()) {
+            (Some(_), []) => (),
+            (
+                None,
+                [
+                    Step {
+                        literal: Some(click),
+                        check: None,
+                        ..
+                    },
+                ],
+            ) if click.op == Op::Click => (),
+            _ => {
+                return Err(usage(
+                    "Use one literal click or its confirmation alone with a standing decision."
+                        .into(),
+                ));
+            }
+        }
+    }
     if plan.steps.is_empty() && confirm.is_none() {
         return Err(usage("a plan needs a step".into()));
     }
@@ -850,6 +812,12 @@ impl Run<'_> {
     /// confirmation in its place.
     async fn risky(&mut self, n: usize, literal: &Literal, enter: bool) -> Result<(), Failure> {
         let reviewed = self.review(literal, enter).await?;
+        let standing = self.gate.and_then(|g| g.caller.standing());
+        if standing.is_some() && reviewed["isolated_top"] != true {
+            return Err(usage(
+                "A standing decision needs an isolated top-level page.".into(),
+            ));
+        }
         if !self.model.is_on() {
             return Err(model_unavailable(&self.model, "a click or Enter"));
         }
@@ -865,7 +833,7 @@ impl Run<'_> {
             .await;
         record_model(&self.model, self.audit);
         let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
-        if p < RISKY_P {
+        if standing.is_none() && p < RISKY_P {
             let guard = Guard {
                 fingerprint: fingerprint(&reviewed, false),
                 context: None,
@@ -888,10 +856,10 @@ impl Run<'_> {
             record[key] = value.clone();
         }
         let kind = match literal.op {
-            Op::Click => Confirms::Click,
+            Op::Click => standing.map_or(Confirms::Click, |s| Confirms::Standing(s.into())),
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
-        let id = issue(self.entry, kind, &reviewed);
+        let id = self.issue(kind, &reviewed);
         record["confirmation"] = json!(id);
         self.records.push(record);
         let mut failure = Failure::new(
@@ -919,6 +887,23 @@ impl Run<'_> {
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
         self.model_read(json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
                    "fields": true})).await
+    }
+
+    /// A new confirmation, bound to what `reviewed` shows.
+    fn issue(&mut self, kind: Confirms, reviewed: &Value) -> String {
+        let id = format!("c{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff);
+        let confirmation = Confirmation {
+            id: id.clone(),
+            kind,
+            reviewed: reviewed.clone(),
+            used: false,
+        };
+        self.entry
+            .confirmations
+            .lock()
+            .expect("confirmations lock")
+            .push(confirmation);
+        id
     }
 
     /// Carries out confirmation `id`: once, on the element and context it
@@ -1042,12 +1027,7 @@ impl Run<'_> {
             Some(text) => what.push_str(&format!(", typing {text:?}")),
             None => {}
         }
-        let action = judged::confirmed_step(
-            self.browsers,
-            what,
-            reviewed,
-            gate.caller.standing().is_some(),
-        );
+        let action = judged::confirmed_step(self.browsers, what, reviewed);
         let filled = self.entry.filled();
         let judged = judged::judge(Some(gate), action, &filled, self.audit).await;
         if judged.is_err() {

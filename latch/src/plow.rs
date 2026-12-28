@@ -322,15 +322,6 @@ impl Plow {
         Plow::new(&config.api_url, &token)
     }
 
-    pub(crate) async fn reserve(
-        &self,
-        commitment: &impl serde::Serialize,
-    ) -> Result<bool, Failure> {
-        let url = format!("{}/v1/latch/commitments", self.api_url);
-        let response = self.send(self.http.post(url).json(commitment)).await?;
-        response.json().await.map_err(|_| bad_answer())
-    }
-
     /// Registers this peer, or refreshes it if it already is (§5.1).
     pub async fn register(&self, registration: &Registration) -> Result<Peer, Failure> {
         let url = format!("{}/v1/latch/peers", self.api_url);

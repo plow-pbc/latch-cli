@@ -84,8 +84,6 @@ pub(super) enum Action {
     /// it acts in, and the whole text of the fields it submits, so what was
     /// typed is judged with the click that sends it.
     ConfirmedStep {
-        #[serde(skip_serializing_if = "Value::is_null")]
-        payment: Value,
         page: Page,
         action: String,
         #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -174,7 +172,7 @@ pub(super) fn safari_refused(audit: &Map<String, Value>) -> bool {
 /// origin.
 fn audited(mut value: Value) -> Value {
     let action = value.as_object_mut().expect("an action is an object");
-    for words in ["steps", "facts", "around", "fields", "payment"] {
+    for words in ["steps", "facts", "around", "fields"] {
         action.remove(words);
     }
     if action["kind"] == "confirmed_step" {
@@ -205,11 +203,7 @@ pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
     let mut shown = serde_json::to_value(action).expect("an action serializes");
     // The gate checks this host-generated discriminator even if a secret overlaps it.
     let kind = shown["kind"].take();
-    let payment = shown.get("payment").cloned();
     super::shown::mask_filled(&mut shown, filled);
-    if payment.as_ref() != shown.get("payment") {
-        shown["payment"] = Value::Null;
-    }
     shown["kind"] = kind;
     shown
 }
@@ -254,12 +248,7 @@ pub(super) async fn page(browsers: &Browsers, entry: &Entry) -> Result<Page, Fai
 
 /// `action` on the context `reviewed` (`Core::review`): its page, the
 /// lines around it and the fields it submits.
-pub(super) fn confirmed_step(
-    browsers: &Browsers,
-    action: String,
-    reviewed: &Value,
-    standing: bool,
-) -> Action {
+pub(super) fn confirmed_step(browsers: &Browsers, action: String, reviewed: &Value) -> Action {
     let strings = |key: &str| {
         reviewed[key]
             .as_array()
@@ -269,11 +258,6 @@ pub(super) fn confirmed_step(
             .collect()
     };
     Action::ConfirmedStep {
-        payment: if standing {
-            reviewed["payment"].clone()
-        } else {
-            Value::Null
-        },
         page: Page {
             url: url_as(browsers, reviewed["url"].as_str().unwrap_or_default()),
             title: reviewed["title"].as_str().unwrap_or_default().to_string(),
@@ -773,7 +757,6 @@ mod tests {
     #[test]
     fn cited_browser_masking_preserves_the_host_action_kind() {
         let action = Action::ConfirmedStep {
-            payment: Value::Null,
             page: Page {
                 url: "https://shop.example".into(),
                 title: "step".into(),

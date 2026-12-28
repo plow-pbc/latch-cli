@@ -398,8 +398,15 @@ fn two_clicks(link: &str) -> Value {
 
 async fn standing_click_needs_the_same_citation(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
-    let html=br#"<form method="post">Refundable until one week before arrival<button>Save</button></form>"#;
-    let port = super::serve(vec![("/review".into(), html.to_vec())]);
+    let other = super::serve(vec![(
+        "/frame".into(),
+        b"<button>Foreign</button>".to_vec(),
+    )]);
+    let html = format!(
+        r#"<form method="post">Refundable until one week before arrival<button>Save</button></form>
+        <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
+    );
+    let port = super::serve(vec![("/review".into(), html.into_bytes())]);
     let site = format!("http://127.0.0.1:{port}");
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
@@ -427,18 +434,43 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         .0
         .unwrap();
     let id = page["session"].as_str().unwrap();
-    let save = find(&page, "button", "Save");
+
     let cite = format!("standing:{revision}");
     let caller = host.agent_citing(Some(&cite));
+    let foreign = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let page = host.look("observe", id, json!({})).await;
+            if page["elements"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|e| e["name"] == "Foreign" && e["frame"].is_string())
+            {
+                break find(&page, "button", "Foreign");
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let blocked = host
+        .run(caller, "do", id, act(&format!("click {foreign}")), None)
+        .await
+        .0
+        .unwrap_err();
+    assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
     for use_original in [false, true] {
+        let page = host.look("observe", id, json!({})).await;
+        let save = find(&page, "button", "Save");
         let paused = host
             .run(caller, "do", id, act(&format!("click {save}")), None)
             .await
             .0
             .unwrap_err();
         assert_eq!(paused.code, "confirm_needed", "{paused:?}");
+        assert!(paused.details["stop"]["confirmation"]["id"].is_string());
         assert_eq!(judge.judged(), 0);
-        let args = json!({"request":if use_original {"r123456789abc"} else {"r123456789abd"},"plan":{"steps":[]},"confirm":paused.details["confirmation"]["id"]});
+        let args = json!({"request":if use_original {"r123456789abc"} else {"r123456789abd"},"plan":{"steps":[]},"confirm":paused.details["stop"]["confirmation"]["id"]});
         let (result, audit) = host
             .run(
                 if use_original {
