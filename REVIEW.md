@@ -25,10 +25,11 @@ per-site table entry, selector or exception unless it is data consumed
 by a general mechanism and the PR explains why that mechanism cannot
 infer it.
 
-**Why** The [hostex.io and hostex.ai shared login](https://github.com/plow-pbc/latch-cli/pull/800)
-and site-specific Safari quirks illustrate the cost of chasing sites
-one at a time. Ask how the next shared login or page with the same
-browser behavior will work without another patch.
+**Why** Site-specific Safari quirks illustrate the cost of chasing sites
+one at a time. Ask how the next page with the same browser behavior will
+work without another patch. Sites that share a login are data: Apple's
+list, and a short list of latch's own whose rule and sources are in
+`latch/scripts/shared-credentials-pin.py`.
 
 Ask where the cause lives and whether a more general solution would
 remove the next exception too. For example, [the confirmation change](https://github.com/plow-pbc/latch-cli/pull/676)
