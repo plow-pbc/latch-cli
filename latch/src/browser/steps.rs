@@ -220,15 +220,19 @@ async fn check_sentences(sentences: &[(usize, String)], model: &mut Model) -> Re
 }
 
 /// Where a run stopped, for the journal and the audit: the step, the code,
-/// and, when it stopped for want of the model, the model's coded reason.
+/// when it stopped for want of the model, the model's coded reason, and
+/// whether a payment's approval was `reserved`, so spent.
 /// Never a failure's details, which can hold sentences.
-fn stopped_at(step: usize, failure: &Failure, model: &Model) -> Value {
+fn stopped_at(step: usize, failure: &Failure, model: &Model, gate: Option<&Value>) -> Value {
     let mut stop = json!({"step": step, "code": failure.code});
     if !failure.details["blocked_get"].is_null() {
         stop["blocked_get"] = failure.details["blocked_get"].clone();
     }
     if let Some(reason) = model_failed(failure, model) {
         stop["model_failed"] = json!(reason);
+    }
+    if let Some(reserved) = gate.and_then(|gate| gate.get("reserved")) {
+        stop["reserved"] = reserved.clone();
     }
     stop
 }
@@ -497,7 +501,7 @@ pub async fn run(
     };
     let mut end = json!({"t": "end", "status": status});
     if let Some((step, failure)) = &stop {
-        end["stop"] = stopped_at(*step, failure, &run.model);
+        end["stop"] = stopped_at(*step, failure, &run.model, run.audit.get("gate"));
         run.audit.insert("stop".into(), end["stop"].clone());
     }
     let journaled = run.journal.write(end);
@@ -594,6 +598,9 @@ pub async fn run(
     let mut shown = json!({"step": step, "code": failure.code, "message": failure.message});
     for (key, value) in failure.details.as_object().into_iter().flatten() {
         shown[key] = value.clone();
+    }
+    if let Some(reserved) = audit["stop"].get("reserved") {
+        shown["reserved"] = reserved.clone();
     }
     if failure.code == "confirm_needed"
         && let Some((handle, meta)) =
@@ -800,7 +807,7 @@ impl Run<'_> {
             _ if presses_enter(literal) => self.risky(n, literal, true).await?,
             _ if presses_space(literal) => self.risky(n, literal, false).await?,
             _ => {
-                self.dispatch(n, literal, None, None, None).await?;
+                self.dispatch(n, literal, None, None, None, None).await?;
             }
         }
         self.check(n, literal, check, besides).await
@@ -855,7 +862,10 @@ impl Run<'_> {
                     enter,
                     form: false,
                 };
-                return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
+                return match self
+                    .dispatch(n, literal, Some(p), None, Some(guard), None)
+                    .await
+                {
                     Err(failure) if failure.code == "context_changed" => Err(stopped(
                         code::stale_snapshot,
                         format!(
@@ -1004,15 +1014,17 @@ impl Run<'_> {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
+        let mut resting = None;
         if let Some(gate) = self
             .gate
             .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
         {
-            self.judge_confirmed(gate, n, id, &literal, &issued).await?;
+            let shown = self.judge_confirmed(gate, n, id, &literal, &issued).await?;
+            resting = standing.map(|_| (gate, shown));
         }
         // What was confirmed is what is sent: a change since sends nothing.
         let sent = self
-            .dispatch(n, &literal, None, Some(id), Some(guard))
+            .dispatch(n, &literal, None, Some(id), Some(guard), resting)
             .await;
         match sent {
             Err(failure) if failure.code == "context_changed" => {
@@ -1033,7 +1045,7 @@ impl Run<'_> {
         id: &str,
         literal: &Literal,
         reviewed: &Value,
-    ) -> Result<(), Failure> {
+    ) -> Result<Value, Failure> {
         let enter = presses_enter(literal);
         let typing = literal.op == Op::Type;
         let mut what = action_line(reviewed, enter, typing);
@@ -1049,13 +1061,30 @@ impl Run<'_> {
             gate.caller.standing().is_some(),
         );
         let filled = self.entry.filled();
+        let shown = judged::shown(&action, &filled);
         let judged = judged::judge(Some(gate), action, &filled, self.audit).await;
         if judged.is_err() {
             self.records
                 .push(json!({"step": n, "op": literal.op, "ref": literal.target,
                                      "confirmation": id, "dispatch": "refused"}));
         }
-        judged
+        judged.map(|()| shown)
+    }
+
+    /// Sends a standing click, once what it rests on is checked again: with
+    /// the session in hand, so that no wait comes between.
+    async fn click_standing(
+        &mut self,
+        gate: Gate<'_>,
+        shown: &Value,
+        act: Value,
+    ) -> Result<(Value, Map<String, Value>), Failure> {
+        let mut session = self.entry.idle_session()?;
+        if let Err(failure) = gate.settle(shown, &mut self.audit["gate"]).await {
+            self.audit["gate"]["verdict"] = failure.details["reason"].clone();
+            return Err(failure);
+        }
+        send(&mut session, act, self.audit).await
     }
 
     /// One action, journaled before it is sent and once its result is known.
@@ -1069,6 +1098,7 @@ impl Run<'_> {
         risk_p: Option<f64>,
         confirmation: Option<&str>,
         guard: Option<Guard>,
+        standing: Option<(Gate<'_>, Value)>,
     ) -> Result<(), Failure> {
         self.entry
             .check_safari(self.browsers, self.gate, None, self.audit)
@@ -1081,16 +1111,9 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        // Nothing after the pin's last read waits.
-        let idle = self.gate.and_then(|gate| {
-            let citation = gate.caller.standing()?;
-            let session = self.entry.idle_session();
-            Some(session.and_then(|session| gate.pinned(citation).map(|()| session)))
-        });
-        let reply = match idle {
+        let reply = match standing {
             None => call(self.entry, act, self.audit).await,
-            Some(Ok(mut session)) => send(&mut session, act, self.audit).await,
-            Some(Err(failure)) => Err(failure),
+            Some((gate, shown)) => self.click_standing(gate, &shown, act).await,
         };
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
@@ -1458,6 +1481,7 @@ fn refused(failure: &Failure) -> bool {
                 | "dialog_open"
                 | "no_history"
                 | "session_paused"
+                | "gatekeeper_unavailable"
                 | "origin_mismatch"
                 | "no_such_item"
                 | "context_changed"
@@ -1724,6 +1748,16 @@ mod tests {
         assert!(request_id(&json!({})).is_err());
         assert!(request_id(&json!({"request": "r 1"})).is_err());
         assert_eq!(request_id(&json!({"request": "r1a2"})).unwrap(), "r1a2");
+    }
+
+    #[test]
+    fn a_stop_says_whether_a_payment_approval_was_spent() {
+        let failure = Failure::new(code::gatekeeper_unavailable, String::new());
+        for reserved in [json!(true), json!("unknown")] {
+            let gate = json!({"reserved": reserved});
+            let stop = stopped_at(1, &failure, &Model::off("off"), Some(&gate));
+            assert_eq!(stop["reserved"], reserved);
+        }
     }
 
     #[test]

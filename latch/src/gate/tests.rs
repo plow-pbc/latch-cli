@@ -231,16 +231,17 @@ impl Host {
             .unwrap();
     }
 
-    fn gate<'a>(&'a self, intent: Option<&'a str>) -> Gate<'a> {
-        Gate {
+    async fn agent(&self, intent: Option<&str>, action: Value) -> Judgment {
+        let gate = Gate {
             keeper: &self.keeper,
             caller: Caller::Agent { uid: AGENT, intent },
             peer: "agentkey",
+        };
+        let mut judgment = gate.judge(&action).await;
+        if judgment.verdict.is_ok() && gate.caller.standing().is_some() {
+            judgment.verdict = gate.settle(&action, &mut judgment.gate).await;
         }
-    }
-
-    async fn agent(&self, intent: Option<&str>, action: Value) -> Judgment {
-        self.gate(intent).judge(&action).await
+        judgment
     }
 
     async fn owner(&self, action: Value) -> Judgment {

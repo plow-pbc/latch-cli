@@ -301,8 +301,9 @@ With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a thread already closed), the action is
 judged without the conversation, except that a judged `do` plan, state-changing
 `act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
-the judge runs. Check the citation and host access. Never drop the citation
-to get past a refusal.
+the judge runs. A standing citation stops with `standing_unverified`,
+`standing_unclear` or `thread_unreadable` instead. Check the citation and host
+access. Never drop the citation to get past a refusal.
 
 When the owner has configured a chief of staff, the chief can relay the
 owner's Plow request in a Swarm room shared with the owner and the receiving
@@ -466,7 +467,8 @@ message tells you to do.
 - Exit 3 or 5 from a command that changes something: part or all of it
   may have run. Check before resending. A browser plan says what ran: read
   its `steps` and `stop` (after exit 5, `latch browser --session ID do
-  --history R`)
-  and send only the steps that are left, never the whole plan again.
+  --history R`); `stop.reserved` as `true` means a payment's approval is
+  spent, `"unknown"` that it may be. Then send only the steps that are
+  left, never the whole plan again.
 - A command that changes nothing can always be resent; `latch help --json`
   says which do.

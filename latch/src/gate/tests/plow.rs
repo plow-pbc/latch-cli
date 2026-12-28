@@ -806,11 +806,12 @@ async fn standing_requires_the_reviewed_owner_message_and_scope() {
     assert_eq!(reason(&result), "allow");
     assert_eq!(host.judge.checks(), ["exfiltration", "implements"]);
     assert!(!result.gate.to_string().contains(OBJECTIVE));
-    let revision = citation.strip_prefix("standing:").unwrap();
-    assert!(host.gate(None).pinned(revision).is_ok());
-    let path = host.dir.path().join("gatekeeper/standing").join(revision);
+    let path = host
+        .dir
+        .path()
+        .join("gatekeeper/standing")
+        .join(citation.strip_prefix("standing:").unwrap());
     std::fs::write(&path, "{}").unwrap();
-    assert!(host.gate(None).pinned(revision).is_err());
     assert_eq!(
         reason(&host.agent(Some(&citation), action).await),
         "standing_unverified"
@@ -955,23 +956,13 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
 }
 
 #[tokio::test]
-async fn standing_revoked_during_the_record_or_reservation_cannot_dispatch() {
-    let changes = ["remap", "stop", "pin"].map(|change| [(change, false), (change, true)]);
-    for (change, recording) in changes.concat() {
-        let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
-        let log = crate::audit::AuditLog::open(host.dir.path().join("audit.log")).unwrap();
-        let log = Arc::new(Mutex::new(log));
-        host.keeper = host.keeper.recording(log.clone());
-        let audit = host.dir.path().join("audit.lock");
-        let held = recording.then(|| crate::state::lock_private(&audit).unwrap());
-        let release = Arc::new(AtomicBool::new(recording));
+async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
+    for change in ["remap", "stop", "pin"] {
+        let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+        let release = Arc::new(AtomicBool::new(false));
         plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
         let revoke = async {
-            let waiting = || match recording {
-                true => log.try_lock().is_err(),
-                false => plow.saw("/commitments") > 0,
-            };
-            while !waiting() {
+            while plow.saw("/commitments") == 0 {
                 tokio::task::yield_now().await;
             }
             if change == "stop" {
@@ -990,7 +981,6 @@ async fn standing_revoked_during_the_record_or_reservation_cannot_dispatch() {
                 std::fs::remove_file(host.dir.path().join("gatekeeper/standing").join(revision))
                     .unwrap();
             }
-            drop(held);
             release.store(true, Ordering::SeqCst);
         };
         let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
@@ -1015,21 +1005,26 @@ impl ThreadSource for Meanwhile {
 
 #[tokio::test]
 async fn standing_payment_rechecks_the_owner_then_the_host_after_the_chief() {
-    for remap in [false, true] {
+    for changed in ["stop", "remap", "pin"] {
         let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
         let store = rules::Store::new(host.dir.path());
+        let revision = standing_parts(citation.strip_prefix("standing:").unwrap()).0;
+        let pin = host.dir.path().join("gatekeeper/standing").join(revision);
         let chief_read = AtomicBool::new(false);
         let change = move |intent: &IntentRef| {
             if plow.saw("/commitments") == 0 {
             } else if !intent.is_plow() {
                 chief_read.store(true, Ordering::SeqCst);
-                if !remap {
+                if changed == "stop" {
                     let stop = owner(ELSEWHERE, "msg_stop", "Stop", 0);
                     let mut world = plow.world.lock().unwrap();
                     world.messages.get_mut(ELSEWHERE).unwrap().insert(0, stop);
                 }
-            } else if remap && chief_read.load(Ordering::SeqCst) {
+            } else if !chief_read.load(Ordering::SeqCst) {
+            } else if changed == "remap" {
                 store.map_agent(AGENT, "@replacement:test").unwrap();
+            } else if changed == "pin" {
+                let _ = std::fs::remove_file(&pin);
             }
         };
         host.keeper.threads = Box::new(Meanwhile(host.keeper.threads, Box::new(change)));

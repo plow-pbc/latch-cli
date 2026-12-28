@@ -334,7 +334,7 @@ impl Plow {
         Plow::new(&config.api_url, &token)
     }
 
-    pub(crate) async fn reserve(&self, commitment: &Commitment) -> Result<bool, Failure> {
+    pub(crate) async fn reserve(&self, commitment: &serde_json::Value) -> Result<bool, Failure> {
         let url = format!("{}/v1/latch/commitments", self.api_url);
         let response = self.send(self.http.post(url).json(commitment)).await?;
         response.json().await.map_err(|_| bad_answer())
