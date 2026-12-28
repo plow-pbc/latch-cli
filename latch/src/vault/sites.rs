@@ -102,7 +102,7 @@ struct Shared {
 /// Apple's list, then latch's own for the groups it doesn't have.
 static SHARED: LazyLock<Vec<Shared>> = LazyLock::new(|| {
     [
-        include_str!("password-manager-resources/shared-credentials.json"),
+        include_str!("shared-credentials.json"),
         include_str!("shared-credentials-extra.json"),
     ]
     .iter()
@@ -136,22 +136,21 @@ pub fn same_login_site(saved: &str, site: &str) -> bool {
 pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked), String> {
     let frame = check(frame).map_err(|why| format!("field frame: {why}"))?;
     let top = check(top).map_err(|why| format!("top-level page: {why}"))?;
-    let ours = |domain: &str, list: &[String]| list.iter().any(|site| site == domain);
     match item.kind {
         "login" => {
             // Only the page site is judged. A cross-site frame must have
             // explicit permission even when the sites share credentials.
             let shared = frame.domain == top.domain
                 && item.sites.iter().any(|s| same_login_site(s, &top.domain));
-            if !shared && !ours(&frame.domain, &item.sites) {
+            if !shared && !item.sites.contains(&frame.domain) {
                 return Err(format!(
                     "the field is on {}, not on this login's site",
                     frame.domain
                 ));
             }
             if !shared
-                && !ours(&top.domain, &item.sites)
-                && !ours(&top.domain, &item.other_top_sites)
+                && !item.sites.contains(&top.domain)
+                && !item.other_top_sites.contains(&top.domain)
             {
                 return Err(format!(
                     "the page is on {}, not on this login's site",
@@ -160,7 +159,7 @@ pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked),
             }
         }
         "card" | "identity" => {
-            if !item.sites.is_empty() && !ours(&top.domain, &item.sites) {
+            if !item.sites.is_empty() && !item.sites.contains(&top.domain) {
                 return Err(format!(
                     "the page is on {}, not on this item's sites",
                     top.domain
@@ -318,22 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn shared_logins_follow_the_lists_and_their_direction() {
-        for (saved, site, both_ways) in [
-            ("hostex.io", "hostex.ai", true),
-            ("vrbo.com", "expediagroup.com", true),
-            // Apple lists the old domain's logins for the new one only.
-            ("discordapp.com", "discord.com", false),
-            ("behance.net", "adobe.com", false),
-        ] {
-            assert!(same_login_site(saved, site), "{saved} on {site}");
-            assert_eq!(same_login_site(site, saved), both_ways, "{site} on {saved}");
-        }
-        // Two domains whose logins go to a third don't share their own.
-        assert!(!same_login_site("behance.net", "adobelogin.com"));
-        // Listed only as `id.atlassian.com`.
-        assert!(!same_login_site("trello.com", "atlassian.com"));
-
+    fn every_shared_entry_is_one_kind_and_no_domain_is_in_two_groups() {
         let mut seen = std::collections::HashSet::new();
         for entry in SHARED.iter() {
             let one_way = !entry.from.is_empty() && !entry.to.is_empty();

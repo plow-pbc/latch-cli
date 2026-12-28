@@ -982,6 +982,13 @@ async fn a_login_is_filled_only_on_its_saved_sites_whoever_asks() {
         ("gmail.com", "google.com", "allow"),
         ("vrbo.com", "expediagroup.com", "allow"),
         ("hostex.io", "hostex.ai", "allow"),
+        // Apple lists these for one direction only.
+        ("discordapp.com", "discord.com", "allow"),
+        ("discord.com", "discordapp.com", "login_site_mismatch"),
+        // Both go to adobe.com, not to each other.
+        ("behance.net", "adobelogin.com", "login_site_mismatch"),
+        // Listed only as id.atlassian.com.
+        ("trello.com", "atlassian.com", "login_site_mismatch"),
         ("hostex.io", "hostex.com", "login_site_mismatch"),
         ("vrbo.com", "google.com", "login_site_mismatch"),
     ] {
