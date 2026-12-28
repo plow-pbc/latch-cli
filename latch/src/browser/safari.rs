@@ -499,14 +499,14 @@ impl Driver for Safari {
         let deadline = Instant::now() + EVENT;
         let window = self.window;
         let owned = &self.ax;
-        let Some(tab) = &self.original_tab else {
-            return json!({"closed":self.safari("close", Value::Null).is_ok(), "forced":false});
-        };
-        if single_tab(owned).is_some_and(|current| !same(tab, &current)) {
+        let Some(tab) = self
+            .original_tab
+            .as_ref()
+            .filter(|tab| single_tab(owned).is_some_and(|current| same(tab, &current)))
+        else {
             return json!({"closed":false, "forced":false});
-        }
-        let leave = || press_leave(owned, tab, None);
-        leave();
+        };
+        press_leave(owned, tab, None);
         let closing = std::thread::spawn(move || jxa(json!(["close", window, null]), deadline));
         // The Apple Event may return before Safari presents its sheet.
         while Instant::now() < deadline {
@@ -514,7 +514,7 @@ impl Driver for Safari {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
-            if leave() {
+            if press_leave(owned, tab, None) {
                 break;
             }
         }

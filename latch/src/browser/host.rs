@@ -278,9 +278,9 @@ impl Entry {
         audit.insert("engine".into(), self.runtime.ready["engine"].clone());
     }
 
-    /// Frees the session's profile for another: its browser has closed.
-    fn free_profile(&self) {
-        self.profile.lock().expect("profile lock").take();
+    /// Keep the lease until the browser has finished closing.
+    fn take_profile(&self) -> Option<InUse> {
+        self.profile.lock().expect("profile lock").take()
     }
 
     /// The card numbers and identity secrets filled in this session.
@@ -429,7 +429,7 @@ impl Browsers {
             if entry.runtime.ready["engine"] == terminal_browser::ENGINE {
                 self.end(entry);
             } else {
-                entry.free_profile();
+                drop(entry.take_profile());
                 super::opened::forget(&self.state_dir, &entry.hash);
             }
             return None;
@@ -715,22 +715,21 @@ impl Browsers {
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = close_runtime(&entry.runtime, Some(&entry)).await;
-            entry.free_profile();
+            let mut lease = entry.take_profile();
+            let result = close_runtime(&entry.runtime, lease.as_mut()).await;
+            drop(lease);
             let _ = done.send(result);
         });
         closed
     }
 }
 
-async fn close_runtime(runtime: &Runtime, _entry: Option<&Entry>) -> Result<(), Failure> {
+async fn close_runtime(runtime: &Runtime, _lease: Option<&mut InUse>) -> Result<(), Failure> {
     match tokio::time::timeout(CLOSING, runtime.close()).await {
-        Ok(Ok(_)) => {
+        Ok(Ok(_)) =>
+        {
             #[cfg(target_os = "macos")]
-            if let Some(entry) = _entry
-                && let Some(lease) = entry.profile.lock().expect("profile lock").as_mut()
-                && let Some(ended) = lease.safari.take()
-            {
+            if let Some(ended) = _lease.and_then(|lease| lease.safari.take()) {
                 let _ = ended.send(());
             }
         }
