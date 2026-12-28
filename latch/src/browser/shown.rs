@@ -166,12 +166,15 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
     }
 }
 
+/// How much of a value's start tells it from other text cut there.
+const CUT: usize = 4;
+
 /// `text` with each value in `filled` it shows put out of sight: a secret
 /// as `••••` wherever it is written as it was filled; and a card number,
 /// or a secret of digits, wherever its digits are (whole, or in groups set
 /// apart by spaces or dashes, as a site prints one), a card's as
 /// `•••• 4242`, a secret's as `••••`. The digits around it stay. The start of
-/// a value counts as it where the text is cut (`…`).
+/// a value, `CUT` or more of it, counts as it where the text is cut (`…`).
 pub fn masked(text: &str, filled: &[Filled]) -> String {
     let mut text = text.to_string();
     // Longest first throughout: one value may hold another.
@@ -186,7 +189,7 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
     for word in words {
         text = text.replace(word, "••••");
         if text.contains('…') {
-            for (n, _) in word.char_indices().rev().filter(|(n, _)| *n > 0) {
+            for (n, _) in word.char_indices().rev().filter(|(n, _)| *n >= CUT) {
                 text = text.replace(&format!("{}…", &word[..n]), "••••…");
             }
         }
@@ -229,7 +232,7 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
                     .map(|from| (number.len(), shown.as_str(), from))
                     .or_else(|| {
                         let start = |n: &usize| cut && digits.ends_with(&number[..*n]);
-                        let kept = (1..number.len()).rev().find(start)?;
+                        let kept = (CUT..number.len()).rev().find(start)?;
                         Some((kept, "••••", digits.len() - kept))
                     })
             })
@@ -316,7 +319,8 @@ mod tests {
             ("Password hunter two", "Password ••••"),
             ("Password hunter t…", "Password ••••…"),
             ("Code 12 - 34, or 1234", "Code ••••, or ••••"),
-            ("Aisle 7…", "Aisle 7…"),
+            // Too little of the card's start to tell from a price.
+            ("Total $411…", "Total $411…"),
         ] {
             assert_eq!(masked(text, &filled), shown);
         }
