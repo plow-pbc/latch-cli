@@ -637,9 +637,9 @@ fn spent(audit: &Value) -> Option<Outcome> {
     let dispatch = last.and_then(|last| last["dispatch"].as_str());
     let reserved = &audit["gate"]["reserved"];
     let (state, text) = match dispatch {
+        Some("sent") => return None,
         _ if *reserved == "unknown" => (State::Refused, "approval may be spent, nothing sent"),
         _ if *reserved != true => return None,
-        Some("sent") => return None,
         Some("refused") => (State::Refused, "approval spent, nothing sent"),
         _ => (State::Stopped, "approval spent, action outcome unknown"),
     };
