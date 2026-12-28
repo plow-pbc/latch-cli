@@ -2,7 +2,8 @@
 <!-- A payment page that loads CAPTCHA frames it does not show, as a card
      processor's invisible checks do: one not displayed, one with no size,
      one hidden above the page, one transparent. With ?shown, one shows its
-     challenge over the page; with ?shadow, one in a closed shadow root. -->
+     challenge over the page; with ?shadow, one in a closed shadow root;
+     with ?below, one far below the screen. -->
 <body><main><h1>Pay</h1><p>Total $13.74</p><p><button type="button">Pay now</button></p>
 <iframe src="human-check.html" style="display:none"></iframe>
 <iframe src="human-check.html" style="width:0;height:0;border:0"></iframe>
@@ -14,5 +15,7 @@ if (location.search.includes('shown')) document.body.insertAdjacentHTML('beforee
   '<iframe src="human-check.html" style="position:fixed;top:40px;left:40px;width:420px;height:320px;border:0;background:#fff"></iframe>');
 if (location.search.includes('shadow'))
   document.getElementById('host').attachShadow({ mode: 'closed' }).innerHTML = '<iframe src="human-check.html"></iframe>';
+if (location.search.includes('below')) document.body.insertAdjacentHTML('beforeend',
+  '<iframe src="human-check.html" style="display:block;margin-top:5000px"></iframe>');
 </script>
 </main></body></html>

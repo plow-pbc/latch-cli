@@ -778,6 +778,7 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
         ("human-check.html", "needs_owner"),
         ("human-check-frames.html?shown", "needs_owner"),
         ("human-check-frames.html?shadow", "needs_owner"),
+        ("human-check-frames.html?below", "blocked"),
         ("human-check-frames.html", "blocked"),
         ("deals.html?next=https://hcaptcha.com/recaptcha/", "blocked"),
     ] {

@@ -434,12 +434,31 @@ impl<D: Driver> Core<D> {
         Ok(frames)
     }
 
-    /// The title and first lines of each of `shown` but the main frame.
+    /// Whether part of `frame` is on `main`'s screen, not scrolled away.
+    fn on_screen(&mut self, main: &Frame, frame: &Frame) -> Result<bool, Failure> {
+        let screen = self.driver.run(main, "[innerWidth, innerHeight]")?;
+        let size = self.driver.run(frame, "[innerWidth, innerHeight]")?;
+        let (x, y) = self.driver.frame_offset(frame)?;
+        let overlaps = |start: f64, axis: usize| {
+            start < screen[axis].as_f64().unwrap_or(0.0)
+                && start + size[axis].as_f64().unwrap_or(0.0) > 0.0
+        };
+        Ok(overlaps(x, 0) && overlaps(y, 1))
+    }
+
+    /// The title and first lines of each of `shown` on screen, but the
+    /// main frame.
     fn frame_lines(&mut self, shown: &[Frame]) -> Vec<String> {
+        let Some((main, embedded)) = shown.split_first() else {
+            return Vec::new();
+        };
         let read = format!("[document.title, ...__latch.screenView({FRAME_LINES}).lines]");
-        shown
+        embedded
             .iter()
-            .skip(1)
+            .filter(|frame| self.on_screen(main, frame).unwrap_or(false))
+            .cloned()
+            .collect::<Vec<_>>()
+            .iter()
             .filter_map(|frame| self.driver.run(frame, &read).ok())
             .flat_map(|lines| strings(&lines))
             .filter(|line| !line.is_empty())

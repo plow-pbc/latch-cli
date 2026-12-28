@@ -244,7 +244,7 @@ pub struct Pass {
     pub on_screen: Vec<String>,
     /// The page's other lines.
     pub lines: Vec<String>,
-    /// The lines of the frames embedded in the page that show.
+    /// The lines of the frames embedded in the page that are on screen.
     pub frames: Vec<String>,
     /// The page's lines that were not there when the step began.
     pub new_lines: Vec<String>,
