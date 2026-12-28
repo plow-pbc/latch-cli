@@ -588,10 +588,15 @@ fn decision(task: &Task, call: &Call) -> Vec<String> {
     };
     let p = &gate["p"];
     if p.is_object() {
+        let coverage = if p.get("implements").is_some() {
+            "implements"
+        } else {
+            "unconnected"
+        };
         lines.push(format!(
-            "Judge P: exfiltration {} | unconnected {} | denied by the device rule {}",
+            "Judge P: exfiltration {} | {coverage} {} | denied by the device rule {}",
             score(&p["exfiltration"]),
-            score(&p["unconnected"]),
+            score(&p[coverage]),
             score(&p["denied"])
         ));
     } else if gate["class"] == "free" {

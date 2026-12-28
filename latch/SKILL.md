@@ -352,7 +352,8 @@ the one thing to do:
   the host, …).
 - `confirm_needed`: a browser step that can't be undone, nothing sent. If
   it is what the task needs, carry it out with `latch browser --session ID
-  do --confirm C`, as its message says.
+  do --confirm C`. For standing decisions repeat the original `--intent`
+  and give no additional steps.
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.

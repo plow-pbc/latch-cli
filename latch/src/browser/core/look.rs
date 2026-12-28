@@ -250,6 +250,7 @@ impl<D: Driver> Core<D> {
             reviewed["witness"] = witness;
         }
         if fields {
+            reviewed["same_origin"] = read["sent"]["sameOrigin"].clone();
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
                 json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
@@ -642,6 +643,12 @@ fn value_lines(submitted: &Value) -> Vec<String> {
         lines.push(format!("({more} more fields not shown)"));
     }
     lines
+}
+
+/// The terms include visible labels, even when their submitted values are unchanged.
+pub fn standing_context(reviewed: &Value) -> String {
+    let shown = json!([fingerprint(reviewed, false), reviewed["values"]]);
+    to_hex(&Sha256::digest(shown.to_string().as_bytes()))
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:

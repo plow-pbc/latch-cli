@@ -23,7 +23,7 @@ use super::driver::{Driver, Event, Frame, Tab};
 mod fill;
 mod look;
 use crate::failure::{Failure, code};
-pub use look::{Condition, fingerprint, strings};
+pub use look::{Condition, fingerprint, standing_context, strings};
 
 /// The most elements one snapshot lists, across all frames.
 pub const MAX_ELEMENTS: usize = 200;
@@ -235,6 +235,16 @@ pub struct Guard {
     /// For a confirmation: bound to the values its form submits, not the
     /// lines around it (`look::fingerprint`).
     pub form: bool,
+}
+
+impl Guard {
+    pub fn matches(&self, now: &Value) -> bool {
+        fingerprint(now, self.form) == self.fingerprint
+            && self
+                .context
+                .as_ref()
+                .is_none_or(|hash| hash == &look::standing_context(now))
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -810,6 +820,19 @@ impl<D: Driver> Core<D> {
                     "target".into(),
                     json!({"ref": target, "role": element["role"], "name": element["name"], "row": element["row"]}),
                 );
+                if matches!(action, Action::Click | Action::Press) {
+                    let (frame, _) = self.reference(&snapshot, position)?;
+                    let shown = self.driver.run(&frame, "__latch.seen()").ok();
+                    clicked = shown.map(|shown| (frame, shown));
+                }
+                let click = if action == Action::Click {
+                    let (frame, _) = self.reference(&snapshot, position)?;
+                    let at = self.locate(&snapshot, position)?;
+                    self.prepare_input(&frame, false)?;
+                    Some(at)
+                } else {
+                    None
+                };
                 if let Some(guard) = guard {
                     let now = self.review(
                         Some(&snapshot),
@@ -818,24 +841,18 @@ impl<D: Driver> Core<D> {
                         guard.form,
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.form) != guard.fingerprint
-                        || guard
-                            .context
-                            .as_ref()
-                            .is_some_and(|hash| hash != &fingerprint(&now, false))
-                    {
+                    if !guard.matches(&now) {
                         return Err(Failure::new(
                             code::context_changed,
                             "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
                         ));
                     }
                 }
-                if matches!(action, Action::Click | Action::Press) {
-                    let (frame, _) = self.reference(&snapshot, position)?;
-                    let shown = self.driver.run(&frame, "__latch.seen()").ok();
-                    clicked = shown.map(|shown| (frame, shown));
+                if let Some(at) = click {
+                    self.driver.click(at.x, at.y)?;
+                } else {
+                    self.dispatch(action, &snapshot, position, text)?;
                 }
-                self.dispatch(action, &snapshot, position, text)?;
             }
             _ => {
                 return Err(Failure::new(
@@ -949,11 +966,7 @@ impl<D: Driver> Core<D> {
     ) -> Result<(), Failure> {
         let (frame, index) = self.reference(snapshot, position)?;
         match action {
-            Action::Click => {
-                let at = self.locate(snapshot, position)?;
-                self.prepare_input(&frame, false)?;
-                self.driver.click(at.x, at.y)
-            }
+            Action::Click => unreachable!("clicks are positioned before the final guard"),
             Action::Type => {
                 let text = required(text, "type needs the text to type")?;
                 let at = self.locate(snapshot, position)?;

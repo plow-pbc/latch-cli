@@ -79,7 +79,13 @@ pub(super) fn verdict(gate: &Value) -> Option<Option<bool>> {
         .any(|check| gate["p"][check].as_f64().is_some_and(|p| p >= CLEAR_P));
     match gate["verdict"].as_str() {
         Some("exfiltration" | "unconnected") => None,
-        _ if found => None,
+        _ if found
+            || gate["p"]["implements"]
+                .as_f64()
+                .is_some_and(|p| p < CLEAR_P) =>
+        {
+            None
+        }
         Some("allow") => Some(Some(false)),
         Some("denied_by_rule") => Some(Some(true)),
         _ => Some(None),

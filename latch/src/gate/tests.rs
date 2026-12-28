@@ -757,6 +757,10 @@ fn a_plans_refused_fill_is_its_judgment() {
     let judgment = suggest::judgment(&record);
     assert_eq!(judgment["kept_request"], "fill");
     assert_eq!(
+        suggest::verdict(&json!({"verdict":"denied_by_rule","p":{"implements":0.1}})),
+        None
+    );
+    assert_eq!(
         suggest::answer(suggest::verdict(&judgment), None),
         json!({"suggestion": "ask_in_message"})
     );
