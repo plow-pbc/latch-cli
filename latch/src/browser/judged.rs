@@ -70,7 +70,7 @@ pub(super) enum Action {
     },
     /// A file from the agent's machine put into the page.
     UploadFile {
-        site: Option<String>,
+        destination: String,
         file: FileShown,
     },
     /// A file the page downloaded, sent to the agent.
@@ -650,10 +650,11 @@ fn literal_words(literal: &Literal, names: &Names) -> String {
     words.join(" ")
 }
 
-/// The file of an upload's arguments.
-pub(super) fn upload(args: &Value, site: Option<String>) -> Action {
+/// The receiving page's origin distinguishes services on the same site
+/// without showing the judge a private path, query or fragment.
+pub(super) fn upload(args: &Value, url: &str) -> Action {
     Action::UploadFile {
-        site,
+        destination: super::core::audited(url),
         file: FileShown {
             name: args["name"].as_str().unwrap_or_default().to_string(),
             size: args["size"].as_u64().unwrap_or_default(),
@@ -769,6 +770,19 @@ mod tests {
         assert_eq!(value["kind"], "confirmed_step");
         assert_eq!(value["action"], "click ••••");
         assert_eq!(value["page"]["title"], "••••");
+    }
+
+    #[test]
+    fn uploads_identify_the_service_without_disclosing_the_folder_or_query() {
+        let args = json!({"name": "chapter.docx", "size": 1200});
+        let url = "https://storage.example.com/folder/private?share=secret";
+        let action = upload(&args, url);
+        assert_eq!(
+            shown(&action, &[]),
+            json!({
+                "kind": "upload_file", "destination": "https://storage.example.com", "file": args
+            })
+        );
     }
 
     #[test]

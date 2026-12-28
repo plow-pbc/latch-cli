@@ -468,6 +468,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         )
         .await;
     refused(&upload, "unconnected");
+    assert_eq!(judge.last_action()["destination"], "https://shop.example");
     assert_eq!(
         judge.last_action()["file"],
         json!({"name": "notes.txt", "size": bytes.len()})
