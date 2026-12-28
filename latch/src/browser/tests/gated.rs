@@ -426,7 +426,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         b"<button>Foreign</button>".to_vec(),
     )]);
     let html = format!(
-        r#"<form method="post">Refundable until one week before arrival<button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
+        r#"<form method="post">Refundable until one week before arrival<button><span>Save</span></button><button formaction="https://elsewhere.example">Redirect</button></form>
         <form><button><label for="other">Label</label></button></form><button id="other">Other</button>
         <form><button onmouseenter="this.formAction='https://elsewhere.example'">Hover</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#

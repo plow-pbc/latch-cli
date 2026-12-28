@@ -692,7 +692,6 @@ fn value_lines(submitted: &Value) -> (Vec<String>, bool) {
 fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
     let url = page.as_str()?;
     if sent["utf8"] != true
-        || sent["dirname"] != false
         || sent["form"].is_null()
         || sent["by"] != 4
         || sent["to"]
@@ -793,7 +792,7 @@ mod tests {
     #[test]
     fn chief_payment_uses_the_exact_post_not_the_button_label() {
         let url = json!("https://payments.example/review");
-        let form = json!({"utf8":true,"dirname":false,"form":12,"by":4,"to":[null,null,null,"post",null,null,null,null,null,null,url,url],
+        let form = json!({"utf8":true,"form":12,"by":4,"to":[null,null,null,"post",null,null,null,null,null,null,url,url],
             "state":[["payee","text",false,null,["vendor-12",null]],["purpose","text",false,null,["repair",null]],
             ["usd_cents","text",false,null,["8000",null]],["payments","text",false,null,["1",null]],
             ["","submit",false,null,["",null]]]});
@@ -803,7 +802,6 @@ mod tests {
         );
         for (path, value) in [
             ("/utf8", json!(false)),
-            ("/dirname", json!(true)),
             ("/to/6", json!("https://other.example/")),
             ("/by", json!(1)),
             ("/state/0/2", json!(true)),

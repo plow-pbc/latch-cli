@@ -819,7 +819,6 @@
   const sent = (controls, form, by, el) => ({
     sameOrigin: sameOrigin(form, by),
     utf8: document.characterSet === 'UTF-8' && (!form || (attrs(form, ['accept-charset'])[0] ?? 'utf-8').toLowerCase() === 'utf-8'),
-    dirname: controls.some((f) => !!attrs(f, ['dirname'])[0]),
     form: form && uid(form),
     by: controls.indexOf(by),
     to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
@@ -839,7 +838,7 @@
     if (point) {
       const [x, y, standing] = point;
       const hit = document.elementFromPoint(x, y);
-      if (!hit || (standing ? !nativeButton || hit !== el : !hitsTarget(hit, el))) return null;
+      if (!hit || (standing ? !nativeButton || hit.closest(`${INTERACTIVE},label`) !== el : !hitsTarget(hit, el))) return null;
     }
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
