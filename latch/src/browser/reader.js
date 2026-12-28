@@ -871,7 +871,7 @@
         (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
     const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
-    const elsewhere = by && to && to.href !== location.href ? [{ label: 'submitted to', text: to.href }] : [];
+    const elsewhere = (enter || by) && to && to.href !== location.href ? [{ label: 'submitted to', text: to.href }] : [];
     return { complete: complete && reviewable && named && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? [...submitted(shown), ...elsewhere] : undefined,
       sent: fields ? sent(controls, form, by, el, to) : undefined, secret: secret(el) };
