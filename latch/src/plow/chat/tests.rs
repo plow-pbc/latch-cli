@@ -177,16 +177,14 @@ async fn finds_the_cited_message_with_every_sender_kind_and_reply() {
     assert_eq!(
         pages(&plow),
         [format!(
-            "GET /v1/chats/{CHAT}/messages?limit=100&format=text_decorations"
+            "GET /v1/chats/{CHAT}/messages?limit=1000&format=text_decorations"
         )]
     );
 }
 
 #[tokio::test]
 async fn one_answer_holds_the_cited_message_and_all_around_it() {
-    // A citation past the first limit, one whose earlier messages are, and
-    // one with all it needs within it.
-    for (at, oldest, count, requests) in [(230, 249, 19, 2), (99, 149, 50, 2), (49, 99, 50, 1)] {
+    for (at, oldest, count) in [(230, 249, 19), (99, 149, 50)] {
         let mut messages = filler(250);
         messages[at] = message(CHAT, "msg_cited", member("Patrick", true), "go", 5);
         let plow = plow_with(messages);
@@ -204,19 +202,15 @@ async fn one_answer_holds_the_cited_message_and_all_around_it() {
         expected.insert(0, "msg_cited".into());
         let from: Vec<&str> = from.iter().map(|m| m.uid.as_str()).collect();
         assert_eq!(from, expected);
-        assert_eq!(pages(&plow).len(), requests);
+        assert_eq!(pages(&plow).len(), 1);
     }
 }
 
-/// A message not in the chat is looked for to the end of its history, or
-/// until the page limit, whichever comes first.
+/// A message not in the chat's whole history, and one that may be past the
+/// limit.
 #[tokio::test]
 async fn a_missing_message_is_read_for_to_the_history_end_or_page_limit() {
-    for (count, limited, requests) in [
-        (150, false, 2),
-        (LIMITS[1], false, 2),
-        (LIMITS[1] + 1, true, 2),
-    ] {
+    for (count, limited) in [(LIMIT, false), (LIMIT + 1, true)] {
         let plow = plow_with(filler(count));
         let client = plow.client();
         let history = Read::new(&client, WITHIN)
@@ -230,7 +224,6 @@ async fn a_missing_message_is_read_for_to_the_history_end_or_page_limit() {
             ),
             "{count}: {history:?}"
         );
-        assert_eq!(pages(&plow).len(), requests, "{count}");
     }
 }
 

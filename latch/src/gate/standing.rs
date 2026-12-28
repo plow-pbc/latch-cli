@@ -46,6 +46,15 @@ impl rules::Store {
     }
 }
 
+impl super::Gate<'_> {
+    /// Refuses a caller whose standing decision is no longer pinned.
+    pub(crate) fn pinned(&self) -> Result<(), Failure> {
+        let (revision, _) = standing_parts(self.caller.standing().unwrap_or_default());
+        let pinned = self.keeper.store.decision(revision);
+        pinned.map(drop).ok_or_else(refused)
+    }
+}
+
 impl Gatekeeper {
     /// The owner's message `decision` pins, if it still stands unanswered.
     async fn decided(&self, decision: &Decision, uid: &str) -> Result<Thread, Failure> {
@@ -104,9 +113,6 @@ impl Gatekeeper {
         // Only the reviewed message can authorize the action. No adjacent
         // proposal, earlier goal or third-party explanation expands it.
         thread.context.clear();
-        if self.store.decision(revision).is_none() {
-            return Err(refused());
-        }
         Ok((thread, commitment))
     }
 }

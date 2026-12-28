@@ -1081,11 +1081,16 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let standing = self.gate.and_then(|gate| gate.caller.standing());
-        let reply = match standing.map(|_| self.entry.idle_session()) {
+        let standing = self.gate.filter(|gate| gate.caller.standing().is_some());
+        // The pin is read last: after the audit's write, and nothing waits.
+        let idle = |gate: Gate| {
+            let session = self.entry.idle_session()?;
+            gate.pinned().map(|()| session)
+        };
+        let reply = match standing.map(idle) {
             None => call(self.entry, act, self.audit).await,
             Some(Ok(mut session)) => send(&mut session, act, self.audit).await,
-            Some(Err(busy)) => Err(busy),
+            Some(Err(failure)) => Err(failure),
         };
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});

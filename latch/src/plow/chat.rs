@@ -1,6 +1,6 @@
 //! Reading Plow chat as a host, with the host's own login: which line an
 //! agent serves, one chat, and a chat's messages from the newest back to
-//! one of them. A whole read is bounded twice: by `LIMITS`, and by one
+//! one of them. A whole read is bounded twice: by `LIMIT`, and by one
 //! deadline over every request it makes.
 //!
 //! A failure here says what went wrong in Plow's status alone: never
@@ -17,9 +17,8 @@ use tokio::time::Instant;
 use super::{Plow, bad_answer};
 use crate::failure::Failure;
 
-/// How many of the newest messages a read asks for, then asks for again if
-/// that isn't enough: the most Plow gives.
-const LIMITS: [usize; 2] = [100, 1000];
+/// How many of a chat's newest messages a read asks for: the most Plow gives.
+const LIMIT: usize = 1000;
 /// The most messages just before the found one a read keeps.
 pub const EARLIER: usize = 50;
 
@@ -208,10 +207,10 @@ impl Plow {
         response.json().await.map_err(|_| bad_answer())
     }
 
-    /// `chat_uid`'s newest `limit` messages, newest first.
-    pub async fn messages(&self, chat_uid: &str, limit: usize) -> Result<Page, Failure> {
+    /// `chat_uid`'s newest `LIMIT` messages, newest first.
+    pub async fn messages(&self, chat_uid: &str) -> Result<Page, Failure> {
         let url = format!(
-            "{}/v1/chats/{chat_uid}/messages?limit={limit}&format=text_decorations",
+            "{}/v1/chats/{chat_uid}/messages?limit={LIMIT}&format=text_decorations",
             self.api_url
         );
         let response = self.send(self.http.get(url)).await?;
@@ -255,27 +254,19 @@ impl<'a> Read<'a> {
     /// `chat_uid`'s messages from the newest back to `message_uid`, all from
     /// one answer: between two, a late stop could arrive unseen.
     pub async fn back_to(&self, chat_uid: &str, message_uid: &str) -> Result<History, Unread> {
-        let chat_uid = checked(chat_uid)?;
-        for limit in LIMITS {
-            let page = self.within(self.plow.messages(chat_uid, limit)).await?;
-            let mut read = page.data;
-            let all = !page.has_more || limit == LIMITS[1];
-            match read.iter().position(|m| m.uid == message_uid) {
-                Some(at) if all || read.len() > at + EARLIER => {
-                    let mut earlier = read.split_off(at + 1);
-                    earlier.truncate(EARLIER);
-                    earlier.reverse();
-                    read.reverse();
-                    return Ok(History::Found {
-                        earlier,
-                        from: read,
-                    });
-                }
-                None if !page.has_more => return Ok(History::Exhausted),
-                _ => {}
-            }
-        }
-        Ok(History::PageLimit)
+        let page = self.within(self.plow.messages(checked(chat_uid)?)).await?;
+        let mut from = page.data;
+        let Some(at) = from.iter().position(|m| m.uid == message_uid) else {
+            return Ok(match page.has_more {
+                true => History::PageLimit,
+                false => History::Exhausted,
+            });
+        };
+        let mut earlier = from.split_off(at + 1);
+        earlier.truncate(EARLIER);
+        earlier.reverse();
+        from.reverse();
+        Ok(History::Found { earlier, from })
     }
 }
 
