@@ -294,7 +294,7 @@ only if exactly one usable submit in the same group has the accessible
 name “Log in”, “Login” or “Sign in”, ignoring case
 and surrounding whitespace. Otherwise the agent supplies `--press`.
 Cards and identities have no suggested button.
-A form with a masked card security code gets no login suggestion, even
+A form with a masked card number or security code gets no login suggestion, even
 when it also asks for a username.
 None is made on a registration form (`new-password`, or two password
 fields), for a code field (`one-time-code` can't tell an authenticator
@@ -310,8 +310,9 @@ site), or a field marked `current-password`, never a code field; a
 username never into a password or
 search field; a code never into the sign-in's password field; a card's
 number and code only into a text, tel or number input whose token, if any,
-is theirs. A card code also goes into a password input marked `cc-csc`.
-For an explicit mapping without an autofill hint, the masked input must
+is theirs. A password input marked `cc-number` takes the card number,
+and one marked `cc-csc` takes the card code.
+For an explicit mapping without an autofill hint, the masked code must
 be named or labelled CVV, CVC or security code and follow a `cc-number`
 field in the same form, with only expiry fields between. Formless fields
 must share a dialog. Names like `cardNumber` and `expiration` also identify

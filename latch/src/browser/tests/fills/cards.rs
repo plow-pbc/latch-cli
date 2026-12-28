@@ -152,6 +152,16 @@ async fn a_card_with_no_sites_pays_on_any_shop(engine: &str) {
     let page = h.text().await;
     assert!(page.contains(PAID), "{page}");
 
+    h.call(
+        "open",
+        json!({"url": format!("{local}/checkout.html?masked")}),
+    )
+    .await
+    .unwrap();
+    let args = h.paying(&card, "Pay").await;
+    h.pay(args).await.unwrap();
+    assert!(h.text().await.contains(PAID));
+
     // The same form with no hints: nothing is suggested, and the agent's
     // own mapping pays.
     h.call(

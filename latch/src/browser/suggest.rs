@@ -124,7 +124,7 @@ pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
         asked.extend_from_slice(match control.token() {
             Some("cc-number") => &["number"],
             Some("cc-csc") => &["code"],
-            None if control.masked_card_code() => &["code"],
+            None if control.masked_card_secret().is_some() => &["code"],
             Some("cc-exp") => &["expiry month", "expiry year"],
             Some("cc-exp-month") => &["expiry month"],
             Some("cc-exp-year") => &["expiry year"],
@@ -181,7 +181,9 @@ pub fn hint(raw: &str) -> Hint {
 fn autofill(field: &Value) -> Hint {
     let raw = field["autocomplete"].as_str().unwrap_or_default();
     match raw.trim_ascii().to_ascii_lowercase().as_str() {
-        "" | "on" | "off" => hint(field["named"].as_str().unwrap_or_default()),
+        "" | "on" | "off" if field["type"] != "password" => {
+            hint(field["named"].as_str().unwrap_or_default())
+        }
         _ => hint(raw),
     }
 }
@@ -194,7 +196,10 @@ fn follows_number(found: &Value) -> bool {
     for field in found["before_code"].as_array().into_iter().flatten() {
         match autofill(field).field.as_deref() {
             Some("cc-exp" | "cc-exp-month" | "cc-exp-year") => continue,
-            Some("cc-number") => return card_input(field["type"].as_str().unwrap_or_default()),
+            Some("cc-number") => {
+                let kind = field["type"].as_str().unwrap_or_default();
+                return card_input(kind) || kind == "password";
+            }
             _ => return false,
         }
     }
@@ -291,8 +296,15 @@ impl Control {
         self.tag == "input" && self.kind == "password"
     }
 
-    fn masked_card_code(&self) -> bool {
-        self.password() && self.token().map_or(self.beside_number, |t| t == "cc-csc")
+    fn masked_card_secret(&self) -> Option<&str> {
+        if !self.password() {
+            return None;
+        }
+        match self.token() {
+            Some(token @ ("cc-number" | "cc-csc")) => Some(token),
+            None if self.beside_number => Some("cc-csc"),
+            _ => None,
+        }
     }
 
     fn token(&self) -> Option<&str> {
@@ -472,10 +484,12 @@ fn groups(controls: &[Control]) -> Vec<String> {
 }
 
 /// Both automatic login paths need the whole password stage. A disabled
-/// or read-only masked code still identifies a checkout.
+/// or read-only masked card field still identifies a checkout.
 pub(super) fn login_form(controls: &[Control], group: &str) -> bool {
     !controls.iter().any(|c| {
-        (c.missing_password || c.masked_card_code() || c.token() == Some("new-password"))
+        (c.missing_password
+            || c.masked_card_secret().is_some()
+            || c.token() == Some("new-password"))
             && c.group() == group
     })
 }
@@ -761,10 +775,9 @@ pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<Strin
     let card_token = token.is_some_and(|t| t.starts_with("cc-"));
     let search = control.kind == "search";
     match role(item, label, control) {
-        Role::Password | Role::Otp if control.masked_card_code() => Err(format!(
-            "{} is a card security code field",
-            control.reference
-        )),
+        Role::Password | Role::Otp if control.masked_card_secret().is_some() => {
+            Err(format!("{} is a masked card field", control.reference))
+        }
         Role::Password => {
             if let Some(t) = token.filter(|t| *t == "one-time-code" || t.starts_with("cc-")) {
                 return Err(marked(t));
@@ -814,7 +827,7 @@ pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<Strin
         }
         Role::CardSecret(wanted) => {
             let standard = control.tag == "input" && card_input(&control.kind);
-            if !(standard || wanted == "cc-csc" && control.masked_card_code()) {
+            if !(standard || control.masked_card_secret() == Some(wanted)) {
                 let kind = match control.tag.as_str() {
                     "input" => &control.kind,
                     _ => &control.tag,
@@ -1085,6 +1098,33 @@ mod tests {
         for code in [masked, input("e2", "text", "cc-csc")] {
             let page = [input("e1", "text", "cc-number"), code];
             assert!(suggest(&card, "o1", &page).is_empty());
+        }
+    }
+
+    #[test]
+    fn only_the_card_number_can_go_into_a_masked_number() {
+        let number = input("e1", "password", "billing cc-number");
+        assert_eq!(check("card", "number", &number), Ok(None));
+        assert!(check("card", "code", &number).is_err());
+        assert!(check("login", "password", &number).is_err());
+        assert!(!offers(&[number]).contains(&"password"));
+        for token in ["", "current-password", "new-password", "one-time-code"] {
+            assert!(check("card", "number", &input("e1", "password", token)).is_err());
+        }
+    }
+
+    #[test]
+    fn a_masked_number_needs_an_explicit_hint_to_identify_the_code_after_it() {
+        for (hint, allowed) in [
+            ("cc-number", true),
+            ("off", false),
+            ("current-password", false),
+        ] {
+            let code = Control::of(&json!({
+                "tag": "input", "type": "password",
+                "before_code": [{"type": "password", "autocomplete": hint, "named": "cc-number"}]
+            }));
+            assert_eq!(check("card", "code", &code).is_ok(), allowed);
         }
     }
 
