@@ -25,10 +25,8 @@ const PAGE_LINES: usize = 40;
 const VIEW_LINES: usize = 100;
 /// The most field lines a frame gives a judgement, and a decision gets.
 const FIELD_LINES: usize = 40;
-/// The most lines a frame embedded in the page gives a decision, and all of
-/// them together.
+/// The most lines a frame embedded in the page gives a decision.
 const FRAME_LINES: usize = 8;
-const FRAMES_LINES: usize = 40;
 /// The longest page line a decision gets.
 const LINE_CHARS: usize = 160;
 /// How often a wait looks again.
@@ -456,7 +454,6 @@ impl<D: Driver> Core<D> {
                 );
             }
         }
-        lines.truncate(FRAMES_LINES);
         Ok(lines)
     }
 

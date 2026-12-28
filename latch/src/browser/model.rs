@@ -330,7 +330,7 @@ pub struct Decision {
 
 /// `pass` cut to fit `budget`: the page's other lines go first, then click
 /// targets from the end of the page, then field and dropdown pairs, then
-/// on-screen lines, then field lines and the step's action lines, a quarter
+/// on-screen lines, then field, frame and the step's action lines, a quarter
 /// at a time; a note tells the model what was left out. Also how many
 /// click targets and page lines were left out. What is never cut (the
 /// plan, the step's own values, the address and title) may still not fit:
@@ -360,6 +360,7 @@ fn fit(pass: &Pass, budget: usize) -> Result<(Pass, Option<(usize, usize)>), usi
             || shrink(&mut cut.selects, 0)
             || shrink(&mut cut.type_fields, 0)
             || shrink(&mut cut.fields, 0)
+            || shrink(&mut cut.frames, 0)
             || shrink(&mut cut.new_lines, 0)
             || shrink(&mut cut.actions, 0);
         if !shrunk {
