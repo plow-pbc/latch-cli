@@ -156,7 +156,9 @@ requires opt-in. To block new agent sessions, run
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 
-On close, Latch can choose **Leave Page** on the session window’s native
+The gatekeeper judges an agent’s explicit Safari close against the opening
+request. Idle expiry and shutdown leave the window open. On explicit
+close, Latch can choose **Leave Page** on the session window’s native
 English confirmation sheet. Unsaved edits there can be lost. Latch requires JavaScript from Apple
 Events and a single identifiable native tab before opening a session.
 Show the tab bar and check for pinned tabs. If Safari no longer shows the

@@ -111,7 +111,7 @@ pub struct Safari {
     _display: crate::keep_awake::Idle,
     pid: i32,
     window: i64,
-    closable_tab: Option<CFType>,
+    tab: super::leave::SessionTab<CFType>,
     /// The session's window as accessibility sees it.
     ax: CFType,
     deadline: Option<Instant>,
@@ -152,8 +152,15 @@ impl Safari {
         let (ax, original_tab) = loop {
             if let Some(pair) = ax_children(&app, "AXWindows")
                 .into_iter()
-                .filter(|w| !before.contains(w) && marked(w, &marker))
-                .find_map(|w| single_tab(&w).map(|tab| (w, tab)))
+                .filter(|w| !before.contains(w))
+                .find_map(|w| {
+                    let tab = single_tab(&w)?;
+                    if !marked(&w, &marker) {
+                        return None;
+                    }
+                    let tab = super::leave::SessionTab::bind(tab, single_tab(&w))?;
+                    Some((w, tab))
+                })
             {
                 break pair;
             }
@@ -168,7 +175,7 @@ impl Safari {
             _display: display,
             pid,
             window,
-            closable_tab: Some(original_tab),
+            tab: original_tab,
             ax,
             deadline: None,
             pace: Pace::default(),
@@ -290,7 +297,7 @@ impl Driver for Safari {
     fn front(&mut self) -> Result<(), Failure> {
         // Once offered to the owner, the tab can contain their unfinished
         // edits even after handback, timeout, or loss of the host.
-        self.closable_tab = None;
+        self.tab.handoff();
         self.safari("front", Value::Null).map(drop)
     }
 
@@ -495,7 +502,7 @@ impl Driver for Safari {
     fn close(&mut self) -> Value {
         let window = &self.ax;
         let open = json!({"closed": false, "forced": false});
-        let Some(tab) = &self.closable_tab else {
+        let Some(tab) = self.tab.close_target(single_tab(window)) else {
             return open;
         };
         let Some(button) = ax_children(tab, "AXChildren")
@@ -506,7 +513,7 @@ impl Driver for Safari {
         };
         // A pending navigation may already be waiting for Leave Page.
         press_leave(window, tab);
-        if !super::leave::owned_tab(tab, single_tab(window)) || ax_press(&button) != 0 {
+        if self.tab.close_target(single_tab(window)).is_none() || ax_press(&button) != 0 {
             return open;
         }
         let deadline = Instant::now() + EVENT;
@@ -825,7 +832,7 @@ fn press_leave(window: &CFType, tab: &CFType) -> bool {
     else {
         return false;
     };
-    super::leave::owned_tab(tab, single_tab(window)) && ax_press(button) == 0
+    single_tab(window).as_ref() == Some(tab) && ax_press(button) == 0
 }
 
 fn ax_press(element: &CFType) -> i32 {
@@ -936,19 +943,16 @@ __JXA__
   return run();
 }
 function run() {
-  let closed = false;
-  const win = {id: () => 1, tabs: [1], close() { closed = true; },
+  const win = {id: () => 1, tabs: [1], close() { throw Error('window-wide close'); },
     currentTab: {set url(value) {}, get url() { return () => 'about:blank'; }}};
   const answer = exercise(() => ({
     windows: Object.assign(() => [win], {id: () => []}),
     Document: () => ({make() {}}),
     doJavaScript() { throw Error('denied'); }
   }));
-  const blankClosed = closed;
-  closed = false;
   REQUEST = ['close', 1, null];
   exercise(() => ({windows: {byId: () => win}}));
-  return JSON.stringify([JSON.parse(answer), blankClosed, closed]);
+  return answer;
 }
 "#;
         let result = Command::new("/usr/bin/osascript")
@@ -960,10 +964,7 @@ function run() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
-        assert_eq!(
-            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
-            json!([null, false, false])
-        );
+        assert_eq!(String::from_utf8(result.stdout).unwrap().trim(), "null");
     }
 
     #[test]

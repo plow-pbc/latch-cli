@@ -1,7 +1,19 @@
 //! Recognize Safari's native beforeunload sheet, never a web page's controls.
 
-pub(super) fn owned_tab<T: PartialEq>(original: &T, current: Option<T>) -> bool {
-    current.as_ref() == Some(original)
+pub(super) struct SessionTab<T>(Option<T>);
+
+impl<T: PartialEq> SessionTab<T> {
+    pub(super) fn bind(tab: T, current: Option<T>) -> Option<Self> {
+        (current.as_ref() == Some(&tab)).then_some(Self(Some(tab)))
+    }
+
+    pub(super) fn handoff(&mut self) {
+        self.0 = None;
+    }
+
+    pub(super) fn close_target(&self, current: Option<T>) -> Option<&T> {
+        self.0.as_ref().filter(|tab| Some(*tab) == current.as_ref())
+    }
 }
 
 pub(super) fn leave_button<'a, T>(title: &str, buttons: &'a [(String, T)]) -> Option<&'a T> {
@@ -24,9 +36,13 @@ mod tests {
 
     #[test]
     fn closing_requires_the_original_tab() {
-        assert!(owned_tab(&1, Some(1)));
-        assert!(!owned_tab(&1, Some(2)));
-        assert!(!owned_tab(&1, None));
+        assert!(SessionTab::bind(1, Some(2)).is_none());
+        let mut tab = SessionTab::bind(1, Some(1)).unwrap();
+        assert_eq!(tab.close_target(Some(1)), Some(&1));
+        assert_eq!(tab.close_target(Some(2)), None);
+        assert_eq!(tab.close_target(None), None);
+        tab.handoff();
+        assert_eq!(tab.close_target(Some(1)), None);
     }
 
     #[test]

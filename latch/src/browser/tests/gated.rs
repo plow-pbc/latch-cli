@@ -147,7 +147,7 @@ impl Provider for Judge {
                 question == crate::gate::BROWSER_Q,
                 matches!(
                     kind,
-                    Some("open_safari" | "browser_plan" | "confirmed_step")
+                    Some("open_safari" | "close_safari" | "browser_plan" | "confirmed_step")
                 )
             );
         }
@@ -1973,6 +1973,34 @@ async fn safari_session(host: &Host) -> String {
     let args = json!({"url":"https://start.example"});
     let page = host.agent("open", "safari", args, None).await.0.unwrap();
     page["session"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn safari_close_requires_a_decision_before_discarding_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(dir.path(), &judge);
+    let id = safari_session(&host).await;
+    let close = || host.agent("close", &id, json!({}), None);
+    judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(close().await.0.unwrap_err().code, "gatekeeper_unavailable");
+    judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    judge.answer(|_| NOT_COVERED);
+    refused(&close().await, "unconnected");
+    assert_eq!(judge.last_action()["kind"], "close_safari");
+    assert_eq!(judge.last_action()["may_discard_unsaved_edits"], true);
+    judge.answer(|_| COVERED);
+    assert_eq!(close().await.0.unwrap()["closed"], true);
+    host.browsers.settled().await;
+    let marker = dir.path().join("safari-worker.closed");
+    assert!(marker.exists());
+    fs::remove_file(&marker).unwrap();
+    safari_session(&host).await;
+    host.browsers.close_all().await;
+    assert!(
+        !marker.exists(),
+        "shutdown must not dispatch a native close"
+    );
 }
 
 #[tokio::test]

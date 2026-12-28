@@ -421,7 +421,7 @@ impl Browsers {
         if !entry.runtime.alive() {
             sessions.remove(id);
             if entry.runtime.ready["engine"] == terminal_browser::ENGINE {
-                self.end(entry);
+                self.end(entry, false);
             } else {
                 entry.free_profile();
                 super::opened::forget(&self.state_dir, &entry.hash);
@@ -513,7 +513,7 @@ impl Browsers {
         let session = Session::new(runtime.clone());
         let id = format!("s{}", letters(&rand::random::<[u8; 16]>()));
         if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller.key) {
-            let _ = close_runtime(&runtime).await;
+            let _ = close_runtime(&runtime, false).await;
             return Err(failure);
         }
         let entry = Arc::new(Entry {
@@ -581,9 +581,9 @@ impl Browsers {
     pub async fn close_all(&self) {
         for (_, entry) in self.sessions.lock().await.drain() {
             if entry.runtime.alive() {
-                self.close_browser(entry);
+                self.close_browser(entry, false);
             } else {
-                self.end(entry);
+                self.end(entry, false);
             }
         }
         let closing = std::mem::take(&mut *self.closing.lock().expect("closing lock"));
@@ -669,7 +669,7 @@ impl Browsers {
     /// Pinned engines keep their immediate response.
     async fn close_session(&self, entry: Arc<Entry>) -> Result<Value, Failure> {
         let attached = entry.runtime.ready["engine"] == terminal_browser::ENGINE;
-        let closed = self.end(entry);
+        let closed = self.end(entry, true);
         if attached {
             closed.await.map_err(|_| {
                 Failure::new(
@@ -681,21 +681,25 @@ impl Browsers {
         Ok(json!({"closed": true}))
     }
 
-    fn end(&self, entry: Arc<Entry>) -> oneshot::Receiver<Result<(), Failure>> {
+    fn end(&self, entry: Arc<Entry>, explicit: bool) -> oneshot::Receiver<Result<(), Failure>> {
         super::opened::forget(&self.state_dir, &entry.hash);
-        self.close_browser(entry)
+        self.close_browser(entry, explicit)
     }
 
     /// Close once every request underway has answered and release the
     /// profile. The host waits on these tasks when it stops.
-    fn close_browser(&self, entry: Arc<Entry>) -> oneshot::Receiver<Result<(), Failure>> {
+    fn close_browser(
+        &self,
+        entry: Arc<Entry>,
+        explicit: bool,
+    ) -> oneshot::Receiver<Result<(), Failure>> {
         let (done, closed) = oneshot::channel();
         let mut closing = self.closing.lock().expect("closing lock");
         while closing.try_join_next().is_some() {}
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = close_runtime(&entry.runtime).await;
+            let result = close_runtime(&entry.runtime, explicit).await;
             entry.free_profile();
             let _ = done.send(result);
         });
@@ -703,11 +707,14 @@ impl Browsers {
     }
 }
 
-async fn close_runtime(runtime: &Runtime) -> Result<(), Failure> {
-    if !matches!(
-        tokio::time::timeout(CLOSING, runtime.close()).await,
-        Ok(Ok(_))
-    ) {
+async fn close_runtime(runtime: &Runtime, explicit: bool) -> Result<(), Failure> {
+    // Safari belongs to the owner. Only an explicit close may discard edits.
+    if (!explicit && runtime.ready["engine"] == "safari")
+        || !matches!(
+            tokio::time::timeout(CLOSING, runtime.close()).await,
+            Ok(Ok(_))
+        )
+    {
         runtime.stop().await;
     }
     runtime.release_tab().await
@@ -941,7 +948,22 @@ async fn answer(
         }
         failure
     };
-    if command != "close" {
+    if command == "close" && entry.runtime.ready["engine"] == "safari" {
+        // A modal sheet can block Apple Events, so use the host’s last observation.
+        let mut gate = caller.gate;
+        if let Some(Gate {
+            caller: crate::gate::Caller::Agent { intent, .. },
+            ..
+        }) = &mut gate
+        {
+            *intent = entry.safari_intent.as_deref();
+        }
+        let action = judged::Action::CloseSafari {
+            last_site: entry.seen.lock().expect("seen lock").1.clone(),
+            may_discard_unsaved_edits: true,
+        };
+        judged::judge(gate, action, &[], audit).await?;
+    } else if command != "close" {
         let destination = match command {
             "goto" | "tab" => args["url"].as_str(),
             _ => None,
@@ -1223,7 +1245,7 @@ async fn open(
         Err(failure) => {
             let opened = browsers.sessions.lock().await.remove(&id);
             if let Some(entry) = opened {
-                browsers.end(entry);
+                browsers.end(entry, false);
             }
             Err(failure)
         }

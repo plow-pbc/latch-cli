@@ -444,7 +444,7 @@ impl Gatekeeper {
         });
         if unread.is_some() {
             let required = match shown["kind"].as_str() {
-                Some("open_safari") => Some((
+                Some("open_safari" | "close_safari") => Some((
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
                 )),
@@ -782,7 +782,7 @@ fn questions(asked: &Asked) -> Vec<Question> {
     ];
     let chat = if matches!(
         asked.action["kind"].as_str(),
-        Some("open_safari" | "browser_plan" | "confirmed_step")
+        Some("open_safari" | "close_safari" | "browser_plan" | "confirmed_step")
     ) {
         BROWSER_Q
     } else {

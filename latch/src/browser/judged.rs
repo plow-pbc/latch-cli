@@ -39,6 +39,10 @@ pub(super) enum Action {
         starts_session: bool,
         keeps_display_awake_even_on_battery: bool,
     },
+    CloseSafari {
+        last_site: Option<String>,
+        may_discard_unsaved_edits: bool,
+    },
     /// A browser plan, as the agent wrote it.
     BrowserPlan {
         page: Page,

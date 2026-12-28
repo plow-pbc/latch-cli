@@ -307,6 +307,7 @@ fn serve<B: Runtime>(
     local: bool,
 ) -> ExitCode {
     let mut stdout = io::stdout().lock();
+    let safari = ready["engine"] == "safari";
     answer(&mut stdout, Response::Ok(ready), None);
     let mut core = Core::new(browser);
     let mut last_call = Instant::now();
@@ -412,7 +413,10 @@ fn serve<B: Runtime>(
             }
         }
     }
-    core.browser().close();
+    // EOF and idle expiry carry no permission to discard Safari edits.
+    if !safari {
+        core.browser().close();
+    }
     ExitCode::SUCCESS
 }
 
