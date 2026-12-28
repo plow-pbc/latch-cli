@@ -182,6 +182,20 @@ struct Threads {
     reads: Mutex<Vec<(String, String)>>,
 }
 
+impl Threads {
+    fn edit(&self, change: impl FnOnce(&mut Thread)) {
+        change(
+            self.read
+                .lock()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap(),
+        );
+    }
+}
+
 impl ThreadSource for Arc<Threads> {
     fn read<'a>(&'a self, intent: &'a IntentRef, agent: &'a str) -> Reading<'a> {
         self.reads.lock().unwrap().push((

@@ -877,13 +877,7 @@ pub(super) fn delegated(sender: &str, count: u64, cents: u64) -> (Host, FakePlow
         thread,
     );
     host.keeper.plow = Some(plow.client());
-    let caller = json!({"key":"agentkey","kind":"agent","name":"Juno","agent_uid":AGENT,
-        "permissions":{"call":true}});
-    plow.world
-        .lock()
-        .unwrap()
-        .callers
-        .insert("agentkey".into(), caller);
+    plow.add_caller("agentkey", "agent");
     fake::pin_decision(host.dir.path(), &revision, &note);
     let action = json!({"kind":"confirmed_step","page":{"url":PAGE},"payment":terms});
     (host, plow, format!("standing:{revision}:{CITED}"), action)
@@ -946,16 +940,12 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
             "standing_unverified"
         );
     }
-    let close = |closed| {
-        let mut read = host.threads.read.lock().unwrap();
-        read.as_mut().unwrap().as_mut().unwrap().closed = closed;
-    };
-    close(true);
+    host.threads.edit(|thread| thread.closed = true);
     assert_eq!(
         reason(&host.agent(Some(&citation), action.clone()).await),
         "standing_unverified"
     );
-    close(false);
+    host.threads.edit(|thread| thread.closed = false);
     std::fs::remove_file(host.dir.path().join("gatekeeper/chief-agent")).unwrap();
     assert_eq!(
         reason(&host.agent(Some(&citation), action).await),
@@ -980,17 +970,12 @@ async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
                 tokio::task::yield_now().await;
             }
             if change == "stop" {
-                let mut read = host.threads.read.lock().unwrap();
-                let Ok(Some(thread)) = &mut *read else {
-                    panic!()
-                };
-                thread.later_owner.push(said("stop"));
+                host.threads
+                    .edit(|thread| thread.later_owner.push(said("stop")));
             } else if change == "proposal" {
-                let mut read = host.threads.read.lock().unwrap();
-                let Ok(Some(thread)) = &mut *read else {
-                    panic!()
-                };
-                thread.cited.text = thread.cited.text.replace("vendor-12", "vendor-13");
+                host.threads.edit(|thread| {
+                    thread.cited.text = thread.cited.text.replace("vendor-12", "vendor-13");
+                });
             } else if change == "remap" {
                 host.keeper
                     .store

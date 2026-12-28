@@ -668,18 +668,14 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
 /// answer from the judge is said apart from a no.
 fn refusal(code: &str, details: &Value, gate: &Value) -> Option<Outcome> {
     let why = match code {
-        "gatekeeper_denied" | "gatekeeper_unavailable" if gate["reserved"] == true => {
-            "approval spent, nothing sent"
-        }
+        _ if gate["reserved"] == true => "approval spent, nothing sent",
+        _ if gate["reserved"] == "unknown" => "approval may be spent, nothing sent",
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
             Some("exfiltration") => "looked like it sent the owner's data away",
             Some("unconnected") => "nothing the owner said leads to it",
             _ => "gatekeeper said no",
         },
-        "gatekeeper_unavailable" if gate["verdict"] == "reservation_unknown" => {
-            "reservation unknown, approval may be consumed"
-        }
         "gatekeeper_unavailable" => "judge unavailable",
         "exec_denied" => "exec is off for this agent",
         "not_enabled" => "connector not enabled",

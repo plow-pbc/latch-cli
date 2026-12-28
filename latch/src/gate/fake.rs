@@ -267,6 +267,15 @@ pub struct FakePlow {
 }
 
 impl FakePlow {
+    /// Makes `key` a caller Plow knows as the agent or as a device.
+    pub fn add_caller(&self, key: &str, kind: &str) {
+        let agent_uid = (kind == "agent").then_some(AGENT);
+        let identity = json!({"key": key, "kind": kind, "name": format!("a {kind}"),
+                              "agent_uid": agent_uid, "permissions": {"call": true}});
+        let mut world = self.world.lock().unwrap();
+        world.callers.insert(key.into(), identity);
+    }
+
     pub fn client(&self) -> crate::plow::Plow {
         crate::plow::Plow::new(&self.url, "made-up-login").unwrap()
     }

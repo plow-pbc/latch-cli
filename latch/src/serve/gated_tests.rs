@@ -177,16 +177,7 @@ impl TestHost {
             .bind()
             .await
             .unwrap();
-        let key = client.id().to_string();
-        let agent_uid = (kind == "agent").then_some(AGENT);
-        let identity = json!({"key": key, "kind": kind, "name": format!("a {kind}"),
-                              "agent_uid": agent_uid, "permissions": {"call": true}});
-        self.plow
-            .world
-            .lock()
-            .unwrap()
-            .callers
-            .insert(key, identity);
+        self.plow.add_caller(&client.id().to_string(), kind);
         client
     }
 
