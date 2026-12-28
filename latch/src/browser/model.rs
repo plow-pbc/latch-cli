@@ -374,6 +374,7 @@ fn fit(pass: &Pass, budget: usize) -> Result<(Pass, Option<(usize, usize)>), usi
         && cut.types.len() == pass.types.len()
         && cut.selects.len() == pass.selects.len()
         && cut.fields.len() == pass.fields.len()
+        && cut.frames.len() == pass.frames.len()
         && cut.actions.len() == pass.actions.len();
     if !whole {
         cut.notes.push(format!(
