@@ -482,6 +482,20 @@ fn safari_action(url: Option<&str>, starts_session: bool) -> Value {
 }
 
 #[tokio::test]
+async fn safari_close_needs_the_original_citation_even_for_a_relay() {
+    let host = host(Judge::new(by_words), Ok(None));
+    for intent in [CITED, plow::RELAY] {
+        let result = host
+            .agent(Some(intent), json!({"kind":"close_safari"}))
+            .await;
+        assert_eq!(reason(&result), "intent_required");
+        let next = result.verdict.unwrap_err().next.unwrap();
+        assert!(next.contains("by hash"));
+    }
+    assert_eq!(host.judge.calls(), 0);
+}
+
+#[tokio::test]
 async fn safari_destinations_use_the_owners_request() {
     let mut other = asked("Visit the shop");
     other.sender_is_owner = false;

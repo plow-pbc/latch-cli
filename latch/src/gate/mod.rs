@@ -416,19 +416,6 @@ impl Gatekeeper {
             Ok(intent) => self.conversation(uid, &intent, relay.is_some(), gate).await,
             Err(why) => Err(why),
         };
-        if let (Some(_), Err(reason)) = (relay, &chat) {
-            gate["chat"] = json!(reason);
-            let mut failure = denied(
-                "intent_required",
-                "The relay needs a verified owner request.".into(),
-            );
-            failure.next = Some("Check the chief's original Swarm relay and cite it with --intent relay:ROOM/EVENT.".into());
-            failure.details["chat"] = json!(match *reason {
-                "not_shared" | "thread_unreadable" => "intent_not_found",
-                other => other,
-            });
-            return Err(failure);
-        }
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
         // Do not tell a caller outside a room whether a message exists.
@@ -439,7 +426,7 @@ impl Gatekeeper {
         };
         let told = unread.map(|reason| match reason {
             "not_shared" => "intent_not_found",
-            "thread_unreadable" if !plow() => "intent_not_found",
+            "thread_unreadable" if relay.is_some() || !plow() => "intent_not_found",
             _ => reason,
         });
         if unread.is_some() {
@@ -448,6 +435,12 @@ impl Gatekeeper {
                     "Safari needs the original request to close this tab.",
                     Some(
                         "Restore access to the opening citation or ask the owner to end the session by hash.",
+                    ),
+                )),
+                _ if relay.is_some() => Some((
+                    "The relay needs a verified owner request.",
+                    Some(
+                        "Check the chief's original Swarm relay and cite it with --intent relay:ROOM/EVENT.",
                     ),
                 )),
                 Some("open_safari") => Some((
