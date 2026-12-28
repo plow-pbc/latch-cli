@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::WINDOW_S;
-use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
+use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
@@ -109,39 +109,31 @@ impl ThreadSource for SwarmReader {
                 "the owner hasn't signed this host in to Swarm: `latch swarm signin --company SLUG`",
             )?;
             let program = self.program.as_deref().map_err(Clone::clone)?;
-            let answer = run(
-                program,
-                &self.state_dir,
-                &[
-                    "read",
-                    &intent.room,
-                    &intent.event,
-                    "--after",
-                    "--as",
-                    &owner,
-                ],
-            )
-            .await;
-            let answer = match answer {
-                // A reply in a thread: the thread from its root, for what it answers.
-                Ok(read) if read["event"]["event_id"] != read["thread_root"] => {
-                    let root = read["thread_root"].as_str().unwrap_or_default();
-                    let room = read["room"].as_str().unwrap_or_default();
-                    run(
-                        program,
-                        &self.state_dir,
-                        &["read", room, root, "--after", "--as", &owner],
-                    )
-                    .await
-                    .map(|earlier| (read, Some(earlier)))
-                }
-                answer => answer.map(|read| (read, None)),
+            let read = async |event: &str| {
+                let args = ["read", &intent.room, event, "--after", "--as", &owner];
+                run(program, &self.state_dir, &args).await
             };
-            match answer {
-                Ok((read, earlier)) => {
-                    thread(&read, earlier.as_ref(), &owner, agent, Timestamp::now())
-                        .map(Some)
-                        .map_err(Unread::from)
+            match read(&intent.event).await {
+                Ok(first) => {
+                    let shown = thread(&first, None, &owner, agent, Timestamp::now())?;
+                    if first["event"]["event_id"] == first["thread_root"] {
+                        return Ok(Some(shown));
+                    }
+                    // A reply in a thread: the thread from its root, for what
+                    // it answers, then the reply again, for what the owner
+                    // said or closed meanwhile. The last read decides.
+                    let root = first["thread_root"].as_str().unwrap_or_default();
+                    let last = match read(root).await {
+                        Ok(root) => read(&intent.event).await.ok().and_then(|last| {
+                            thread(&last, Some(&root), &owner, agent, Timestamp::now()).ok()
+                        }),
+                        Err(_) => None,
+                    };
+                    let changed = shown.open() && !last.as_ref().is_some_and(Thread::open);
+                    Ok(Some(Thread {
+                        changed,
+                        ..last.unwrap_or(shown)
+                    }))
                 }
                 Err(Ran::Refused(code)) if code == "not_found" || code == "not_joined" => Ok(None),
                 Err(Ran::Refused(code)) => Err(format!("swarm read refused it: {code}").into()),
@@ -401,6 +393,7 @@ fn thread(
         is_owner_dm,
         shared,
         closed,
+        changed: false,
         redacted,
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
@@ -458,6 +451,8 @@ pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> 
 
 #[cfg(test)]
 pub(super) mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     const OWNER: &str = "@sam:plow.co";
@@ -740,6 +735,55 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
+    /// A reply the reader reads twice, as the thread stood `then` and `now`,
+    /// through a stand-in for the `swarm` program.
+    async fn reread(then: Value, now: Value) -> Thread {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent.canonicalize().unwrap()).unwrap();
+        std::fs::create_dir_all(dir.path().join(OWNER_FILE).parent().unwrap()).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
+        write(OWNER_FILE, &json!({"account": OWNER}).to_string());
+        write("root", &read(&[OWNER, AGENT], vec![]).to_string());
+        write("then", &then.to_string());
+        write("now", &now.to_string());
+        let program = dir.path().join("swarm-stand-in");
+        let home = dir.path().display();
+        let script = format!(
+            "#!/bin/sh\ncd '{home}'\n[ \"$3\" = '$ask' ] && exec cat root\nmkdir seen 2>/dev/null && exec cat then\nexec cat now\n"
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let reader = SwarmReader {
+            state_dir: dir.path().to_path_buf(),
+            program: Ok(program),
+        };
+        let cited = IntentRef::parse("!dm:plow.co/$yes").unwrap();
+        reader.read(&cited, AGENT).await.unwrap().unwrap()
+    }
+
+    #[tokio::test]
+    async fn what_the_owner_does_during_the_check_counts() {
+        let mut then = read(&[OWNER, AGENT], vec![]);
+        then["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
+        let mut stopped = then.clone();
+        stopped["messages"] = json!([message("$stop", OWNER, 9, "stop", Some("$ask"))]);
+        let t = reread(then.clone(), stopped.clone()).await;
+        assert_eq!(t.later_owner[0].text, "stop");
+        assert!(t.open() && !t.changed);
+        let mut closed = stopped.clone();
+        closed["root_reactions"] = json!([{"key": "❌", "sender": OWNER}]);
+        let mut unread = then.clone();
+        unread["complete"] = json!(false);
+        let mut left = then.clone();
+        left["members"] = read(&[OWNER], vec![])["members"].clone();
+        for now in [closed.clone(), unread, left, json!("unreadable")] {
+            assert!(reread(stopped.clone(), now).await.changed);
+        }
+        let t = reread(closed.clone(), closed).await;
+        assert!(t.closed && !t.changed, "it was closed before the check");
+    }
+
     pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],
@@ -881,7 +925,6 @@ pub(super) mod tests {
     /// each test alone.)
     #[tokio::test]
     async fn the_reader_says_why_a_read_found_nothing_or_failed() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("swarm");
         // SAFETY: no other thread of this test process reads the environment.

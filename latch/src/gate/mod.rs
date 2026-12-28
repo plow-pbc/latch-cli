@@ -355,6 +355,7 @@ impl Gatekeeper {
                 is_owner_dm: true,
                 shared: true,
                 closed: false,
+                changed: false,
                 redacted: false,
                 complete: true,
             });
@@ -429,7 +430,9 @@ impl Gatekeeper {
                 Err(why) => Err(why),
             }
         };
-        if let (Some(_), Err(reason)) = (relay, &chat) {
+        if let (Some(_), Err(reason)) = (relay, &chat)
+            && *reason != "thread_changed"
+        {
             gate["chat"] = json!(reason);
             let mut failure = denied(
                 "intent_required",
@@ -457,6 +460,10 @@ impl Gatekeeper {
         });
         if unread.is_some() {
             let required = match shown["kind"].as_str() {
+                _ if unread == Some("thread_changed") => Some((
+                    "The host could no longer verify this thread.",
+                    Some("Stop. Read the thread again and follow what the owner says now."),
+                )),
                 Some("open_safari") => Some((
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
@@ -564,12 +571,6 @@ impl Gatekeeper {
         let mut thread = result.map_err(unread)?.ok_or("intent_not_found")?;
         if relay {
             gate["relay"] = json!(thread.key());
-            if !thread.shared {
-                return Err("not_shared");
-            }
-            if thread.closed {
-                return Err("thread_closed");
-            }
             if let Some(reason) = unusable_history(&thread) {
                 return Err(reason);
             }
@@ -715,19 +716,17 @@ fn site_bound(shown: &Value, gate: &mut Value) -> Result<(), Failure> {
 /// count. A group's counts like a 1:1's: a conversation can only add a
 /// reason to refuse, never grant anything.
 fn unusable(thread: &Thread) -> Option<&'static str> {
-    if !thread.shared {
-        Some("not_shared")
-    } else if !thread.sender_is_owner {
-        Some("intent_not_owner")
-    } else if thread.closed {
-        Some("thread_closed")
-    } else {
-        unusable_history(thread)
-    }
+    unusable_history(thread).or((!thread.sender_is_owner).then_some("intent_not_owner"))
 }
 
 fn unusable_history(thread: &Thread) -> Option<&'static str> {
-    if thread.redacted {
+    if thread.changed {
+        Some("thread_changed")
+    } else if !thread.shared {
+        Some("not_shared")
+    } else if thread.closed {
+        Some("thread_closed")
+    } else if thread.redacted {
         Some("thread_redacted")
     } else if !thread.complete {
         Some("history_incomplete")

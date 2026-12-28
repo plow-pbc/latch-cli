@@ -281,6 +281,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         shared: true,
         // Plow chat has no thread to close and no unsend.
         closed: false,
+        changed: false,
         redacted: false,
         complete: true,
     }

@@ -118,6 +118,8 @@ pub struct Thread {
     pub shared: bool,
     /// Whether the owner closed the thread (✅ or ❌ on its root).
     pub closed: bool,
+    /// Whether it stopped being `open` while the host was reading it.
+    pub changed: bool,
     /// Whether someone redacted another's message or reaction after the
     /// cited message (or the root it replies in).
     pub redacted: bool,
@@ -126,6 +128,11 @@ pub struct Thread {
 }
 
 impl Thread {
+    /// Whether what the owner said in it can still be weighed.
+    pub fn open(&self) -> bool {
+        super::unusable_history(self).is_none()
+    }
+
     /// The cited message, as the audit names it.
     pub fn key(&self) -> String {
         let source = match plow_format(&self.room, &self.event) {
