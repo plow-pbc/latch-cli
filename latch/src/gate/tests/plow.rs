@@ -907,10 +907,10 @@ async fn standing_reserves_all_installments_once() {
         first.gate,
         second.gate
     );
-    let reserved = plow.world.lock().unwrap().commitments[&rules::revision("$ask")].clone();
+    let key = ("msg_ok".to_string(), rules::revision("$ask"));
+    let reserved = plow.world.lock().unwrap().commitments[&key].clone();
     assert_eq!(reserved["total_usd_cents"], 50000);
     assert_eq!(reserved["chat"], ELSEWHERE);
-    assert_eq!(reserved["message"], "msg_ok");
     let replay = host.agent(Some(&citation), action.clone()).await;
     plow.world.lock().unwrap().broken = Some("/v1/latch/commitments".into());
     let unavailable = host.agent(Some(&citation), action).await;
