@@ -1730,7 +1730,7 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
         observed["fill"]["page_offers"]
     );
     assert_eq!(observed["fill"]["page_offers"], json!(["passkey"]));
-    assert!(names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Google"));
+    assert!(names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Acme"));
     let observed = open(&mut h, "idf.html").await;
     let names: Vec<&str> = observed["fill"]["alternatives"]
         .as_array()
@@ -1739,7 +1739,7 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
         .filter_map(|a| a["name"].as_str())
         .collect();
     assert!(
-        names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Google"),
+        names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Acme"),
         "{names:?}"
     );
 

@@ -111,7 +111,7 @@ static SHARED: LazyLock<Vec<Shared>> = LazyLock::new(|| {
 });
 
 /// Whether a login saved for `saved` signs in on `site`, both registrable
-/// domains. A listed subdomain (`id.atlassian.com`) never matches: it says
+/// domains. A listed subdomain (`id.example.com`) never matches: it says
 /// nothing of the rest of its domain. Only logins are shared; browsing,
 /// audit, embedded-page permissions and other item kinds keep the actual site.
 pub fn same_login_site(saved: &str, site: &str) -> bool {
@@ -334,7 +334,7 @@ mod tests {
     #[test]
     fn cards_fill_on_any_site_unless_listed_and_notes_anywhere() {
         let card = item(CARD, &[], &[]);
-        assert!(allows(&card, "https://js.stripe.com", "https://shop.example").is_ok());
+        assert!(allows(&card, "https://js.payments.example", "https://shop.example").is_ok());
         assert!(allows(&card, "http://shop.example", "https://shop.example").is_err());
         assert!(allows(&card, "opaque", "https://shop.example").is_err());
         let listed = item(IDENTITY, &["shop.example"], &[]);

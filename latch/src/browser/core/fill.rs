@@ -941,8 +941,8 @@ mod tests {
         }
         let stops = |url: &str| crate::browser::cdp::carries(url, &core.driver.guarded);
         for url in [
-            "https://www.google-analytics.com/collect?v=1&tid=UA-1&t=pageview",
-            "https://www.facebook.com/tr?id=99&ev=PageView&noscript=1",
+            "https://analytics.example/collect?v=1&tid=UA-1&t=pageview",
+            "https://social.example/tr?id=99&ev=PageView&noscript=1",
             "https://cdn.example.com/app.js?v=4",
             "https://api.example.com/x?page=12",
         ] {

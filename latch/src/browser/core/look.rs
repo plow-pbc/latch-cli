@@ -716,11 +716,11 @@ mod tests {
             &path
         ));
         let origin = Condition::Origin {
-            origin: "https://www.doordash.com".into(),
+            origin: "https://www.shop.example".into(),
         };
-        assert!(at(&url("https://www.doordash.com:443/store/1"), &origin));
-        assert!(!at(&url("https://doordash.com/"), &origin));
-        assert!(!at(&url("http://www.doordash.com/"), &origin));
+        assert!(at(&url("https://www.shop.example:443/store/1"), &origin));
+        assert!(!at(&url("https://shop.example/"), &origin));
+        assert!(!at(&url("http://www.shop.example/"), &origin));
         let query = Condition::Query {
             name: "q".into(),
             value: "salad bowl".into(),
