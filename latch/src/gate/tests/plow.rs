@@ -741,7 +741,8 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(pages(&plow), 0);
 }
 
-const OBJECTIVE: &str = "Always offer a full refund until 7 days before check-in, then no refund.";
+pub(super) const OBJECTIVE: &str =
+    "Always offer a full refund until 7 days before check-in, then no refund.";
 const PAGE: &str = "https://hosting.example/listing/42";
 
 pub(super) fn policy(terms: &str) -> Value {
@@ -770,6 +771,31 @@ pub(super) fn standing_host(judge: Arc<Judge>) -> (Host, FakePlow, String) {
     );
     let citation = pin(&host);
     (host, plow, citation)
+}
+
+/// The owner says `text` after the pinned decision.
+pub(super) fn later_text(plow: &FakePlow, text: &str) {
+    let said = [(text, "msg_later", 1), (OBJECTIVE, "msg_ask", 10)];
+    let messages = said.map(|(text, id, ago)| owner(DM, id, text, ago)).into();
+    let mut world = plow.world.lock().unwrap();
+    world.messages.insert(DM.into(), messages);
+}
+
+#[tokio::test]
+async fn standing_judges_what_the_owner_said_later() {
+    // The model finds the later message unrelated, or a change.
+    let cases: [(&str, Grading); 2] = [
+        ("allow", |_| Some((0., 0., 1.))),
+        ("standing_unclear", |_| Some((0., 0., 0.))),
+    ];
+    for (expected, grade) in cases {
+        let (host, plow, citation) = standing_host(Judge::new(grade));
+        later_text(&plow, "a later message");
+        let result = host.agent(Some(&citation), policy(OBJECTIVE)).await;
+        assert_eq!(reason(&result), expected);
+        let shown = host.judge.state();
+        assert_eq!(shown["later_owner_messages"][0]["text"], "a later message");
+    }
 }
 
 #[tokio::test]
@@ -859,25 +885,39 @@ async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() 
 
 #[tokio::test]
 async fn standing_rechecks_owner_history_after_judgment() {
-    let mut judge = Judge::new(|_| Some((0., 0., 1.)));
-    Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
-    let (host, plow, citation) = standing_host(judge);
-    let revoke = async {
-        while host.judge.calls() == 0 {
-            tokio::task::yield_now().await;
-        }
-        plow.world
-            .lock()
-            .unwrap()
-            .messages
-            .get_mut(DM)
-            .unwrap()
-            .insert(0, owner(DM, "msg_stop", "Stop", 1));
-    };
-    let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
-        tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
-    })
-    .await
-    .unwrap();
-    assert_eq!(reason(&result), "standing_unverified");
+    let ask = || owner(DM, "msg_ask", OBJECTIVE, 10);
+    let thanks = owner(DM, "msg_later", "thanks", 1);
+    // A stop is added, edited into an earlier message, or put in its place.
+    for (before, after) in [
+        (vec![ask()], owner(DM, "msg_stop", "Stop", 1)),
+        (
+            vec![thanks.clone(), ask()],
+            owner(DM, "msg_later", "Stop", 1),
+        ),
+        (vec![thanks, ask()], owner(DM, "msg_stop", "Stop", 1)),
+    ] {
+        let mut judge = Judge::new(|_| Some((0., 0., 1.)));
+        Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
+        let (host, plow, citation) = standing_host(judge);
+        let say = |messages| {
+            plow.world
+                .lock()
+                .unwrap()
+                .messages
+                .insert(DM.into(), messages)
+        };
+        say(before);
+        let revoke = async {
+            while host.judge.calls() == 0 {
+                tokio::task::yield_now().await;
+            }
+            say(vec![after, ask()]);
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reason(&result), "standing_unverified");
+    }
 }

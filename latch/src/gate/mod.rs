@@ -421,6 +421,7 @@ impl Gatekeeper {
         let chat = if let Some(revision) = standing {
             let thread = self.standing(uid, revision, Some(&shown)).await?;
             gate["standing"] = json!(revision);
+            gate["later_owner"] = json!(standing::later(&thread));
             gate["author"] = json!(thread.plow_author);
             Ok(thread)
         } else {
