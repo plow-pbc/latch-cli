@@ -329,8 +329,9 @@ impl Gatekeeper {
         model::host_provider(state_dir, MODEL).map(Arc::from)
     }
 
-    /// Whether `action` by `caller` may run.
-    pub async fn judge(&self, caller: Caller<'_>, action: &RawValue) -> Judgment {
+    /// Whether `action` by `caller` may run, before `Gate::judge` records
+    /// and settles it.
+    async fn judge(&self, caller: Caller<'_>, action: &RawValue) -> Judgment {
         let started = Instant::now();
         let mut gate = json!({"caller": caller.kind()});
         let mut commitment = None;

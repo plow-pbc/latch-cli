@@ -967,7 +967,11 @@ async fn standing_revoked_during_the_record_or_reservation_cannot_dispatch() {
         let release = Arc::new(AtomicBool::new(recording));
         plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
         let revoke = async {
-            while plow.saw("/commitments") == 0 && log.try_lock().is_ok() {
+            let waiting = || match recording {
+                true => log.try_lock().is_err(),
+                false => plow.saw("/commitments") > 0,
+            };
+            while !waiting() {
                 tokio::task::yield_now().await;
             }
             if change == "stop" {

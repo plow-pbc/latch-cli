@@ -1031,8 +1031,12 @@ mod tests {
         let reader = Box::new(fake::Reader(Err("not read".into())));
         let keeper =
             Gatekeeper::new(std::sync::Arc::new(provider), reader, &state).keeping_requests(&state);
-        let action = serde_json::value::to_raw_value(&action).unwrap();
-        let judgment = keeper.judge(Caller::Owner, &action).await;
+        let gate = Gate {
+            keeper: &keeper,
+            caller: Caller::Owner,
+            peer: "ownerkey",
+        };
+        let judgment = gate.judge(&action).await;
         let id = judgment.gate["kept_request"].as_str().unwrap();
         let kept = crate::gate::requests::read(&state, id, true)
             .unwrap()
