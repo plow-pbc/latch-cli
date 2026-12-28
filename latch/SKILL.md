@@ -375,7 +375,8 @@ the one thing to do:
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
 
 Exit 3: the host was unreachable or could not judge; its message says what
-fixes it.
+fixes it. If `error.next` says to stop, as for a payment whose reservation is
+unconfirmed, don't retry.
 
 ## Browsing
 

@@ -202,10 +202,15 @@ struct Host {
 }
 
 fn host(judge: Arc<Judge>, read: Result<Option<Thread>, Unread>) -> Host {
-    let dir = tempfile::tempdir().unwrap();
-    rules::Store::new(dir.path())
+    let host = unmapped_host(judge, read);
+    rules::Store::new(host.dir.path())
         .map_agent(AGENT, SWARM)
         .unwrap();
+    host
+}
+
+fn unmapped_host(judge: Arc<Judge>, read: Result<Option<Thread>, Unread>) -> Host {
+    let dir = tempfile::tempdir().unwrap();
     let threads = Arc::new(Threads {
         read: Mutex::new(read),
         reads: Mutex::new(Vec::new()),

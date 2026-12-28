@@ -56,31 +56,19 @@ fn plow_host(
     within: Option<Duration>,
 ) -> (Host, FakePlow) {
     let plow = fake::serve(world);
-    let dir = tempfile::tempdir().unwrap();
-    if mapped {
-        rules::Store::new(dir.path())
-            .map_agent(AGENT, SWARM)
-            .unwrap();
-    }
-    let threads = Arc::new(Threads {
-        read: Mutex::new(swarm),
-        reads: Mutex::new(Vec::new()),
-    });
+    let mut host = if mapped {
+        host(judge, swarm)
+    } else {
+        unmapped_host(judge, swarm)
+    };
     let mut reader = PlowReader::new(plow.client());
     if let Some(within) = within {
         reader.within = within;
     }
-    let readers = ByFormat {
-        swarm: Box::new(threads.clone()),
+    host.keeper.threads = Box::new(ByFormat {
+        swarm: host.keeper.threads,
         plow: Box::new(reader),
-    };
-    let keeper = Gatekeeper::new(judge.clone(), Box::new(readers), dir.path());
-    let host = Host {
-        dir,
-        keeper,
-        judge,
-        threads,
-    };
+    });
     (host, plow)
 }
 
@@ -1034,8 +1022,7 @@ async fn standing_payment_rechecks_the_owner_then_the_host_after_the_chief() {
                 store.map_agent(AGENT, "@replacement:test").unwrap();
             }
         };
-        let inner = std::mem::replace(&mut host.keeper.threads, Box::new(host.threads.clone()));
-        host.keeper.threads = Box::new(Meanwhile(inner, Box::new(change)));
+        host.keeper.threads = Box::new(Meanwhile(host.keeper.threads, Box::new(change)));
         let result = host.agent(Some(&citation), action).await;
         assert_eq!(result.gate["reserved"], true);
         assert_eq!(reason(&result), "standing_unverified");
