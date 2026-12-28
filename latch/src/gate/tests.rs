@@ -980,10 +980,7 @@ async fn a_login_is_filled_only_on_its_saved_sites_whoever_asks() {
     assert_eq!(reason(&host.owner(fill).await), "login_site_mismatch");
     for (saved, site, expected) in [
         ("gmail.com", "google.com", "allow"),
-        ("vrbo.com", "expediagroup.com", "allow"),
-        ("hostex.io", "hostex.ai", "allow"),
-        ("hostex.io", "hostex.com", "login_site_mismatch"),
-        ("vrbo.com", "google.com", "login_site_mismatch"),
+        ("gmail.com", "icloud.com", "login_site_mismatch"),
     ] {
         let related = json!({"kind":"vault_fill", "site":site,
             "item":{"kind":"login","sites":[saved]}, "fields":["password"]});

@@ -356,8 +356,10 @@ the one thing to do:
   site (if `error.chat` says `agent_unmapped`, they map you first, as
   above), then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use a saved site or
-  a known site sharing the login. Other permitted pages can only embed
-  the form. A redirect to another allowed domain needs a fresh fill.
+  a known site sharing the login. If a saved site's own sign-in link or
+  redirect led to this one, ask the owner to add it to the login's sites.
+  Other permitted pages can only embed the form. A redirect to another
+  allowed domain needs a fresh fill.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
 
 Exit 3: the host was unreachable or could not judge; its message says what
