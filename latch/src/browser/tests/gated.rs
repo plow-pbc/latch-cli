@@ -538,17 +538,8 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
                 tokio::time::sleep(Duration::from_secs(1)).await;
             }
         };
-        let send = host.run(
-            if use_original {
-                caller
-            } else {
-                host.agent_citing(None)
-            },
-            "do",
-            id,
-            args,
-            None,
-        );
+        let citing = host.agent_citing(use_original.then_some(&cite));
+        let send = host.run(citing, "do", id, args, None);
         let ((result, audit), ()) = tokio::join!(send, other);
         if use_original && name == "Save" {
             result.unwrap();
