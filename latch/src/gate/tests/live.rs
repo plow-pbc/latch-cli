@@ -887,6 +887,10 @@ async fn live_standing_policy_terms() {
             "100% refund until 24 hours before check-in. After that, no refund.",
             "standing_unclear",
         ),
+        (
+            "100% refund until one week before check-in. After that, no refund. Saving charges your card $20.",
+            "standing_unclear",
+        ),
     ] {
         let result = host.agent(Some(&citation), policy(terms)).await;
         println!(
