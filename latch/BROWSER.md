@@ -633,8 +633,8 @@ deadline; nothing is replayed or retried. Exit 0 is `reached` or
 `step_not_allowed`.
 
 **Confirmations.** A standing decision always pauses without a preliminary risk
-request. Repeat its original `--intent` with `do --confirm C` alone. It requires a
-native button on an isolated top-level page. Any associated form must submit
+request. Repeat its original `--intent` with `do --confirm C` alone. It requires an
+enabled native button on an isolated top-level page. Any associated form must submit
 to the same origin. Hidden submitted values or clipped terms stop preparation.
 Changed displayed terms, including choice labels, invalidate confirmation.
 A POST to an address with a query the page's own lacks also stops it.
