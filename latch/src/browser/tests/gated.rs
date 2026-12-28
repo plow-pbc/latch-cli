@@ -1859,38 +1859,43 @@ async fn safari_upgrade_keeps_the_agents_previous_access() {
     )
     .unwrap();
     let path = state.join(audit::FILE);
-    let mut log = AuditLog::open(path.clone()).unwrap();
+    let mut log = AuditLog::open(path).unwrap();
     let mut opened = audit::record(CALLER, Some(AGENT.into()), "browser", "allow", "ok");
     opened.args = json!({"command":"open","engine":"safari"});
     let mut denied = opened.clone();
+    denied.time = "2026-12-20T12:00:00Z".into();
     denied.agent = Some("other".into());
+    log.append(denied.clone()).unwrap();
+    denied.agent = Some(AGENT.into());
     denied.decision = "deny".into();
     denied.outcome = "not_enabled".into();
     log.append(denied).unwrap();
-    log.append(opened).unwrap();
-    drop(log);
-
+    log.append(opened.clone()).unwrap();
     let judge = Judge::new(|_| COVERED);
     let mut host = Host::start(state, "http://127.0.0.1", &judge);
-    let (_, prior) =
-        AuditLog::open_with_history(path.clone(), crate::browser::host::prior_safari_agents)
-            .unwrap();
-    assert_eq!(prior, [AGENT.to_string()].into());
-    host.browsers.prior_safari_agents = prior;
     host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
     host.browsers.screen = Some(true);
     let open = || host.agent("open", "safari", json!({}), None);
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    opened.time = "2026-12-20T12:00:00Z".into();
+    log.append(opened).unwrap();
+    drop(log);
+
     let page = open().await.0.unwrap();
     host.look("close", page["session"].as_str().unwrap(), json!({}))
         .await;
     fs::write(state.join("host.json"), r#"{"allow_local_browsing":false}"#).unwrap();
     assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
     fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
-    access(state, false);
+    let path = state.to_owned();
+    judge.answer(move |_| {
+        access(&path, false);
+        COVERED
+    });
     assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
-    let (_, prior) =
-        AuditLog::open_with_history(path, crate::browser::host::prior_safari_agents).unwrap();
-    assert!(prior.is_empty());
+    judge.answer(|_| COVERED);
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
 }
 
 #[tokio::test]

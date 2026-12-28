@@ -148,7 +148,8 @@ Opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
 All trusted agents can use your signed-in sites, including via explicit or default Safari.
 Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
 does not grant access. On an upgrade from before the sign-in setting, an
-agent whose successful Safari open is in the host's sealed history can
+agent with a successful Safari open in the host’s sealed history before
+December 26, 2026 at 17:24:20 UTC (when the switch landed) can
 still use explicit or default Safari while local access remains enabled.
 This does not enable automatic routing or grant access to another agent.
 An owner choice overrides that history. With `--agent-sign-ins off` the result is

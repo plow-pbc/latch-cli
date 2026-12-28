@@ -81,7 +81,6 @@ pub(super) async fn settle_for(took: Duration) {
 
 pub struct Browsers {
     state_dir: PathBuf,
-    pub(crate) prior_safari_agents: HashSet<String>,
     /// Every session's engine runs with no window (`serve --headless-browsers`).
     headless: bool,
     /// The host's live view, which shows pending handoffs.
@@ -314,31 +313,6 @@ impl Entry {
     }
 }
 
-/// Before the sign-in switch, an agent could open Safari on a Mac that
-/// allowed its local network access. A recorded owner choice ends that
-/// compatibility even if host.json is later removed.
-pub(crate) fn prior_safari_agents(records: &[crate::audit::Record]) -> HashSet<String> {
-    let mut agents = HashSet::new();
-    for record in records {
-        if record.op != "browser"
-            || record.args["engine"] != "safari"
-            || record.decision != "allow"
-            || record.outcome != "ok"
-        {
-            continue;
-        }
-        if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
-            return HashSet::new();
-        }
-        if record.args["command"] == "open"
-            && let Some(uid) = &record.agent
-        {
-            agents.insert(uid.clone());
-        }
-    }
-    agents
-}
-
 impl Browsers {
     pub fn new(state_dir: PathBuf, vault: Arc<Vault>, headless: bool) -> Self {
         // Handoffs and sessions end with the host: none is left in a new one.
@@ -347,7 +321,6 @@ impl Browsers {
         super::opened::prune(&state_dir);
         Browsers {
             state_dir,
-            prior_safari_agents: HashSet::new(),
             started: jiff::Timestamp::now(),
             headless,
             dashboard: Default::default(),
@@ -1120,6 +1093,72 @@ async fn off_web(settings: &Value, url: &str, engine: Option<&str>) -> Result<()
         .expect("the address check does not panic")
 }
 
+/// Only the same agent's successful opens before the sign-in switch count.
+/// The first build with the switch did not audit setup, so use the time
+/// the switch landed as a conservative upper bound on older evidence.
+fn prior_safari(state: &Path, uid: &str) -> Result<bool, Failure> {
+    let switch = "2026-12-26T17:24:20Z".parse::<jiff::Timestamp>().unwrap();
+    let mut prior = false;
+    for record in crate::audit::read_all(&state.join(crate::audit::FILE))? {
+        if record.op != "browser"
+            || record.args["engine"] != "safari"
+            || record.decision != "allow"
+            || record.outcome != "ok"
+        {
+            continue;
+        }
+        if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
+            return Ok(false);
+        }
+        prior |= record.args["command"] == "open"
+            && record.agent.as_deref() == Some(uid)
+            && record
+                .time
+                .parse::<jiff::Timestamp>()
+                .is_ok_and(|time| time < switch);
+    }
+    Ok(prior)
+}
+
+/// Serialize session admission with the owner's setup command.
+async fn safari_access(
+    state: &Path,
+    caller: Caller<'_>,
+    auto: bool,
+) -> Result<Option<std::fs::File>, Failure> {
+    if caller.device {
+        return Ok(None);
+    }
+    let state = state.to_owned();
+    let uid = caller.gate.and_then(|gate| match gate.caller {
+        crate::gate::Caller::Agent { uid, .. } => Some(uid.to_owned()),
+        _ => None,
+    });
+    tokio::task::spawn_blocking(move || {
+        let lock = crate::state::lock_private(&state.join("host.lock"))
+            .map_err(|err| Failure::new(code::state_io, err.to_string()))?;
+        let settings = super::egress::host_settings(&state)?;
+        if settings["agent_safari"] == true {
+            return Ok(Some(lock));
+        }
+        if !auto
+            && settings.get("agent_safari").is_none()
+            && let Some(uid) = uid
+            && super::egress::local(&settings, Some("safari"))?
+            && prior_safari(&state, &uid)?
+        {
+            return Ok(Some(lock));
+        }
+        let setup = "latch browser setup --engine safari --agent-sign-ins on";
+        Err(Failure::new(
+            code::not_enabled,
+            format!("Agent Safari is off. The owner can enable it with {setup}"),
+        ))
+    })
+    .await
+    .expect("the Safari access check does not panic")
+}
+
 /// Choose a browser before loading the first page. End the session if the page fails.
 async fn open(
     browsers: &Browsers,
@@ -1177,22 +1216,12 @@ async fn open(
             off_web(&settings, url, engine.as_ref().ok().copied()).await?;
         }
         // Record the gate even when no default engine is installed.
+        let _admission;
         if let Ok("safari") = engine {
-            // An upgrade preserves earlier use, never automatic sign-in routing.
-            let prior = settings.get("agent_safari").is_none()
-                && caller
-                    .gate
-                    .is_some_and(|gate| browsers.prior_safari_agents.contains(gate.caller.key()))
-                && super::egress::local(&settings, Some("safari"))?;
-            if !caller.device && !granted && !prior {
-                let setup = "latch browser setup --engine safari --agent-sign-ins on";
-                return Err(Failure::new(
-                    code::not_enabled,
-                    format!("Agent Safari is off. The owner can enable it with {setup}"),
-                ));
-            }
+            drop(safari_access(&browsers.state_dir, caller, auto).await?);
             let action = judged::safari(browsers, url, true);
             judged::judge(caller.gate, action, &[], check).await?;
+            _admission = safari_access(&browsers.state_dir, caller, auto).await?;
         } else if let Some(url) = url {
             judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }

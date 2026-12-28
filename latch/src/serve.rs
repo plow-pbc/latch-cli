@@ -524,10 +524,7 @@ async fn run_host(
     let config = state.require_login()?;
     let binary = Binary::at(&workers.program)?;
     let plow = Plow::new(&config.api_url, &credential::token(state)?)?;
-    let (audit, prior_safari_agents) = AuditLog::open_with_history(
-        state.path.join(crate::audit::FILE),
-        crate::browser::host::prior_safari_agents,
-    )?;
+    let audit = AuditLog::open(state.path.join(crate::audit::FILE))?;
     log(&format!("audit log verified: {} records", audit.len()));
     let audit = Arc::new(Mutex::new(audit));
     let gatekeeper = Gatekeeper::new(
@@ -608,12 +605,11 @@ async fn run_host(
     if headless_browsers {
         log("browsers: headless, with no window");
     }
-    let mut browsers = crate::browser::host::Browsers::new(
+    let browsers = crate::browser::host::Browsers::new(
         workers.state_dir.clone(),
         vault.clone(),
         headless_browsers,
     );
-    browsers.prior_safari_agents = prior_safari_agents;
     browsers.show_on(dashboard.clone());
     let host = Arc::new(Host {
         plow,

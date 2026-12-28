@@ -290,14 +290,6 @@ impl AuditLog {
     /// read under the audit lock (`lock`), so a record another process is
     /// appending, or a conversion, is read whole or not at all.
     pub fn open(path: PathBuf) -> Result<AuditLog, Failure> {
-        Self::open_with_history(path, |_| ()).map(|(log, ())| log)
-    }
-
-    /// Derive startup state from the verified log before trimming it for the dashboard.
-    pub fn open_with_history<T>(
-        path: PathBuf,
-        restore: impl FnOnce(&[Record]) -> T,
-    ) -> Result<(AuditLog, T), Failure> {
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let _lock = lock(&dir)?;
         let mut text = String::new();
@@ -319,7 +311,6 @@ impl AuditLog {
             }
         };
         let all = open_all(&keys, &text, &path)?;
-        let restored = restore(&all);
         let records = all.len();
         let mut recent: Vec<Record> = all
             .into_iter()
@@ -328,14 +319,11 @@ impl AuditLog {
             .take(RECENT_CALLS)
             .collect();
         recent.reverse();
-        Ok((
-            AuditLog {
-                path,
-                records,
-                recent,
-            },
-            restored,
-        ))
+        Ok(AuditLog {
+            path,
+            records,
+            recent,
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -740,7 +728,6 @@ pub fn find(dir: &Path, id: &str) -> Result<Option<Record>, Failure> {
 }
 
 /// Every record of the log at `path`: the chain checked, each record opened.
-#[cfg(test)]
 pub fn read_all(path: &Path) -> Result<Vec<Record>, Failure> {
     open_text(&read_locked(path)?, path)
 }
