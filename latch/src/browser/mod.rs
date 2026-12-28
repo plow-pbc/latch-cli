@@ -47,6 +47,8 @@ pub mod handoff;
 pub mod host;
 pub(crate) mod journal;
 mod judged;
+#[cfg(any(target_os = "macos", test))]
+mod leave;
 pub mod model;
 mod opened;
 pub mod plan;

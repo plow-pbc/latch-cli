@@ -255,6 +255,7 @@ pub fn run(
                 let browser = super::safari::Safari::launch()?;
                 let ready = json!({
                     "engine": "safari",
+                    "marker": browser.marker,
                     "version": null,
                     "driver_contract": super::driver::CONTRACT,
                     "pid": browser.pid(),

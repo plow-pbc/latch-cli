@@ -156,6 +156,11 @@ requires opt-in. To block new agent sessions, run
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 
+On close, Latch can choose **Leave Page** on the session window’s native
+English confirmation sheet. Unsaved edits there can be lost. If the sheet
+survives, the same host can retry that sheet at the next Safari open.
+An unrecognized dialog or a window the host cannot identify needs the owner.
+
 The gatekeeper judges even a blank Safari window because it keeps the display awake.
 To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**
 in Host Settings → Sleep or run `latch settings set --display-awake always`.

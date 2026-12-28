@@ -50,8 +50,15 @@ function run() {
   if (op === 'open') {
     const before = s.windows.id();
     s.Document().make();
-    const win = s.windows().find(w => !before.includes(w.id()));
+    const opened = s.windows().filter(w => !before.includes(w.id()));
+    if (opened.length !== 1) throw Error('ambiguous new Safari window');
+    const win = opened[0];
     win.currentTab.url = 'about:blank';
+    // Let the host retain this exact AX window across worker lifetimes.
+    // The marker is only ever written to the initial blank document.
+    try {
+      s.doJavaScript('if (location.href === "about:blank") document.title = ' + JSON.stringify(arg), {in: win.currentTab});
+    } catch (_) {}
     return JSON.stringify(win.id());
   }
   const win = s.windows.byId(w);
@@ -99,6 +106,7 @@ pub struct Safari {
     _display: crate::keep_awake::Idle,
     pid: i32,
     window: i64,
+    pub(super) marker: Option<String>,
     /// The session's window as accessibility sees it.
     ax: CFType,
     deadline: Option<Instant>,
@@ -130,7 +138,8 @@ impl Safari {
         let pid = safari_pid().ok_or_else(|| failed("Safari is not running".into()))?;
         let app = ax_app(pid);
         let before = ax_children(&app, "AXWindows");
-        let window = jxa(json!(["open", 0, null]), Instant::now() + EVENT)?
+        let marker = format!("Latch-{:032x}", rand::random::<u128>());
+        let window = jxa(json!(["open", 0, marker]), Instant::now() + EVENT)?
             .as_i64()
             .ok_or_else(|| failed("Safari opened no window".into()))?;
         // The session's window is the one accessibility didn't list before.
@@ -147,10 +156,16 @@ impl Safari {
                 None => std::thread::sleep(Duration::from_millis(100)),
             }
         };
+        // Safari can expose its AX window before its title has updated.
+        let until = Instant::now() + Duration::from_millis(500);
+        while !marked(&ax, &marker) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(25));
+        }
         Ok(Safari {
             _display: display,
             pid,
             window,
+            marker: marked(&ax, &marker).then_some(marker),
             ax,
             deadline: None,
             pace: Pace::default(),
@@ -476,7 +491,25 @@ impl Driver for Safari {
 
     /// Closes the session's window; Safari itself keeps running.
     fn close(&mut self) -> Value {
-        let closed = self.safari("close", Value::Null).is_ok();
+        // A pending navigation can already be waiting for Leave Page.
+        // The close event itself can also produce a sheet and block on it.
+        let deadline = Instant::now() + EVENT;
+        let window = self.window;
+        let owned = &self.ax;
+        let leave = || self.marker.is_some() && press_leave(owned, None);
+        leave();
+        let closing = std::thread::spawn(move || jxa(json!(["close", window, null]), deadline));
+        // The Apple Event may return before Safari presents its sheet.
+        while self.marker.is_some() && Instant::now() < deadline {
+            if closing.is_finished() && ax_text(owned, "AXRole").is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            if leave() {
+                break;
+            }
+        }
+        let closed = matches!(closing.join(), Ok(Ok(_)));
         json!({"closed": closed, "forced": false})
     }
 }
@@ -740,6 +773,77 @@ fn find_web_area(window: &CFType) -> Option<CFType> {
         queue.extend(ax_children(&element, "AXChildren"));
     }
     None
+}
+
+/// The host finds the worker's blank window before navigation. Keep the
+/// native handles on the same thread even if the worker exits.
+pub(super) async fn track(
+    recovery: &super::leave::Recovery,
+    ready: &Value,
+) -> Option<tokio::sync::oneshot::Sender<()>> {
+    let pid = i32::try_from(ready["pid"].as_i64()?).ok()?;
+    let marker = ready["marker"].as_str()?.to_owned();
+    recovery
+        .track(move || {
+            let windows = ax_children(&ax_app(pid), "AXWindows");
+            let mut matches = windows.into_iter().filter(|w| marked(w, &marker));
+            let window = matches.next()?;
+            if matches.next().is_some() {
+                return None;
+            }
+            Some(move || {
+                let sheet = native_sheet(&window)?;
+                Some(move || {
+                    press_leave(&window, Some(&sheet));
+                })
+            })
+        })
+        .await
+}
+
+fn marked(window: &CFType, marker: &str) -> bool {
+    ax_text(window, "AXTitle").is_some_and(|title| title.contains(marker))
+}
+
+fn native_sheet(window: &CFType) -> Option<CFType> {
+    ax_children(window, "AXChildren")
+        .into_iter()
+        .find(|item| ax_text(item, "AXRole").as_deref() == Some("AXSheet"))
+}
+
+/// Never search a web area, use the focused window or post a keystroke.
+fn press_leave(window: &CFType, previous: Option<&CFType>) -> bool {
+    let Some(sheet) = native_sheet(window) else {
+        return false;
+    };
+    if previous.is_some_and(|old| !same(old, &sheet)) {
+        return false;
+    }
+    let children = ax_children(&sheet, "AXChildren");
+    let mut labels = Vec::new();
+    let mut buttons = Vec::new();
+    let mut title = None;
+    for child in &children {
+        match ax_text(child, "AXRole").as_deref() {
+            Some("AXButton") => {
+                labels.push(ax_text(child, "AXTitle").unwrap_or_default());
+                buttons.push(child);
+            }
+            Some("AXStaticText") if title.is_none() => title = ax_text(child, "AXValue"),
+            _ => {}
+        }
+    }
+    let Some(index) = super::leave::leave_button(title.as_deref().unwrap_or_default(), &labels)
+    else {
+        return false;
+    };
+    // SAFETY: the button is retained by children through the call.
+    unsafe {
+        AXUIElementPerformAction(
+            buttons[index].as_CFTypeRef(),
+            cf("AXPress").as_concrete_TypeRef(),
+        ) == 0
+    }
 }
 
 fn safari_pid() -> Option<i32> {

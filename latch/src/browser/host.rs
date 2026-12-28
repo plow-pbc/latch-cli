@@ -80,6 +80,8 @@ pub(super) async fn settle_for(took: Duration) {
 }
 
 pub struct Browsers {
+    #[cfg(target_os = "macos")]
+    previous_safari: super::leave::Recovery,
     state_dir: PathBuf,
     /// Every session's engine runs with no window (`serve --headless-browsers`).
     headless: bool,
@@ -193,12 +195,18 @@ pub(super) struct Entry {
 
 /// A profile a session runs on, or is starting on, until this is dropped.
 struct InUse {
+    #[cfg(target_os = "macos")]
+    safari: Option<oneshot::Sender<()>>,
     set: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
     profile: PathBuf,
 }
 
 impl Drop for InUse {
     fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(ended) = self.safari.take() {
+            let _ = ended.send(());
+        }
         self.set.lock().expect("in use lock").remove(&self.profile);
     }
 }
@@ -320,6 +328,8 @@ impl Browsers {
         super::profile::reap(&state_dir);
         super::opened::prune(&state_dir);
         Browsers {
+            #[cfg(target_os = "macos")]
+            previous_safari: Default::default(),
             state_dir,
             started: jiff::Timestamp::now(),
             headless,
@@ -502,14 +512,28 @@ impl Browsers {
                 return Err(profile_in_use(engine));
             }
             lease => lease.map(|profile| InUse {
+                #[cfg(target_os = "macos")]
+                safari: None,
                 set: self.in_use.clone(),
                 profile,
             }),
         };
         let launching = Instant::now();
+        #[cfg(target_os = "macos")]
+        if engine == "safari" {
+            self.previous_safari.retry().await;
+        }
         let started = self.start(engine, profile.as_deref()).await;
         add_time(|phases| &mut phases.launch_ms, launching.elapsed());
         let runtime = Arc::new(started?);
+        #[cfg(target_os = "macos")]
+        let mut in_use = in_use;
+        #[cfg(target_os = "macos")]
+        if engine == "safari"
+            && let Some(lease) = &mut in_use
+        {
+            lease.safari = super::safari::track(&self.previous_safari, &runtime.ready).await;
+        }
         let session = Session::new(runtime.clone());
         let id = format!("s{}", letters(&rand::random::<[u8; 16]>()));
         if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller.key) {
