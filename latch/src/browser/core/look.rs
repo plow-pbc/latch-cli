@@ -163,7 +163,6 @@ impl<D: Driver> Core<D> {
                 &button.target,
                 false,
                 !self.driver.reader_in_page(),
-                None,
                 &mut Map::new(),
             )
         {
@@ -215,41 +214,17 @@ impl<D: Driver> Core<D> {
         target: &str,
         enter: bool,
         fields: bool,
-        point: Option<(&mut super::Located, bool)>,
         audit: &mut Map<String, Value>,
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let page = self.page(audit)?;
         let (snapshot, position) = self.bound(snapshot, target)?;
         let (frame, index) = self.reference(&snapshot, position)?;
-        let hit = if let Some((at, standing)) = &point
-            && !self.driver.reader_in_page()
-        {
-            let (dx, dy) = self.driver.frame_offset(&frame)?;
-            if !self.driver.reaches(&frame, at.x, at.y)? {
-                return Err(Failure::new(
-                    code::context_changed,
-                    "The pointer no longer reaches the frame.".into(),
-                ));
-            }
-            Some(json!([at.x - dx, at.y - dy, standing]))
-        } else {
-            None
-        };
         let read = self.driver.run(
             &frame,
-            &format!(
-                "__latch.review({snapshot:?}, {index}, {enter}, {fields}, {})",
-                json!(hit)
-            ),
+            &format!("__latch.review({snapshot:?}, {index}, {enter}, {fields})"),
         )?;
         if read.is_null() {
-            if hit.is_some() {
-                return Err(Failure::new(
-                    code::context_changed,
-                    "The pointer no longer reaches the reviewed control.".into(),
-                ));
-            }
             return Err(super::stale());
         }
         let mut reviewed = json!({
@@ -271,9 +246,6 @@ impl<D: Driver> Core<D> {
         if self.driver.reader_in_page() {
             let at = self.locate(&snapshot, position)?;
             let witness = self.driver.witness(at.x, at.y)?;
-            if let Some((point, _)) = point {
-                *point = at;
-            }
             reviewed["lines"] = witness["lines"].clone();
             reviewed["witness"] = witness;
         }

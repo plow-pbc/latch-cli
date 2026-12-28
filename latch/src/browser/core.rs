@@ -460,14 +460,7 @@ impl<D: Driver> Core<D> {
                 target,
                 enter,
                 fields,
-            } => self.review(
-                snapshot.as_deref(),
-                &target,
-                enter,
-                fields,
-                None,
-                &mut audit,
-            ),
+            } => self.review(snapshot.as_deref(), &target, enter, fields, &mut audit),
             Call::Glance => self.glance(&mut audit),
             Call::Page => self.page(&mut audit).map(Value::Object),
             Call::Lines => self.lines(&mut audit),
@@ -829,18 +822,34 @@ impl<D: Driver> Core<D> {
                     "target".into(),
                     json!({"ref": target, "role": element["role"], "name": element["name"], "row": element["row"]}),
                 );
+                let standing = guard.as_ref().is_some_and(|guard| guard.context.is_some());
+                if let Some(guard) = guard {
+                    let now = self.review(
+                        Some(&snapshot),
+                        target,
+                        guard.enter,
+                        guard.form,
+                        &mut Map::new(),
+                    )?;
+                    if !guard.matches(&now)
+                        || (standing
+                            && !self.proxy.as_ref().is_some_and(|proxy| {
+                                proxy.restrict(now["url"].as_str().unwrap_or_default())
+                            }))
+                    {
+                        return Err(changed());
+                    }
+                }
                 if matches!(action, Action::Click | Action::Press) {
                     let (frame, _) = self.reference(&snapshot, position)?;
                     let shown = self.driver.run(&frame, "__latch.seen()").ok();
                     clicked = shown.map(|shown| (frame, shown));
                 }
-                self.dispatch(
-                    action,
-                    &snapshot,
-                    position,
-                    text,
-                    guard.map(|g| (g, target)),
-                )?;
+                if standing {
+                    self.click_reviewed(&snapshot, position)?;
+                } else {
+                    self.dispatch(action, &snapshot, position, text)?;
+                }
             }
             _ => {
                 return Err(Failure::new(
@@ -944,6 +953,18 @@ impl<D: Driver> Core<D> {
         Ok(paced)
     }
 
+    /// Clicks the button itself, if it still reads as it was just reviewed.
+    fn click_reviewed(&mut self, snapshot: &str, position: usize) -> Result<(), Failure> {
+        let (frame, _) = self.reference(snapshot, position)?;
+        match self.driver.run(&frame, "__latch.clickReviewed()") {
+            Ok(Value::Bool(true)) => Ok(()),
+            Ok(_) => Err(changed()),
+            // The page answered the click with a dialog.
+            Err(failure) if failure.code == "dialog_open" => Ok(()),
+            Err(failure) => Err(failure),
+        }
+    }
+
     /// One input on the element at `position` in `snapshot`.
     fn dispatch(
         &mut self,
@@ -951,42 +972,12 @@ impl<D: Driver> Core<D> {
         snapshot: &str,
         position: usize,
         text: Option<&str>,
-        guard: Option<(&Guard, &str)>,
     ) -> Result<(), Failure> {
         let (frame, index) = self.reference(snapshot, position)?;
-        let verify = |core: &mut Self, point: Option<&mut Located>| {
-            if let Some((guard, target)) = guard {
-                let now = core.review(
-                    Some(snapshot),
-                    target,
-                    guard.enter,
-                    guard.form,
-                    point.map(|at| (at, guard.context.is_some())),
-                    &mut Map::new(),
-                )?;
-                if !guard.matches(&now)
-                    || (guard.context.is_some()
-                        && !core
-                            .proxy
-                            .as_ref()
-                            .is_some_and(|p| p.restrict(now["url"].as_str().unwrap_or_default())))
-                {
-                    return Err(Failure::new(
-                        code::context_changed,
-                        "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
-                    ));
-                }
-            }
-            Ok(())
-        };
-        // Before the pointer moves: a hover handler can already send.
-        verify(self, None)?;
         match action {
             Action::Click => {
-                let mut at = self.locate(snapshot, position)?;
+                let at = self.locate(snapshot, position)?;
                 self.prepare_input(&frame, false)?;
-                self.driver.move_pointer(at.x, at.y)?;
-                verify(self, Some(&mut at))?;
                 self.driver.click(at.x, at.y)
             }
             Action::Type => {
@@ -999,7 +990,6 @@ impl<D: Driver> Core<D> {
                     ));
                 }
                 self.prepare_input(&frame, false)?;
-                self.driver.move_pointer(at.x, at.y)?;
                 self.driver.click(at.x, at.y)?;
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would
@@ -1684,6 +1674,13 @@ fn document_key(frame: &Frame) -> String {
     format!("{}/{}", frame.id, frame.document)
 }
 
+fn changed() -> Failure {
+    Failure::new(
+        code::context_changed,
+        "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
+    )
+}
+
 fn stale() -> Failure {
     Failure::new(
         code::stale_snapshot,
@@ -2023,7 +2020,7 @@ mod tests {
             let mut core = field_snapshot();
             core.driver.documents = ["D".into(), document.into()].into();
             core.driver.redirect = redirect;
-            let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"), None);
+            let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"));
             assert_eq!(result.err().map(|e| e.code).as_deref(), expected);
         }
     }
@@ -2036,7 +2033,7 @@ mod tests {
             core.driver
                 .documents
                 .push_back("https://bank.example D".into());
-            let result = core.dispatch(action, "s1", 0, Some("Enter"), None);
+            let result = core.dispatch(action, "s1", 0, Some("Enter"));
             assert!(!core.driver.clicked);
             assert_eq!(result.unwrap_err().code, "stale_snapshot");
         }
@@ -2046,7 +2043,7 @@ mod tests {
     fn a_value_set_by_focus_does_not_count_as_typing() {
         let mut core = field_snapshot();
         core.driver.rejects_keys = true;
-        let result = core.dispatch(Action::Type, "s1", 0, Some("abc"), None);
+        let result = core.dispatch(Action::Type, "s1", 0, Some("abc"));
         assert_eq!(result.unwrap_err().code, "type_failed");
     }
 
@@ -2054,7 +2051,7 @@ mod tests {
     fn typing_stops_if_the_field_disappears_before_the_keys() {
         let mut core = field_snapshot();
         core.driver.replaced = true;
-        let result = core.dispatch(Action::Type, "s1", 0, Some("Ada"), None);
+        let result = core.dispatch(Action::Type, "s1", 0, Some("Ada"));
         assert_eq!(result.unwrap_err().code, "stale_snapshot");
         assert_eq!(core.driver.typed, Some(Value::Null));
     }
@@ -2062,26 +2059,26 @@ mod tests {
     #[test]
     fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
         let mut core = field_snapshot();
-        core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"), None)
+        core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
             .unwrap();
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
         // A line break presses Enter, which a set value can't: it stays refused.
         let failure = core
-            .dispatch(Action::Type, "s1", 0, Some("for Ada\n"), None)
+            .dispatch(Action::Type, "s1", 0, Some("for Ada\n"))
             .unwrap_err();
         assert_eq!(failure.code, "not_focused");
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));
         // A page that replaced the one the ref was read in never gets the text.
         core.snapshots[0].refs[0].origin = "https://other.example".into();
         let failure = core
-            .dispatch(Action::Type, "s1", 0, Some("123456"), None)
+            .dispatch(Action::Type, "s1", 0, Some("123456"))
             .unwrap_err();
         assert_eq!(failure.code, "stale_snapshot");
         // A password field never gets its value from the page's own script.
         core.snapshots[0].refs[0].origin = "https://shop.example".into();
         core.driver.secret = true;
         let failure = core
-            .dispatch(Action::Type, "s1", 0, Some("hunter2"), None)
+            .dispatch(Action::Type, "s1", 0, Some("hunter2"))
             .unwrap_err();
         assert_eq!(failure.code, "not_focused");
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));

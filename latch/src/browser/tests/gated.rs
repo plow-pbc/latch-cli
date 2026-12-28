@@ -429,15 +429,19 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     let long = "x".repeat(101);
     let clipped = format!("{}…", &long[..99]);
     let html = format!(
-        r#"<form method="post" action="?step=saved">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button><span>Save</span></button><button formaction="https://elsewhere.example">Redirect</button></form>
-        <form><button><label for="other">Label</label></button></form><button id="other">Other</button>
-        <form><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'">Hover</button></form>
+        r#"<form method="post" action="/saved">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
+        <form method="post" action="/framed"><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'"><iframe srcdoc="<style>*{{margin:0;width:100%;height:100%}}</style><form action='/other'><button></button></form>"></iframe>Framed</button></form>
+        <form method="post" action="?refund=none"><button>Query</button></form>
         <script>customElements.define('x-terms', class extends HTMLElement {{ static formAssociated = true }})</script>
         <form><x-terms name="refund"></x-terms><button>Custom</button></form>
         <form><label>{long}<input name="terms"></label><button>Clipped</button></form><form><button aria-label="{long}">Pay</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
-    let port = super::serve(vec![("/review".into(), html.into_bytes())]);
+    let port = super::serve(vec![
+        ("/review".into(), html.into_bytes()),
+        ("/saved".into(), b"Saved".to_vec()),
+        ("/framed".into(), b"Framed".to_vec()),
+    ]);
     let site = format!("http://127.0.0.1:{port}");
     let judge = Judge::new(|_| COVERED);
     let host = Host::start(&state, &site, &judge);
@@ -467,7 +471,14 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     let cite = format!("standing:{revision}");
     let caller = host.agent_citing(Some(&cite));
     let (page, _) = host.framed_element(CALLER.into(), id, "Foreign").await;
-    for name in ["Foreign", "Redirect", "Custom", "Clipped", clipped.as_str()] {
+    for name in [
+        "Foreign",
+        "Redirect",
+        "Custom",
+        "Clipped",
+        "Query",
+        clipped.as_str(),
+    ] {
         let target = find(&page, "button", name);
         let blocked = host
             .run(caller, "do", id, act(&format!("click {target}")), None)
@@ -478,8 +489,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     }
     for (name, use_original, request) in [
         ("Save", false, "r123456789abd"),
-        ("Label", true, "r123456789abf"),
-        ("Hover", true, "r123456789abe"),
+        ("Framed", true, "r123456789abe"),
         ("Save", true, "r123456789abc"),
     ] {
         let page = host.look("observe", id, json!({})).await;
@@ -513,17 +523,18 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             result.unwrap();
             assert_eq!(audit["gate"]["standing"], revision);
             let shown = judge.last_action();
-            let fields: Vec<_> = shown["fields"].as_array().unwrap().iter().collect();
+            let fields = shown["fields"].as_array().unwrap();
             assert_eq!(fields[0], "spinbutton \"Deadline\": empty");
             let policy = fields[1].as_str().unwrap();
             assert!(policy.starts_with("combobox \"Policy\" (submitted as \"policy\")"));
             assert!(policy.contains("Strict") && policy.contains("strict"));
-            assert!(
-                fields[2]
-                    .as_str()
-                    .unwrap()
-                    .ends_with("/review?step=saved\"")
-            );
+            assert!(fields[2].as_str().unwrap().ends_with("/saved\""));
+        } else if use_original {
+            result.unwrap();
+            let page = host.look("observe", id, json!({})).await;
+            assert!(page["url"].as_str().unwrap().ends_with("/framed"), "{page}");
+            let back = json!({"url": format!("{site}/review")});
+            host.agent("goto", id, back, None).await.0.unwrap();
         } else {
             assert_eq!(result.unwrap_err().code, "confirm_stale");
         }

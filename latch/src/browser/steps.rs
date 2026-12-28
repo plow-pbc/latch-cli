@@ -1518,13 +1518,6 @@ fn reviewed_target(reviewed: &Value) -> &Value {
     reviewed.get("witness").unwrap_or(&reviewed["element"])
 }
 
-fn submits_form(reviewed: &Value) -> String {
-    match reviewed["acts_on"]["name"].as_str() {
-        Some(name) if !name.is_empty() => format!(", which submits its form {name:?}"),
-        _ => ", which submits its form".into(),
-    }
-}
-
 fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
     let element = reviewed_target(reviewed);
     let state = &reviewed["element"];
@@ -1536,25 +1529,14 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         )
     };
     let mut line = if enter {
-        let mut line = if typing {
+        if typing {
             format!(
                 "type text with a line break, which presses Enter, in {}",
                 named(element)
             )
         } else {
             format!("press Enter in {}", named(element))
-        };
-        match reviewed["acts_on"].as_object() {
-            Some(_) if reviewed["acts_on"]["role"] == "form" => {
-                line.push_str(&submits_form(reviewed))
-            }
-            Some(_) => line.push_str(&format!(
-                ", which submits its form with {}",
-                named(&reviewed["acts_on"])
-            )),
-            None => {}
         }
-        line
     } else {
         let mut line = format!("click {}", named(element));
         // Checked is said only of what a click checks: on a button it reads
@@ -1568,11 +1550,17 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
             (_, Some(false)) if checks => line.push_str(" (not checked)"),
             _ => {}
         }
-        if reviewed["acts_on"]["role"] == "form" {
-            line.push_str(&submits_form(reviewed));
-        }
         line
     };
+    let form = &reviewed["acts_on"];
+    if form["role"] == "form" {
+        line.push_str(", which submits its form");
+        if let Some(name) = form["name"].as_str().filter(|name| !name.is_empty()) {
+            line.push_str(&format!(" {name:?}"));
+        }
+    } else if enter && form.is_object() {
+        line.push_str(&format!(", which submits its form with {}", named(form)));
+    }
     if let Some(row) = state["row"].as_str() {
         line.push_str(&format!(" — in: {row}"));
     }
