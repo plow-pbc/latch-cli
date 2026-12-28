@@ -864,7 +864,7 @@
       .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && !f.name) ||
         (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
-    return { complete: complete && reviewable, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+    return { complete: complete && reviewable && !clipped(el), nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
       sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
   };
