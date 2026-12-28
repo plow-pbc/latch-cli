@@ -115,8 +115,7 @@ impl ThreadSource for SwarmReader {
             };
             match read(&intent.event).await {
                 Ok(first) => {
-                    let now = Timestamp::now();
-                    let shown = thread(&first, None, &owner, agent, now)?;
+                    let shown = thread(&first, None, &owner, agent, Timestamp::now())?;
                     if first["event"]["event_id"] == first["thread_root"] {
                         return Ok(Some(shown));
                     }
@@ -125,10 +124,9 @@ impl ThreadSource for SwarmReader {
                     // said or closed meanwhile. The last read decides.
                     let root = first["thread_root"].as_str().unwrap_or_default();
                     let last = match read(root).await {
-                        Ok(root) => read(&intent.event)
-                            .await
-                            .ok()
-                            .and_then(|last| thread(&last, Some(&root), &owner, agent, now).ok()),
+                        Ok(root) => read(&intent.event).await.ok().and_then(|last| {
+                            thread(&last, Some(&root), &owner, agent, Timestamp::now()).ok()
+                        }),
                         Err(_) => None,
                     };
                     let changed = shown.open() && !last.as_ref().is_some_and(Thread::open);
