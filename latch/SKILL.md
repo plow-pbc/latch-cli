@@ -344,9 +344,10 @@ Exit 4 is a refusal. A gatekeeper refusal names the check that fired
 (`exfiltration`, `unconnected` or `denied_by_rule`), and its `next` says
 the one thing to do:
 
-- `error.chat` is `thread_changed`, on any action: the thread closed or could
-  not be read again during the check. Read it again and follow what the
-  owner says now. This comes before the steps below.
+- `error.chat` (`error.stop.chat` for a browser step) is `thread_changed`, on
+  any action: the thread closed or could not be read again during the check.
+  Read it again and follow what the owner says now. This comes before the
+  steps below.
 - `gatekeeper_denied` with reason `unconnected` or `exfiltration`: ask the
   owner in chat, saying in your own words what you will do, and cite their
   answer. Refused again, stop and tell them. Its `error.chat`, when
