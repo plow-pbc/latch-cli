@@ -18,11 +18,13 @@
 <div class="wrap over" id="boxed"><span style="pointer-events: none"><input type="checkbox" id="gift" aria-label="Gift wrap"></span></div>
 <div class="card shade" id="card"><span>Gift box</span><span style="pointer-events: none"><input type="checkbox" id="box"></span></div>
 <div class="wrap over partial"><button id="partial" style="width:200px">Choose</button></div>
+<div class="wrap over partial"><div role="button" aria-label="Preview">
+  <iframe style="display:block;border:0;width:200px;height:40px" title="Embedded preview"></iframe>
+</div></div>
 <p id="out">nothing clicked</p>
 <script>
   const out = document.getElementById('out');
-  document.getElementById('partial').onclick = () => { out.textContent = 'partial picked'; };
-  for (const id of ['save', 'send', 'gift']) {
+  for (const id of ['save', 'send', 'gift', 'partial']) {
     document.getElementById(id).addEventListener('click', (e) => { e.stopPropagation(); out.textContent = `clicked ${id}`; });
   }
   for (const id of ['over', 'plain', 'boxed']) {

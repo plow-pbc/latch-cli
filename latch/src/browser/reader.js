@@ -236,6 +236,25 @@
     return cover;
   };
 
+  // A layer may cover the centre but leave part of the control exposed.
+  // Stop at a nested control, frame or dialog before reaching the target.
+  const exposedPoint = (el) => {
+    for (const line of el.getClientRects()) {
+      const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
+      const top = Math.max(0, line.top), bottom = Math.min(innerHeight, line.bottom);
+      if (left >= right || top >= bottom) continue;
+      const dx = Math.min(4, (right - left) / 2), dy = Math.min(4, (bottom - top) / 2);
+      for (const px of [left + dx, right - dx, (left + right) / 2]) {
+        for (const py of [top + dy, bottom - dy, (top + bottom) / 2]) {
+          if (document.elementFromPoint(px, py)?.closest(LAYERS) === el) {
+            return { x: px, y: py };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
   // Where a click on `el` lands, in this frame's viewport, and whether it
   // reaches it there: its centre, or for a link that wraps onto several
   // lines (whose box's centre may fall between them) the middle of the
@@ -254,21 +273,8 @@
         return { rect, x: lx, y: ly, reaches: true };
       }
     }
-    // A layer may cover the centre but leave part of the control exposed.
-    // Only use a point whose nearest interactive element is this control.
-    for (const line of el.getClientRects()) {
-      const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
-      const top = Math.max(0, line.top), bottom = Math.min(innerHeight, line.bottom);
-      if (left >= right || top >= bottom) continue;
-      const dx = Math.min(4, (right - left) / 2), dy = Math.min(4, (bottom - top) / 2);
-      for (const px of [left + dx, right - dx, (left + right) / 2]) {
-        for (const py of [top + dy, bottom - dy, (top + bottom) / 2]) {
-          if (document.elementFromPoint(px, py)?.closest(INTERACTIVE) === el) {
-            return { rect, x: px, y: py, reaches: true };
-          }
-        }
-      }
-    }
+    const edge = exposedPoint(el);
+    if (edge) return { rect, ...edge, reaches: true };
     return { rect, x, y, reaches: false };
   };
 
@@ -354,7 +360,8 @@
       return reaches;
     };
     const lines = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0 && !offscreen(r));
-    return (lines.length ? lines : [el.getBoundingClientRect()]).some(reachesAt) ? null : coverOf(top);
+    if ((lines.length ? lines : [el.getBoundingClientRect()]).some(reachesAt)) return null;
+    return !value && exposedPoint(el) ? null : coverOf(top);
   };
   const covered = (el) => cover(el) !== null;
 
