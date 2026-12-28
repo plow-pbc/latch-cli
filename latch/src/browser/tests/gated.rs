@@ -1836,16 +1836,57 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
 fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
     let settings = json!({"browser_engine":"safari","allow_local_browsing":true});
     fs::write(state.join("host.json"), settings.to_string()).unwrap();
+    access(state, true);
+    safari_worker_host(state, judge)
+}
+
+fn safari_worker_host(state: &Path, judge: &Arc<Judge>) -> Host {
     let mut host = Host::start(state, "http://127.0.0.1", judge);
     host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
     host.browsers.screen = Some(true);
-    access(state, true);
     host
 }
 
 pub(super) fn access(state: &Path, on: bool) {
     let dir = crate::state::StateDir { path: state.into() };
     crate::browser::setup::safari(&dir, on, "device-key", "studio").unwrap();
+}
+
+#[tokio::test]
+async fn safari_upgrade_keeps_the_agents_previous_access() {
+    use crate::audit::{self, AuditLog};
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    let mut log = AuditLog::open(state.join(audit::FILE)).unwrap();
+    let switch = state.join("host.json").metadata().unwrap().ctime() + 1;
+    for (uid, time) in [(AGENT, switch - 2), ("later", switch)] {
+        let mut opened = audit::record(CALLER, Some(uid.into()), "browser", "allow", "ok");
+        opened.args = json!({"command":"open","engine":"safari"});
+        opened.time = Timestamp::from_second(time).unwrap().to_string();
+        log.append(opened).unwrap();
+    }
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_worker_host(state, &judge);
+    let open = || host.agent("open", "safari", json!({}), None);
+    crate::browser::setup::migrate_safari(state, switch - 1).unwrap();
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    crate::browser::setup::migrate_safari(state, switch).unwrap();
+    let migrated = crate::browser::egress::host_settings(state).unwrap();
+    assert_eq!(migrated["prior_safari_agents"], json!([AGENT]));
+    let page = open().await.0.unwrap();
+    host.look("close", page["session"].as_str().unwrap(), json!({}))
+        .await;
+    let path = state.to_owned();
+    judge.answer(move |_| {
+        access(&path, false);
+        COVERED
+    });
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    judge.answer(|_| COVERED);
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
 }
 
 #[tokio::test]

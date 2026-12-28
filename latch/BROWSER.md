@@ -144,10 +144,12 @@ tab can be closed in the pane.
 ## Safari (macOS)
 
 On the Mac, run `latch browser setup --engine safari` for prerequisites.
-Even after upgrading, opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
+Opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
 All trusted agents can use your signed-in sites, including via explicit or default Safari.
 Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
-does not grant access. With `--agent-sign-ins off` the result is
+does not grant access. Upgrades from before 226 preserve an agent’s explicit
+or default Safari access if its successful audited open and current LAN settings
+predate the switch. Owner choices override this. Automatic routing requires opt-in. With `--agent-sign-ins off` the result is
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 

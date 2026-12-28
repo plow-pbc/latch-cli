@@ -35,6 +35,13 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 /// The longest request or response head the proxy reads.
 const HEAD_MAX: usize = 64 * 1024;
 
+/// Setup and session admission must agree on the same owner choice.
+pub(super) fn locked_host_settings(state: &Path) -> Result<(std::fs::File, Value), Failure> {
+    let lock = crate::state::lock_private(&state.join("host.lock"))
+        .map_err(|err| Failure::new(code::state_io, err.to_string()))?;
+    Ok((lock, host_settings(state)?))
+}
+
 /// Reads the owner's browser settings, or an empty value for a new host.
 pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     let path = state_dir.join(SETTINGS);

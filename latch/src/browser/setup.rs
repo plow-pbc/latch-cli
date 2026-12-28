@@ -141,8 +141,7 @@ fn install(state: &StateDir, engine: &str) -> Result<(), Failure> {
 
 pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Result<Value, Failure> {
     let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
-    let _lock = crate::state::lock_private(&state.path.join("host.lock")).map_err(io)?;
-    let mut settings = super::egress::host_settings(&state.path)?;
+    let (_lock, mut settings) = super::egress::locked_host_settings(&state.path)?;
     let before = settings.clone();
     if on && !super::egress::local(&settings, Some("safari"))? {
         match &mut settings["allow_local_browsing"] {
@@ -150,6 +149,8 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
             other => *other = json!(["safari"]),
         }
     }
+    let fields = settings.as_object_mut().unwrap();
+    fields.remove("prior_safari_agents");
     settings["agent_safari"] = json!(on);
     let path = state.path.join("host.json");
     if settings != before {
@@ -169,6 +170,44 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
         "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
     };
     Ok(json!({"engine":"safari","setup":setup}))
+}
+
+/// Only the installer replacing a pre-switch app imports prior use.
+pub(crate) fn migrate_safari(state: &std::path::Path, switch: i64) -> Result<(), Failure> {
+    use std::os::unix::fs::MetadataExt;
+    let (_lock, mut settings) = super::egress::locked_host_settings(state)?;
+    // Restoring a backup can preserve mtime but changes inode status time.
+    let path = state.join("host.json");
+    let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
+    if settings.get("agent_safari").is_some()
+        || !super::egress::local(&settings, Some("safari"))?
+        || path.metadata().map_err(io)?.ctime() >= switch
+    {
+        return Ok(());
+    }
+    let mut agents = std::collections::BTreeSet::new();
+    for record in audit::read_all(&state.join(audit::FILE))? {
+        if record.op != "browser" || record.args["engine"] != "safari" {
+            continue;
+        }
+        if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
+            return Ok(());
+        }
+        if record.args["command"] == "open"
+            && record.decision == "allow"
+            && record.outcome == "ok"
+            && let Some(uid) = record.agent
+            && let Ok(time) = record.time.parse::<jiff::Timestamp>()
+            && time.as_second() < switch
+        {
+            agents.insert(uid);
+        }
+    }
+    if !agents.is_empty() {
+        settings["prior_safari_agents"] = json!(agents);
+        crate::state::write_private(&path, settings.to_string().as_bytes()).map_err(io)?;
+    }
+    Ok(())
 }
 
 #[test]

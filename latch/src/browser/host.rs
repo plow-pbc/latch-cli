@@ -1093,6 +1093,23 @@ async fn off_web(settings: &Value, url: &str, engine: Option<&str>) -> Result<()
         .expect("the address check does not panic")
 }
 
+fn safari_access(settings: &Value, caller: Caller<'_>, auto: bool) -> Result<(), Failure> {
+    if caller.device || settings["agent_safari"] == true {
+        return Ok(());
+    }
+    if !auto
+        && settings.get("agent_safari").is_none()
+        && let Some(crate::gate::Caller::Agent { uid, .. }) = caller.gate.map(|gate| gate.caller)
+        && super::egress::local(settings, Some("safari"))?
+        && settings["prior_safari_agents"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == uid))
+    {
+        return Ok(());
+    }
+    Err(Failure::new(code::not_enabled, "This agent can’t use Safari. The owner can enable it for all trusted agents with latch browser setup --engine safari --agent-sign-ins on".into()))
+}
+
 /// Choose a browser before loading the first page. End the session if the page fails.
 async fn open(
     browsers: &Browsers,
@@ -1150,16 +1167,21 @@ async fn open(
             off_web(&settings, url, engine.as_ref().ok().copied()).await?;
         }
         // Record the gate even when no default engine is installed.
+        let _admission;
         if let Ok("safari") = engine {
-            if !caller.device && !granted {
-                let setup = "latch browser setup --engine safari --agent-sign-ins on";
-                return Err(Failure::new(
-                    code::not_enabled,
-                    format!("Agent Safari is off. The owner can enable it with {setup}"),
-                ));
-            }
+            safari_access(&settings, caller, auto)?;
             let action = judged::safari(browsers, url, true);
             judged::judge(caller.gate, action, &[], check).await?;
+            if !caller.device {
+                let state = browsers.state_dir.clone();
+                let (lock, current) = tokio::task::spawn_blocking(move || {
+                    super::egress::locked_host_settings(&state)
+                })
+                .await
+                .expect("reading settings does not panic")?;
+                _admission = lock;
+                safari_access(&current, caller, auto)?;
+            }
         } else if let Some(url) = url {
             judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }
