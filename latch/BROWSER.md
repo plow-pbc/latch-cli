@@ -157,7 +157,7 @@ requires opt-in. To block new agent sessions, run
 An owner can close an existing session by hash.
 
 The gatekeeper judges an agent’s explicit Safari close against the opening
-request. Idle expiry and shutdown leave the window open. On explicit
+request. Idle expiry, termination by hash and shutdown leave the window open. On explicit
 close, Latch can choose **Leave Page** on the session window’s native
 English confirmation sheet. Unsaved edits there can be lost. Latch requires JavaScript from Apple
 Events and a single identifiable native tab before opening a session.

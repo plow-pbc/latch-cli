@@ -213,6 +213,13 @@ impl Entry {
         }
     }
 
+    fn safari_gate<'a>(&'a self, mut gate: Gate<'a>) -> Gate<'a> {
+        if let crate::gate::Caller::Agent { intent, .. } = &mut gate.caller {
+            *intent = self.safari_intent.as_deref();
+        }
+        gate
+    }
+
     /// Safari can move to a new origin between calls. Use the opening
     /// citation for both the requested destination and the page reached.
     pub(super) async fn check_safari(
@@ -222,7 +229,7 @@ impl Entry {
         destination: Option<&str>,
         audit: &mut Map<String, Value>,
     ) -> Result<(), Failure> {
-        let Some(mut gate) = gate else { return Ok(()) };
+        let Some(gate) = gate else { return Ok(()) };
         if self.runtime.ready["engine"] != "safari" {
             return Ok(());
         }
@@ -239,9 +246,7 @@ impl Entry {
         };
         let sites = || self.judged_sites.lock().expect("judged sites lock");
         if !sites().contains(&origin) {
-            if let crate::gate::Caller::Agent { intent, .. } = &mut gate.caller {
-                *intent = self.safari_intent.as_deref();
-            }
+            let gate = self.safari_gate(gate);
             let action = judged::safari(browsers, Some(url), false);
             judged::judge(Some(gate), action, &self.filled(), audit).await?;
             sites().insert(origin);
@@ -634,7 +639,7 @@ impl Browsers {
             }
             sessions.remove(id).expect("found above")
         };
-        self.close_session(entry).await
+        self.close_session(entry, true).await
     }
 
     /// Ends the session whose id hashes to `hash`, whoever opened it: how
@@ -655,7 +660,7 @@ impl Browsers {
         };
         entry.note(audit);
         audit.insert("by_owner_device".into(), json!(true));
-        Some(self.close_session(entry).await)
+        Some(self.close_session(entry, false).await)
     }
 
     /// Tests only: until every browser closing now has closed.
@@ -667,9 +672,9 @@ impl Browsers {
 
     /// A terminal-browser close reports whether its tab actually closed.
     /// Pinned engines keep their immediate response.
-    async fn close_session(&self, entry: Arc<Entry>) -> Result<Value, Failure> {
+    async fn close_session(&self, entry: Arc<Entry>, judged: bool) -> Result<Value, Failure> {
         let attached = entry.runtime.ready["engine"] == terminal_browser::ENGINE;
-        let closed = self.end(entry, true);
+        let closed = self.end(entry, judged);
         if attached {
             closed.await.map_err(|_| {
                 Failure::new(
@@ -681,9 +686,9 @@ impl Browsers {
         Ok(json!({"closed": true}))
     }
 
-    fn end(&self, entry: Arc<Entry>, explicit: bool) -> oneshot::Receiver<Result<(), Failure>> {
+    fn end(&self, entry: Arc<Entry>, judged: bool) -> oneshot::Receiver<Result<(), Failure>> {
         super::opened::forget(&self.state_dir, &entry.hash);
-        self.close_browser(entry, explicit)
+        self.close_browser(entry, judged)
     }
 
     /// Close once every request underway has answered and release the
@@ -691,7 +696,7 @@ impl Browsers {
     fn close_browser(
         &self,
         entry: Arc<Entry>,
-        explicit: bool,
+        judged: bool,
     ) -> oneshot::Receiver<Result<(), Failure>> {
         let (done, closed) = oneshot::channel();
         let mut closing = self.closing.lock().expect("closing lock");
@@ -699,7 +704,7 @@ impl Browsers {
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = close_runtime(&entry.runtime, explicit).await;
+            let result = close_runtime(&entry.runtime, judged).await;
             entry.free_profile();
             let _ = done.send(result);
         });
@@ -707,9 +712,9 @@ impl Browsers {
     }
 }
 
-async fn close_runtime(runtime: &Runtime, explicit: bool) -> Result<(), Failure> {
-    // Safari belongs to the owner. Only an explicit close may discard edits.
-    if (!explicit && runtime.ready["engine"] == "safari")
+async fn close_runtime(runtime: &Runtime, judged: bool) -> Result<(), Failure> {
+    // Safari belongs to the owner. Only a judged close may discard edits.
+    if (!judged && runtime.ready["engine"] == "safari")
         || !matches!(
             tokio::time::timeout(CLOSING, runtime.close()).await,
             Ok(Ok(_))
@@ -950,14 +955,7 @@ async fn answer(
     };
     if command == "close" && entry.runtime.ready["engine"] == "safari" {
         // A modal sheet can block Apple Events, so use the host’s last observation.
-        let mut gate = caller.gate;
-        if let Some(Gate {
-            caller: crate::gate::Caller::Agent { intent, .. },
-            ..
-        }) = &mut gate
-        {
-            *intent = entry.safari_intent.as_deref();
-        }
+        let gate = caller.gate.map(|g| entry.safari_gate(g));
         let action = judged::Action::CloseSafari {
             last_site: entry.seen.lock().expect("seen lock").1.clone(),
             may_discard_unsaved_edits: true,

@@ -155,7 +155,7 @@ impl Safari {
                 .filter(|w| !before.contains(w))
                 .find_map(|w| {
                     let tab = single_tab(&w)?;
-                    if !marked(&w, &marker) {
+                    if !ax_text(&w, "AXTitle")?.contains(&marker) {
                         return None;
                     }
                     let tab = super::leave::SessionTab::bind(tab, single_tab(&w))?;
@@ -801,19 +801,12 @@ fn single_tab(window: &CFType) -> Option<CFType> {
     None
 }
 
-fn marked(window: &CFType, marker: &str) -> bool {
-    ax_text(window, "AXTitle").is_some_and(|title| title.contains(marker))
-}
-
-fn native_sheet(window: &CFType) -> Option<CFType> {
-    ax_children(window, "AXChildren")
-        .into_iter()
-        .find(|item| ax_text(item, "AXRole").as_deref() == Some("AXSheet"))
-}
-
 /// Never search a web area, use the focused window or post a keystroke.
 fn press_leave(window: &CFType, tab: &CFType) -> bool {
-    let Some(sheet) = native_sheet(window) else {
+    let Some(sheet) = ax_children(window, "AXChildren")
+        .into_iter()
+        .find(|item| ax_text(item, "AXRole").as_deref() == Some("AXSheet"))
+    else {
         return false;
     };
     let children = ax_children(&sheet, "AXChildren");

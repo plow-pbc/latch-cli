@@ -1995,12 +1995,13 @@ async fn safari_close_requires_a_decision_before_discarding_edits() {
     let marker = dir.path().join("safari-worker.closed");
     assert!(marker.exists());
     fs::remove_file(&marker).unwrap();
+    let hash = crate::browser::host::hash_of(&safari_session(&host).await);
+    host.device("close", &hash, json!({})).await.0.unwrap();
+    host.browsers.settled().await;
+    assert!(!marker.exists(), "owner termination closed Safari");
     safari_session(&host).await;
     host.browsers.close_all().await;
-    assert!(
-        !marker.exists(),
-        "shutdown must not dispatch a native close"
-    );
+    assert!(!marker.exists(), "shutdown closed Safari");
 }
 
 #[tokio::test]

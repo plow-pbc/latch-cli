@@ -444,7 +444,13 @@ impl Gatekeeper {
         });
         if unread.is_some() {
             let required = match shown["kind"].as_str() {
-                Some("open_safari" | "close_safari") => Some((
+                Some("close_safari") => Some((
+                    "Safari needs the original request to close this tab.",
+                    Some(
+                        "Restore access to the opening citation or ask the owner to end the session by hash.",
+                    ),
+                )),
+                Some("open_safari") => Some((
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
                 )),
