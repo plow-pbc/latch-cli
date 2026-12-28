@@ -2662,7 +2662,7 @@ async fn only_a_layer_of_its_own_covers_a_field_and_the_refusal_names_it(engine:
 
     // A floating label and a page's fixed banner over the password field
     // keep no one from it: latch suggests the whole login, and it fills.
-    for over in ["label", "footer"] {
+    for over in ["label", "footer", "submit"] {
         h.call(
             "open",
             json!({"url": format!("{local}/covered-login.html?{over}")}),

@@ -28,8 +28,14 @@
   <span role="button" style="display:block;width:200px">Details</span>
 </label></div>
 <p id="out">nothing clicked</p>
+<button id="below" style="position:absolute;top:150vh;height:40px">Below</button>
+<div style="height:200vh"></div>
+<footer style="position:fixed;bottom:0;width:100%;height:24px;background:#234"></footer>
 <script>
   const out = document.getElementById('out');
+  document.getElementById('below').onclick = (e) => {
+    out.textContent = e.clientY < innerHeight - 40 ? 'centred' : 'edge';
+  };
   for (const id of ['save', 'send', 'gift', 'partial']) {
     document.getElementById(id).addEventListener('click', (e) => { e.stopPropagation(); out.textContent = `clicked ${id}`; });
   }

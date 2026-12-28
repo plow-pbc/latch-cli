@@ -1358,6 +1358,9 @@ async fn a_container_drawn_over_its_target_still_covers_it(engine: &str) {
     assert!(super::element(&view, &partial)["covered"].is_null());
     h.short(&[&format!("click {partial}")]).await.unwrap();
     assert!(h.text().await.contains("clicked partial"));
+    let below = find(&view, "button", "Below");
+    h.short(&[&format!("click {below}")]).await.unwrap();
+    assert!(h.text().await.contains("centred"));
     h.close().await;
 }
 

@@ -239,6 +239,7 @@
   // A layer may cover the centre but leave part of the control exposed.
   // Require a direct hit: a descendant can activate a different control.
   const exposedPoint = (el) => {
+    if (role(el) === 'slider') return null;
     const control = el.closest('label')?.control;
     if (control && control !== el) return null;
     for (const line of el.getClientRects()) {
@@ -261,7 +262,7 @@
   // reaches it there: its centre, or for a link that wraps onto several
   // lines (whose box's centre may fall between them) the middle of the
   // first line that does.
-  const aim = (el) => {
+  const aim = (el, edges) => {
     const rect = el.getBoundingClientRect();
     const reachesAt = (px, py) => {
       const hit = document.elementFromPoint(px, py);
@@ -275,7 +276,7 @@
         return { rect, x: lx, y: ly, reaches: true };
       }
     }
-    const edge = exposedPoint(el);
+    const edge = edges && exposedPoint(el);
     if (edge) return { rect, ...edge, reaches: true };
     return { rect, x, y, reaches: false };
   };
@@ -294,10 +295,10 @@
     const before = el.getBoundingClientRect();
     const scroll = (to) => el.scrollIntoView({ block: to, inline: to, behavior: 'instant' });
     scroll(centre ? 'center' : 'nearest');
-    let at = aim(el);
+    let at = aim(el, centre);
     if (!at.reaches && !centre) {
       scroll('center');
-      at = aim(el);
+      at = aim(el, true);
     }
     const { rect, x, y, reaches } = at;
     const top = reaches ? null : document.elementFromPoint(x, y);
@@ -352,6 +353,7 @@
   const cover = (el, value = false) => {
     if (!rendered(el) || offscreen(el.getBoundingClientRect())) return null;
     const field = value && textLike(el);
+    if (!field && aim(el, true).reaches) return null;
     let top = null;
     const reachesAt = (rect) => {
       const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
@@ -362,8 +364,7 @@
       return reaches;
     };
     const lines = [...el.getClientRects()].filter((r) => r.width > 0 && r.height > 0 && !offscreen(r));
-    if ((lines.length ? lines : [el.getBoundingClientRect()]).some(reachesAt)) return null;
-    return !value && exposedPoint(el) ? null : coverOf(top);
+    return (lines.length ? lines : [el.getBoundingClientRect()]).some(reachesAt) ? null : coverOf(top);
   };
   const covered = (el) => cover(el) !== null;
 

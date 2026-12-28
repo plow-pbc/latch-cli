@@ -1,6 +1,7 @@
 <!doctype html><title>latch covered login test</title>
 <!-- A login whose password field has something drawn over its middle:
      ?label, its own floating label (a span, not tied to the field);
+     ?submit, a layer over the middle of the submit button;
      ?footer, the page's fixed banner; ?prompt=PORT, another site's
      sign-in prompt frame (from http://localhost:PORT/cross.html). Only
      the frame keeps a person from the field. Posts to /welcome. -->
@@ -24,5 +25,6 @@
     Object.assign(over.style, { left: '20px', top: '80px', width: '280px', height: '36px', position: 'absolute', padding: '8px', color: '#888' });
     over.textContent = 'Password';
   } else over.textContent = 'We use cookies to deliver your order faster.';
+  if (query.has('submit')) Object.assign(over.style, { top: '140px', left: '100px', width: '120px' });
   document.body.append(over);
 </script>
