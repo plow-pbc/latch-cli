@@ -979,9 +979,8 @@ impl<D: Driver> Core<D> {
             }
             Ok(())
         };
-        if action != Action::Click {
-            verify(self, None)?;
-        }
+        // Before the pointer moves: a hover handler can already send.
+        verify(self, None)?;
         match action {
             Action::Click => {
                 let mut at = self.locate(snapshot, position)?;

@@ -170,6 +170,7 @@ fn asked(text: &str) -> Thread {
         is_owner_dm: true,
         shared: true,
         closed: false,
+        changed: false,
         redacted: false,
         complete: true,
     }
@@ -433,6 +434,12 @@ async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
         assert!(state.get("context").is_none(), "{unread}");
         assert!(judgment.gate.get("intent").is_none(), "{unread}");
     }
+    // Withdrawn while the host was checking it: refused, never judged on less.
+    let withdrawn = host(Judge::new(by_words), thread(|t| t.changed = true));
+    let refused = withdrawn.agent(Some(CITED), send_mail()).await;
+    assert_eq!(reason(&refused), "intent_required");
+    assert_eq!(refused.gate["chat"], "thread_changed");
+    assert_eq!(withdrawn.judge.calls(), 0);
     // With a device rule, both checks are asked; a refusal says the
     // citation gave no conversation.
     let host = host(Judge::new(by_words), Err("never read".into()));

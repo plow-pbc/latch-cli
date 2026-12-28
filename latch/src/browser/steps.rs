@@ -820,7 +820,7 @@ impl Run<'_> {
                 || reviewed["native_button"] != true)
         {
             return Err(usage(
-                "A standing decision needs a native button, complete fields and a same-origin submission on an isolated top-level page.".into(),
+                "A standing decision needs a native button and a same-origin submission on a top-level page in managed Chrome or Camoufox, and Latch must be able to review all terms and submitted values.".into(),
             ));
         }
         if standing.is_some_and(|s| {

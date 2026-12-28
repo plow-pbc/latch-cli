@@ -256,7 +256,7 @@ impl<D: Driver> Core<D> {
             "snapshot": snapshot,
             "ref": target,
             "document": document_key(&frame),
-            "isolated_top": frame.parent.is_none() && !self.driver.reader_in_page(),
+            "isolated_top": frame.parent.is_none() && self.proxy.is_some(),
             "uid": read["uid"],
             "region": read["region"],
             "element": read["element"],
