@@ -886,8 +886,10 @@
     return now;
   };
   const clickReviewed = () => {
+    const [snap, index] = last.args;
+    if (locate(snap, index).covered !== false) return false;
     if (JSON.stringify(review(...last.args)) !== last.text) return false;
-    HTMLElement.prototype.click.call(element(...last.args));
+    HTMLElement.prototype.click.call(element(snap, index));
     return true;
   };
 
