@@ -233,7 +233,7 @@ impl Host {
         };
         let mut judgment = gate.judge(&action).await;
         if judgment.verdict.is_ok() && gate.caller.standing().is_some() {
-            judgment.verdict = gate.settle(&action, &judgment.gate).await;
+            judgment.verdict = gate.settle(&judgment.gate).await;
         }
         judgment
     }

@@ -419,7 +419,7 @@ impl Gatekeeper {
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
         let chat = if let Some(revision) = standing {
-            let thread = self.standing(uid, revision, &shown).await?;
+            let thread = self.standing(uid, revision, Some(&shown)).await?;
             gate["standing"] = json!(revision);
             gate["author"] = json!(thread.plow_author);
             Ok(thread)

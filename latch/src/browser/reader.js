@@ -862,10 +862,10 @@
     // clipped labels or names cannot authorize a standing action: the judge would not
     // see all that is submitted.
     const clipped = (f) => fullName(f).length > MAX_TEXT || f.name?.length > MAX_TEXT;
-    const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
+    const reviewable = !shown.some(namedSecret) && (!form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
       .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && (!f.name ||
-        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !namedSecret(f) && !filled.has(f)
-          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')))));
+        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
+          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]'))))));
     const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
     const elsewhere = (enter || by) && to && place(to) !== place(location) ? [{ label: 'submitted to', text: place(to) }] : [];
     // A GET form replaces its action's query with its fields; a POST sends it.

@@ -15,10 +15,11 @@ struct Decision {
 }
 
 fn refused() -> Failure {
-    denied(
-        "standing_unverified",
-        "No verified standing decision covers this action.".into(),
-    )
+    unverified("No verified standing decision covers this action.")
+}
+
+fn unverified(why: &str) -> Failure {
+    denied("standing_unverified", why.into())
 }
 
 impl rules::Store {
@@ -45,36 +46,39 @@ impl rules::Store {
 }
 
 impl super::Gate<'_> {
-    /// Refuses `shown` if anything its standing judgment `judged` rests on
-    /// has changed: for the moment it is sent, with nothing left to wait for.
-    pub(crate) async fn settle(&self, shown: &Value, judged: &Value) -> Result<(), Failure> {
+    /// Refuses if anything the standing judgment `judged` rests on has
+    /// changed: for the moment it is sent, with nothing left to wait for.
+    pub(crate) async fn settle(&self, judged: &Value) -> Result<(), Failure> {
         let (Caller::Agent { uid, .. }, Some(citation)) = (self.caller, self.caller.standing())
         else {
             return Err(refused());
         };
         let mut now = json!({});
-        self.keeper.standing(uid, citation, shown).await?;
+        self.keeper.standing(uid, citation, None).await?;
         self.keeper.rule(&mut now)?;
         if now["device_rule"] != judged["device_rule"] {
-            return Err(refused());
+            return Err(unverified("The device rule changed during judgment."));
         }
         Ok(())
     }
 }
 
 impl Gatekeeper {
+    /// The owner's message the pinned decision rests on, if it still stands
+    /// and, with `shown`, the decision is about that action.
     pub(super) async fn standing(
         &self,
         uid: &str,
         revision: &str,
-        shown: &Value,
+        shown: Option<&Value>,
     ) -> Result<Thread, Failure> {
         let decision = self.store.decision(revision).ok_or_else(refused)?;
         if decision.agent != uid
             || decision.text.trim().is_empty()
-            || shown["kind"] != "confirmed_step"
             || !decision.page.starts_with("https://")
-            || shown["page"]["url"] != decision.page
+            || shown.is_some_and(|shown| {
+                shown["kind"] != "confirmed_step" || shown["page"]["url"] != decision.page
+            })
         {
             return Err(refused());
         }

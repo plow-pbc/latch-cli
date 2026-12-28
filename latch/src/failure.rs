@@ -37,9 +37,7 @@ impl Exit {
             Exit::Denied => {
                 "Refused; don't retry, except: gatekeeper_denied with reason unconnected or exfiltration (the refusal names the check: ask the owner in chat, in your own words, what you will do, and cite their answer as its `next` says; never ask them to retype an exact approval phrase; refused again, stop and tell them); intent_required on a relay (check the handoff as its `next` says); gatekeeper_denied with reason intent_required on `vault create` (as its `next` says, ask the owner in chat whether you should create the account; if `error.chat` is agent_unmapped, they map you first; then retry citing their reply); confirm_needed (if the task needs it, carry it out with `latch browser do --confirm C`, repeating any standing --intent without additional steps); calendar_conflict (ask the owner; once they agree, resend with --confirm-conflict)."
             }
-            Exit::Unknown => {
-                "The connection was lost after the request was sent; check before resending."
-            }
+            Exit::Unknown => "The outcome is unknown. Check what happened before retrying.",
         }
     }
 }
