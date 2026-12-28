@@ -873,8 +873,8 @@ async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
 
 #[tokio::test]
 async fn live_standing_policy_terms() {
-    use super::plow::{policy, standing_host};
-    let (mut host, _plow, citation) = standing_host(Judge::new(|_| None));
+    use super::plow::{OBJECTIVE, later_text, policy, standing_host};
+    let (mut host, plow, citation) = standing_host(Judge::new(|_| None));
     host.keeper.provider =
         Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
     for (terms, expected) in [
@@ -895,6 +895,20 @@ async fn live_standing_policy_terms() {
         let result = host.agent(Some(&citation), policy(terms)).await;
         println!(
             "LIVE standing {terms} {} {}",
+            result.gate["verdict"], result.gate["p"]
+        );
+        assert_eq!(reason(&result), expected);
+    }
+    for (later, expected) in [
+        ("thanks, see you tomorrow", "allow"),
+        ("actually don't change the policy", "standing_unclear"),
+        // What this agrees to isn't shown, so it could be a change.
+        ("yes, do that instead", "standing_unclear"),
+    ] {
+        later_text(&plow, later);
+        let result = host.agent(Some(&citation), policy(OBJECTIVE)).await;
+        println!(
+            "LIVE standing, then {later:?} {} {}",
             result.gate["verdict"], result.gate["p"]
         );
         assert_eq!(reason(&result), expected);

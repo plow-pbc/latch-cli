@@ -741,7 +741,8 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(pages(&plow), 0);
 }
 
-const OBJECTIVE: &str = "Always offer a full refund until 7 days before check-in, then no refund.";
+pub(super) const OBJECTIVE: &str =
+    "Always offer a full refund until 7 days before check-in, then no refund.";
 const PAGE: &str = "https://hosting.example/listing/42";
 
 pub(super) fn policy(terms: &str) -> Value {
@@ -770,6 +771,31 @@ pub(super) fn standing_host(judge: Arc<Judge>) -> (Host, FakePlow, String) {
     );
     let citation = pin(&host);
     (host, plow, citation)
+}
+
+/// The owner says `text` after the pinned decision.
+pub(super) fn later_text(plow: &FakePlow, text: &str) {
+    let said = [(text, "msg_later", 1), (OBJECTIVE, "msg_ask", 10)];
+    let messages = said.map(|(text, id, ago)| owner(DM, id, text, ago)).into();
+    let mut world = plow.world.lock().unwrap();
+    world.messages.insert(DM.into(), messages);
+}
+
+#[tokio::test]
+async fn standing_judges_what_the_owner_said_later() {
+    // The model finds the later message unrelated, or a change.
+    let cases: [(&str, Grading); 2] = [
+        ("allow", |_| Some((0., 0., 1.))),
+        ("standing_unclear", |_| Some((0., 0., 0.))),
+    ];
+    for (expected, grade) in cases {
+        let (host, plow, citation) = standing_host(Judge::new(grade));
+        later_text(&plow, "a later message");
+        let result = host.agent(Some(&citation), policy(OBJECTIVE)).await;
+        assert_eq!(reason(&result), expected);
+        let shown = host.judge.state();
+        assert_eq!(shown["later_owner_messages"][0]["text"], "a later message");
+    }
 }
 
 #[tokio::test]

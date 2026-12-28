@@ -81,7 +81,10 @@ The owner can pin a self-contained Plow decision in the host's private state.
 Review a UTF-8 JSON file, name it by its lowercase SHA-256 digest over the
 exact bytes, and install it mode 0600 in `gatekeeper/standing/`. Give the
 agent only that revision. Remove the file on each host to revoke it there.
-Any later owner message on the source chat invalidates it on all hosts.
+The decision model reads every later owner message on the source chat. One
+that revokes, pauses or changes the decision stops it on all hosts, and one
+sent while the model decides refuses that action. Remove the file when a stop
+must not rest on the model.
 A reply that depends on another message cannot serve as the decision.
 
 The fields are `author` (the owner's Plow chat participant uid), `agent`
