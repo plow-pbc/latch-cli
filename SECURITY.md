@@ -92,6 +92,10 @@ a clear affirmative judgment allows the action. The page and submitted
 fields are evidence, never authority. A standing citation covers one
 confirmed click at a time. It cannot start Safari or run a script.
 
+Pin only a page you trust. The host checks what the page shows and its form
+holds. The page's own scripts and server decide what a click finally sends or
+means. The decision model is sent the page's full address, as for any action.
+
 For delegated payments, include a `delegation` object with the configured
 `chief` uid, mapped Swarm `sender`, allowed `purposes` array and
 `limit_usd_cents`. The owner message must be on the chief's Plow line.
@@ -103,8 +107,7 @@ other payment is an ordinary confirmation, judged like any checkout.
 
 Only pin a trusted UTF-8 payment endpoint whose entire contract is these four
 text fields in that order and an unnamed submit button posting to the same
-page. The host checks the native controls, not what a script or remote
-service ultimately does with them. It refuses unsupported forms. The host
+page. The host refuses unsupported forms. It
 reserves the full schedule with Plow before dispatch. Even a crash, a stale
 page or a lost response can leave it consumed. Reconcile before requesting
 another approval. The audit records the revision, author, message reference,
