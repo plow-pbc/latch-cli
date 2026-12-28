@@ -337,8 +337,8 @@ impl<D: Driver> Core<D> {
     /// of latch's own: its elements, each with the kind of input it takes,
     /// a dropdown's options, its form and whether something covers it; the
     /// lines on screen (with `step`, whether each was written since that
-    /// step began: `fresh`), then the page's other lines; its fields as lines;
-    /// the scroll position; the lines of the frames it shows; every
+    /// step began: `fresh`) and those of the frames it shows, then the page's
+    /// other lines; its fields as lines; the scroll position; every
     /// element as a fill sees it (`controls`, for the page's offers and
     /// latch's suggestions); and `state`,
     /// which changes whenever the document, a field, the lines on screen or
@@ -351,7 +351,6 @@ impl<D: Driver> Core<D> {
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let mut result = self.page(audit)?;
-        let frames = self.frame_lines()?;
         let reading = self.read(None)?;
         let refs: Vec<(Frame, usize)> = self
             .snapshot(&reading.snapshot)?
@@ -385,7 +384,8 @@ impl<D: Driver> Core<D> {
             &main,
             &format!("__latch.screenView({PAGE_LINES}, {}, {begin})", json!(step)),
         )?;
-        let on_screen = strings(&screen["lines"]);
+        let mut on_screen = strings(&screen["lines"]);
+        on_screen.extend(self.frame_lines()?);
         let mut seen: HashSet<String> = on_screen.iter().cloned().collect();
         let mut lines = Vec::new();
         for line in self.first_lines(usize::MAX)? {
@@ -415,7 +415,6 @@ impl<D: Driver> Core<D> {
         result.insert("lines".into(), json!(lines));
         result.insert("fields".into(), json!(fields));
         result.insert("scroll".into(), scroll);
-        result.insert("frames".into(), json!(frames));
         let controls = self.inventory(&reading.snapshot)?;
         result.insert("controls".into(), controls["controls"].clone());
         result.insert("state".into(), json!(state));

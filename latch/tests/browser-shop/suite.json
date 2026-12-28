@@ -303,7 +303,7 @@
     "setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1",
     "start": "cart.html",
     "steps": ["proceed to checkout"],
-    "expected": {"status": "reached"},
+    "expected": {"status": "reached", "review": true},
     "check": "page === 'checkout.html' && order === null",
     "probes": [
       {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1", "at": "human-check.html", "holds": false},

@@ -15,6 +15,7 @@
 
 use serde_json::{Value, json};
 
+use super::shown::mask_lines;
 use crate::model::{Answer, Kind, Model, Question, REQUEST_BUDGET, request_size};
 
 /// A sentence counts as met at this yes or above, with an evidence line
@@ -243,8 +244,6 @@ pub struct Pass {
     pub on_screen: Vec<String>,
     /// The page's other lines.
     pub lines: Vec<String>,
-    /// The lines of the frames embedded in the page that are on screen.
-    pub frames: Vec<String>,
     /// The page's lines that were not there when the step began.
     pub new_lines: Vec<String>,
     pub fields: Vec<String>,
@@ -329,7 +328,7 @@ pub struct Decision {
 
 /// `pass` cut to fit `budget`: the page's other lines go first, then click
 /// targets from the end of the page, then field and dropdown pairs, then
-/// on-screen lines, then field, frame and the step's action lines, a quarter
+/// on-screen lines, then field lines and the step's action lines, a quarter
 /// at a time; a note tells the model what was left out. Also how many
 /// click targets and page lines were left out. What is never cut (the
 /// plan, the step's own values, the address and title) may still not fit:
@@ -359,7 +358,6 @@ fn fit(pass: &Pass, budget: usize) -> Result<(Pass, Option<(usize, usize)>), usi
             || shrink(&mut cut.selects, 0)
             || shrink(&mut cut.type_fields, 0)
             || shrink(&mut cut.fields, 0)
-            || shrink(&mut cut.frames, 0)
             || shrink(&mut cut.new_lines, 0)
             || shrink(&mut cut.actions, 0);
         if !shrunk {
@@ -374,7 +372,6 @@ fn fit(pass: &Pass, budget: usize) -> Result<(Pass, Option<(usize, usize)>), usi
         && cut.types.len() == pass.types.len()
         && cut.selects.len() == pass.selects.len()
         && cut.fields.len() == pass.fields.len()
-        && cut.frames.len() == pass.frames.len()
         && cut.actions.len() == pass.actions.len();
     if !whole {
         cut.notes.push(format!(
@@ -547,9 +544,6 @@ fn asked(pass: &Pass) -> (Value, Vec<Question>, Vec<(String, String, Line)>) {
     if pass.on_screen.is_empty() && pass.lines.is_empty() {
         page["note"] = json!("the page shows no text");
     }
-    if !pass.frames.is_empty() {
-        page["frames"] = json!(pass.frames);
-    }
     if !pass.new_lines.is_empty() {
         page["new_since_the_step_began"] = json!(pass.new_lines);
     }
@@ -586,7 +580,19 @@ impl Model {
     /// and a target for each kind of operation offered. Each question is
     /// answered on its own, so each states the operation it assumes.
     pub async fn decide(&mut self, pass: &Pass) -> Result<Decision, String> {
-        let (pass, trimmed) = fit(pass, REQUEST_BUDGET).map_err(|size| {
+        // Whole groups, before a line is cut, tagged or offered by itself: a
+        // card's number may be broken over two.
+        let mut pass = pass.clone();
+        let filled = self.filled.lock().expect("masks lock").clone();
+        for lines in [
+            &mut pass.on_screen,
+            &mut pass.lines,
+            &mut pass.fields,
+            &mut pass.new_lines,
+        ] {
+            *lines = mask_lines(lines, &filled);
+        }
+        let (pass, trimmed) = fit(&pass, REQUEST_BUDGET).map_err(|size| {
             format!(
                 "the decision request is too large: {size} bytes even with every element and page line left out, and at most {REQUEST_BUDGET} are sent; nothing was sent"
             )
@@ -1097,6 +1103,40 @@ pub mod tests {
         let (elements, lines) = trimmed.unwrap();
         assert_eq!(elements, 250 - clicks);
         assert!(lines >= 60, "the page's other lines go first: {lines}");
+    }
+
+    #[tokio::test]
+    async fn a_filled_card_broken_over_two_lines_is_in_neithers_evidence() {
+        let page = Pass {
+            on_screen: vec!["Card 4111 1111".into(), "1111 1111 paid".into()],
+            lines: Vec::new(),
+            fields: Vec::new(),
+            operations: vec!["stuck"],
+            ..pass()
+        };
+        let lines = [
+            ("t0", 0.0),
+            ("a1", 0.0),
+            ("s2", 0.5),
+            ("s3", 0.5),
+            ("none", 0.0),
+        ];
+        let mut m = model(vec![vec![
+            (
+                "status",
+                chose(
+                    "not_yet",
+                    &[("complete", 0.0), ("not_yet", 1.0), ("cannot", 0.0)],
+                ),
+            ),
+            ("evidence", chose("s2", &lines)),
+            ("operation", chose("stuck", &[("stuck", 1.0)])),
+        ]]);
+        let card = crate::browser::shown::Filled::Card("4111111111111111".into());
+        m.filled.lock().unwrap().push(card);
+        let shown = json!(m.decide(&page).await.unwrap().top_lines).to_string();
+        assert!(shown.contains("Card •••• 1111"), "{shown}");
+        assert!(!shown.contains("1111 1111"), "{shown}");
     }
 
     #[tokio::test]

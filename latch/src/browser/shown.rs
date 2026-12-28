@@ -156,6 +156,16 @@ impl Filled {
             }
         }
     }
+
+    /// The value as it reads inside quotes, where that differs: a control's
+    /// name and a field's value reach a model quoted, `"` and `\` escaped.
+    fn quoted(&self) -> Vec<char> {
+        let (Filled::Card(value) | Filled::Secret(value)) = self;
+        let quoted = format!("{value:?}");
+        let inside = &quoted[1..quoted.len() - 1];
+        let differs = inside != value;
+        inside.chars().filter(|_| differs).collect()
+    }
 }
 
 const HIDDEN: &str = "••••";
@@ -204,15 +214,26 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
         Value::String(text) => *text = masked(text, filled),
         // A page's lines, which may break a card's number in two.
         Value::Array(values) if !values.is_empty() && values.iter().all(Value::is_string) => {
-            let lines = values.iter().filter_map(Value::as_str);
-            let lines: Vec<String> = lines.map(|line| line.replace(BREAK, " ")).collect();
-            let shown = masked(&lines.join(&BREAK.to_string()), filled);
-            *values = shown.split(BREAK).map(Value::from).collect();
+            let lines: Vec<String> = values.iter().map(|v| v.as_str().unwrap().into()).collect();
+            *values = mask_lines(&lines, filled)
+                .into_iter()
+                .map(Value::from)
+                .collect();
         }
         Value::Array(values) => values.iter_mut().for_each(|v| mask_filled(v, filled)),
         Value::Object(values) => values.values_mut().for_each(|v| mask_filled(v, filled)),
         _ => {}
     }
+}
+
+/// `lines` masked as one text, each still in its place.
+pub fn mask_lines(lines: &[String], filled: &[Filled]) -> Vec<String> {
+    if lines.is_empty() {
+        return Vec::new();
+    }
+    let lines: Vec<String> = lines.iter().map(|line| line.replace(BREAK, " ")).collect();
+    let shown = masked(&lines.join(&BREAK.to_string()), filled);
+    shown.split(BREAK).map(str::to_string).collect()
 }
 
 /// The fewest digits in a card's number.
@@ -229,10 +250,12 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
     let mut found: Vec<(usize, usize, String)> = Vec::new();
     for value in filled {
         let (sought, shown, digits) = value.sought();
-        found.extend((0..chars.len()).filter_map(|at| {
-            let (end, whole) = ends(&chars, at, &sought, digits)?;
-            Some((at, end, if whole { &shown } else { HIDDEN }.to_string()))
-        }));
+        for (sought, digits) in [(sought, digits), (value.quoted(), false)] {
+            found.extend((0..chars.len()).filter_map(|at| {
+                let (end, whole) = ends(&chars, at, &sought, digits)?;
+                Some((at, end, if whole { &shown } else { HIDDEN }.to_string()))
+            }));
+        }
     }
     found.sort_by_key(|(at, end, _)| (*at, std::cmp::Reverse(*end)));
     let mut merged: Vec<(usize, usize, String)> = Vec::new();
@@ -296,6 +319,7 @@ mod tests {
         let label = [secret("Visa 4111"), card("4111111111111111")];
         let code = [secret("424"), card("4242424242424242")];
         let spaced = [secret("correct  horse\n")];
+        let quotes = [secret(r#"a"b\c"#)];
         for (filled, text, shown) in [
             (&nested[..], "Password hunter two", "Password ••••"),
             (&nested, "Password hunter t…", "Password ••••…"),
@@ -327,6 +351,14 @@ mod tests {
             (&[secret("two\nlines")], "twolines", "••••"),
             (&[secret("ééérest")], "It is ééé…", "It is ••••…"),
             (&[secret("--------")], "It is --------.", "It is ••••."),
+            // Quoted, as a control's name and a field's value are.
+            (&quotes, r#"button "Copy a\"b\\c""#, "button \"Copy ••••\""),
+            (&quotes, r#"Copy a"b\c"#, "Copy ••••"),
+            (
+                &[secret("two\nlines")],
+                r#"value "two\nlines""#,
+                "value \"••••\"",
+            ),
         ] {
             assert_eq!(masked(text, filled), shown, "{text}");
         }

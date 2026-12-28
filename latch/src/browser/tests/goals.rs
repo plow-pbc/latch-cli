@@ -216,9 +216,13 @@ impl Provider for Told {
             for question in questions {
                 let yes = match question.id.as_str() {
                     "risky" => {
-                        ["Place order", "Delete my account", "with a line break"]
-                            .iter()
-                            .any(|risk| action.contains(risk))
+                        [
+                            "Place order",
+                            "Delete my account",
+                            "Enter, in textbox \"Your name\"",
+                        ]
+                        .iter()
+                        .any(|risk| action.contains(risk))
                             || state["lines_near"]
                                 .to_string()
                                 .contains("places your order")
@@ -611,6 +615,24 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
     );
     assert_eq!(code, "confirm_needed", "{details:#}");
 
+    // It is a try of the control it submits: Enter after it is a second.
+    h.open(&at("product.html?id=greek")).await;
+    told.tell(
+        |s| match s["actions_in_this_step"].as_array().unwrap().len() {
+            0 => choose("type", Some("Quantity")),
+            _ => choose("press_enter", None),
+        },
+    );
+    let (code, details) = stop(
+        h.send(plan(&["put \"2\n\" in the cart"], &site, &[], &[]))
+            .await,
+    );
+    assert_eq!(
+        (code.as_str(), sent(&details)),
+        ("repeat", 1),
+        "{details:#}"
+    );
+
     // A same-URL wizard: the same "Next" on a changed page is progress.
     h.open(&at("reset.html")).await;
     h.open(&at("wizard.html")).await;
@@ -781,9 +803,10 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
         h.open(&at(page)).await;
         let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
         let seen = told.states.lock().unwrap().last().unwrap()["page"].clone();
-        let lines = format!("{}{}", seen["on_screen"], seen["frames"]);
         assert_eq!(
-            lines.contains("Verify you are human"),
+            seen["on_screen"]
+                .to_string()
+                .contains("Verify you are human"),
             shown,
             "{page}: {seen}"
         );
@@ -798,11 +821,16 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
                 _ => choose("stuck", None),
             },
         );
-        let (code, details) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-        assert_eq!(
-            (code.as_str(), sent(&details)),
-            ("stuck", 2),
-            "{page}: {details:#}"
+        let script = |js: &str| json!({"script": js});
+        h.call("eval", script("localStorage.setItem('captcha', 'true')"))
+            .await;
+        let (_, details) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        let left = h
+            .call("eval", script("localStorage.getItem('captcha')"))
+            .await;
+        assert!(
+            left["value"].is_null(),
+            "{page} was not passed: {details:#}"
         );
     }
     // A card form with no suggestion chosen stops for the agent.
@@ -1276,7 +1304,8 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     told.tell(|_| choose("stuck", None));
     let _ = h.send(plan(&["open the orders"], &site, &[], &[])).await;
     let page = told.states.lock().unwrap()[0]["page"].clone();
-    assert_eq!(page["frames"], json!(["Your password is ••••"]), "{page}");
+    let shown = page["on_screen"].to_string();
+    assert!(shown.contains("Your password is ••••"), "{page}");
 
     // A card the plan names: the model's choice of latch's suggestion fills
     // it, pressing nothing; its next choice, Pay, pays.
@@ -1330,11 +1359,9 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     // No value in any decision request or audit record, though the shop
     // shows the whole card number on its page and in a frame.
     let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
-    for (shown, line) in [
-        ("on_screen", "Paid with card •••• 4242, code ••••"),
-        ("frames", "Receipt for card •••• 4242, code ••••"),
-    ] {
-        assert!(last[shown].to_string().contains(line), "{shown}: {last}");
+    for shown in ["Paid with", "Receipt for"] {
+        let line = format!("{shown} card •••• 4242, code ••••");
+        assert!(last["on_screen"].to_string().contains(&line), "{last}");
     }
     let sent = told.sent.lock().unwrap().clone();
     let audits = h

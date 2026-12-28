@@ -666,16 +666,20 @@ impl Run<'_> {
                 ),
                 ("type", Some(t)) => {
                     let text = t.text.clone().unwrap_or_default();
-                    (
-                        Literal {
-                            op: Op::Type,
-                            text: Some(text.clone()),
-                            snapshot: snapshot.clone(),
-                            ..Literal::click(&t.at)
-                        },
-                        format!("typed {text:?} into {}", t.label),
-                        format!("type|{}|{text}", identity(view, &t.at)),
-                    )
+                    let literal = Literal {
+                        op: Op::Type,
+                        text: Some(text.clone()),
+                        snapshot: snapshot.clone(),
+                        ..Literal::click(&t.at)
+                    };
+                    let key = if presses_enter(&literal) {
+                        let read = snapshot.as_deref().unwrap_or_default();
+                        self.submits(view, read, &t.at, &form_key(view, &t.at))
+                            .await
+                    } else {
+                        format!("type|{}|{text}", identity(view, &t.at))
+                    };
+                    (literal, format!("typed {text:?} into {}", t.label), key)
                 }
                 ("select", Some(t)) => {
                     let option = t.text.clone().unwrap_or_default();
@@ -763,7 +767,7 @@ impl Run<'_> {
             // 10. Without a typed check, a control is clicked or submitted
             // once: whether that did the step is the model's to say, not a
             // second try's.
-            let control = matches!(op.as_str(), "click" | "press_enter").then(|| key.clone());
+            let control = (op == "click" || presses_enter(&literal)).then(|| key.clone());
             if typed.is_none()
                 && let Some(control) = &control
                 && tried.contains(control)
@@ -800,14 +804,11 @@ impl Run<'_> {
 
             // 11. The action, judged for risk where it clicks or presses Enter.
             self.choice = Some(choice_record(&decision, pick.as_ref()));
-            let sent = match op.as_str() {
-                "click" => self.risky(n, &literal, false).await,
-                _ if presses_enter(&literal) => self.risky(n, &literal, true).await,
-                "navigate" => {
-                    let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
-                    self.navigate(n, &url).await
-                }
-                _ => self.dispatch(n, &literal, None, None, None).await,
+            let sent = if op == "navigate" {
+                let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
+                self.navigate(n, &url).await
+            } else {
+                self.literal(n, &literal, None).await.map(|_| ())
             };
             self.choice = None;
             *acted += 1;
@@ -1143,7 +1144,6 @@ impl Run<'_> {
             title: view["title"].as_str().unwrap_or_default().to_string(),
             on_screen: strings(&view["on_screen"]),
             lines: strings(&view["lines"]),
-            frames: strings(&view["frames"]),
             new_lines,
             fields: strings(&view["fields"]),
             scroll,
