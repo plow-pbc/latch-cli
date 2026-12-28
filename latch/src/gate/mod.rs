@@ -68,6 +68,7 @@ use crate::failure::{Failure, code};
 use crate::model::{
     self, Answer, Exchange, Kind, Model, Provider, Question, REQUEST_BUDGET, request_size,
 };
+use crate::plow::Commitment;
 use crate::state::to_hex;
 pub use action::{Class, classify, gated};
 pub(crate) use action::{JUDGED_STDIN, judged_stdin};
@@ -152,6 +153,8 @@ pub struct Gatekeeper {
 pub struct Judgment {
     pub verdict: Result<(), Failure>,
     pub gate: Value,
+    /// The payment a standing decision covers, to be reserved.
+    commitment: Option<Commitment>,
 }
 
 /// Who is asking, as the gatekeeper judges and records them.
@@ -208,23 +211,26 @@ pub struct Gate<'a> {
 impl Gate<'_> {
     /// Whether `action` may run, in the judge's words for it. An allowed
     /// action the judge was asked about runs only once its gate record is
-    /// in the host's audit log, named in `gate` as `gate_record`.
+    /// in the host's audit log, named in `gate` as `gate_record`; one a
+    /// standing decision covers, only once that is settled after it.
     pub async fn judge(&self, action: &impl Serialize) -> Judgment {
         let action = serde_json::value::to_raw_value(action).expect("an action serializes");
         let mut judgment = self.keeper.judge(self.caller, &action).await;
         if judgment.verdict.is_ok() && judgment.gate.get("prompt").is_some() {
-            match self
-                .keeper
-                .gate_record(self.peer, self.caller, &judgment.gate)
-                .await
-            {
-                Ok(Some(id)) => judgment.gate["gate_record"] = json!(id),
-                Ok(None) => {}
-                Err(why) => {
-                    let failure = unavailable("audit_unwritable", &why);
-                    judgment.gate["verdict"] = json!("audit_unwritable");
-                    judgment.verdict = Err(failure);
+            let gate = &mut judgment.gate;
+            let settled = match self.keeper.gate_record(self.peer, self.caller, gate).await {
+                Ok(id) => {
+                    if let Some(id) = id {
+                        gate["gate_record"] = json!(id);
+                    }
+                    self.settle(&action, gate, judgment.commitment.as_ref())
+                        .await
                 }
+                Err(why) => Err(unavailable("audit_unwritable", &why)),
+            };
+            if let Err(failure) = settled {
+                gate["verdict"] = failure.details["reason"].clone();
+                judgment.verdict = Err(failure);
             }
         }
         judgment
@@ -327,13 +333,20 @@ impl Gatekeeper {
     pub async fn judge(&self, caller: Caller<'_>, action: &RawValue) -> Judgment {
         let started = Instant::now();
         let mut gate = json!({"caller": caller.kind()});
-        let verdict = self.decide(caller, action, &mut gate).await;
+        let mut commitment = None;
+        let verdict = self
+            .decide(caller, action, &mut gate, &mut commitment)
+            .await;
         gate["verdict"] = json!(match &verdict {
             Ok(()) => "allow",
             Err(failure) => failure.details["reason"].as_str().unwrap_or(&failure.code),
         });
         gate["latency_ms"] = json!(started.elapsed().as_millis() as u64);
-        Judgment { verdict, gate }
+        Judgment {
+            verdict,
+            gate,
+            commitment,
+        }
     }
 
     /// What the gate would rule on `action` against `rule`, a draft device
@@ -407,6 +420,7 @@ impl Gatekeeper {
         caller: Caller<'_>,
         action: &RawValue,
         gate: &mut Value,
+        commitment: &mut Option<Commitment>,
     ) -> Result<(), Failure> {
         let shown: Value = serde_json::from_str(action.get()).expect("the action is JSON");
         site_bound(&shown, gate)?;
@@ -452,14 +466,13 @@ impl Gatekeeper {
             .or(cited)
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
-        let mut commitment = None;
         let chat = if let Some(citation) = standing {
             let (thread, payment) = self.standing(uid, citation, &shown).await?;
-            commitment = payment;
             gate["standing"] = json!(standing_parts(citation).0);
-            if let Some(payment) = &commitment {
+            if payment.is_some() {
                 gate["commitment"] = json!(payment);
             }
+            *commitment = payment;
             gate["author"] = json!(thread.plow_author);
             Ok(thread)
         } else {
@@ -541,37 +554,12 @@ impl Gatekeeper {
         let p = self
             .ask(&asked, now.timestamp(), &clock, action, gate)
             .await?;
-        if let Some(revision) = standing {
+        if standing.is_some() {
             verdict(p, CLEAR_P)?;
             if p.implements.is_none_or(|p| p < CLEAR_P) {
                 return Err(denied(
                     "standing_unclear",
                     "The standing decision does not clearly cover this action.".into(),
-                ));
-            }
-            if let Some(payment) = &commitment {
-                let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
-                if !plow.reserve(payment).await.map_err(|_| {
-                    unavailable("reservation_unknown", "payment reservation unconfirmed")
-                })? {
-                    return Err(standing::refused());
-                }
-                gate["reserved"] = json!(true);
-            }
-            let (_, current) = self.standing(uid, revision, &shown).await?;
-            if commitment != current {
-                return Err(standing::refused());
-            }
-            if self
-                .store
-                .deny()
-                .map_err(|why| unavailable("device_rule_unreadable", &why))?
-                .filter(|text| !text.trim().is_empty())
-                != rule
-            {
-                return Err(denied(
-                    "standing_unverified",
-                    "The device rule changed during judgment.".into(),
                 ));
             }
             return Ok(());

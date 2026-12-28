@@ -806,12 +806,11 @@ async fn standing_requires_the_reviewed_owner_message_and_scope() {
     assert_eq!(reason(&result), "allow");
     assert_eq!(host.judge.checks(), ["exfiltration", "implements"]);
     assert!(!result.gate.to_string().contains(OBJECTIVE));
-    let path = host
-        .dir
-        .path()
-        .join("gatekeeper/standing")
-        .join(citation.strip_prefix("standing:").unwrap());
+    let revision = citation.strip_prefix("standing:").unwrap();
+    assert!(host.gate(None).pinned(revision).is_ok());
+    let path = host.dir.path().join("gatekeeper/standing").join(revision);
     std::fs::write(&path, "{}").unwrap();
+    assert!(host.gate(None).pinned(revision).is_err());
     assert_eq!(
         reason(&host.agent(Some(&citation), action).await),
         "standing_unverified"
@@ -956,13 +955,19 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
 }
 
 #[tokio::test]
-async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
-    for change in ["remap", "stop", "pin"] {
-        let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
-        let release = Arc::new(AtomicBool::new(false));
+async fn standing_revoked_during_the_record_or_reservation_cannot_dispatch() {
+    let changes = ["remap", "stop", "pin"].map(|change| [(change, false), (change, true)]);
+    for (change, recording) in changes.concat() {
+        let (mut host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+        let log = crate::audit::AuditLog::open(host.dir.path().join("audit.log")).unwrap();
+        let log = Arc::new(Mutex::new(log));
+        host.keeper = host.keeper.recording(log.clone());
+        let audit = host.dir.path().join("audit.lock");
+        let held = recording.then(|| crate::state::lock_private(&audit).unwrap());
+        let release = Arc::new(AtomicBool::new(recording));
         plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
         let revoke = async {
-            while plow.saw("/commitments") == 0 {
+            while plow.saw("/commitments") == 0 && log.try_lock().is_ok() {
                 tokio::task::yield_now().await;
             }
             if change == "stop" {
@@ -981,6 +986,7 @@ async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
                 std::fs::remove_file(host.dir.path().join("gatekeeper/standing").join(revision))
                     .unwrap();
             }
+            drop(held);
             release.store(true, Ordering::SeqCst);
         };
         let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {

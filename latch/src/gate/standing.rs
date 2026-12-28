@@ -1,7 +1,6 @@
 //! Self-contained owner decisions pinned in the host's private state.
 //! A citation selects a revision. It supplies no authority or page text.
 use super::*;
-use crate::plow::Commitment;
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
 
@@ -47,10 +46,45 @@ impl rules::Store {
 }
 
 impl super::Gate<'_> {
-    /// Refuses a caller whose standing decision is no longer pinned.
-    pub(crate) fn pinned(&self) -> Result<(), Failure> {
-        let (revision, _) = standing_parts(self.caller.standing().unwrap_or_default());
-        let pinned = self.keeper.store.decision(revision);
+    /// The last of a standing judgment, after its record's write: reserves a
+    /// payment, then refuses if anything the judgment rests on has changed.
+    pub(super) async fn settle(
+        &self,
+        action: &RawValue,
+        gate: &mut Value,
+        commitment: Option<&Commitment>,
+    ) -> Result<(), Failure> {
+        let (Caller::Agent { uid, .. }, Some(citation)) = (self.caller, self.caller.standing())
+        else {
+            return Ok(());
+        };
+        if let Some(payment) = commitment {
+            let plow = self.keeper.plow.as_ref().ok_or_else(refused)?;
+            let reserved = plow.reserve(payment).await.map_err(|_| {
+                unavailable("reservation_unknown", "payment reservation unconfirmed")
+            })?;
+            if !reserved {
+                return Err(refused());
+            }
+            gate["reserved"] = json!(true);
+        }
+        let shown: Value = serde_json::from_str(action.get()).expect("the action is JSON");
+        let (_, current) = self.keeper.standing(uid, citation, &shown).await?;
+        let rule = self.keeper.store.deny();
+        let rule = rule.map_err(|why| unavailable("device_rule_unreadable", &why))?;
+        let rule = rule.filter(|text| !text.trim().is_empty());
+        if current.as_ref() != commitment
+            || json!(rule.map(|text| rules::revision(&text)[..16].to_owned()))
+                != gate["device_rule"]
+        {
+            return Err(refused());
+        }
+        Ok(())
+    }
+
+    /// Refuses a standing `citation` whose decision is no longer pinned.
+    pub(crate) fn pinned(&self, citation: &str) -> Result<(), Failure> {
+        let pinned = self.keeper.store.decision(standing_parts(citation).0);
         pinned.map(drop).ok_or_else(refused)
     }
 }

@@ -231,10 +231,16 @@ impl Host {
             .unwrap();
     }
 
+    fn gate<'a>(&'a self, intent: Option<&'a str>) -> Gate<'a> {
+        Gate {
+            keeper: &self.keeper,
+            caller: Caller::Agent { uid: AGENT, intent },
+            peer: "agentkey",
+        }
+    }
+
     async fn agent(&self, intent: Option<&str>, action: Value) -> Judgment {
-        let action = serde_json::value::to_raw_value(&action).unwrap();
-        let caller = Caller::Agent { uid: AGENT, intent };
-        self.keeper.judge(caller, &action).await
+        self.gate(intent).judge(&action).await
     }
 
     async fn owner(&self, action: Value) -> Judgment {
