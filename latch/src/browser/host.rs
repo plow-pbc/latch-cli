@@ -1437,18 +1437,17 @@ fn profile_in_use(engine: &str) -> Failure {
                 .into(),
         );
     }
-    let mut failure = Failure::new(
+    Failure::new(
         code::profile_in_use,
         format!(
             "you already have a {} session open on this host, and your browser profile runs \
              one session at a time: open more tabs in it (`latch browser tab new URL`), or \
-             `latch browser close` it first. `latch browser sessions` lists it; one whose id \
+             `latch browser close` it first, which a session used for a standing decision needs \
+             before another site. `latch browser sessions` lists it; one whose id \
              is lost closes itself after 30 idle minutes",
             super::engine::named(engine)
         ),
-    );
-    failure.next = Some("latch browser tab new URL".into());
-    failure
+    )
 }
 
 fn session_ended(started: jiff::Timestamp) -> Failure {

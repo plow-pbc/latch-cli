@@ -314,13 +314,14 @@ fn relay(mut client: TcpStream, local: bool, scope: &Mutex<Scope>) -> io::Result
         };
         rest.find('/').map_or((rest, "/"), |at| rest.split_at(at))
     };
-    let Some((host, port)) = host_and_port(authority, if connect { 443 } else { 80 }) else {
-        return answer(&mut client, "400 Bad Request", "no host in the request");
-    };
     let scheme = if connect { "https" } else { "http" };
     let Ok(destination) = url::Url::parse(&format!("{scheme}://{authority}")) else {
         return answer(&mut client, "400 Bad Request", "invalid destination");
     };
+    let host = destination.host_str().expect("web URL has a host");
+    let port = destination
+        .port_or_known_default()
+        .expect("web URL has a port");
     let socket = Arc::new(client.try_clone()?);
     {
         let mut scope = scope.lock().unwrap();
@@ -343,7 +344,7 @@ fn relay(mut client: TcpStream, local: bool, scope: &Mutex<Scope>) -> io::Result
             .connections
             .push((destination.origin(), Arc::downgrade(&socket)));
     }
-    let mut site = match open(host, port, local) {
+    let mut site = match open(host.trim_matches(['[', ']']), port, local) {
         Ok(site) => site,
         Err(why) => return answer(&mut client, "403 Forbidden", &why),
     };
@@ -418,26 +419,6 @@ fn relay(mut client: TcpStream, local: bool, scope: &Mutex<Scope>) -> io::Result
     let _ = site.shutdown(Shutdown::Both);
     let _ = body.join();
     Ok(())
-}
-
-/// `host` and `port` from `host:port` or `[v6]:port`, the port `default`
-/// when there is none.
-fn host_and_port(authority: &str, default: u16) -> Option<(&str, u16)> {
-    let (host, port) = match authority.strip_prefix('[') {
-        Some(rest) => {
-            let (host, after) = rest.split_once(']')?;
-            (host, after.strip_prefix(':'))
-        }
-        None => match authority.rsplit_once(':') {
-            Some((host, port)) => (host, Some(port)),
-            None => (authority, None),
-        },
-    };
-    let port = match port {
-        Some(port) => port.parse().ok()?,
-        None => default,
-    };
-    (!host.is_empty()).then_some((host, port))
 }
 
 /// A connection to `host`, at an address checked first: resolved once, and

@@ -637,8 +637,8 @@ request. Repeat its original `--intent` with `do --confirm C` alone. It requires
 native button on an isolated top-level page. Any associated form must submit
 to the same origin. Hidden submitted values or clipped terms stop preparation.
 Changed displayed terms, including choice labels, invalidate confirmation.
-The worker restricts the whole session to the reviewed origin before pressing
-the button. Use a new session to browse elsewhere.
+The worker restricts the whole session to the reviewed origin before moving
+the pointer to the button. Use a new session to browse elsewhere.
 
 For ordinary clicks, latch asks the decision model whether it
 would pay, place an order, send, publish or delete something, close or
