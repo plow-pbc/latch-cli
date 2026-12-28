@@ -496,7 +496,9 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
 
     let cite = format!("standing:{revision}");
     let caller = host.agent_citing(Some(&cite));
-    let (page, _) = host.framed_element(CALLER.into(), id, "Foreign").await;
+    // The page's last frame is up, so all before it is there to read.
+    host.framed_element(CALLER.into(), id, "Foreign").await;
+    let page = host.look("observe", id, json!({})).await;
     for name in [
         "Foreign",
         "Redirect",
