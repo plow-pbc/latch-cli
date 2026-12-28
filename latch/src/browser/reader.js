@@ -187,7 +187,7 @@
     if (v !== undefined && v !== '') item.value = v;
     if (secret(el)) item.secret = true;
     if (el.localName === 'input' && ['checkbox', 'radio'].includes(el.type)) item.checked = el.checked;
-    else if (el.getAttribute('aria-checked')) item.checked = el.getAttribute('aria-checked') === 'true';
+    else if (!el.matches('input, select, textarea') && el.getAttribute('aria-checked')) item.checked = el.getAttribute('aria-checked') === 'true';
     if (el.getAttribute('aria-expanded')) item.expanded = el.getAttribute('aria-expanded') === 'true';
     if (isDisabled(el)) item.disabled = true;
     if (offscreen(rect)) item.offscreen = true;
@@ -761,8 +761,8 @@
   // part holding both `around` and its whole `form`, that aside.
   const linesOf = (region) => {
     const full = region.innerText.split('\n').map((line) => clean(line, Infinity)).filter(Boolean);
-    return { region, lines: full.slice(0, 20).map((line) => clean(line, 160)),
-      complete: full.length <= 20 && full.every((line) => line.length <= 160) };
+    const lines = full.slice(0, 20).map((line) => clean(line, 160));
+    return { region, lines, complete: lines.length === full.length && lines.every((line, i) => line === full[i]) };
   };
   const contextOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
@@ -856,11 +856,13 @@
       ...(native || region.querySelectorAll(NATIVE)),
       ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
     ] : [];
-    // Unknown form-associated elements, hidden values and named submitters
-    // cannot authorize a standing action based on the visible labels alone.
+    // Unknown form-associated elements, hidden values, named submitters and
+    // clipped labels cannot authorize a standing action: the judge would not
+    // see all that is submitted.
+    const clipped = (f) => { const label = describe(f).name; return label.length === MAX_TEXT && label.endsWith('…'); };
     const reviewable = !form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
-      .every((f) => f.matches(':disabled') || (!f.name && f.localName !== 'object') ||
-        (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !secret(f) && !filled.has(f)
+      .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && !f.name) ||
+        (isSubmit(f) ? f !== by : controls.includes(f) && reviewedField(f) && !clipped(f) && !secret(f) && !filled.has(f)
           && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]')));
     return { complete: complete && reviewable, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
       region: uid(region), submitted: fields ? submitted(controls) : undefined,
