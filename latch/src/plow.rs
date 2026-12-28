@@ -36,6 +36,9 @@ pub struct Peer {
 
 #[derive(Serialize, PartialEq)]
 pub(crate) struct Commitment {
+    // Bind all verification passes to the same Swarm account, without sending it to Plow.
+    #[serde(skip)]
+    pub(crate) recipient: String,
     pub(crate) chat: String,
     pub(crate) message: String,
     pub(crate) approval: String,

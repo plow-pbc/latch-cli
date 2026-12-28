@@ -24,7 +24,6 @@ pub type Decide = fn(&Value) -> Option<[f64; 3]>;
 /// decision route answers.
 #[derive(Clone, Default)]
 pub struct World {
-    pub remove_pin_on_reserve: Option<std::path::PathBuf>,
     pub commitments: HashMap<String, Value>,
     /// A path answered with HTTP 500.
     pub broken: Option<String>,
@@ -138,9 +137,6 @@ impl World {
         }
         if method == "POST" && path == "/v1/latch/commitments" {
             let record: Value = serde_json::from_slice(body).unwrap();
-            if let Some(path) = self.remove_pin_on_reserve.take() {
-                std::fs::remove_file(path).unwrap();
-            }
             let key = record["approval"].as_str().unwrap().to_owned();
             return (200, json!(self.commitments.insert(key, record).is_none()));
         }

@@ -827,7 +827,7 @@ impl Run<'_> {
             crate::gate::standing_parts(s).1.is_some() == reviewed["payment"].is_null()
         }) {
             return Err(usage(
-                "A delegated citation requires a matching payment form.".into(),
+                "Use a supported payment form and standing:REVISION:ROOM/EVENT together.".into(),
             ));
         }
         let what = action_line(&reviewed, enter, literal.op == Op::Type);

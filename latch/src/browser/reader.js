@@ -812,6 +812,7 @@
   };
   const sent = (controls, form, by, el) => ({
     sameOrigin: sameOrigin(form, by),
+    utf8: document.characterSet === 'UTF-8' && (!form || (attrs(form, ['accept-charset'])[0] ?? 'utf-8').toLowerCase() === 'utf-8'),
     dirname: controls.some((f) => !!attrs(f, ['dirname'])[0]),
     form: form && uid(form),
     by: controls.indexOf(by),

@@ -685,7 +685,8 @@ fn value_lines(submitted: &Value) -> Vec<String> {
 /// substitute for the submitted fields. The guard binds the entire form.
 fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
     let url = page.as_str()?;
-    if sent["dirname"] != false
+    if sent["utf8"] != true
+        || sent["dirname"] != false
         || sent["form"].is_null()
         || sent["by"] != 4
         || sent["to"]
@@ -710,10 +711,12 @@ fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
         let n = raw.parse::<u64>().ok()?;
         (n.to_string() == raw).then_some(n)
     };
-    Some(
-        json!({"payee":text(payee,"payee")?, "purpose":text(purpose,"purpose")?,
-        "usd_cents":number(cents,"usd_cents")?, "payments":number(count,"payments")?}),
-    )
+    Some(json!(crate::gate::PaymentTerms {
+        payee: text(payee, "payee")?,
+        purpose: text(purpose, "purpose")?,
+        usd_cents: number(cents, "usd_cents")?,
+        payments: number(count, "payments")?
+    }))
 }
 
 /// The terms include visible labels, even when their submitted values are unchanged.
@@ -784,7 +787,7 @@ mod tests {
     #[test]
     fn chief_payment_uses_the_exact_post_not_the_button_label() {
         let url = json!("https://payments.example/review");
-        let form = json!({"dirname":false,"form":12,"by":4,"to":[null,null,null,"post",null,null,null,null,null,null,url,url],
+        let form = json!({"utf8":true,"dirname":false,"form":12,"by":4,"to":[null,null,null,"post",null,null,null,null,null,null,url,url],
             "state":[["payee","text",false,null,["vendor-12",null]],["purpose","text",false,null,["repair",null]],
             ["usd_cents","text",false,null,["8000",null]],["payments","text",false,null,["1",null]],
             ["","submit",false,null,["",null]]]});
@@ -793,6 +796,8 @@ mod tests {
             json!({"payee":"vendor-12","purpose":"repair","usd_cents":8000,"payments":1})
         );
         for (path, value) in [
+            ("/utf8", json!(false)),
+            ("/dirname", json!(true)),
             ("/to/6", json!("https://other.example/")),
             ("/by", json!(1)),
             ("/state/0/2", json!(true)),
@@ -803,9 +808,6 @@ mod tests {
             *bad.pointer_mut(path).unwrap() = value;
             assert!(payment_form(&bad, &url).is_none());
         }
-        let mut duplicate = form.clone();
-        duplicate["dirname"] = json!(true);
-        assert!(payment_form(&duplicate, &url).is_none());
         let mut extra = form;
         extra["state"].as_array_mut().unwrap().push(json!([
             "extra",

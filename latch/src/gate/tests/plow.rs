@@ -963,11 +963,32 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
 
 #[tokio::test]
 async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
-    let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
-    let revision = citation.split(':').nth(1).unwrap();
-    plow.world.lock().unwrap().remove_pin_on_reserve =
-        Some(host.dir.path().join("gatekeeper/standing").join(revision));
-    let result = host.agent(Some(&citation), action).await;
-    assert_eq!(result.gate["reserved"], true);
-    assert_eq!(reason(&result), "standing_unverified");
+    for remap in [false, true] {
+        let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+        let release = Arc::new(AtomicBool::new(false));
+        plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
+        let revoke = async {
+            while plow.saw("/commitments") == 0 {
+                tokio::task::yield_now().await;
+            }
+            if remap {
+                host.keeper
+                    .store
+                    .map_agent(AGENT, "@replacement:test")
+                    .unwrap();
+            } else {
+                let revision = standing_parts(citation.strip_prefix("standing:").unwrap()).0;
+                std::fs::remove_file(host.dir.path().join("gatekeeper/standing").join(revision))
+                    .unwrap();
+            }
+            release.store(true, Ordering::SeqCst);
+        };
+        let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(host.agent(Some(&citation), action), revoke)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.gate["reserved"], true);
+        assert_eq!(reason(&result), "standing_unverified");
+    }
 }

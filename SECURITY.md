@@ -100,7 +100,7 @@ JSON contains a `payee` and `purpose` string and positive integers
 `usd_cents` and `payments`. The full schedule may cost at most the lower
 of the reviewed limit and $500. Larger commitments need direct owner authority.
 
-Only pin a trusted payment endpoint whose entire contract is these four
+Only pin a trusted UTF-8 payment endpoint whose entire contract is these four
 text fields in that order and an unnamed submit button posting to the same
 page. The host checks the native controls, not what a script or remote
 service ultimately does with them. It refuses unsupported forms. The host

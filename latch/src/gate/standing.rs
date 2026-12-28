@@ -24,19 +24,6 @@ pub(super) fn refused() -> Failure {
 }
 
 impl rules::Store {
-    pub(super) fn pinned(&self, revision: &str) -> bool {
-        let Some(note) = self.decision(revision) else {
-            return false;
-        };
-        note.delegation.is_none_or(|d| {
-            self.chief() == Some(d.chief.clone())
-                && self.agents().is_ok_and(|agents| {
-                    agents.get(&d.chief) == Some(&d.sender)
-                        && agents.values().filter(|s| **s == d.sender).count() == 1
-                })
-        })
-    }
-
     fn decision(&self, revision: &str) -> Option<Decision> {
         if revision.len() != 64 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
@@ -110,7 +97,7 @@ impl Gatekeeper {
             ),
             _ => return Err(refused()),
         };
-        if !self.store.pinned(revision) {
+        if self.store.decision(revision).is_none() {
             return Err(refused());
         }
         Ok((thread, commitment))
@@ -130,11 +117,11 @@ struct Delegation {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Terms {
-    payee: String,
-    purpose: String,
-    usd_cents: u64,
-    payments: u64,
+pub(crate) struct PaymentTerms {
+    pub(crate) payee: String,
+    pub(crate) purpose: String,
+    pub(crate) usd_cents: u64,
+    pub(crate) payments: u64,
 }
 
 impl Gatekeeper {
@@ -178,7 +165,7 @@ impl Gatekeeper {
             .text
             .strip_prefix(&prefix)
             .ok_or_else(refused)?;
-        let terms: Terms = serde_json::from_str(text).map_err(|_| refused())?;
+        let terms: PaymentTerms = serde_json::from_str(text).map_err(|_| refused())?;
         let total = terms
             .usd_cents
             .checked_mul(terms.payments)
@@ -195,6 +182,7 @@ impl Gatekeeper {
         // The event id is global. Room aliases, revised limits and host
         // changes must all compete for the same reservation.
         Ok(Commitment {
+            recipient: agent.clone(),
             chat: owner.room.clone(),
             message: owner.event.clone(),
             approval: rules::revision(&thread.event),

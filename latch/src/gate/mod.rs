@@ -45,6 +45,7 @@ pub mod plow;
 pub mod requests;
 pub mod rules;
 mod standing;
+pub(crate) use standing::PaymentTerms;
 pub mod suggest;
 pub mod swarm;
 #[cfg(test)]
@@ -563,7 +564,8 @@ impl Gatekeeper {
                     return Err(standing::refused());
                 }
                 gate["reserved"] = json!(true);
-                if !self.store.pinned(&payment.revision) {
+                let (_, current) = self.standing(uid, revision, &shown).await?;
+                if current.as_ref() != Some(&payment) {
                     return Err(standing::refused());
                 }
             }
@@ -849,7 +851,7 @@ const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them 
 /// teaches it how to get an action through, or that it can't.
 fn next_step(reason: &str) -> String {
     match reason {
-        "reservation_unknown" => "Stop. The approval may already be consumed. Check the ledger before taking any further action.".into(),
+        "reservation_unknown" => "Stop. The approval may already be consumed. Ask the owner to verify its status before requesting another.".into(),
         "standing_unverified" | "standing_unclear" | "thread_unreadable" => "Stop. Check the standing decision, its scope and current owner instructions before continuing.".into(),
         "unconnected" => format!("Ask the owner in chat, saying in your own words what you will do and why, then {HOW_TO_CITE}. Their ordinary reply is enough: never ask them to retype an exact approval phrase, and latch has no approval prompt to approve. Refused again, stop and tell them."),
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
