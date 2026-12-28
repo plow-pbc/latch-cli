@@ -13,6 +13,7 @@ only when the company itself, or Bitwarden's equivalent domains
 - Hostex: hostex.io's own sign-in link goes to app.hostex.ai.
 """
 
+import json
 import sys
 import urllib.request
 from pathlib import Path
@@ -20,6 +21,12 @@ from pathlib import Path
 COMMIT = "c82a0d0e1cc137568ba49e79a214a936c3d5bcb3"
 URL = f"https://raw.githubusercontent.com/apple/password-manager-resources/{COMMIT}"
 LATCH = Path(__file__).parent.parent
+
+# GitHub serves a fork's unmerged commits, and branches, under Apple's name too.
+MAIN = f"https://api.github.com/repos/apple/password-manager-resources/compare/{COMMIT}...main"
+base = json.load(urllib.request.urlopen(MAIN, timeout=30))["merge_base_commit"]["sha"]
+if base != COMMIT:
+    sys.exit(f"{COMMIT} is not a commit on Apple's main")
 
 changed = []
 for path, copy in [
