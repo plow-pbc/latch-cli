@@ -2,7 +2,7 @@
 //! agent serves, one chat, and a chat's messages from the newest back to
 //! one of them. A whole read is bounded twice: by `PAGES` pages of `PAGE`
 //! messages, and by one deadline over every request it makes, so a citation
-//! costs at most two fixed requests and `PAGES` pages.
+//! costs at most two fixed requests, `PAGES` pages and the newest one again.
 //!
 //! A failure here says what went wrong in Plow's status alone: never
 //! Plow's body, a token or a message's text, since the gatekeeper logs it.
@@ -19,9 +19,9 @@ use super::{Plow, bad_answer};
 use crate::failure::Failure;
 
 /// The messages one page asks for: the most Plow gives.
-pub const PAGE: usize = 100;
+const PAGE: usize = 100;
 /// The most pages a read asks for before it gives up on finding a message.
-pub const PAGES: usize = 10;
+const PAGES: usize = 10;
 /// The most messages just before the found one a read keeps.
 pub const EARLIER: usize = 50;
 
@@ -154,7 +154,7 @@ pub enum History {
     /// The chat's whole history was read, and the message isn't in it.
     Exhausted,
     /// `PAGES` pages were read, there are more, and it wasn't in them; or
-    /// more than a page arrived meanwhile.
+    /// the first page, read again, no longer joins the rest.
     PageLimit,
 }
 
@@ -286,15 +286,21 @@ impl<'a> Read<'a> {
                     }
                 }
                 earlier.reverse();
-                // Later pages are older ones, so whatever arrived while they
-                // were read, such as a stop, is only on the first.
+                // What arrived while older pages were read, such as a stop, is
+                // on the first, wherever the time it was sent puts it.
                 if asked > 1 || context {
                     let first = self.within(self.plow.messages(chat_uid, None)).await?;
-                    let newest = &read[read.len() - 1].uid;
-                    let Some(new) = first.data.iter().position(|m| &m.uid == newest) else {
+                    let mut fresh = first.data;
+                    if let Some(at) = fresh.iter().position(|m| m.uid == message_uid) {
+                        fresh.truncate(at + 1);
+                    }
+                    let Some(at) = fresh
+                        .last()
+                        .and_then(|oldest| read.iter().position(|m| m.uid == oldest.uid))
+                    else {
                         return Ok(History::PageLimit);
                     };
-                    read.extend(first.data.into_iter().take(new).rev());
+                    read.splice(at.., fresh.into_iter().rev());
                 }
                 return Ok(History::Found {
                     earlier,

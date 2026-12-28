@@ -549,22 +549,18 @@ impl Gatekeeper {
                     "The standing decision does not clearly cover this action.".into(),
                 ));
             }
-            let (_, current) = self.standing(uid, revision, &shown).await?;
-            if commitment != current {
-                return Err(standing::refused());
-            }
-            if let Some(payment) = commitment {
+            if let Some(payment) = &commitment {
                 let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
-                if !plow.reserve(&payment).await.map_err(|_| {
+                if !plow.reserve(payment).await.map_err(|_| {
                     unavailable("reservation_unknown", "payment reservation unconfirmed")
                 })? {
                     return Err(standing::refused());
                 }
                 gate["reserved"] = json!(true);
-                let (_, current) = self.standing(uid, revision, &shown).await?;
-                if current.as_ref() != Some(&payment) {
-                    return Err(standing::refused());
-                }
+            }
+            let (_, current) = self.standing(uid, revision, &shown).await?;
+            if commitment != current {
+                return Err(standing::refused());
             }
             if self
                 .store

@@ -172,6 +172,6 @@ latch exec --host my-mac -- ls -la
 | 0 | Done. | |
 | 1 | Failed. | Read the error. |
 | 2 | The command is wrong, or it names no host. | Fix the command. |
-| 3 | The host couldn't be reached, or couldn't judge the request. | Retry later. A browser plan may have run some steps: read its `steps`. |
+| 3 | The host couldn't be reached, or couldn't judge the request. | Follow `next` when present, otherwise retry later. A browser plan may have run some steps: read its `steps`. |
 | 4 | Refused. | Read the error. Follow `next` when present. |
 | 5 | Sent, but no answer came back. | Check what happened before you send it again. |

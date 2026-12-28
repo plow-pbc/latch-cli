@@ -47,7 +47,8 @@ pub struct World {
     pub chats: HashMap<String, Value>,
     /// Each chat's messages, newest first, served in pages as Plow does.
     pub messages: HashMap<String, Vec<Value>>,
-    /// A message that arrives once a chat's second page is read.
+    /// A message that arrives once a chat's second page is read, sent
+    /// before the newest one.
     pub arriving: Option<Value>,
 }
 
@@ -219,7 +220,7 @@ impl World {
         let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
         let has_more = start + page.len() < all.len();
         if start > 0 {
-            all.splice(..0, self.arriving.take());
+            all.splice(1..1, self.arriving.take());
         }
         (
             200,
