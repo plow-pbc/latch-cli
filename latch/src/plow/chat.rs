@@ -147,9 +147,12 @@ pub enum History {
     /// The message, then every one after it, oldest first (`from`); and
     /// up to `EARLIER` messages just before it, oldest first (`earlier`),
     /// from its page and, while pages are left, the next one.
+    /// `whole` when all of `from` came in one answer, the last one: joining
+    /// answers can miss a message delivered late.
     Found {
         earlier: Vec<Message>,
         from: Vec<Message>,
+        whole: bool,
     },
     /// The chat's whole history was read, and the message isn't in it.
     Exhausted,
@@ -288,12 +291,14 @@ impl<'a> Read<'a> {
                 }
                 earlier.reverse();
                 // An owner's stop may have come while older pages were read.
+                let mut whole = true;
                 if asked > 1 || further {
                     let page = self.within(self.plow.messages(chat_uid, None)).await?;
                     if !page.data.iter().any(|m| m.uid == newest) {
                         return Ok(History::PageLimit);
                     }
                     // One delivered late can sort among those already read.
+                    whole = page.data.iter().any(|m| m.uid == message_uid);
                     let later = page.data.into_iter().take_while(|m| m.uid != message_uid);
                     let later: Vec<Message> = later.collect();
                     read.retain(|m| !later.iter().any(|again| again.uid == m.uid));
@@ -302,6 +307,7 @@ impl<'a> Read<'a> {
                 return Ok(History::Found {
                     earlier,
                     from: read,
+                    whole,
                 });
             }
             if !more {
