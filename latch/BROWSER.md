@@ -632,7 +632,12 @@ deadline; nothing is replayed or retried. Exit 0 is `reached` or
 `dispatched`; a stop exits 1, or 4 for `confirm_needed`, `confirm_stale` and
 `step_not_allowed`.
 
-**Confirmations.** Before a click, latch asks the decision model whether it
+**Confirmations.** A standing decision always pauses without a preliminary risk
+request. Repeat its original `--intent` with `do --confirm C` alone. It requires a
+native button on an isolated top-level page, a same-origin form and complete
+reviewed fields. Changed displayed terms, including choice labels, invalidate it.
+
+For ordinary clicks, latch asks the decision model whether it
 would pay, place an order, send, publish or delete something, close or
 cancel an account, order, subscription or ticket, sign out, create
 credentials or otherwise can't be undone (closing a dialog, popup, banner
@@ -664,7 +669,7 @@ its state, what it acts on (its form or submit control), where the form
 or link goes, and the state of every control its action submits, hidden ones
 included (a quantity, a limit price, an account, a recipient, an amount).
 A secret or vault-filled control is bound only as hidden, so its value
-may change. Text the page shows but the form does not submit is not
+may change. For ordinary confirmations, text the page shows but the form does not submit is not
 bound, so a live quote, a clock, an ad, a choice's label or a total the
 page reprices leaves the confirmation valid. Otherwise it is
 `confirm_stale` with a fresh page (a quantity typed from 10 to 20 is

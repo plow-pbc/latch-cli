@@ -458,7 +458,14 @@ impl<D: Driver> Core<D> {
                 target,
                 enter,
                 fields,
-            } => self.review(snapshot.as_deref(), &target, enter, fields, &mut audit),
+            } => self.review(
+                snapshot.as_deref(),
+                &target,
+                enter,
+                fields,
+                None,
+                &mut audit,
+            ),
             Call::Glance => self.glance(&mut audit),
             Call::Page => self.page(&mut audit).map(Value::Object),
             Call::Lines => self.lines(&mut audit),
@@ -945,13 +952,14 @@ impl<D: Driver> Core<D> {
         guard: Option<(&Guard, &str)>,
     ) -> Result<(), Failure> {
         let (frame, index) = self.reference(snapshot, position)?;
-        let verify = |core: &mut Self| {
+        let verify = |core: &mut Self, point: Option<&mut Located>| {
             if let Some((guard, target)) = guard {
                 let now = core.review(
                     Some(snapshot),
                     target,
                     guard.enter,
                     guard.form,
+                    point.filter(|_| guard.context.is_some() || core.driver.reader_in_page()),
                     &mut Map::new(),
                 )?;
                 if !guard.matches(&now) {
@@ -964,13 +972,14 @@ impl<D: Driver> Core<D> {
             Ok(())
         };
         if action != Action::Click {
-            verify(self)?;
+            verify(self, None)?;
         }
         match action {
             Action::Click => {
-                let at = self.locate(snapshot, position)?;
+                let mut at = self.locate(snapshot, position)?;
                 self.prepare_input(&frame, false)?;
-                verify(self)?;
+                self.driver.move_pointer(at.x, at.y)?;
+                verify(self, Some(&mut at))?;
                 self.driver.click(at.x, at.y)
             }
             Action::Type => {
@@ -983,6 +992,7 @@ impl<D: Driver> Core<D> {
                     ));
                 }
                 self.prepare_input(&frame, false)?;
+                self.driver.move_pointer(at.x, at.y)?;
                 self.driver.click(at.x, at.y)?;
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would

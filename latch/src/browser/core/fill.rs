@@ -495,6 +495,7 @@ impl<D: Driver> Core<D> {
         let prepared = self.fill.snapshot.clone();
         let (snapshot, position) = self.bound(prepared.as_deref(), target)?;
         let at = self.locate(&snapshot, position)?;
+        self.driver.move_pointer(at.x, at.y)?;
         self.driver.click(at.x, at.y)?;
         let events = self.settle()?;
         self.no_secret_sent()?;
