@@ -157,8 +157,8 @@ requires opt-in. To block new agent sessions, run
 An owner can close an existing session by hash.
 
 On close, Latch can choose **Leave Page** on the session window’s native
-English confirmation sheet. Unsaved edits there can be lost. If the sheet
-survives, the same host can retry that sheet at the next Safari open.
+English confirmation sheet. Unsaved edits there can be lost. Latch requires JavaScript from Apple
+Events and a single identifiable native tab before opening a session.
 Without a match to the original sole tab, Latch ends the session and leaves
 the window open. The owner handles any unrecognized dialog.
 

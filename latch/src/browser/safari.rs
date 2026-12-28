@@ -53,13 +53,21 @@ function run() {
     const opened = s.windows().filter(w => !before.includes(w.id()));
     if (opened.length !== 1) throw Error('ambiguous new Safari window');
     const win = opened[0];
+    if (win.tabs.length !== 1) throw Error('window now shared');
     win.currentTab.url = 'about:blank';
-    // Let the host retain this exact AX window across worker lifetimes.
-    // The marker is only ever written to the initial blank document.
+    for (let i = 0; i < 50 && win.currentTab.url() !== 'about:blank'; i++) delay(0.05);
+    if (win.tabs.length !== 1 || win.currentTab.url() !== 'about:blank')
+      throw Error('expected one blank Safari tab');
+    let marked;
     try {
-      s.doJavaScript('if (location.href === "about:blank") document.title = ' + JSON.stringify(arg), {in: win.currentTab});
-    } catch (_) {}
-    return JSON.stringify(win.id());
+      marked = s.doJavaScript('location.href === "about:blank" && (document.title = ' + JSON.stringify(arg) + ')', {in: win.currentTab});
+    } catch (_) {
+      // Safari may throw or return no value when Apple Events cannot run JavaScript.
+      marked = null;
+    }
+    if (marked === arg) return JSON.stringify(win.id());
+    if (win.tabs.length === 1 && win.currentTab.url() === 'about:blank') win.close();
+    return 'null';
   }
   const win = s.windows.byId(w);
   const tab = win.currentTab;
@@ -71,6 +79,9 @@ function run() {
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
     case 'front': win.index = 1; s.activate(); break;
+    case 'discard':
+      if (win.tabs.length === 1 && tab.url() === 'about:blank' && tab.name() === arg) win.close();
+      break;
     case 'close': if (win.tabs.length !== 1) throw Error('window now shared'); win.close(); break;
   }
   return JSON.stringify(out === undefined ? null : out);
@@ -105,8 +116,7 @@ pub struct Safari {
     _display: crate::keep_awake::Idle,
     pid: i32,
     window: i64,
-    pub(super) marker: Option<String>,
-    original_tab: Option<CFType>,
+    original_tab: CFType,
     /// The session's window as accessibility sees it.
     ax: CFType,
     deadline: Option<Instant>,
@@ -141,32 +151,29 @@ impl Safari {
         let marker = format!("Latch-{:032x}", rand::random::<u128>());
         let window = jxa(json!(["open", 0, marker]), Instant::now() + EVENT)?
             .as_i64()
-            .ok_or_else(|| failed("Safari opened no window".into()))?;
-        // The session's window is the one accessibility didn't list before.
-        let started = Instant::now();
-        let ax = loop {
-            let mut windows = ax_children(&app, "AXWindows").into_iter();
-            match windows.find(|w| !before.contains(w)) {
-                Some(new) => break new,
-                None if started.elapsed() > EVENT => {
-                    // Never leave the owner a window no session holds.
-                    jxa(json!(["close", window, null]), Instant::now() + EVENT)?;
-                    return Err(failed("no new window".into()));
-                }
-                None => std::thread::sleep(Duration::from_millis(100)),
+            .ok_or_else(javascript_setup)?;
+        // Wait for both the initial title and the native tab before navigating.
+        let until = Instant::now() + EVENT;
+        let (ax, original_tab) = loop {
+            if let Some(pair) = ax_children(&app, "AXWindows")
+                .into_iter()
+                .filter(|w| !before.contains(w) && marked(w, &marker))
+                .find_map(|w| single_tab(&w).map(|tab| (w, tab)))
+            {
+                break pair;
             }
+            if Instant::now() >= until {
+                jxa(json!(["discard", window, marker]), Instant::now() + EVENT)?;
+                return Err(needs_setup(
+                    "Safari must expose a single tab in the new window. Show the tab bar and check for pinned tabs.",
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(100));
         };
-        // Safari can expose its AX window before its title has updated.
-        let until = Instant::now() + Duration::from_millis(500);
-        while !marked(&ax, &marker) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let original_tab = single_tab(&ax).filter(|_| marked(&ax, &marker));
         Ok(Safari {
             _display: display,
             pid,
             window,
-            marker: original_tab.is_some().then_some(marker),
             original_tab,
             ax,
             deadline: None,
@@ -198,12 +205,7 @@ impl Safari {
         let answer: Value = text
             .as_str()
             .and_then(|text| serde_json::from_str(text).ok())
-            .ok_or_else(|| {
-                needs_setup(
-                    "Safari ran no JavaScript: the host's owner turns on Develop > Allow \
-                     JavaScript from Apple Events in Safari",
-                )
-            })?;
+            .ok_or_else(javascript_setup)?;
         match answer["error"].as_str() {
             Some(error) => Err(Failure::new(code::reader_failed, error.into())),
             None => Ok(answer["ok"].clone()),
@@ -498,11 +500,10 @@ impl Driver for Safari {
         let deadline = Instant::now() + EVENT;
         let window = self.window;
         let owned = &self.ax;
-        let Some(tab) = super::leave::owned_tab(self.original_tab.as_ref(), single_tab(owned))
-        else {
+        let Some(tab) = super::leave::owned_tab(Some(&self.original_tab), single_tab(owned)) else {
             return json!({"closed":false, "forced":false});
         };
-        press_leave(owned, tab, None);
+        press_leave(owned, tab);
         let closing = std::thread::spawn(move || jxa(json!(["close", window, null]), deadline));
         // The Apple Event may return before Safari presents its sheet.
         while Instant::now() < deadline {
@@ -510,7 +511,7 @@ impl Driver for Safari {
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
-            if press_leave(owned, tab, None) {
+            if press_leave(owned, tab) {
                 break;
             }
         }
@@ -775,37 +776,6 @@ fn find_web_area(window: &CFType) -> Option<CFType> {
     None
 }
 
-/// The host finds the worker's blank window before navigation. Keep the
-/// native handles on the same thread even if the worker exits.
-pub(super) async fn track(
-    recovery: &super::leave::Recovery,
-    ready: &Value,
-) -> Option<tokio::sync::oneshot::Sender<()>> {
-    let pid = i32::try_from(ready["pid"].as_i64()?).ok()?;
-    let marker = ready["marker"].as_str()?.to_owned();
-    recovery
-        .track(
-            move || {
-                let windows = ax_children(&ax_app(pid), "AXWindows");
-                let mut matches = windows.into_iter().filter(|w| marked(w, &marker));
-                let window = matches.next()?;
-                if matches.next().is_some() {
-                    return None;
-                }
-                let tab = single_tab(&window)?;
-                Some((window, tab))
-            },
-            |(window, tab)| {
-                let sheet = native_sheet(window)?;
-                super::leave::owned_tab(Some(tab), single_tab(window)).map(|_| sheet)
-            },
-            |(window, tab), sheet| {
-                press_leave(window, tab, Some(sheet));
-            },
-        )
-        .await
-}
-
 /// The tab bar must expose a single native tab. Never infer tab identity
 /// from page text, position, or the fact that the window is still ours.
 fn single_tab(window: &CFType) -> Option<CFType> {
@@ -835,13 +805,10 @@ fn native_sheet(window: &CFType) -> Option<CFType> {
 }
 
 /// Never search a web area, use the focused window or post a keystroke.
-fn press_leave(window: &CFType, tab: &CFType, previous: Option<&CFType>) -> bool {
+fn press_leave(window: &CFType, tab: &CFType) -> bool {
     let Some(sheet) = native_sheet(window) else {
         return false;
     };
-    if previous.is_some_and(|old| old != &sheet) {
-        return false;
-    }
     let children = ax_children(&sheet, "AXChildren");
     let mut buttons = Vec::new();
     let mut title = None;
@@ -913,6 +880,13 @@ fn jxa(args: Value, deadline: Instant) -> Result<Value, Failure> {
     serde_json::from_slice(&output.stdout).map_err(|err| failed(format!("Safari's answer: {err}")))
 }
 
+fn javascript_setup() -> Failure {
+    needs_setup(
+        "Safari ran no JavaScript: the host's owner turns on Develop > Allow \
+         JavaScript from Apple Events in Safari",
+    )
+}
+
 fn needs_setup(message: &str) -> Failure {
     Failure::new(code::needs_setup, message.into())
 }
@@ -952,6 +926,41 @@ fn locked(session: &CFDictionary<CFString, CFType>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_javascript_closes_the_blank_window_before_returning() {
+        let fixture = r#"
+const REQUEST = ['open', 0, 'marker'];
+function exercise(Application) {
+__JXA__
+  return run();
+}
+function run() {
+  let closed = false;
+  const win = {id: () => 1, tabs: [1], close() { closed = true; },
+    currentTab: {set url(value) {}, get url() { return () => 'about:blank'; }}};
+  const answer = exercise(() => ({
+    windows: Object.assign(() => [win], {id: () => []}),
+    Document: () => ({make() {}}),
+    doJavaScript() { throw Error('denied'); }
+  }));
+  return JSON.stringify([JSON.parse(answer), closed]);
+}
+"#;
+        let result = Command::new("/usr/bin/osascript")
+            .args(["-l", "JavaScript", "-e", &fixture.replace("__JXA__", JXA)])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&result.stdout).unwrap(),
+            json!([null, true])
+        );
+    }
 
     #[test]
     fn actions_are_paced_like_a_persons_and_capped_per_session() {

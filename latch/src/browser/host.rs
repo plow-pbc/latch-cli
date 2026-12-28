@@ -80,8 +80,6 @@ pub(super) async fn settle_for(took: Duration) {
 }
 
 pub struct Browsers {
-    #[cfg(target_os = "macos")]
-    previous_safari: super::leave::Recovery,
     state_dir: PathBuf,
     /// Every session's engine runs with no window (`serve --headless-browsers`).
     headless: bool,
@@ -195,8 +193,6 @@ pub(super) struct Entry {
 
 /// A profile a session runs on, or is starting on, until this is dropped.
 struct InUse {
-    #[cfg(target_os = "macos")]
-    safari: Option<oneshot::Sender<()>>,
     set: Arc<std::sync::Mutex<HashSet<PathBuf>>>,
     profile: PathBuf,
 }
@@ -278,9 +274,9 @@ impl Entry {
         audit.insert("engine".into(), self.runtime.ready["engine"].clone());
     }
 
-    /// Keep the lease until the browser has finished closing.
-    fn take_profile(&self) -> Option<InUse> {
-        self.profile.lock().expect("profile lock").take()
+    /// Frees the session's profile for another: its browser has closed.
+    fn free_profile(&self) {
+        self.profile.lock().expect("profile lock").take();
     }
 
     /// The card numbers and identity secrets filled in this session.
@@ -324,8 +320,6 @@ impl Browsers {
         super::profile::reap(&state_dir);
         super::opened::prune(&state_dir);
         Browsers {
-            #[cfg(target_os = "macos")]
-            previous_safari: Default::default(),
             state_dir,
             started: jiff::Timestamp::now(),
             headless,
@@ -429,7 +423,7 @@ impl Browsers {
             if entry.runtime.ready["engine"] == terminal_browser::ENGINE {
                 self.end(entry);
             } else {
-                drop(entry.take_profile());
+                entry.free_profile();
                 super::opened::forget(&self.state_dir, &entry.hash);
             }
             return None;
@@ -508,32 +502,18 @@ impl Browsers {
                 return Err(profile_in_use(engine));
             }
             lease => lease.map(|profile| InUse {
-                #[cfg(target_os = "macos")]
-                safari: None,
                 set: self.in_use.clone(),
                 profile,
             }),
         };
         let launching = Instant::now();
-        #[cfg(target_os = "macos")]
-        if engine == "safari" {
-            self.previous_safari.retry().await;
-        }
         let started = self.start(engine, profile.as_deref()).await;
         add_time(|phases| &mut phases.launch_ms, launching.elapsed());
         let runtime = Arc::new(started?);
-        #[cfg(target_os = "macos")]
-        let mut in_use = in_use;
-        #[cfg(target_os = "macos")]
-        if engine == "safari"
-            && let Some(lease) = &mut in_use
-        {
-            lease.safari = super::safari::track(&self.previous_safari, &runtime.ready).await;
-        }
         let session = Session::new(runtime.clone());
         let id = format!("s{}", letters(&rand::random::<[u8; 16]>()));
         if let Err(failure) = super::opened::record(&self.state_dir, &hash_of(&id), caller.key) {
-            let _ = close_runtime(&runtime, None).await;
+            let _ = close_runtime(&runtime).await;
             return Err(failure);
         }
         let entry = Arc::new(Entry {
@@ -715,22 +695,19 @@ impl Browsers {
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let mut lease = entry.take_profile();
-            let result = close_runtime(&entry.runtime, lease.as_mut()).await;
-            drop(lease);
+            let result = close_runtime(&entry.runtime).await;
+            entry.free_profile();
             let _ = done.send(result);
         });
         closed
     }
 }
 
-async fn close_runtime(runtime: &Runtime, _lease: Option<&mut InUse>) -> Result<(), Failure> {
-    if let Ok(Ok(_)) = tokio::time::timeout(CLOSING, runtime.close()).await {
-        #[cfg(target_os = "macos")]
-        if let Some(ended) = _lease.and_then(|lease| lease.safari.take()) {
-            let _ = ended.send(());
-        }
-    } else {
+async fn close_runtime(runtime: &Runtime) -> Result<(), Failure> {
+    if !matches!(
+        tokio::time::timeout(CLOSING, runtime.close()).await,
+        Ok(Ok(_))
+    ) {
         runtime.stop().await;
     }
     runtime.release_tab().await
