@@ -121,10 +121,10 @@ const IDENTITY_TOKENS: [(&str, &str); 17] = [
 pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
     let mut asked = Vec::new();
     for control in controls.iter().filter(|c| c.eligible()) {
-        asked.extend_from_slice(match control.token() {
+        let token = control.token().or_else(|| control.masked_card_secret());
+        asked.extend_from_slice(match token {
             Some("cc-number") => &["number"],
             Some("cc-csc") => &["code"],
-            None if control.masked_card_secret().is_some() => &["code"],
             Some("cc-exp") => &["expiry month", "expiry year"],
             Some("cc-exp-month") => &["expiry month"],
             Some("cc-exp-year") => &["expiry year"],
@@ -181,9 +181,7 @@ pub fn hint(raw: &str) -> Hint {
 fn autofill(field: &Value) -> Hint {
     let raw = field["autocomplete"].as_str().unwrap_or_default();
     match raw.trim_ascii().to_ascii_lowercase().as_str() {
-        "" | "on" | "off" if field["type"] != "password" => {
-            hint(field["named"].as_str().unwrap_or_default())
-        }
+        "" | "on" | "off" => hint(field["named"].as_str().unwrap_or_default()),
         _ => hint(raw),
     }
 }
@@ -196,10 +194,11 @@ fn follows_number(found: &Value) -> bool {
     for field in found["before_code"].as_array().into_iter().flatten() {
         match autofill(field).field.as_deref() {
             Some("cc-exp" | "cc-exp-month" | "cc-exp-year") => continue,
-            Some("cc-number") => {
-                let kind = field["type"].as_str().unwrap_or_default();
-                return card_input(kind) || kind == "password";
+            Some("cc-number") if field["type"] == "password" => {
+                let raw = field["autocomplete"].as_str().unwrap_or_default();
+                return hint(raw).field.as_deref() == Some("cc-number");
             }
+            Some("cc-number") => return card_input(field["type"].as_str().unwrap_or_default()),
             _ => return false,
         }
     }
@@ -1102,14 +1101,19 @@ mod tests {
     }
 
     #[test]
-    fn only_the_card_number_can_go_into_a_masked_number() {
-        let number = input("e1", "password", "billing cc-number");
-        assert_eq!(check("card", "number", &number), Ok(None));
-        assert!(check("card", "code", &number).is_err());
-        assert!(check("login", "password", &number).is_err());
-        assert!(!offers(&[number]).contains(&"password"));
-        for token in ["", "current-password", "new-password", "one-time-code"] {
-            assert!(check("card", "number", &input("e1", "password", token)).is_err());
+    fn masked_card_fields_take_only_the_matching_secret() {
+        for (token, accepted, rejected) in [
+            ("billing cc-number", "number", "code"),
+            ("billing cc-csc", "code", "number"),
+        ] {
+            let masked = input("e1", "password", token);
+            assert_eq!(check("card", accepted, &masked), Ok(None));
+            assert!(check("card", rejected, &masked).is_err());
+            assert!(check("login", "password", &masked).is_err());
+            assert!(!offers(&[masked]).contains(&"password"));
+            for other in ["", "current-password", "new-password", "one-time-code"] {
+                assert!(check("card", accepted, &input("e1", "password", other)).is_err());
+            }
         }
     }
 
@@ -1122,9 +1126,15 @@ mod tests {
         ] {
             let code = Control::of(&json!({
                 "tag": "input", "type": "password",
-                "before_code": [{"type": "password", "autocomplete": hint, "named": "cc-number"}]
+                "before_code": [
+                    {"type": "password", "named": "cc-exp"},
+                    {"type": "password", "autocomplete": hint, "named": "cc-number"}
+                ]
             }));
             assert_eq!(check("card", "code", &code).is_ok(), allowed);
+            if allowed {
+                assert!(check("login", "password", &code).is_err());
+            }
         }
     }
 
@@ -1142,11 +1152,6 @@ mod tests {
         assert!(suggest(&login(), "o1", &checkout[..1]).is_empty());
         for label in ["code", "cvv", "security code"] {
             assert_eq!(check("card", label, &masked), Ok(None));
-        }
-        assert!(check("card", "number", &masked).is_err());
-        assert!(check("login", "password", &masked).is_err());
-        for token in ["", "current-password", "one-time-code", "cc-number"] {
-            assert!(check("card", "code", &input("e1", "password", token)).is_err());
         }
     }
 
