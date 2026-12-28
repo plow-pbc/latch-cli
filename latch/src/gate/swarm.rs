@@ -113,29 +113,29 @@ impl ThreadSource for SwarmReader {
                 let args = ["read", &intent.room, event, "--after", "--as", &owner];
                 run(program, &self.state_dir, &args).await
             };
-            let answer = match read(&intent.event).await {
-                // A reply in a thread: the thread from its root, for what it
-                // answers, and the reply again, for what the owner said or
-                // closed meanwhile. The last read decides.
-                Ok(first) if first["event"]["event_id"] != first["thread_root"] => {
-                    let root = first["thread_root"].as_str().unwrap_or_default();
-                    match tokio::join!(read(&intent.event), read(root)) {
-                        (Ok(last), Ok(root)) => Ok((last, Some((first, root)))),
-                        (Err(why), _) | (_, Err(why)) => Err(why),
-                    }
-                }
-                answer => answer.map(|read| (read, None)),
-            };
-            match answer {
-                Ok((last, before)) => {
+            match read(&intent.event).await {
+                Ok(first) => {
                     let now = Timestamp::now();
-                    let root = before.as_ref().map(|(_, root)| root);
-                    let mut shown = thread(&last, root, &owner, agent, now)?;
-                    if let Some((first, _)) = &before {
-                        shown.changed =
-                            thread(first, None, &owner, agent, now)?.open() && !shown.open();
+                    let shown = thread(&first, None, &owner, agent, now)?;
+                    if first["event"]["event_id"] == first["thread_root"] {
+                        return Ok(Some(shown));
                     }
-                    Ok(Some(shown))
+                    // A reply in a thread: the thread from its root, for what
+                    // it answers, then the reply again, for what the owner
+                    // said or closed meanwhile. The last read decides.
+                    let root = first["thread_root"].as_str().unwrap_or_default();
+                    let last = match read(root).await {
+                        Ok(root) => read(&intent.event)
+                            .await
+                            .ok()
+                            .and_then(|last| thread(&last, Some(&root), &owner, agent, now).ok()),
+                        Err(_) => None,
+                    };
+                    let changed = shown.open() && !last.as_ref().is_some_and(Thread::open);
+                    Ok(Some(Thread {
+                        changed,
+                        ..last.unwrap_or(shown)
+                    }))
                 }
                 Err(Ran::Refused(code)) if code == "not_found" || code == "not_joined" => Ok(None),
                 Err(Ran::Refused(code)) => Err(format!("swarm read refused it: {code}").into()),
@@ -740,7 +740,9 @@ pub(super) mod tests {
     /// A reply the reader reads twice, as the thread stood `then` and `now`,
     /// through a stand-in for the `swarm` program.
     async fn reread(then: Value, now: Value) -> Thread {
-        let dir = tempfile::tempdir().unwrap();
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent.canonicalize().unwrap()).unwrap();
         std::fs::create_dir_all(dir.path().join(OWNER_FILE).parent().unwrap()).unwrap();
         let write = |name: &str, text: &str| std::fs::write(dir.path().join(name), text).unwrap();
         write(OWNER_FILE, &json!({"account": OWNER}).to_string());
@@ -775,7 +777,7 @@ pub(super) mod tests {
         closed["root_reactions"] = json!([{"key": "❌", "sender": OWNER}]);
         let mut unread = then.clone();
         unread["complete"] = json!(false);
-        for now in [closed.clone(), unread] {
+        for now in [closed.clone(), unread, json!("unreadable")] {
             assert!(reread(stopped.clone(), now).await.changed);
         }
         let t = reread(closed.clone(), closed).await;

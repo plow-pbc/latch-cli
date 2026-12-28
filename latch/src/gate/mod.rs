@@ -467,7 +467,7 @@ impl Gatekeeper {
         if unread.is_some() {
             let required = match shown["kind"].as_str() {
                 _ if unread == Some("thread_changed") => Some((
-                    "The owner closed or changed this thread while the host was checking it.",
+                    "The host could no longer verify this thread.",
                     Some("Stop. Read the thread again and follow what the owner says now."),
                 )),
                 Some("open_safari") => Some((
@@ -580,9 +580,6 @@ impl Gatekeeper {
             gate["relay"] = json!(thread.key());
             if !thread.shared {
                 return Err("not_shared");
-            }
-            if thread.closed {
-                return Err("thread_closed");
             }
             if let Some(reason) = unusable_history(&thread) {
                 return Err(reason);
@@ -733,17 +730,17 @@ fn unusable(thread: &Thread) -> Option<&'static str> {
         Some("not_shared")
     } else if !thread.sender_is_owner {
         Some("intent_not_owner")
-    } else if thread.changed {
-        Some("thread_changed")
-    } else if thread.closed {
-        Some("thread_closed")
     } else {
         unusable_history(thread)
     }
 }
 
 fn unusable_history(thread: &Thread) -> Option<&'static str> {
-    if thread.redacted {
+    if thread.changed {
+        Some("thread_changed")
+    } else if thread.closed {
+        Some("thread_closed")
+    } else if thread.redacted {
         Some("thread_redacted")
     } else if !thread.complete {
         Some("history_incomplete")

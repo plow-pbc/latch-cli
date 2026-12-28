@@ -129,7 +129,7 @@ pub struct Thread {
 impl Thread {
     /// Whether what the owner said in it can still be weighed.
     pub fn open(&self) -> bool {
-        !self.closed && !self.redacted && self.complete
+        super::unusable_history(self).is_none()
     }
 
     /// The cited message, as the audit names it.
