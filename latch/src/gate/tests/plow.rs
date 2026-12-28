@@ -63,7 +63,7 @@ fn plow_host(
             .unwrap();
     }
     let threads = Arc::new(Threads {
-        read: swarm,
+        read: Mutex::new(swarm),
         reads: Mutex::new(Vec::new()),
     });
     let mut reader = PlowReader::new(plow.client());
@@ -963,7 +963,7 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
 
 #[tokio::test]
 async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
-    for remap in [false, true] {
+    for change in ["remap", "stop", "pin"] {
         let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
         let release = Arc::new(AtomicBool::new(false));
         plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
@@ -971,7 +971,13 @@ async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
             while plow.saw("/commitments") == 0 {
                 tokio::task::yield_now().await;
             }
-            if remap {
+            if change == "stop" {
+                let mut read = host.threads.read.lock().unwrap();
+                let Ok(Some(thread)) = &mut *read else {
+                    panic!()
+                };
+                thread.later_owner.push(said("stop"));
+            } else if change == "remap" {
                 host.keeper
                     .store
                     .map_agent(AGENT, "@replacement:test")

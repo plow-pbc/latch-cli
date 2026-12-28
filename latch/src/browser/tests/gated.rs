@@ -427,6 +427,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     )]);
     let html = format!(
         r#"<form method="post">Refundable until one week before arrival<button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
+        <form><button><label for="other">Label</label></button></form><button id="other">Other</button>
         <form><button onmouseenter="this.formAction='https://elsewhere.example'">Hover</button></form>
         <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
     );
@@ -473,6 +474,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     }
     for (name, use_original, request) in [
         ("Save", false, "r123456789abd"),
+        ("Label", true, "r123456789abf"),
         ("Hover", true, "r123456789abe"),
         ("Save", true, "r123456789abc"),
     ] {

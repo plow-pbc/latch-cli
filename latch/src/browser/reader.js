@@ -839,7 +839,7 @@
     if (point) {
       const [x, y, standing] = point;
       const hit = document.elementFromPoint(x, y);
-      if (!hit || (standing ? !nativeButton || hit.closest(INTERACTIVE) !== el : !hitsTarget(hit, el))) return null;
+      if (!hit || (standing ? !nativeButton || hit !== el : !hitsTarget(hit, el))) return null;
     }
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter

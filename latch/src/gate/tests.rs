@@ -177,7 +177,7 @@ fn asked(text: &str) -> Thread {
 
 /// A reader answering one read for every citation, and counting reads.
 struct Threads {
-    read: Result<Option<Thread>, Unread>,
+    read: Mutex<Result<Option<Thread>, Unread>>,
     reads: Mutex<Vec<(String, String)>>,
 }
 
@@ -187,7 +187,7 @@ impl ThreadSource for Arc<Threads> {
             format!("{}/{}", intent.room, intent.event),
             agent.to_string(),
         ));
-        let read = self.read.clone();
+        let read = self.read.lock().unwrap().clone();
         Box::pin(async move { read })
     }
 }
@@ -206,7 +206,7 @@ fn host(judge: Arc<Judge>, read: Result<Option<Thread>, Unread>) -> Host {
         .map_agent(AGENT, SWARM)
         .unwrap();
     let threads = Arc::new(Threads {
-        read,
+        read: Mutex::new(read),
         reads: Mutex::new(Vec::new()),
     });
     let keeper = Gatekeeper::new(judge.clone(), Box::new(threads.clone()), dir.path());

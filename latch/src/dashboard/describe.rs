@@ -654,6 +654,12 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         return Outcome::new(State::Stopped, Some(warning));
     }
+    if code == "gatekeeper_unavailable" && audit["gate"]["verdict"] == "reservation_unknown" {
+        return Outcome::new(
+            State::Refused,
+            Some("reservation unknown, approval may be consumed".into()),
+        );
+    }
     if let Some(refused) = refusal(code, details) {
         return refused;
     }

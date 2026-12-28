@@ -230,6 +230,9 @@ fn results_say_what_happened_in_words() {
         unavailable,
         None,
     );
+    let unknown = denied("gatekeeper_unavailable", "unknown", Value::Null);
+    let audit = json!({"gate":{"verdict":"reservation_unknown"}});
+    run(&dashboard, agent(), "exec", exec(0), audit, unknown, None);
     let no = denied(
         "gatekeeper_denied",
         "The owner's device rule always denies this.",
@@ -264,6 +267,7 @@ fn results_say_what_happened_in_words() {
         [
             "Run: false: Failed - exit 1",
             "Run: false: Refused - judge unavailable",
+            "Run: false: Refused - reservation unknown, approval may be consumed",
             "Run: false: Refused - always denied on this host",
             "Run: false: Refused - nothing the owner said leads to it",
             "Search Messages: Done - 4 matches",
