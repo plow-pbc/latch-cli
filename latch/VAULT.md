@@ -380,9 +380,9 @@ agent as it shows it to a person, in answers and in plans' journals. A
 script (`eval`) is refused
 while a filled value may be in a field, as for a password (below), and
 runs once the page was submitted and its fields are empty: from then on
-it could read a number the page repeats. The gatekeeper alone is shown a
-filled card's number only as its last four digits and an identity's
-secret not at all, wherever a page put it.
+it could read a number the page repeats. The gatekeeper and the decision
+model are shown a filled card's number only as its last four digits and an
+identity's secret not at all, wherever a page put it.
 
 A card fill presses nothing: the card stays in the page's fields, and the
 agent checks the page and presses Pay itself, an ordinary click with its

@@ -83,6 +83,8 @@ struct Told {
     /// Each pass's request size, and its state.
     sizes: Mutex<Vec<usize>>,
     states: Mutex<Vec<Value>>,
+    /// All it was sent, one request after another: `tell` keeps this.
+    sent: Mutex<String>,
 }
 
 impl Told {
@@ -125,6 +127,14 @@ fn certain(options: &[(String, String)], choice: &str, p: f64) -> Answer {
 impl Provider for Told {
     fn ask<'a>(&'a self, state: &'a Value, questions: &'a [Question]) -> Asked<'a> {
         let mut answers = HashMap::new();
+        *self.sent.lock().unwrap() += &state.to_string();
+        for question in questions {
+            let options = match &question.kind {
+                Kind::Choose(options) => options.as_slice(),
+                Kind::YesNo => &[],
+            };
+            *self.sent.lock().unwrap() += &format!("{}{options:?}", question.instructions);
+        }
         if questions.iter().any(|q| q.id == "operation") {
             self.sizes
                 .lock()
@@ -1305,15 +1315,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     ] {
         assert!(last[shown].to_string().contains(line), "{shown}: {last}");
     }
-    let options = format!("{:?}", told.asked.lock().unwrap());
-    let states = told
-        .states
-        .lock()
-        .unwrap()
-        .iter()
-        .map(Value::to_string)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let sent = told.sent.lock().unwrap().clone();
     let audits = h
         .audits
         .iter()
@@ -1322,7 +1324,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         .join("\n");
     for value in [PASSWORD, KEY, NUMBER] {
         assert!(
-            !states.contains(value) && !options.contains(value) && !audits.contains(value),
+            !sent.contains(value) && !audits.contains(value),
             "a value reached the model or the audit"
         );
     }
