@@ -177,13 +177,9 @@ pub fn run(
     let launched = absolute(state_dir).and_then(|state_dir| {
         let scratch = absolute(scratch)?;
         let profile = absolute(profile)?;
-        let proxy = || {
-            egress::Proxy::start(local)
-                .map(|proxy| proxy.url())
-                .map_err(cft::io_failure)
-        };
         Ok(match engine {
             "camoufox" => {
+                let proxy = egress::Proxy::start(local).map_err(cft::io_failure)?;
                 let browser = Camoufox::launch(
                     &state_dir,
                     &profile,
@@ -191,7 +187,7 @@ pub fn run(
                     headless,
                     super::camoufox::screen(headless),
                     display,
-                    &proxy()?,
+                    &proxy.url(),
                 )?;
                 let ready = json!({
                     "engine": CAMOUFOX.engine,
@@ -200,16 +196,17 @@ pub fn run(
                     "pid": browser.pid(),
                     "groups": engine_groups(),
                 });
-                serve(ready, browser, idle, call_limit, local)
+                serve(ready, browser, idle, call_limit, local, Some(proxy))
             }
             "cft" => {
+                let proxy = egress::Proxy::start(local).map_err(cft::io_failure)?;
                 let browser = Cft::launch(
                     &state_dir,
                     &profile,
                     &scratch,
                     headless,
                     display,
-                    &proxy()?,
+                    &proxy.url(),
                     page_isolation_off,
                 )?;
                 let ready = json!({
@@ -219,7 +216,7 @@ pub fn run(
                     "pid": browser.pid(),
                     "groups": engine_groups(),
                 });
-                serve(ready, browser, idle, call_limit, local)
+                serve(ready, browser, idle, call_limit, local, Some(proxy))
             }
             super::terminal_browser::ENGINE => {
                 let Some((port, target)) = attach else {
@@ -236,7 +233,7 @@ pub fn run(
                     "pid": browser.pid(),
                     "groups": engine_groups(),
                 });
-                serve(ready, browser, idle, call_limit, local)
+                serve(ready, browser, idle, call_limit, local, None)
             }
             // The owner's own window, so never on a host whose browsers run headless.
             #[cfg(target_os = "macos")]
@@ -260,7 +257,7 @@ pub fn run(
                     "pid": browser.pid(),
                     "groups": [],
                 });
-                serve(ready, browser, idle, call_limit, local)
+                serve(ready, browser, idle, call_limit, local, None)
             }
             _ => {
                 return Err(Failure::new(
@@ -305,10 +302,12 @@ fn serve<B: Runtime>(
     idle: Duration,
     call_limit: Duration,
     local: bool,
+    proxy: Option<egress::Proxy>,
 ) -> ExitCode {
     let mut stdout = io::stdout().lock();
     answer(&mut stdout, Response::Ok(ready), None);
     let mut core = Core::new(browser);
+    core.proxy = proxy;
     let mut last_call = Instant::now();
     let mut unanswered = Unanswered::default();
 

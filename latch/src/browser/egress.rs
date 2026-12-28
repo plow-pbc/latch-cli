@@ -18,6 +18,7 @@
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::path::Path;
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 
@@ -229,6 +230,13 @@ fn public_v4(ip: Ipv4Addr) -> bool {
 /// WebSockets) tunnelled with `CONNECT`.
 pub struct Proxy {
     pub address: SocketAddr,
+    scope: Arc<Mutex<Scope>>,
+}
+
+#[derive(Default)]
+struct Scope {
+    origin: Option<url::Origin>,
+    connections: Vec<(url::Origin, Weak<TcpStream>)>,
 }
 
 impl Proxy {
@@ -237,14 +245,42 @@ impl Proxy {
     pub fn start(local: bool) -> io::Result<Proxy> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let address = listener.local_addr()?;
+        let proxy = Proxy {
+            address,
+            scope: Arc::default(),
+        };
+        let scope = proxy.scope.clone();
         thread::spawn(move || {
             for client in listener.incoming().flatten() {
+                let scope = scope.clone();
                 thread::spawn(move || {
-                    let _ = relay(client, local);
+                    let _ = relay(client, local, &scope);
                 });
             }
         });
-        Ok(Proxy { address })
+        Ok(proxy)
+    }
+
+    /// Keep redirects and delayed requests inside the approved origin. A
+    /// different origin needs a new worker, including for already open tabs.
+    pub fn restrict(&self, page: &str) -> bool {
+        let Ok(url) = url::Url::parse(page) else {
+            return false;
+        };
+        let origin = url.origin();
+        let mut scope = self.scope.lock().unwrap();
+        if let Some(held) = &scope.origin {
+            return held == &origin;
+        }
+        for (other, socket) in &scope.connections {
+            if other != &origin
+                && let Some(socket) = socket.upgrade()
+            {
+                let _ = socket.shutdown(Shutdown::Both);
+            }
+        }
+        scope.origin = Some(origin);
+        true
     }
 
     /// The proxy as the engines take it.
@@ -253,7 +289,7 @@ impl Proxy {
     }
 }
 
-fn relay(mut client: TcpStream, local: bool) -> io::Result<()> {
+fn relay(mut client: TcpStream, local: bool, scope: &Mutex<Scope>) -> io::Result<()> {
     client.set_read_timeout(Some(HEAD_WITHIN))?;
     let (head, early) = read_head(&mut client)?;
     client.set_read_timeout(None)?;
@@ -281,6 +317,32 @@ fn relay(mut client: TcpStream, local: bool) -> io::Result<()> {
     let Some((host, port)) = host_and_port(authority, if connect { 443 } else { 80 }) else {
         return answer(&mut client, "400 Bad Request", "no host in the request");
     };
+    let scheme = if connect { "https" } else { "http" };
+    let Ok(destination) = url::Url::parse(&format!("{scheme}://{authority}")) else {
+        return answer(&mut client, "400 Bad Request", "invalid destination");
+    };
+    let socket = Arc::new(client.try_clone()?);
+    {
+        let mut scope = scope.lock().unwrap();
+        if scope
+            .origin
+            .as_ref()
+            .is_some_and(|o| o != &destination.origin())
+        {
+            drop(scope);
+            return answer(
+                &mut client,
+                "403 Forbidden",
+                "outside the standing decision origin",
+            );
+        }
+        scope
+            .connections
+            .retain(|(_, socket)| socket.strong_count() > 0);
+        scope
+            .connections
+            .push((destination.origin(), Arc::downgrade(&socket)));
+    }
     let mut site = match open(host, port, local) {
         Ok(site) => site,
         Err(why) => return answer(&mut client, "403 Forbidden", &why),
@@ -599,6 +661,38 @@ mod tests {
         }
         let answer = through(&proxy, "GET /relative HTTP/1.1\r\nHost: x\r\n\r\n");
         assert!(answer.starts_with("HTTP/1.1 400 "), "{answer}");
+    }
+
+    #[test]
+    fn origin_restriction_closes_existing_tunnels_and_refuses_redirects() {
+        let site = echo_site();
+        let proxy = Proxy::start(true).unwrap();
+        let mut tunnel = TcpStream::connect(proxy.address).unwrap();
+        tunnel
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(tunnel, "CONNECT 127.0.0.1:{site} HTTP/1.1\r\n\r\n").unwrap();
+        assert!(
+            read_head(&mut tunnel)
+                .unwrap()
+                .0
+                .starts_with("HTTP/1.1 200")
+        );
+        let page = format!("http://localhost:{site}/");
+        assert!(proxy.restrict(&page));
+        assert_eq!(tunnel.read(&mut [0]).unwrap(), 0);
+        assert!(!proxy.restrict(&format!("https://127.0.0.1:{site}/")));
+        for target in [
+            format!("POST http://127.0.0.1:{site}/"),
+            format!("CONNECT localhost:{site}"),
+        ] {
+            assert!(
+                through(&proxy, &format!("{target} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 403")
+            );
+        }
+        assert!(
+            through(&proxy, &format!("POST {page} HTTP/1.1\r\n\r\n")).starts_with("HTTP/1.1 200")
+        );
     }
 
     #[test]
