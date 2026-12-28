@@ -449,7 +449,7 @@ impl Driver for Safari {
             .chain([area.clone()])
             .map_while(|at| ax_lines(&at, &element))
             .max_by_key(Vec::len)
-            .ok_or_else(|| failed("the element exceeds the Accessibility node limit".into()))?;
+            .ok_or_else(|| failed("reached the 2,000-node Accessibility limit".into()))?;
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
