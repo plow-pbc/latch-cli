@@ -445,12 +445,8 @@ impl Gatekeeper {
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
         let chat = if let Some(citation) = standing {
-            let (thread, payment) = self.standing(uid, citation, &shown).await?;
+            let thread = self.standing(uid, citation, Some(&shown), gate).await?;
             gate["standing"] = json!(standing_parts(citation).0);
-            if let Some(payment) = payment {
-                gate["commitment"] = json!(payment);
-                gate["recipient"] = json!(payment.recipient);
-            }
             gate["author"] = json!(thread.plow_author);
             Ok(thread)
         } else {

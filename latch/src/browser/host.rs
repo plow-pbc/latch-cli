@@ -301,7 +301,7 @@ impl Entry {
         self.unless_handed_off(session)
     }
 
-    fn unless_handed_off<T>(&self, session: T) -> Result<T, Failure> {
+    pub(super) fn unless_handed_off<T>(&self, session: T) -> Result<T, Failure> {
         if self.handing.load(Ordering::SeqCst) {
             return Err(super::handoff::handed_off());
         }

@@ -772,18 +772,21 @@ impl Run<'_> {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
+    fn in_time(&self, n: usize) -> Result<(), Failure> {
+        if self.left().is_zero() {
+            let why = format!("the plan's time ran out before step {n}");
+            return Err(stopped(code::deadline, why));
+        }
+        Ok(())
+    }
+
     async fn literal(
         &mut self,
         n: usize,
         literal: &Literal,
         check: Option<&Check>,
     ) -> Result<Done, Failure> {
-        if self.left().is_zero() {
-            return Err(stopped(
-                code::deadline,
-                format!("the plan's time ran out before step {n}"),
-            ));
-        }
+        self.in_time(n)?;
         if let Some(check) = check
             && check.require_change
             && self
@@ -807,7 +810,7 @@ impl Run<'_> {
             _ if presses_enter(literal) => self.risky(n, literal, true).await?,
             _ if presses_space(literal) => self.risky(n, literal, false).await?,
             _ => {
-                self.dispatch(n, literal, None, None, None, None).await?;
+                self.dispatch(n, literal, None, None, None).await?;
             }
         }
         self.check(n, literal, check, besides).await
@@ -862,10 +865,7 @@ impl Run<'_> {
                     enter,
                     form: false,
                 };
-                return match self
-                    .dispatch(n, literal, Some(p), None, Some(guard), None)
-                    .await
-                {
+                return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
                     Err(failure) if failure.code == "context_changed" => Err(stopped(
                         code::stale_snapshot,
                         format!(
@@ -1014,17 +1014,15 @@ impl Run<'_> {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
-        let mut resting = None;
         if let Some(gate) = self
             .gate
             .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
         {
-            let shown = self.judge_confirmed(gate, n, id, &literal, &issued).await?;
-            resting = standing.map(|_| (gate, shown));
+            self.judge_confirmed(gate, n, id, &literal, &issued).await?;
         }
         // What was confirmed is what is sent: a change since sends nothing.
         let sent = self
-            .dispatch(n, &literal, None, Some(id), Some(guard), resting)
+            .dispatch(n, &literal, None, Some(id), Some(guard))
             .await;
         match sent {
             Err(failure) if failure.code == "context_changed" => {
@@ -1045,7 +1043,7 @@ impl Run<'_> {
         id: &str,
         literal: &Literal,
         reviewed: &Value,
-    ) -> Result<Value, Failure> {
+    ) -> Result<(), Failure> {
         let enter = presses_enter(literal);
         let typing = literal.op == Op::Type;
         let mut what = action_line(reviewed, enter, typing);
@@ -1061,29 +1059,31 @@ impl Run<'_> {
             gate.caller.standing().is_some(),
         );
         let filled = self.entry.filled();
-        let shown = judged::shown(&action, &filled);
         let judged = judged::judge(Some(gate), action, &filled, self.audit).await;
         if judged.is_err() {
             self.records
                 .push(json!({"step": n, "op": literal.op, "ref": literal.target,
                                      "confirmation": id, "dispatch": "refused"}));
         }
-        judged.map(|()| shown)
+        judged
     }
 
     /// Sends a standing click, once what it rests on is checked again: with
     /// the session in hand, so that no wait comes between.
     async fn click_standing(
         &mut self,
+        n: usize,
         gate: Gate<'_>,
-        shown: &Value,
         act: Value,
     ) -> Result<(Value, Map<String, Value>), Failure> {
         let mut session = self.entry.idle_session()?;
-        if let Err(failure) = gate.settle(shown, &mut self.audit["gate"]).await {
+        self.in_time(n)?;
+        if let Err(failure) = gate.settle(&mut self.audit["gate"]).await {
             self.audit["gate"]["verdict"] = failure.details["reason"].clone();
             return Err(failure);
         }
+        self.in_time(n)?;
+        self.entry.unless_handed_off(())?;
         send(&mut session, act, self.audit).await
     }
 
@@ -1098,7 +1098,6 @@ impl Run<'_> {
         risk_p: Option<f64>,
         confirmation: Option<&str>,
         guard: Option<Guard>,
-        standing: Option<(Gate<'_>, Value)>,
     ) -> Result<(), Failure> {
         self.entry
             .check_safari(self.browsers, self.gate, None, self.audit)
@@ -1111,9 +1110,9 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let reply = match standing {
+        let reply = match self.gate.filter(|gate| gate.caller.standing().is_some()) {
             None => call(self.entry, act, self.audit).await,
-            Some((gate, shown)) => self.click_standing(gate, &shown, act).await,
+            Some(gate) => self.click_standing(n, gate, act).await,
         };
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
@@ -1481,6 +1480,7 @@ fn refused(failure: &Failure) -> bool {
                 | "dialog_open"
                 | "no_history"
                 | "session_paused"
+                | "deadline"
                 | "gatekeeper_unavailable"
                 | "origin_mismatch"
                 | "no_such_item"

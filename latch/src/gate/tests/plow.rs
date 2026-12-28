@@ -877,6 +877,13 @@ pub(super) fn delegated(sender: &str, count: u64, cents: u64) -> (Host, FakePlow
         thread,
     );
     host.keeper.plow = Some(plow.client());
+    let caller = json!({"key":"agentkey","kind":"agent","name":"Juno","agent_uid":AGENT,
+        "permissions":{"call":true}});
+    plow.world
+        .lock()
+        .unwrap()
+        .callers
+        .insert("agentkey".into(), caller);
     fake::pin_decision(host.dir.path(), &revision, &note);
     let action = json!({"kind":"confirmed_step","page":{"url":PAGE},"payment":terms});
     (host, plow, format!("standing:{revision}:{CITED}"), action)
@@ -896,6 +903,9 @@ async fn standing_reserves_all_installments_once() {
         first.gate,
         second.gate
     );
+    // The one refused can't tell who spent the approval.
+    let spent = [&first, &second].map(|judged| judged.gate["reserved"].clone());
+    assert!(spent.contains(&json!(true)) && spent.contains(&json!("unknown")));
     let reserved = plow.world.lock().unwrap().commitments[&rules::revision("$ask")].clone();
     assert_eq!(reserved["total_usd_cents"], 50000);
     assert_eq!(reserved["chat"], ELSEWHERE);
@@ -957,8 +967,12 @@ async fn standing_rejects_forgery_excess_and_changed_terms_before_reserving() {
 
 #[tokio::test]
 async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
-    for change in ["remap", "stop", "pin"] {
+    for change in ["remap", "stop", "pin", "proposal", "removed"] {
         let (host, plow, citation, action) = delegated("@chief:test", 1, 8000);
+        // The caller is only looked up after the reservation.
+        if change == "removed" {
+            plow.world.lock().unwrap().callers.clear();
+        }
         let release = Arc::new(AtomicBool::new(false));
         plow.world.lock().unwrap().paused = Some(("/v1/latch/commitments".into(), release.clone()));
         let revoke = async {
@@ -971,12 +985,18 @@ async fn standing_revoked_during_reservation_stays_spent_but_cannot_dispatch() {
                     panic!()
                 };
                 thread.later_owner.push(said("stop"));
+            } else if change == "proposal" {
+                let mut read = host.threads.read.lock().unwrap();
+                let Ok(Some(thread)) = &mut *read else {
+                    panic!()
+                };
+                thread.cited.text = thread.cited.text.replace("vendor-12", "vendor-13");
             } else if change == "remap" {
                 host.keeper
                     .store
                     .map_agent(AGENT, "@replacement:test")
                     .unwrap();
-            } else {
+            } else if change == "pin" {
                 let revision = standing_parts(citation.strip_prefix("standing:").unwrap()).0;
                 std::fs::remove_file(host.dir.path().join("gatekeeper/standing").join(revision))
                     .unwrap();

@@ -1,7 +1,6 @@
 //! Self-contained owner decisions pinned in the host's private state.
 //! A citation selects a revision. It supplies no authority or page text.
 use super::*;
-use crate::plow::Commitment;
 use serde::Deserialize;
 use std::os::unix::fs::MetadataExt;
 
@@ -17,10 +16,11 @@ struct Decision {
 }
 
 pub(super) fn refused() -> Failure {
-    denied(
-        "standing_unverified",
-        "No verified standing decision covers this action.".into(),
-    )
+    unverified("No verified standing decision covers this action.")
+}
+
+fn unverified(why: &str) -> Failure {
+    denied("standing_unverified", why.into())
 }
 
 impl rules::Store {
@@ -48,32 +48,40 @@ impl rules::Store {
 
 impl super::Gate<'_> {
     /// Reserves the payment a standing judgment `judged` allowed, if any, then
-    /// refuses `shown` if anything the judgment rests on has changed: for the
-    /// moment it is sent, with nothing left to wait for.
-    pub(crate) async fn settle(&self, shown: &Value, judged: &mut Value) -> Result<(), Failure> {
+    /// refuses if the calling agent or anything the judgment rests on has
+    /// changed: for the moment it is sent, with nothing left to wait for.
+    pub(crate) async fn settle(&self, judged: &mut Value) -> Result<(), Failure> {
         let (Caller::Agent { uid, .. }, Some(citation)) = (self.caller, self.caller.standing())
         else {
             return Err(refused());
         };
         if !judged["commitment"].is_null() {
             let plow = self.keeper.plow.as_ref().ok_or_else(refused)?;
+            // Another host may have spent an approval this one can't reserve.
             judged["reserved"] = json!("unknown");
             let reserved = plow.reserve(&judged["commitment"]).await.map_err(|_| {
                 unavailable("reservation_unknown", "payment reservation unconfirmed")
             })?;
-            judged["reserved"] = json!(reserved);
             if !reserved {
+                return Err(refused());
+            }
+            judged["reserved"] = json!(true);
+            let peer = plow.lookup(self.peer).await.map_err(|_| refused())?;
+            if !peer.permissions.call || peer.agent_uid.as_deref() != Some(uid) {
                 return Err(refused());
             }
         }
         let mut now = json!({});
-        let (_, current) = self.keeper.standing(uid, citation, shown).await?;
+        self.keeper.standing(uid, citation, None, &mut now).await?;
         self.keeper.rule(&mut now)?;
+        if now["device_rule"] != judged["device_rule"] {
+            return Err(unverified("The device rule changed during judgment."));
+        }
         let pinned = self.keeper.store.decision(standing_parts(citation).0);
         if pinned.is_none()
-            || now["device_rule"] != judged["device_rule"]
-            || json!(current) != judged["commitment"]
-            || json!(current.map(|payment| payment.recipient)) != judged["recipient"]
+            || ["commitment", "recipient", "proposal"]
+                .iter()
+                .any(|key| now[key] != judged[key])
         {
             return Err(refused());
         }
@@ -110,28 +118,32 @@ impl Gatekeeper {
         Ok(thread)
     }
 
+    /// The owner's message the pinned decision rests on, if it still stands
+    /// and, with `shown`, covers that action. A payment is noted in `gate`.
     pub(super) async fn standing(
         &self,
         uid: &str,
         citation: &str,
-        shown: &Value,
-    ) -> Result<(Thread, Option<Commitment>), Failure> {
+        shown: Option<&Value>,
+        gate: &mut Value,
+    ) -> Result<Thread, Failure> {
         let (revision, proposal) = standing_parts(citation);
         let decision = self.store.decision(revision).ok_or_else(refused)?;
         if decision.agent != uid
             || decision.text.trim().is_empty()
-            || shown["kind"] != "confirmed_step"
             || !decision.page.starts_with("https://")
-            || shown["page"]["url"] != decision.page
+            || shown.is_some_and(|shown| {
+                shown["kind"] != "confirmed_step" || shown["page"]["url"] != decision.page
+            })
         {
             return Err(refused());
         }
-        let (mut thread, commitment) = match (&decision.delegation, proposal) {
-            (None, None) if shown["payment"].is_null() => {
-                (self.decided(&decision, uid).await?, None)
+        let mut thread = match (&decision.delegation, proposal) {
+            (None, None) if shown.is_none_or(|shown| shown["payment"].is_null()) => {
+                self.decided(&decision, uid).await?
             }
             (Some(d), Some(proposal)) => {
-                self.commitment(&decision, d, uid, revision, proposal, shown)
+                self.commitment(&decision, d, revision, proposal, shown, gate)
                     .await?
             }
             _ => return Err(refused()),
@@ -139,7 +151,7 @@ impl Gatekeeper {
         // Only the reviewed message can authorize the action. No adjacent
         // proposal, earlier goal or third-party explanation expands it.
         thread.context.clear();
-        Ok((thread, commitment))
+        Ok(thread)
     }
 }
 
@@ -168,11 +180,12 @@ impl Gatekeeper {
         &self,
         decision: &Decision,
         d: &Delegation,
-        uid: &str,
         revision: &str,
         proposal: &str,
-        shown: &Value,
-    ) -> Result<(Thread, Option<Commitment>), Failure> {
+        shown: Option<&Value>,
+        gate: &mut Value,
+    ) -> Result<Thread, Failure> {
+        let uid = decision.agent.as_str();
         let intent = IntentRef::parse(proposal)
             .filter(|i| !i.is_plow())
             .ok_or_else(refused)?;
@@ -217,21 +230,18 @@ impl Gatekeeper {
             || terms.payee.trim().is_empty()
             || terms.purpose.trim().is_empty()
             || !d.purposes.contains(&terms.purpose)
-            || shown["payment"] != json!(terms)
+            || shown.is_some_and(|shown| shown["payment"] != json!(terms))
         {
             return Err(refused());
         }
         // The event id is global. Room aliases, revised limits and host
         // changes must all compete for the same reservation.
-        let payment = Commitment {
-            recipient: agent.clone(),
-            chat: owner.room.clone(),
-            message: owner.event.clone(),
-            approval: rules::revision(&thread.event),
-            revision: revision.into(),
-            total_usd_cents: total,
-        };
-        Ok((owner, Some(payment)))
+        gate["commitment"] = json!({"chat": owner.room, "message": owner.event,
+            "approval": rules::revision(&thread.event), "revision": revision,
+            "total_usd_cents": total});
+        gate["recipient"] = json!(agent);
+        gate["proposal"] = json!(rules::revision(&thread.cited.text));
+        Ok(owner)
     }
 }
 
