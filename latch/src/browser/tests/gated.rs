@@ -521,6 +521,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
                 fields.contains("Strict") && fields.contains("strict"),
                 "{fields}"
             );
+            assert!(fields.contains("submitted as"), "{fields}");
             assert!(!fields.contains('7'), "{fields}");
         } else {
             assert_eq!(result.unwrap_err().code, "confirm_stale");
