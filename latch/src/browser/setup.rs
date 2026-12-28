@@ -173,33 +173,39 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
 }
 
 /// Only the installer replacing a pre-switch app imports prior use.
-pub(crate) fn migrate_safari(state: &std::path::Path) -> Result<(), Failure> {
+pub(crate) fn migrate_safari(state: &std::path::Path, switch: i64) -> Result<(), Failure> {
+    use std::os::unix::fs::MetadataExt;
     let (_lock, mut settings) = super::egress::locked_host_settings(state)?;
-    if settings.get("agent_safari").is_some() || !super::egress::local(&settings, Some("safari"))? {
+    // Restoring a backup can preserve mtime but changes inode status time.
+    let path = state.join("host.json");
+    let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
+    if settings.get("agent_safari").is_some()
+        || !super::egress::local(&settings, Some("safari"))?
+        || path.metadata().map_err(io)?.ctime() >= switch
+    {
         return Ok(());
     }
     let mut agents = std::collections::BTreeSet::new();
     for record in audit::read_all(&state.join(audit::FILE))? {
-        if record.op != "browser"
-            || record.args["engine"] != "safari"
-            || record.decision != "allow"
-            || record.outcome != "ok"
-        {
+        if record.op != "browser" || record.args["engine"] != "safari" {
             continue;
         }
         if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
             return Ok(());
         }
         if record.args["command"] == "open"
+            && record.decision == "allow"
+            && record.outcome == "ok"
             && let Some(uid) = record.agent
+            && let Ok(time) = record.time.parse::<jiff::Timestamp>()
+            && time.as_second() < switch
         {
             agents.insert(uid);
         }
     }
     if !agents.is_empty() {
         settings["prior_safari_agents"] = json!(agents);
-        crate::state::write_private(&state.join("host.json"), settings.to_string().as_bytes())
-            .map_err(|err| Failure::new(code::state_io, err.to_string()))?;
+        crate::state::write_private(&path, settings.to_string().as_bytes()).map_err(io)?;
     }
     Ok(())
 }

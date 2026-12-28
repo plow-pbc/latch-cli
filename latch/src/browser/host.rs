@@ -1107,13 +1107,7 @@ fn safari_access(settings: &Value, caller: Caller<'_>, auto: bool) -> Result<(),
     {
         return Ok(());
     }
-    let setup = "latch browser setup --engine safari --agent-sign-ins on";
-    Err(Failure::new(
-        code::not_enabled,
-        format!(
-            "This agent can’t use Safari. The owner can enable it for all trusted agents with {setup}"
-        ),
-    ))
+    Err(Failure::new(code::not_enabled, "This agent can’t use Safari. The owner can enable it for all trusted agents with latch browser setup --engine safari --agent-sign-ins on".into()))
 }
 
 /// Choose a browser before loading the first page. End the session if the page fails.
