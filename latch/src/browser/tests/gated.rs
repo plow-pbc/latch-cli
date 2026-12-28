@@ -549,13 +549,18 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
             }
             // The owner removes the pin while the audit log is slow.
             if name == "Revoked" {
+                judge.hold(true);
                 let pin = state.join("gatekeeper/standing").join(&revision);
+                let (slow, taken) = tokio::sync::oneshot::channel();
                 let log = log.clone();
                 std::thread::spawn(move || {
                     let _slow = log.lock().unwrap();
+                    slow.send(()).unwrap();
                     std::thread::sleep(Duration::from_secs(2));
                     fs::remove_file(pin).unwrap();
                 });
+                taken.await.unwrap();
+                judge.hold(false);
             }
         };
         let citing = host.agent_citing((refused != "confirm_stale").then_some(&cite));
