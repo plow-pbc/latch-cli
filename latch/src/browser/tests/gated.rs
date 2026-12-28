@@ -594,11 +594,11 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     // A payment form needs the chief's message cited too.
     let pay = json!({"url": format!("{site}/pay")});
     let page = host.look("goto", id, pay).await;
-    let click = act(&format!("click {}", find(&page, "button", "Pay")));
+    let click = format!("click {}", find(&page, "button", "Pay"));
     let both = format!("{cite}:!room:test/$ask");
     for (cite, code) in [(&cite, "bad_arguments"), (&both, "confirm_needed")] {
         let citing = host.agent_citing(Some(cite));
-        let paused = host.run(citing, "do", id, click.clone(), None).await;
+        let paused = host.run(citing, "do", id, act(&click), None).await;
         assert_eq!(paused.0.unwrap_err().code, code);
     }
     let late = json!({"url": format!("{site}/late")});
