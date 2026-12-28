@@ -1147,18 +1147,12 @@ async fn release_and_set(
         let label = labels[at];
         let boxes: Vec<Value> = field["boxes"].as_array().cloned().unwrap_or_default();
         let value = release(item, label)?;
-        // Of a card, its number alone: masking its short code or dates would
-        // hide the same digits in a price.
-        let mask = match meta.kind {
-            "card" if label == "number" => {
-                let digits: String = value.chars().filter(char::is_ascii_digit).collect();
-                (!digits.is_empty()).then_some(Filled::Card(digits))
-            }
-            "card" => None,
-            _ => (suggest::secret_field(&meta, label) && !value.is_empty())
-                .then(|| Filled::Secret(value.clone())),
-        };
-        if let Some(mask) = mask {
+        if suggest::secret_field(&meta, label) {
+            let mask = if meta.kind == "card" && label == "number" {
+                Filled::Card(value.chars().filter(char::is_ascii_digit).collect())
+            } else {
+                Filled::Secret(value.clone())
+            };
             let mut masks = session.runtime.masks.lock().expect("masks lock");
             if !masks.contains(&mask) {
                 masks.push(mask);

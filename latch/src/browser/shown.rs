@@ -151,7 +151,6 @@ impl Filled {
                         .filter(char::is_ascii_digit)
                         .collect::<String>()
                 })
-                .filter(|digits| !digits.is_empty())
                 .map(|digits| (digits, "••••".to_string())),
         }
     }
@@ -176,12 +175,16 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
     let mut text = text.to_string();
     for value in filled {
         if let Filled::Secret(secret) = value
-            && !secret.is_empty()
+            && !secret.chars().all(|c| c.is_ascii_digit())
         {
             text = text.replace(secret.as_str(), "••••");
         }
     }
-    let numbers: Vec<(String, String)> = filled.iter().filter_map(Filled::digits).collect();
+    let numbers: Vec<(String, String)> = filled
+        .iter()
+        .filter_map(Filled::digits)
+        .filter(|(digits, _)| !digits.is_empty())
+        .collect();
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut at = 0;
@@ -204,8 +207,8 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
             }
             end += 1;
         }
-        // The value found earliest in the run: the digits before it hold
-        // none, whichever was filled first.
+        // The longest value in the run, then any in the digits before it: a
+        // card number may hold its own security code.
         let found = numbers
             .iter()
             .filter_map(|(number, shown)| {
@@ -213,11 +216,12 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
                     .find(number.as_str())
                     .map(|from| (number, shown, from))
             })
-            .min_by_key(|(_, _, from)| *from);
+            .min_by_key(|(number, _, from)| (std::cmp::Reverse(number.len()), *from));
         match found {
             // Only the value's own digits go; the digits around them stay.
             Some((number, shown, from)) => {
-                out.extend(&chars[at..places[from]]);
+                let before: String = chars[at..places[from]].iter().collect();
+                out.push_str(&masked(&before, filled));
                 out.push_str(shown);
                 at = places[from + number.len() - 1] + 1;
             }
@@ -261,6 +265,22 @@ mod tests {
             masked("Order 123", &[Filled::Card("123".into())]),
             "Order •••• 123"
         );
+    }
+
+    #[test]
+    fn a_security_code_found_in_the_card_number_leaves_none_of_it() {
+        for code in ["424", "242"] {
+            let filled = [
+                Filled::Secret(code.into()),
+                Filled::Card("4242424242424242".into()),
+            ];
+            assert_eq!(
+                masked(&format!("4242 4242 4242 4242, code {code}"), &filled),
+                "•••• 4242, code ••••"
+            );
+            // Digits just before the number, in one run with it.
+            assert_eq!(masked("2 4242 4242 4242 4242", &filled), "2 •••• 4242");
+        }
     }
 
     #[test]

@@ -1020,12 +1020,12 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
     // Read through the worker, as the test's own look: the agent's eval
     // would keep the card out of this session.
-    let storage = async |h: &mut Harness, key: &str| {
+    let eval = async |h: &mut Harness, script: &str| {
         h.entry
             .agent_session()
             .await
             .unwrap()
-            .call(json!({"op": "eval", "script": format!("localStorage.getItem({key:?})")}))
+            .call(json!({"op": "eval", "script": script}))
             .await
             .unwrap()
             .result["value"]
@@ -1114,7 +1114,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
     assert!(offered.last().unwrap().starts_with("None of these"));
     assert!(
-        storage(&mut h, "user")
+        eval(&mut h, "localStorage.getItem('user')")
             .await
             .as_str()
             .unwrap()
@@ -1197,7 +1197,10 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         .unwrap();
     println!("literal otp fill: {}", verified["status"]);
     assert_eq!(verified["status"], "reached", "{verified:#}");
-    assert_eq!(storage(&mut h, "verified").await, "true");
+    assert_eq!(
+        eval(&mut h, "localStorage.getItem('verified')").await,
+        "true"
+    );
 
     // A passkey-first page: with no fitting named item that holds a
     // password, needs_fields before the model is asked; with one, the model
@@ -1253,12 +1256,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     // A site that shows the password back, in a frame.
     let echo = format!("<iframe srcdoc='Your password is {PASSWORD}'></iframe>");
     let script = format!("document.body.insertAdjacentHTML('afterbegin', {echo:?})");
-    let mut session = h.entry.agent_session().await.unwrap();
-    session
-        .call(json!({"op": "eval", "script": script}))
-        .await
-        .unwrap();
-    drop(session);
+    eval(&mut h, &script).await;
     told.tell(|_| choose("stuck", None));
     let _ = h.send(plan(&["open the orders"], &site, &[], &[])).await;
     let page = told.states.lock().unwrap()[0]["page"].clone();
@@ -1306,7 +1304,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         told.offered(1, "click")
     );
     assert!(
-        storage(&mut h, "order")
+        eval(&mut h, "localStorage.getItem('order')")
             .await
             .as_str()
             .unwrap()
@@ -1317,8 +1315,8 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     // shows the whole card number on its page and in a frame.
     let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
     for (shown, line) in [
-        ("on_screen", "Paid with card •••• 4242"),
-        ("frames", "Receipt for card •••• 4242"),
+        ("on_screen", "Paid with card •••• 4242, code ••••"),
+        ("frames", "Receipt for card •••• 4242, code ••••"),
     ] {
         assert!(last[shown].to_string().contains(line), "{shown}: {last}");
     }
