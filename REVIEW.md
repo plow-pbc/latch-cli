@@ -24,6 +24,7 @@ fix must name the general class of failures and solve it. Flag any
 per-site table entry, selector or exception unless it is data consumed
 by a general mechanism and the PR explains why that mechanism cannot
 infer it.
+Site-specific data belongs only in `shared-credentials.json` and `shared-credentials-extra.json`. Code reads those lookups and never names a site.
 
 **Why** The [hostex.io and hostex.ai shared login](https://github.com/plow-pbc/latch-cli/pull/800)
 and site-specific Safari quirks illustrate the cost of chasing sites
