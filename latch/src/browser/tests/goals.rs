@@ -777,12 +777,19 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
     for (page, expected) in [
         ("human-check.html", "needs_owner"),
         ("human-check-frames.html?shown", "needs_owner"),
+        ("human-check-frames.html?shadow", "needs_owner"),
         ("human-check-frames.html", "blocked"),
         ("deals.html?next=https://hcaptcha.com/recaptcha/", "blocked"),
     ] {
         h.open(&at(page)).await;
         let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
         assert_eq!(code, expected, "{page}");
+        if page == "human-check-frames.html" {
+            let asked = told.states.lock().unwrap().last().unwrap().to_string();
+            assert!(!asked.contains("robot"), "{asked}");
+            let clicks = told.offered(told.passes() - 1, "click");
+            assert_eq!(clicks.len(), 1, "only Pay now: {clicks:?}");
+        }
     }
     let card = h
         .browsers

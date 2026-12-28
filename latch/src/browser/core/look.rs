@@ -304,7 +304,8 @@ impl<D: Driver> Core<D> {
             .filter(|line| !line.is_empty())
             .take(MAX_LINES)
             .collect();
-        let fields = self.field_lines()?;
+        let shown = self.shown_frames()?;
+        let fields = self.field_lines(&shown);
         let (origin, path) = super::origin_and_path(page["url"].as_str().unwrap_or_default());
         Ok(json!({
             "page": {"origin": origin, "path": path, "title": page["title"]},
@@ -313,13 +314,13 @@ impl<D: Driver> Core<D> {
         }))
     }
 
-    /// Every frame's non-secret fields as lines (`combobox "Size": "Large"`).
-    fn field_lines(&mut self) -> Result<Vec<String>, Failure> {
+    /// The non-secret fields of each of `shown` as lines (`combobox "Size": "Large"`).
+    fn field_lines(&mut self, shown: &[Frame]) -> Vec<String> {
         let mut fields = Vec::new();
-        for frame in self.driver.frames()? {
+        for frame in shown {
             if let Ok(listed) = self
                 .driver
-                .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
+                .run(frame, &format!("__latch.fields({FIELD_LINES})"))
             {
                 fields.extend(
                     listed
@@ -330,7 +331,7 @@ impl<D: Driver> Core<D> {
                 );
             }
         }
-        Ok(fields)
+        fields
     }
 
     /// The page as one pass of an instruction step sees it, in a snapshot
@@ -351,7 +352,8 @@ impl<D: Driver> Core<D> {
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let mut result = self.page(audit)?;
-        let frames = self.frame_lines()?;
+        let shown = self.shown_frames()?;
+        let frames = self.frame_lines(&shown);
         let reading = self.read(None)?;
         let refs: Vec<(Frame, usize)> = self
             .snapshot(&reading.snapshot)?
@@ -373,6 +375,9 @@ impl<D: Driver> Core<D> {
         }
         let mut elements = reading.elements;
         for (element, (frame, index)) in elements.iter_mut().zip(&refs) {
+            if !shown.iter().any(|s| s.id == frame.id) {
+                element["hidden"] = json!(true);
+            }
             let Some(extra) = extras.get(&frame.id).and_then(|found| found.get(*index)) else {
                 continue;
             };
@@ -397,7 +402,7 @@ impl<D: Driver> Core<D> {
                 lines.push(line);
             }
         }
-        let mut fields = self.field_lines()?;
+        let mut fields = self.field_lines(&shown);
         fields.truncate(FIELD_LINES);
         let scroll = self.driver.run(&main, "__latch.scroll()")?;
         let document = document_key(&main);
@@ -422,39 +427,24 @@ impl<D: Driver> Core<D> {
         Ok(Value::Object(result))
     }
 
-    /// The title and lines on screen of each frame embedded in the page that
-    /// shows: where the middle of its viewport is on screen, the pages around
-    /// it draw nothing over it (a payment form loads frames it never shows).
-    fn frame_lines(&mut self) -> Result<Vec<String>, Failure> {
-        let main = self.main_frame()?;
-        let mut lines = Vec::new();
-        for frame in self.driver.frames()? {
-            if frame.id == main.id {
-                continue;
-            }
-            let Ok(found) = self.driver.run(
-                &frame,
-                &format!(
-                    "({{ x: innerWidth / 2, y: innerHeight / 2, lines: [document.title, ...__latch.screenView({FRAME_LINES}).lines] }})"
-                ),
-            ) else {
-                continue;
-            };
-            if let (Some(x), Some(y)) = (found["x"].as_f64(), found["y"].as_f64())
-                && x > 0.0
-                && y > 0.0
-                && let Ok((dx, dy)) = self.driver.frame_offset(&frame)
-                && let Ok(true) = self.driver.reaches(&frame, x + dx, y + dy)
-            {
-                lines.extend(
-                    strings(&found["lines"])
-                        .iter()
-                        .filter(|l| !l.is_empty())
-                        .map(|l| clip(l, LINE_CHARS)),
-                );
-            }
-        }
-        Ok(lines)
+    /// The frames that show, the main one first.
+    fn shown_frames(&mut self) -> Result<Vec<Frame>, Failure> {
+        let mut frames = self.driver.frames()?;
+        frames.retain(|frame| self.driver.shows(frame).unwrap_or(false));
+        Ok(frames)
+    }
+
+    /// The title and first lines of each of `shown` but the main frame.
+    fn frame_lines(&mut self, shown: &[Frame]) -> Vec<String> {
+        let read = format!("[document.title, ...__latch.screenView({FRAME_LINES}).lines]");
+        shown
+            .iter()
+            .skip(1)
+            .filter_map(|frame| self.driver.run(frame, &read).ok())
+            .flat_map(|lines| strings(&lines))
+            .filter(|line| !line.is_empty())
+            .map(|line| clip(&line, LINE_CHARS))
+            .collect()
     }
 
     pub(super) fn wait(

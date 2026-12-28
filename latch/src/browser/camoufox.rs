@@ -449,6 +449,10 @@ impl Driver for Camoufox {
         self.ask("call", params)
     }
 
+    fn shows(&mut self, frame: &Frame) -> Result<bool, Failure> {
+        self.ask("shows", Self::frame_params(frame))
+    }
+
     fn reaches(&mut self, frame: &Frame, x: f64, y: f64) -> Result<bool, Failure> {
         let mut params = Self::frame_params(frame);
         params["x"] = json!(x);

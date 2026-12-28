@@ -884,6 +884,14 @@ pub mod tests {
         }
     }
 
+    fn status(choice: &str, p: [f64; 4]) -> Answer {
+        let options = ["complete", "not_yet", "cannot", "human_check"];
+        chose(
+            choice,
+            &std::array::from_fn::<_, 4, _>(|n| (options[n], p[n])),
+        )
+    }
+
     fn pass() -> Pass {
         Pass {
             plan: vec![("add a note".into(), "current")],
@@ -905,18 +913,7 @@ pub mod tests {
     #[tokio::test]
     async fn a_decision_offers_only_what_is_possible_and_reads_its_evidence_by_kind() {
         let answers = vec![
-            (
-                "status",
-                chose(
-                    "complete",
-                    &[
-                        ("complete", 0.8),
-                        ("not_yet", 0.15),
-                        ("cannot", 0.05),
-                        ("human_check", 0.0),
-                    ],
-                ),
-            ),
+            ("status", status("complete", [0.8, 0.15, 0.05, 0.0])),
             (
                 // The evidence options: t0, a1, s2, p3, f4 and none.
                 "evidence",
@@ -996,18 +993,7 @@ pub mod tests {
     #[tokio::test]
     async fn typing_with_nothing_supplied_is_none_and_needs_no_question() {
         let answers = vec![
-            (
-                "status",
-                chose(
-                    "not_yet",
-                    &[
-                        ("complete", 0.1),
-                        ("not_yet", 0.9),
-                        ("cannot", 0.0),
-                        ("human_check", 0.0),
-                    ],
-                ),
-            ),
+            ("status", status("not_yet", [0.1, 0.9, 0.0, 0.0])),
             (
                 "evidence",
                 chose("none", &[("t0", 0.0), ("a1", 0.0), ("none", 1.0)]),
@@ -1064,18 +1050,7 @@ pub mod tests {
         let (state, questions, _) = asked(&big);
         assert!(request_size(&state, &questions) > 64 * 1024);
         let answers = vec![
-            (
-                "status",
-                chose(
-                    "not_yet",
-                    &[
-                        ("complete", 0.0),
-                        ("not_yet", 1.0),
-                        ("cannot", 0.0),
-                        ("human_check", 0.0),
-                    ],
-                ),
-            ),
+            ("status", status("not_yet", [0.0, 1.0, 0.0, 0.0])),
             ("evidence", chose("none", &[("none", 1.0)])),
             ("operation", chose("click", &[("click", 1.0)])),
             ("click", chose("e1", &[("e1", 1.0)])),
@@ -1153,19 +1128,30 @@ pub mod tests {
         .unwrap();
         let mut m = Model::new(provider);
         for (screen, frames, stops) in [
-            ("Verify you are human", "", true),
-            ("Pay", "reCAPTCHA I'm not a robot", true),
-            ("Pay", "hCaptcha I am human Privacy - Terms", true),
-            ("Pay", "Secure card entry Card number", false),
-            ("Pay. Protected by reCAPTCHA", "", false),
+            ("Verify you are human", vec![], true),
+            ("Pay", vec!["reCAPTCHA", "I'm not a robot"], true),
+            (
+                "Pay",
+                vec!["hCaptcha", "I am human", "Privacy - Terms"],
+                true,
+            ),
+            ("Pay", vec!["Secure card entry", "Card number"], false),
+            ("Pay. Protected by reCAPTCHA", vec![], false),
         ] {
             let shown = Pass {
                 plan: vec![("continue to payment".into(), "current")],
                 step: "continue to payment".into(),
                 url: "https://shop.test/pay?next=https://hcaptcha.com/".into(),
+                title: "Checkout".into(),
                 on_screen: vec![screen.into()],
-                frames: vec![frames.into()],
-                ..pass()
+                frames: frames.iter().map(|line| line.to_string()).collect(),
+                scroll: "top",
+                operations: vec!["click", "wait", "stuck"],
+                clicks: vec![Offer {
+                    id: "e1".into(),
+                    text: "button \"Continue to payment\"".into(),
+                }],
+                ..Pass::default()
             };
             let decision = m.decide(&shown).await.unwrap();
             println!(
