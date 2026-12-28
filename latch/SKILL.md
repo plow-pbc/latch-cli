@@ -298,7 +298,7 @@ approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
 With no citation, or one the host can't use
-(not the owner's, a chat that isn't yours, a closed thread), the action is
+(not the owner's, a chat that isn't yours, a thread already closed), the action is
 judged without the conversation, except that a judged `do` plan, state-changing
 `act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
 the judge runs. Check the citation and host access. Never drop the citation
@@ -347,6 +347,9 @@ Exit 4 is a refusal. A gatekeeper refusal names the check that fired
 (`exfiltration`, `unconnected` or `denied_by_rule`), and its `next` says
 the one thing to do:
 
+- `error.chat` is `thread_changed`, on any action: the thread closed or could
+  not be read again during the check. Read it again and follow what the
+  owner says now. This comes before the steps below.
 - `gatekeeper_denied` with reason `unconnected` or `exfiltration`: ask the
   owner in chat, saying in your own words what you will do, and cite their
   answer. Refused again, stop and tell them. Its `error.chat`, when
@@ -380,7 +383,7 @@ fixes it.
   with the cookies and sign-ins your earlier sessions left (a Chrome for
   Testing update can sign its Mac profiles out once). If a session
   already uses that profile, `open` returns `profile_in_use`. Open tabs in it,
-  or close it first if it confirmed a standing decision and you need another site.
+  or close it first if it confirmed a standing decision and you need another origin.
   The profile is yours alone: signing in there signs in no other agent, so
   the agent that will use a site must sign in itself.
 - `open` uses the host's default engine, usually Camoufox, then Chrome if

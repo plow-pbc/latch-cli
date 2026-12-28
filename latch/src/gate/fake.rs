@@ -257,6 +257,13 @@ pub fn message(chat: &str, uid: &str, sender: Value, body: &str, minutes_ago: i6
            "created_at": at.to_string()})
 }
 
+/// Pins `note` as the standing decision `revision` in `state`.
+pub fn pin_decision(state: &std::path::Path, revision: &str, note: &str) {
+    let dir = state.join("gatekeeper/standing");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::state::write_private(&dir.join(revision), note.as_bytes()).unwrap();
+}
+
 /// A running synthetic Plow: its URL, its world (which a test may change
 /// between calls), and the requests it saw, as "METHOD /path?query".
 #[derive(Clone)]

@@ -525,7 +525,7 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
                 {
                     return Some(Outcome::new(State::Stopped, Some(warning)));
                 }
-                step_outcome(outcome)
+                step_outcome(outcome, &audit["gate"]["verdict"])
             }),
         })
         .collect()
@@ -555,13 +555,13 @@ fn step_words(step: &Value) -> String {
     words.join(" ")
 }
 
-pub(super) fn step_outcome(outcome: &Value) -> Option<Outcome> {
+pub(super) fn step_outcome(outcome: &Value, verdict: &Value) -> Option<Outcome> {
     match outcome["outcome"].as_str()? {
         "not_run" => None,
         "stopped" => {
             let code = outcome["code"].as_str().unwrap_or_default();
             Some(
-                refusal(code, &Value::Null)
+                refusal(code, &Value::Null, verdict)
                     .unwrap_or_else(|| Outcome::new(State::Stopped, Some(stop_words(code)))),
             )
         }
@@ -640,7 +640,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         let ran = steps
             .iter()
-            .filter_map(step_outcome)
+            .filter_map(|outcome| step_outcome(outcome, &Value::Null))
             .filter(|outcome| outcome.state == State::Done)
             .count();
         let summary = match dispatch_warning(audit, Some(at)) {
@@ -654,13 +654,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         return Outcome::new(State::Stopped, Some(warning));
     }
-    if code == "gatekeeper_unavailable" && audit["gate"]["verdict"] == "reservation_unknown" {
-        return Outcome::new(
-            State::Refused,
-            Some("reservation unknown, approval may be consumed".into()),
-        );
-    }
-    if let Some(refused) = refusal(code, details) {
+    if let Some(refused) = refusal(code, details, &audit["gate"]["verdict"]) {
         return refused;
     }
     if op == "browser" && (STOPS.iter().any(|(stop, _)| *stop == code) || !audit["stop"].is_null())
@@ -672,7 +666,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
 
 /// A refusal: the gatekeeper's, or the host owner's standing settings. No
 /// answer from the judge is said apart from a no.
-fn refusal(code: &str, details: &Value) -> Option<Outcome> {
+fn refusal(code: &str, details: &Value, verdict: &Value) -> Option<Outcome> {
     let why = match code {
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
@@ -680,6 +674,9 @@ fn refusal(code: &str, details: &Value) -> Option<Outcome> {
             Some("unconnected") => "nothing the owner said leads to it",
             _ => "gatekeeper said no",
         },
+        "gatekeeper_unavailable" if verdict == "reservation_unknown" => {
+            "reservation unknown, approval may be consumed"
+        }
         "gatekeeper_unavailable" => "judge unavailable",
         "exec_denied" => "exec is off for this agent",
         "not_enabled" => "connector not enabled",

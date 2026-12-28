@@ -47,6 +47,34 @@ impl rules::Store {
 }
 
 impl Gatekeeper {
+    /// The owner's message `decision` pins, if it still stands unanswered.
+    async fn decided(&self, decision: &Decision, uid: &str) -> Result<Thread, Failure> {
+        let line = decision
+            .delegation
+            .as_ref()
+            .map_or(uid, |d| d.chief.as_str());
+        let intent = IntentRef::parse(&decision.citation)
+            .filter(IntentRef::is_plow)
+            .ok_or_else(refused)?;
+        let thread = self
+            .threads
+            .read(&intent, line)
+            .await
+            .map_err(|_| unavailable("thread_unreadable", "cannot verify the standing decision"))?
+            .ok_or_else(refused)?;
+        if unusable(&thread).is_some()
+            || thread.room != intent.room
+            || thread.event != intent.event
+            || thread.plow_author.as_ref() != Some(&decision.author)
+            || thread.cited.text != decision.text
+            || thread.cited.replies_to.is_some()
+            || !thread.later_owner.is_empty()
+        {
+            return Err(refused());
+        }
+        Ok(thread)
+    }
+
     pub(super) async fn standing(
         &self,
         uid: &str,
@@ -63,40 +91,23 @@ impl Gatekeeper {
         {
             return Err(refused());
         }
-        let line = decision
-            .delegation
-            .as_ref()
-            .map_or(uid, |d| d.chief.as_str());
-        let intent = IntentRef::parse(&decision.citation)
-            .filter(IntentRef::is_plow)
-            .ok_or_else(refused)?;
-        let mut thread = self
-            .threads
-            .read(&intent, line)
-            .await
-            .map_err(|_| unavailable("thread_unreadable", "cannot verify the standing decision"))?
-            .ok_or_else(refused)?;
-        if unusable(&thread).is_some()
-            || thread.room != intent.room
-            || thread.event != intent.event
-            || thread.plow_author.as_ref() != Some(&decision.author)
-            || thread.cited.text != decision.text
-            || thread.cited.replies_to.is_some()
-            || !thread.later_owner.is_empty()
-        {
-            return Err(refused());
-        }
+        let mut thread = self.decided(&decision, uid).await?;
         // Only the reviewed message can authorize the action. No adjacent
         // proposal, earlier goal or third-party explanation expands it.
         thread.context.clear();
-        let commitment = match (decision.delegation, proposal) {
+        let commitment = match (&decision.delegation, proposal) {
             (None, None) if shown["payment"].is_null() => None,
             (Some(d), Some(proposal)) => Some(
-                self.commitment(&d, uid, revision, proposal, shown, &thread)
+                self.commitment(d, uid, revision, proposal, shown, &thread)
                     .await?,
             ),
             _ => return Err(refused()),
         };
+        // The chief's approval took several reads of Swarm. The owner's word
+        // is read last, so a stop sent meanwhile counts.
+        if commitment.is_some() {
+            self.decided(&decision, uid).await?;
+        }
         if self.store.decision(revision).is_none() {
             return Err(refused());
         }

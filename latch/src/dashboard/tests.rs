@@ -230,9 +230,6 @@ fn results_say_what_happened_in_words() {
         unavailable,
         None,
     );
-    let unknown = denied("gatekeeper_unavailable", "unknown", Value::Null);
-    let audit = json!({"gate":{"verdict":"reservation_unknown"}});
-    run(&dashboard, agent(), "exec", exec(0), audit, unknown, None);
     let no = denied(
         "gatekeeper_denied",
         "The owner's device rule always denies this.",
@@ -267,7 +264,6 @@ fn results_say_what_happened_in_words() {
         [
             "Run: false: Failed - exit 1",
             "Run: false: Refused - judge unavailable",
-            "Run: false: Refused - reservation unknown, approval may be consumed",
             "Run: false: Refused - always denied on this host",
             "Run: false: Refused - nothing the owner said leads to it",
             "Search Messages: Done - 4 matches",
@@ -963,6 +959,21 @@ fn a_browser_call_shows_the_judgment_its_own_record_holds() {
         decision.contains("denied by the device rule 0.05"),
         "{decision}"
     );
+}
+
+#[test]
+fn a_step_and_its_call_agree_that_an_approval_may_be_spent() {
+    let dashboard = Dashboard::new("host");
+    let plan = json!({"command": "do", "session": "s",
+        "plan": {"steps": [{"literal": {"op": "click", "ref": "e7"}}]}});
+    let audit = json!({"command": "do", "session": "x", "gate": {"verdict": "reservation_unknown"},
+        "step_outcomes": [{"step": 1, "outcome": "stopped", "code": "gatekeeper_unavailable"}]});
+    let unknown = denied("gatekeeper_unavailable", "unknown", Value::Null);
+    run(&dashboard, agent(), "browser", plan, audit, unknown, None);
+    let call = board(&dashboard).tasks[0].calls[0].clone();
+    let expected = "Refused - reservation unknown, approval may be consumed";
+    assert_eq!(call.outcome.line(), expected);
+    assert_eq!(call.steps[0].outcome.as_ref().unwrap().line(), expected);
 }
 
 #[test]

@@ -341,7 +341,7 @@ impl Dashboard {
                         && n < call.steps.len()
                 });
             if let Some(call) = running {
-                call.steps[n].outcome = describe::step_outcome(shown);
+                call.steps[n].outcome = describe::step_outcome(shown, &Value::Null);
                 call.outcome = Outcome::running(&call.steps);
             }
         });

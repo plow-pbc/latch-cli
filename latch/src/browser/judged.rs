@@ -269,11 +269,7 @@ pub(super) fn confirmed_step(
             .collect()
     };
     Action::ConfirmedStep {
-        payment: if standing {
-            reviewed["payment"].clone()
-        } else {
-            Value::Null
-        },
+        payment: json!(standing.then_some(&reviewed["payment"])),
         page: Page {
             url: url_as(browsers, reviewed["url"].as_str().unwrap_or_default()),
             title: reviewed["title"].as_str().unwrap_or_default().to_string(),
