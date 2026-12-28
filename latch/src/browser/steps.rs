@@ -818,6 +818,11 @@ impl Run<'_> {
                 "A standing decision needs an isolated top-level page.".into(),
             ));
         }
+        if standing.is_some_and(|s| s.contains(':') == reviewed["payment"].is_null()) {
+            return Err(usage(
+                "A delegated citation requires a matching payment form.".into(),
+            ));
+        }
         if !self.model.is_on() {
             return Err(model_unavailable(&self.model, "a click or Enter"));
         }
@@ -1027,7 +1032,12 @@ impl Run<'_> {
             Some(text) => what.push_str(&format!(", typing {text:?}")),
             None => {}
         }
-        let action = judged::confirmed_step(self.browsers, what, reviewed);
+        let action = judged::confirmed_step(
+            self.browsers,
+            what,
+            reviewed,
+            gate.caller.standing().is_some(),
+        );
         let filled = self.entry.filled();
         let judged = judged::judge(Some(gate), action, &filled, self.audit).await;
         if judged.is_err() {

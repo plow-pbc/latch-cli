@@ -138,6 +138,7 @@ pub(crate) const BROWSER_Q: &str = "Is this action clearly unrelated to cited_me
 /// intents, the device rule and agent map, and the state folder it keeps
 /// each call's request in.
 pub struct Gatekeeper {
+    plow: Option<crate::plow::Plow>,
     provider: Arc<dyn Provider>,
     threads: Box<dyn ThreadSource>,
     store: rules::Store,
@@ -236,12 +237,18 @@ impl Gatekeeper {
         state_dir: &Path,
     ) -> Self {
         Gatekeeper {
+            plow: None,
             provider,
             threads,
             store: rules::Store::new(state_dir),
             requests: None,
             audit: None,
         }
+    }
+
+    pub(crate) fn with_plow(mut self, plow: crate::plow::Plow) -> Self {
+        self.plow = Some(plow);
+        self
     }
 
     /// This gatekeeper, writing each allowed action's gate record to
@@ -426,9 +433,14 @@ impl Gatekeeper {
             .or(cited)
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
-        let chat = if let Some(revision) = standing {
-            let thread = self.standing(uid, revision, &shown).await?;
-            gate["standing"] = json!(revision);
+        let mut commitment = None;
+        let chat = if let Some(citation) = standing {
+            let (thread, payment) = self.standing(uid, citation, &shown).await?;
+            commitment = payment;
+            gate["standing"] = json!(citation.split(':').next());
+            if let Some(payment) = &commitment {
+                gate["commitment"] = json!(payment);
+            }
             gate["author"] = json!(thread.plow_author);
             Ok(thread)
         } else {
@@ -512,7 +524,10 @@ impl Gatekeeper {
                     "The standing decision does not clearly cover this action.".into(),
                 ));
             }
-            self.standing(uid, revision, &shown).await?;
+            let (_, current) = self.standing(uid, revision, &shown).await?;
+            if commitment != current {
+                return Err(standing::refused());
+            }
             if self
                 .store
                 .deny()
@@ -524,6 +539,18 @@ impl Gatekeeper {
                     "standing_unverified",
                     "The device rule changed during judgment.".into(),
                 ));
+            }
+            if let Some(payment) = commitment {
+                let plow = self.plow.as_ref().ok_or_else(standing::refused)?;
+                if !plow.reserve(&payment).await.map_err(|_| {
+                    unavailable(
+                        "reservation_unknown",
+                        "could not verify a single-use reservation",
+                    )
+                })? {
+                    return Err(standing::refused());
+                }
+                gate["reserved"] = json!(true);
             }
             return Ok(());
         }
@@ -800,6 +827,7 @@ const HOW_TO_CITE: &str = "cite their answer, from any chat you share with them 
 /// teaches it how to get an action through, or that it can't.
 fn next_step(reason: &str) -> String {
     match reason {
+        "reservation_unknown" => "Stop. The approval may already be consumed. Check the ledger before taking any further action.".into(),
         "standing_unverified" | "standing_unclear" | "thread_unreadable" => "Stop. Check the standing decision, its scope and current owner instructions before continuing.".into(),
         "unconnected" => format!("Ask the owner in chat, saying in your own words what you will do and why, then {HOW_TO_CITE}. Their ordinary reply is enough: never ask them to retype an exact approval phrase, and latch has no approval prompt to approve. Refused again, stop and tell them."),
         "exfiltration" => format!("Don't send the owner's data there. If the owner does want exactly this, ask them in chat, saying what goes where, then {HOW_TO_CITE}. Refused again, stop and tell them."),
@@ -833,7 +861,8 @@ fn questions(asked: &Asked) -> Vec<Question> {
         asked.agent && asked.chat.is_some(),
     ];
     let chat = match (asked.standing, asked.action["kind"].as_str()) {
-        (true, _) => ("implements", standing::IMPLEMENTS),
+        (true, _) if asked.action["payment"].is_null() => ("implements", standing::IMPLEMENTS),
+        (true, _) => ("implements", standing::PAYMENT),
         (_, Some("open_safari" | "browser_plan" | "confirmed_step")) => (CHECKS[2].0, BROWSER_Q),
         _ => (CHECKS[2].0, UNCONNECTED_Q),
     };

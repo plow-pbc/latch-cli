@@ -536,6 +536,7 @@ async fn run_host(
         }),
         &state.path,
     )
+    .with_plow(plow.clone())
     .keeping_requests(&state.path)
     .recording(audit.clone());
     let home = std::env::home_dir().unwrap_or_default();

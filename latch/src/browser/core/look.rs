@@ -250,6 +250,12 @@ impl<D: Driver> Core<D> {
             reviewed["witness"] = witness;
         }
         if fields {
+            if !enter
+                && reviewed["isolated_top"] == true
+                && let Some(payment) = payment_form(&read["sent"], &page["url"])
+            {
+                reviewed["payment"] = payment;
+            }
             reviewed["values"] = json!(value_lines(&read["submitted"]));
             reviewed["values_print"] =
                 json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
@@ -644,6 +650,41 @@ fn value_lines(submitted: &Value) -> Vec<String> {
     lines
 }
 
+/// The reviewed payment endpoint accepts a native POST to itself with
+/// exactly these controls. Labels, nearby text and hidden values cannot
+/// substitute for the submitted fields. The guard binds the entire form.
+fn payment_form(sent: &Value, page: &Value) -> Option<Value> {
+    let url = page.as_str()?;
+    if sent["form"].is_null()
+        || sent["by"] != 4
+        || sent["to"]
+            != json!([
+                null, null, null, "post", null, null, null, null, null, null, url, url
+            ])
+    {
+        return None;
+    }
+    let [payee, purpose, cents, count, button] = sent["state"].as_array()?.as_slice() else {
+        return None;
+    };
+    if *button != json!(["", "submit", false, null, ["", null]]) {
+        return None;
+    }
+    let text = |field: &Value, name: &str| {
+        let value = field[4][0].as_str()?;
+        (*field == json!([name, "text", false, null, [value, null]])).then(|| value.to_owned())
+    };
+    let number = |field: &Value, name: &str| {
+        let raw = text(field, name)?;
+        let n = raw.parse::<u64>().ok()?;
+        (n.to_string() == raw).then_some(n)
+    };
+    Some(
+        json!({"payee":text(payee,"payee")?, "purpose":text(purpose,"purpose")?,
+        "usd_cents":number(cents,"usd_cents")?, "payments":number(count,"payments")?}),
+    )
+}
+
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
 /// the URL, the document, the element (its identity and state), what it
 /// acts on and what the engine itself shows there (`witness`, whose text
@@ -656,7 +697,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
     let mut element = reviewed["element"].clone();
     let row = element.as_object_mut().and_then(|e| e.remove("row"));
     let context = if form {
-        json!([reviewed["values_print"]])
+        json!([reviewed["values_print"], reviewed["payment"]])
     } else {
         json!([
             row,
@@ -697,6 +738,39 @@ fn at(url: &url::Url, condition: &Condition) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chief_payment_uses_the_exact_post_not_the_button_label() {
+        let url = json!("https://payments.example/review");
+        let form = json!({"form":12,"by":4,"to":[null,null,null,"post",null,null,null,null,null,null,url,url],
+            "state":[["payee","text",false,null,["vendor-12",null]],["purpose","text",false,null,["repair",null]],
+            ["usd_cents","text",false,null,["8000",null]],["payments","text",false,null,["1",null]],
+            ["","submit",false,null,["",null]]]});
+        assert_eq!(
+            payment_form(&form, &url).unwrap(),
+            json!({"payee":"vendor-12","purpose":"repair","usd_cents":8000,"payments":1})
+        );
+        for (path, value) in [
+            ("/to/6", json!("https://other.example/")),
+            ("/by", json!(1)),
+            ("/state/0/2", json!(true)),
+            ("/state/2/4/0", json!("8e3")),
+            ("/state/1/4", json!("(hidden)")),
+        ] {
+            let mut bad = form.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(payment_form(&bad, &url).is_none());
+        }
+        let mut extra = form;
+        extra["state"].as_array_mut().unwrap().push(json!([
+            "extra",
+            "hidden",
+            false,
+            null,
+            ["tip", null]
+        ]));
+        assert!(payment_form(&extra, &url).is_none());
+    }
 
     #[test]
     fn names_match_whole_never_in_part() {

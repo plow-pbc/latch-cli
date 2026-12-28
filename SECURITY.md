@@ -92,8 +92,22 @@ a clear affirmative judgment allows the action. The page and submitted
 fields are evidence, never authority. A standing citation covers one
 confirmed click at a time. It cannot start Safari or run a script.
 
-This path excludes payments. The audit records the revision, author,
-message reference and judgment, never the decision text.
+For delegated payments, include a `delegation` object with the configured
+`chief` uid, mapped Swarm `sender`, allowed `purposes` array and
+`limit_usd_cents`. The owner message must be on the chief's Plow line.
+The chief sends `latch pay AGENT_UID REVISION JSON` in a shared Swarm room.
+JSON contains a `payee` and `purpose` string and positive integers
+`usd_cents` and `payments`. The full schedule may cost at most the lower
+of the reviewed limit and $500. Larger commitments need direct owner authority.
+
+Only pin a trusted payment endpoint whose entire contract is these four
+text fields in that order and an unnamed submit button posting to the same
+page. The host checks the native controls, not what a script or remote
+service ultimately does with them. It refuses unsupported forms. The host
+reserves the full schedule with Plow before dispatch. Even a crash, a stale
+page or a lost response can leave it consumed. Reconcile before requesting
+another approval. The audit records the revision, author, message reference,
+judgment and reservation digest and total, never the approval text.
 
 ## Known limits
 
