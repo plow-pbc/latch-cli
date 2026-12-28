@@ -301,6 +301,9 @@ pub enum Command {
     /// unless a host runs on the state folder; the installer runs it
     #[command(hide = true)]
     PruneHelpers,
+    /// Internal: preserve Safari use when replacing a pre-opt-in app
+    #[command(hide = true)]
+    MigrateSafari,
     /// Internal: prints the state folder's path alone, reading and making
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]

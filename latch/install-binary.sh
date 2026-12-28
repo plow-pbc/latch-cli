@@ -389,6 +389,16 @@ case "$host" in
     ;;
 esac
 
+# Only migrate from a verified pre-switch app. A missing setting on
+# later builds cannot distinguish a restored backup from a first upgrade.
+if [ -n "$app" ] && [ -z "$client_only$left_running" ] && [ -x "$old" ] && [ -f "$state_dir/host.json" ] &&
+   ! { [ -d "$installed" ] && [ -n "$moving" ]; }; then
+  previous=$(plutil -extract CFBundleVersion raw -o - "${old%/MacOS/*}/Info.plist" 2>/dev/null || true)
+  if [ "$previous" -gt 0 ] 2>/dev/null && [ "$previous" -lt 226 ]; then
+    "$src" --state-dir "$state_dir" migrate-safari
+  fi
+fi
+
 # 1. The binary. Copy next to the target, then rename, so a running latch is
 # never overwritten in place.
 if [ -n "$app" ]; then

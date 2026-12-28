@@ -688,6 +688,7 @@ case "$*" in
   *"status --local") echo '{serve}' ;;
   *" stop") {stop} ;;
   *" prune-helpers") {prune} ;;
+  *" migrate-safari") echo migrate >> "{log}" ;;
   *" may-update") {allowed} ;;
   *"serve -d --again") echo "{version} serve -d --again" >> "{log}"; {start} ;;
   "login-item --again") echo "{version} login-item --again" >> "{log}"; echo '{{"login_item":"enabled"}}' ;;
@@ -875,7 +876,7 @@ class MacAppFolder(unittest.TestCase):
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
                 arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
-                may_update=True):
+                may_update=True, previous=None):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -917,6 +918,10 @@ class MacAppFolder(unittest.TestCase):
         write_app(setup / "Plow.app", new)
         if own:
             write_app(home / "Applications/Plow.app", new if own == "0.1.0 (2)" else fake_latch(own, log))
+        if previous:
+            (state / "host.json").write_text('{"allow_local_browsing":true}')
+            info = home / "Applications/Plow.app/Contents/Info.plist"
+            info.write_bytes(plistlib.dumps({**plistlib.loads(info.read_bytes()), "CFBundleVersion": previous}))
         (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         if cut_short:
             (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
@@ -978,6 +983,12 @@ class MacAppFolder(unittest.TestCase):
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
+
+    def test_only_pre_switch_apps_migrate_safari(self):
+        for build in (223, 225, 226, 232):
+            result, calls, *_ = self.install(own="0.1.0 (1)", previous=build)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual("migrate" in calls, build < 226)
 
     def assert_installed_in(self, folder, home, result):
         self.assertEqual(result.returncode, 0, result.stderr)

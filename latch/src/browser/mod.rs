@@ -55,7 +55,7 @@ pub mod runtime;
 #[cfg(target_os = "macos")]
 pub mod safari;
 pub mod session;
-mod setup;
+pub(crate) mod setup;
 mod shown;
 mod steps;
 pub mod suggest;

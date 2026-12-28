@@ -1093,70 +1093,27 @@ async fn off_web(settings: &Value, url: &str, engine: Option<&str>) -> Result<()
         .expect("the address check does not panic")
 }
 
-/// Only the same agent's successful opens before the sign-in switch count.
-/// The first build with the switch did not audit setup, so use the time
-/// the switch landed as a conservative upper bound on older evidence.
-fn prior_safari(state: &Path, uid: &str) -> Result<bool, Failure> {
-    let switch = "2026-12-26T17:24:20Z".parse::<jiff::Timestamp>().unwrap();
-    let mut prior = false;
-    for record in crate::audit::read_all(&state.join(crate::audit::FILE))? {
-        if record.op != "browser"
-            || record.args["engine"] != "safari"
-            || record.decision != "allow"
-            || record.outcome != "ok"
-        {
-            continue;
-        }
-        if record.args["command"] == "setup" && record.args["agent_sign_ins"].is_boolean() {
-            return Ok(false);
-        }
-        prior |= record.args["command"] == "open"
-            && record.agent.as_deref() == Some(uid)
-            && record
-                .time
-                .parse::<jiff::Timestamp>()
-                .is_ok_and(|time| time < switch);
+fn safari_access(settings: &Value, caller: Caller<'_>, auto: bool) -> Result<(), Failure> {
+    if caller.device || settings["agent_safari"] == true {
+        return Ok(());
     }
-    Ok(prior)
-}
-
-/// Serialize session admission with the owner's setup command.
-async fn safari_access(
-    state: &Path,
-    caller: Caller<'_>,
-    auto: bool,
-) -> Result<Option<std::fs::File>, Failure> {
-    if caller.device {
-        return Ok(None);
+    if !auto
+        && settings.get("agent_safari").is_none()
+        && let Some(crate::gate::Caller::Agent { uid, .. }) = caller.gate.map(|gate| gate.caller)
+        && super::egress::local(settings, Some("safari"))?
+        && settings["prior_safari_agents"]
+            .as_array()
+            .is_some_and(|ids| ids.iter().any(|id| id == uid))
+    {
+        return Ok(());
     }
-    let state = state.to_owned();
-    let uid = caller.gate.and_then(|gate| match gate.caller {
-        crate::gate::Caller::Agent { uid, .. } => Some(uid.to_owned()),
-        _ => None,
-    });
-    tokio::task::spawn_blocking(move || {
-        let lock = crate::state::lock_private(&state.join("host.lock"))
-            .map_err(|err| Failure::new(code::state_io, err.to_string()))?;
-        let settings = super::egress::host_settings(&state)?;
-        if settings["agent_safari"] == true {
-            return Ok(Some(lock));
-        }
-        if !auto
-            && settings.get("agent_safari").is_none()
-            && let Some(uid) = uid
-            && super::egress::local(&settings, Some("safari"))?
-            && prior_safari(&state, &uid)?
-        {
-            return Ok(Some(lock));
-        }
-        let setup = "latch browser setup --engine safari --agent-sign-ins on";
-        Err(Failure::new(
-            code::not_enabled,
-            format!("Agent Safari is off. The owner can enable it with {setup}"),
-        ))
-    })
-    .await
-    .expect("the Safari access check does not panic")
+    let setup = "latch browser setup --engine safari --agent-sign-ins on";
+    Err(Failure::new(
+        code::not_enabled,
+        format!(
+            "This agent can’t use Safari. The owner can enable it for all trusted agents with {setup}"
+        ),
+    ))
 }
 
 /// Choose a browser before loading the first page. End the session if the page fails.
@@ -1218,10 +1175,19 @@ async fn open(
         // Record the gate even when no default engine is installed.
         let _admission;
         if let Ok("safari") = engine {
-            drop(safari_access(&browsers.state_dir, caller, auto).await?);
+            safari_access(&settings, caller, auto)?;
             let action = judged::safari(browsers, url, true);
             judged::judge(caller.gate, action, &[], check).await?;
-            _admission = safari_access(&browsers.state_dir, caller, auto).await?;
+            if !caller.device {
+                let state = browsers.state_dir.clone();
+                let (lock, current) = tokio::task::spawn_blocking(move || {
+                    super::egress::locked_host_settings(&state)
+                })
+                .await
+                .expect("reading settings does not panic")?;
+                _admission = lock;
+                safari_access(&current, caller, auto)?;
+            }
         } else if let Some(url) = url {
             judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
         }

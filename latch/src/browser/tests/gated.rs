@@ -1836,10 +1836,14 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
 fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
     let settings = json!({"browser_engine":"safari","allow_local_browsing":true});
     fs::write(state.join("host.json"), settings.to_string()).unwrap();
+    access(state, true);
+    safari_worker_host(state, judge)
+}
+
+fn safari_worker_host(state: &Path, judge: &Arc<Judge>) -> Host {
     let mut host = Host::start(state, "http://127.0.0.1", judge);
     host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
     host.browsers.screen = Some(true);
-    access(state, true);
     host
 }
 
@@ -1853,40 +1857,27 @@ async fn safari_upgrade_keeps_the_agents_previous_access() {
     use crate::audit::{self, AuditLog};
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path();
-    fs::write(
-        state.join("host.json"),
-        r#"{"allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
-    let path = state.join(audit::FILE);
-    let mut log = AuditLog::open(path).unwrap();
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    let mut log = AuditLog::open(state.join(audit::FILE)).unwrap();
     let mut opened = audit::record(CALLER, Some(AGENT.into()), "browser", "allow", "ok");
     opened.args = json!({"command":"open","engine":"safari"});
     let mut denied = opened.clone();
-    denied.time = "2026-12-20T12:00:00Z".into();
     denied.agent = Some("other".into());
-    log.append(denied.clone()).unwrap();
-    denied.agent = Some(AGENT.into());
     denied.decision = "deny".into();
     denied.outcome = "not_enabled".into();
     log.append(denied).unwrap();
-    log.append(opened.clone()).unwrap();
-    let judge = Judge::new(|_| COVERED);
-    let mut host = Host::start(state, "http://127.0.0.1", &judge);
-    host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
-    host.browsers.screen = Some(true);
-    let open = || host.agent("open", "safari", json!({}), None);
-    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
-    opened.time = "2026-12-20T12:00:00Z".into();
     log.append(opened).unwrap();
     drop(log);
-
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_worker_host(state, &judge);
+    let open = || host.agent("open", "safari", json!({}), None);
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    crate::browser::setup::migrate_safari(state).unwrap();
+    let migrated = crate::browser::egress::host_settings(state).unwrap();
+    assert_eq!(migrated["prior_safari_agents"], json!([AGENT]));
     let page = open().await.0.unwrap();
     host.look("close", page["session"].as_str().unwrap(), json!({}))
         .await;
-    fs::write(state.join("host.json"), r#"{"allow_local_browsing":false}"#).unwrap();
-    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
-    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
     let path = state.to_owned();
     judge.answer(move |_| {
         access(&path, false);
