@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
 
-use crate::browser::shown::{Filled, mask_filled, mask_lines};
+use crate::browser::shown::{Filled, mask_filled, masked};
 
 /// One question in a call. Several go in one call; each is answered on
 /// its own, so each states everything it assumes.
@@ -223,9 +223,8 @@ impl Model {
         for question in &mut questions {
             mask_filled(&mut question.instructions, &filled);
             if let Kind::Choose(options) = &mut question.kind {
-                let texts: Vec<String> = options.iter().map(|(_, text)| text.clone()).collect();
-                for ((_, text), shown) in options.iter_mut().zip(mask_lines(&texts, &filled)) {
-                    *text = shown;
+                for (_, text) in options {
+                    *text = masked(text, &filled);
                 }
             }
         }

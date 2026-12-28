@@ -68,6 +68,8 @@ const MAX_OFFERS: usize = 250;
 /// take up to 8 actions, and most are steps on the way (typing before
 /// Enter, opening a menu), whose check is not meant to hold yet.
 const AFTER_ACTION: Duration = Duration::from_secs(2);
+/// The most lines a pass marks as new since its step began.
+const NEW_LINES: usize = 20;
 
 /// What every instruction step of a plan sees of the plan.
 pub(super) struct Context {
@@ -264,6 +266,7 @@ impl Run<'_> {
                 .enumerate()
                 .filter(|(k, line)| fresh.get(*k) == Some(&true) || !began.contains(*line))
                 .map(|(_, line)| line.clone())
+                .take(NEW_LINES)
                 .collect();
             if let Some(was) = before.take() {
                 unchanged = if was == state { unchanged + 1 } else { 0 };

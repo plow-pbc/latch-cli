@@ -342,7 +342,7 @@ impl<D: Driver> Core<D> {
             .map(|r| (r.frame.clone(), r.index))
             .collect();
         let main = self.main_frame()?;
-        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
+        let (frame_lines, away) = self.embedded()?;
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
@@ -352,7 +352,7 @@ impl<D: Driver> Core<D> {
                     .ok()
                     .and_then(|found| found.as_array().cloned())
                     .unwrap_or_default();
-                if frame.parent.is_some() && self.never_shows(frame, &scrolled) {
+                if away.contains(&frame.id) {
                     found.iter_mut().for_each(|e| e["hidden"] = json!(true));
                 }
                 extras.insert(frame.id.clone(), found);
@@ -372,7 +372,7 @@ impl<D: Driver> Core<D> {
             &format!("__latch.screenView({PAGE_LINES}, {}, {begin})", json!(step)),
         )?;
         let mut on_screen = strings(&screen["lines"]);
-        on_screen.extend(self.frame_lines()?);
+        on_screen.extend(frame_lines);
         on_screen.truncate(VIEW_LINES);
         let mut seen: HashSet<String> = on_screen.iter().cloned().collect();
         let mut lines = Vec::new();
@@ -409,45 +409,42 @@ impl<D: Driver> Core<D> {
         Ok(Value::Object(result))
     }
 
-    /// Whether no scroll brings `frame` on screen: it has no size, or ends
-    /// above or left of where the page starts, as an invisible CAPTCHA's
-    /// does. Its controls read the same as those of one that shows.
-    fn never_shows(&mut self, frame: &Frame, scrolled: &Value) -> bool {
-        let (Ok(size), Ok((x, y))) = (
-            // Camoufox gives a frame the window's `innerWidth`.
-            self.driver
-                .run(frame, "[visualViewport.width, visualViewport.height]"),
-            self.driver.frame_offset(frame),
-        ) else {
-            return true;
-        };
-        [(0, x), (1, y)].into_iter().any(|(axis, at)| {
-            let long = size[axis].as_f64().unwrap_or(0.0);
-            long <= 0.0 || at + long + scrolled[axis].as_f64().unwrap_or(0.0) <= 0.0
-        })
-    }
-
-    /// The title and lines on screen of each frame embedded in the page that
-    /// shows: where the middle of its viewport is on screen, the pages around
-    /// it draw nothing over it (a payment form loads frames it never shows).
-    fn frame_lines(&mut self) -> Result<Vec<String>, Failure> {
+    /// The page's embedded frames: the title and lines on screen of each that
+    /// shows (the middle of its viewport is on screen, and the pages around
+    /// it draw nothing over it), and the ids of those no scroll brings up,
+    /// with no size or ending above or left of where the page starts. A
+    /// page's invisible CAPTCHAs are such, and their controls read the same
+    /// as those of the one that shows.
+    fn embedded(&mut self) -> Result<(Vec<String>, HashSet<String>), Failure> {
+        // Camoufox gives a frame the window's `innerWidth`.
         let read = format!(
-            "[visualViewport.width / 2, visualViewport.height / 2, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
+            "[visualViewport.width, visualViewport.height, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
         );
-        let mut lines = Vec::new();
+        let main = self.main_frame()?;
+        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
+        let (mut lines, mut away) = (Vec::new(), HashSet::new());
         for frame in self.driver.frames()?.iter().skip(1) {
-            if let Ok(found) = self.driver.run(frame, &read)
-                && let (Some(x), Some(y)) = (found[0].as_f64(), found[1].as_f64())
-                && x > 0.0
-                && y > 0.0
-                && let Ok((dx, dy)) = self.driver.frame_offset(frame)
-                && let Ok(true) = self.driver.reaches(frame, x + dx, y + dy)
+            let (Ok(found), Ok((x, y))) = (
+                self.driver.run(frame, &read),
+                self.driver.frame_offset(frame),
+            ) else {
+                away.insert(frame.id.clone());
+                continue;
+            };
+            let number = |of: &Value, axis: usize| of[axis].as_f64().unwrap_or(0.0);
+            let (wide, high) = (number(&found, 0), number(&found, 1));
+            if wide <= 0.0
+                || high <= 0.0
+                || x + wide + number(&scrolled, 0) <= 0.0
+                || y + high + number(&scrolled, 1) <= 0.0
             {
+                away.insert(frame.id.clone());
+            } else if let Ok(true) = self.driver.reaches(frame, x + wide / 2.0, y + high / 2.0) {
                 lines.extend(strings(&found[2]).iter().map(|line| clip(line, LINE_CHARS)));
             }
         }
         lines.retain(|line| !line.is_empty());
-        Ok(lines)
+        Ok((lines, away))
     }
 
     pub(super) fn wait(

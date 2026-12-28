@@ -15,11 +15,7 @@
 
 use serde_json::{Value, json};
 
-use super::shown::mask_lines;
 use crate::model::{Answer, Kind, Model, Question, REQUEST_BUDGET, request_size};
-
-/// The most lines a pass marks as new since its step began.
-const NEW_LINES: usize = 20;
 
 /// A sentence counts as met at this yes or above, with an evidence line
 /// chosen while "none" stays below `NONE_P`.
@@ -583,20 +579,7 @@ impl Model {
     /// and a target for each kind of operation offered. Each question is
     /// answered on its own, so each states the operation it assumes.
     pub async fn decide(&mut self, pass: &Pass) -> Result<Decision, String> {
-        // Whole groups, before a line is cut, tagged or offered by itself: a
-        // card's number may be broken over two.
-        let mut pass = pass.clone();
-        let filled = self.filled.lock().expect("masks lock").clone();
-        for lines in [
-            &mut pass.on_screen,
-            &mut pass.lines,
-            &mut pass.fields,
-            &mut pass.new_lines,
-        ] {
-            *lines = mask_lines(lines, &filled);
-        }
-        pass.new_lines.truncate(NEW_LINES);
-        let (pass, trimmed) = fit(&pass, REQUEST_BUDGET).map_err(|size| {
+        let (pass, trimmed) = fit(pass, REQUEST_BUDGET).map_err(|size| {
             format!(
                 "the decision request is too large: {size} bytes even with every element and page line left out, and at most {REQUEST_BUDGET} are sent; nothing was sent"
             )

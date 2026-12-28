@@ -18,9 +18,6 @@ pub const CARD: u8 = 3;
 pub const IDENTITY: u8 = 4;
 pub const SSH_KEY: u8 = 5;
 
-/// The fewest digits in a card's number.
-pub const MIN_CARD_DIGITS: usize = 12;
-
 /// One item's values, in Bitwarden's JSON shape.
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -423,7 +420,7 @@ impl Item {
         {
             if let Some(number) = card.get("number").and_then(Value::as_str)
                 && !number.is_empty()
-                && !(number.len() >= MIN_CARD_DIGITS
+                && !(number.len() >= 12
                     && number.len() <= 19
                     && number.chars().all(|c| c.is_ascii_digit()))
             {

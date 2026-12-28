@@ -557,7 +557,8 @@ latest); each is pinned to its snapshot before anything runs.
 **Instruction steps.** Any other step is a goal in words, such as
 `add the Greek Salad to the cart -> text: Added`; its quoted texts, and
 the plan's facts (`--fact NAME=TEXT`) it names as `{NAME}` outside quotes,
-are the only texts it may type (a `{NAME}` the plan has no fact for is
+are the only texts it may type, a line break in one going into a field of
+one line as a space (a `{NAME}` the plan has no fact for is
 refused before anything runs), and a quoted URL is the only place it may
 `navigate` to. `--item vN` names a
 vault item the plan may fill from, by its id (`latch vault list`): the model may then choose one of

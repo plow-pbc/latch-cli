@@ -1324,7 +1324,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
         move |_| match seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
             0 => choose("fill", Some("Test Visa")),
             1 => choose("click", Some("Pay $")),
-            _ => complete("[screen] Receipt for card •••• 4242", "done"),
+            _ => complete("[screen] Receipt for card ••••", "done"),
         },
     );
     let sent = h
@@ -1365,7 +1365,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     let last = told.states.lock().unwrap().last().unwrap()["page"].clone();
     for line in [
         "Paid with card •••• 4242, code ••••",
-        "Receipt for card •••• 4242\"",
+        "Receipt for card ••••\"",
     ] {
         assert!(last["on_screen"].to_string().contains(line), "{last}");
     }
