@@ -142,6 +142,28 @@ class Suites(unittest.TestCase):
 
 
 class Plans(unittest.TestCase):
+    def test_gatekeeper_rejects_either_saved_remote_before_running_cargo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            for name, text in (("config.json", '{"api_url":"https://api.plow.co"}'),
+                               ("plow-url", "http://localhost.example.org")):
+                path = state / name
+                path.write_text(text)
+                result = subprocess.run([runner.ROOT / "scripts/test_env.py", "cargo", "--version"],
+                                        env=dict(os.environ, LATCH_GATEKEEPER_STATE=folder),
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("loopback", result.stderr)
+                path.unlink()
+
+    def test_no_inherited_login(self):
+        names = ("PLOW_AGENT_TOKEN", "PLOW_API_BASE", "PLOW_API_URL", "PLOW_HOME",
+                 "LATCH_STATE_DIR", "LATCH_BUILD_API_URL", "LATCH_BUILD_STATE_DIR")
+        with mock.patch.dict(os.environ, dict.fromkeys((*names, "PLOW_TOKEN_FILE"), "live")):
+            env = runner.cargo_env("linux")
+        self.assertFalse(set(names).intersection(env))
+        self.assertEqual(env["PLOW_TOKEN_FILE"], "/dev/null/none")
+
     def test_no_suite_is_this_oss_gate(self):
         self.assertEqual(plan()[1], runner.GATE["macos"])
         self.assertEqual(plan(where="container")[1], runner.GATE["container"])
