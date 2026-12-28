@@ -496,23 +496,20 @@ impl Gatekeeper {
         let p = self
             .ask(&asked, now.timestamp(), &clock, action, gate)
             .await?;
-        if standing.is_some() {
-            verdict(p, CLEAR_P)?;
-            if p.implements.is_none_or(|p| p < CLEAR_P) {
-                return Err(denied(
-                    "standing_unclear",
-                    "The standing decision does not clearly cover this action.".into(),
-                ));
-            }
-            return Ok(());
-        }
         // A refusal says when the citation gave no conversation to judge by.
         verdict(p, CLEAR_P).map_err(|mut failure| {
             if let Some(told) = told {
                 failure.details["chat"] = json!(told);
             }
             failure
-        })
+        })?;
+        if standing.is_some() && p.implements.is_none_or(|p| p < CLEAR_P) {
+            return Err(denied(
+                "standing_unclear",
+                "The standing decision does not clearly cover this action.".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// The device rule, if there is one, its revision named in `gate`.
