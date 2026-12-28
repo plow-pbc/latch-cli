@@ -519,13 +519,14 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
         .enumerate()
         .map(|(n, title)| Step {
             title,
-            outcome: outcomes.get(n).and_then(|outcome| {
+            outcome: spent(audit).or_else(|| {
+                let outcome = outcomes.get(n)?;
                 if outcome["outcome"] == "stopped"
                     && let Some(warning) = dispatch_warning(audit, outcome["step"].as_u64())
                 {
                     return Some(Outcome::new(State::Stopped, Some(warning)));
                 }
-                step_outcome(outcome, audit)
+                step_outcome(outcome)
             }),
         })
         .collect()
@@ -555,13 +556,13 @@ fn step_words(step: &Value) -> String {
     words.join(" ")
 }
 
-pub(super) fn step_outcome(outcome: &Value, audit: &Value) -> Option<Outcome> {
+pub(super) fn step_outcome(outcome: &Value) -> Option<Outcome> {
     match outcome["outcome"].as_str()? {
         "not_run" => None,
         "stopped" => {
             let code = outcome["code"].as_str().unwrap_or_default();
             Some(
-                refusal(code, &Value::Null, audit)
+                refusal(code, &Value::Null)
                     .unwrap_or_else(|| Outcome::new(State::Stopped, Some(stop_words(code)))),
             )
         }
@@ -629,8 +630,27 @@ fn dispatch_warning(audit: &Value, step: Option<u64>) -> Option<String> {
     }
 }
 
+/// What to say of a payment's approval when its click is not known to have
+/// been sent. A standing plan has one step, so it and its call say the same.
+fn spent(audit: &Value) -> Option<Outcome> {
+    let last = audit["step_records"].as_array().and_then(|all| all.last());
+    let dispatch = last.and_then(|last| last["dispatch"].as_str());
+    let reserved = &audit["gate"]["reserved"];
+    let (state, text) = match dispatch {
+        _ if *reserved == "unknown" => (State::Refused, "approval may be spent, nothing sent"),
+        _ if *reserved != true => return None,
+        Some("sent") => return None,
+        Some("refused") => (State::Refused, "approval spent, nothing sent"),
+        _ => (State::Stopped, "approval spent, action outcome unknown"),
+    };
+    Some(Outcome::new(state, Some(text.into())))
+}
+
 /// How a call that was not answered went: refused, stopped or failed.
 fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
+    if let Some(spent) = spent(audit) {
+        return spent;
+    }
     // A plan that stopped part way, a refused fill too: where, and how much
     // ran first, as its audit keeps them; the step itself says why.
     if op == "browser"
@@ -640,7 +660,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         let ran = steps
             .iter()
-            .filter_map(|outcome| step_outcome(outcome, &Value::Null))
+            .filter_map(step_outcome)
             .filter(|outcome| outcome.state == State::Done)
             .count();
         let summary = match dispatch_warning(audit, Some(at)) {
@@ -654,7 +674,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         return Outcome::new(State::Stopped, Some(warning));
     }
-    if let Some(refused) = refusal(code, details, audit) {
+    if let Some(refused) = refusal(code, details) {
         return refused;
     }
     if op == "browser" && (STOPS.iter().any(|(stop, _)| *stop == code) || !audit["stop"].is_null())
@@ -666,16 +686,8 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
 
 /// A refusal: the gatekeeper's, or the host owner's standing settings. No
 /// answer from the judge is said apart from a no.
-fn refusal(code: &str, details: &Value, audit: &Value) -> Option<Outcome> {
-    let reserved = &audit["gate"]["reserved"];
-    let last = audit["step_records"].as_array().and_then(|all| all.last());
-    if *reserved == true && last.is_none_or(|last| last["dispatch"] != "refused") {
-        let unknown = "approval spent, action outcome unknown";
-        return Some(Outcome::new(State::Stopped, Some(unknown.into())));
-    }
+fn refusal(code: &str, details: &Value) -> Option<Outcome> {
     let why = match code {
-        _ if *reserved == true => "approval spent, nothing sent",
-        _ if *reserved == "unknown" => "approval may be spent, nothing sent",
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
             Some("exfiltration") => "looked like it sent the owner's data away",

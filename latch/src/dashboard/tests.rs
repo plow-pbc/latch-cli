@@ -966,19 +966,22 @@ fn a_step_and_its_call_agree_that_an_approval_may_be_spent() {
     let maybe = "Refused - approval may be spent, nothing sent";
     let spent = "Refused - approval spent, nothing sent";
     let unknown = "Stopped - approval spent, action outcome unknown";
-    for (code, reserved, dispatch, expected) in [
-        ("gatekeeper_denied", json!("unknown"), "refused", maybe),
-        ("gatekeeper_unavailable", json!(true), "refused", spent),
-        ("deadline", json!(true), "refused", spent),
-        ("engine_error", json!(true), "", unknown),
+    let stopped = json!([{"step": 1, "outcome": "stopped", "code": "deadline"}]);
+    let refused = json!([{"step": 1, "dispatch": "refused"}]);
+    let lost = json!([{"step": 1, "dispatch": "unknown"}]);
+    for (reserved, records, outcomes, expected) in [
+        (json!("unknown"), &refused, &stopped, maybe),
+        (json!(true), &refused, &stopped, spent),
+        (json!(true), &lost, &stopped, unknown),
+        // The journal failed after the click.
+        (json!(true), &Value::Null, &Value::Null, unknown),
     ] {
         let dashboard = Dashboard::new("host");
-        let plan = json!({"command": "do", "session": "s",
-            "plan": {"steps": [{"literal": {"op": "click", "ref": "e7"}}]}});
-        let audit = json!({"command": "do", "session": "x", "gate": {"reserved": reserved}, "step_records": [{"dispatch": dispatch}],
-            "step_outcomes": [{"step": 1, "outcome": "stopped", "code": code}]});
-        let unknown = denied(code, "unknown", Value::Null);
-        run(&dashboard, agent(), "browser", plan, audit, unknown, None);
+        let plan = json!({"command": "do", "session": "s", "confirm": "c1", "plan": {"steps": []}});
+        let audit = json!({"command": "do", "session": "x", "gate": {"reserved": reserved},
+            "step_records": records, "step_outcomes": outcomes});
+        let failure = denied("deadline", "late", Value::Null);
+        run(&dashboard, agent(), "browser", plan, audit, failure, None);
         let call = board(&dashboard).tasks[0].calls[0].clone();
         assert_eq!(call.outcome.line(), expected);
         assert_eq!(call.steps[0].outcome.as_ref().unwrap().line(), expected);

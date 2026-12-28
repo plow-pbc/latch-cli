@@ -15,7 +15,7 @@ struct Decision {
     text: String,
 }
 
-pub(super) fn refused() -> Failure {
+fn refused() -> Failure {
     unverified("No verified standing decision covers this action.")
 }
 

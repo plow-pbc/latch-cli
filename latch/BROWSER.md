@@ -637,7 +637,8 @@ deadline; nothing is replayed or retried. Exit 0 is `reached` or
 `step_not_allowed`.
 
 **Confirmations.** A standing decision always pauses without a preliminary risk
-request. Repeat its original `--intent` with `do --confirm C` alone. It requires an
+request. Repeat its original `--intent` with `do --confirm C` alone. Its message must
+be among its chat's newest 1,000, read in one answer. It requires an
 enabled native button on an isolated top-level page. Any associated form must submit
 to the same origin. Hidden submitted values or clipped terms stop preparation.
 Changed displayed terms, including choice labels, invalidate confirmation.

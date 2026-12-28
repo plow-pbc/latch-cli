@@ -790,11 +790,23 @@ async fn standing_requires_the_reviewed_owner_message_and_scope() {
             "standing_unverified"
         );
     }
-    plow.world
-        .lock()
-        .unwrap()
-        .messages
-        .insert(DM.into(), vec![source]);
+    // One answer must hold the message and all after it.
+    let dana = |n| message(DM, &format!("msg_{n}"), member("Dana", false), "ok", 1);
+    let mut long: Vec<Value> = (0..1000).map(dana).collect();
+    long.push(source.clone());
+    let dm = |messages| {
+        plow.world
+            .lock()
+            .unwrap()
+            .messages
+            .insert(DM.into(), messages)
+    };
+    dm(long);
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action.clone()).await),
+        "thread_unreadable"
+    );
+    dm(vec![source]);
     let mut other = action.clone();
     other["page"]["url"] = json!("https://hosting.example/listing/43");
     assert_eq!(
