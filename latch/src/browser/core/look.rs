@@ -195,7 +195,12 @@ impl<D: Driver> Core<D> {
                 .tabs()?
                 .into_iter()
                 .find(|t| t.active && t.tab == tab)
-                .ok_or_else(super::stale)?;
+                .ok_or_else(|| {
+                    Failure::new(
+                        code::stale_snapshot,
+                        "That tab isn’t active. Switch back and observe again.".into(),
+                    )
+                })?;
             pin["page"] = json!(super::audited(&page.url));
         }
         Ok(pin)

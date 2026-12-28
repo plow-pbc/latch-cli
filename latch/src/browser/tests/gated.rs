@@ -419,7 +419,7 @@ async fn an_upload_is_judged_on_the_frame_that_gets_the_file(engine: &str) {
     let result = host.agent("upload", id, args, Some(&file)).await;
     refused(&result, "unconnected");
     assert_eq!(judge.last_action()["destination"], other);
-    assert_eq!(judge.last_action()["page"], "shop.example");
+    assert_eq!(judge.last_action()["page"], "https://shop.example");
     host.look("close", id, json!({})).await;
 }
 

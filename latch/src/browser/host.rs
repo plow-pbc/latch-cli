@@ -1092,11 +1092,7 @@ async fn judged_action(
             site: judged::site(browsers, entry).await?,
             script: args["script"].as_str().unwrap_or_default().into(),
         },
-        "upload" => judged::upload(
-            args,
-            sites::site_of(&browsers.origin_as(args["page"].as_str().unwrap_or_default())),
-            browsers.origin_as(args["destination"].as_str().unwrap_or_default()),
-        ),
+        "upload" => judged::upload(browsers, args),
         "download_get" => {
             judged::download(
                 browsers,

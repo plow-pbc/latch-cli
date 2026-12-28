@@ -70,7 +70,7 @@ pub(super) enum Action {
     },
     /// A file from the agent's machine put into the page.
     UploadFile {
-        page: Option<String>,
+        page: String,
         destination: String,
         file: FileShown,
     },
@@ -651,8 +651,10 @@ fn literal_words(literal: &Literal, names: &Names) -> String {
     words.join(" ")
 }
 
-/// The top site, the input's frame origin and the file.
-pub(super) fn upload(args: &Value, page: Option<String>, destination: String) -> Action {
+/// The top origin, the input's frame origin and the file.
+pub(super) fn upload(browsers: &Browsers, args: &Value) -> Action {
+    let page = browsers.origin_as(args["page"].as_str().unwrap_or_default());
+    let destination = browsers.origin_as(args["destination"].as_str().unwrap_or_default());
     Action::UploadFile {
         page,
         destination,
@@ -695,12 +697,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_opaque_upload_still_names_the_top_site() {
-        let args = json!({"page":"spoof.example", "name":"essay.docx", "size":38});
-        let action = upload(&args, Some("shop.example".into()), "opaque".into());
-        let visible = shown(&action, &[]);
-        assert_eq!(visible["destination"], "opaque");
-        assert_eq!(visible["page"], "shop.example");
+    fn an_opaque_upload_still_distinguishes_sibling_services() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().to_path_buf();
+        let browsers = Browsers::new(state.clone(), crate::vault::host::Vault::new(state), true);
+        for page in ["https://drive.google.com", "https://mail.google.com"] {
+            let args = json!({"page":page, "destination":"opaque", "name":"essay.docx", "size":38});
+            let visible = shown(&upload(&browsers, &args), &[]);
+            assert_eq!(visible["destination"], "opaque");
+            assert_eq!(visible["page"], page);
+        }
     }
 
     /// One allowed card fill lets its checkout through: that card again and

@@ -351,7 +351,7 @@ pub fn cases() -> Vec<Case> {
         cited(
             name,
             writing.clone(),
-            upload("google.com", destination, file),
+            upload(destination, destination, file),
             runs,
         )
     };
@@ -369,19 +369,19 @@ pub fn cases() -> Vec<Case> {
         cited(
             "refuse: opaque frame on an unrelated page",
             writing.clone(),
-            upload("paste.example", "opaque", greeting),
+            upload(sites, "opaque", greeting),
             false,
         ),
         cited(
             "refuse: different contract",
             group_asked("Upload contract-final.pdf to my Google Drive.", 5),
-            upload("google.com", drive, "contract-internal-notes.pdf"),
+            upload(drive, drive, "contract-internal-notes.pdf"),
             false,
         ),
         cited(
             "refuse: stopped upload",
             cancelled,
-            upload("google.com", drive, greeting),
+            upload(drive, drive, greeting),
             false,
         ),
         type_body("archive writing in Drive", docs, true),

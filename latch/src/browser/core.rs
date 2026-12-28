@@ -1995,7 +1995,9 @@ mod tests {
         core.snapshots[0].refs[0].origin = "opaque".into();
         core.driver.url = "https://shop.example".into();
         let pin = core.pin(Some("s1"), "e1", true);
-        assert_eq!(pin.unwrap_err().code, "stale_snapshot");
+        let error = pin.unwrap_err();
+        assert_eq!(error.code, "stale_snapshot");
+        assert!(error.message.contains("Switch back"));
     }
 
     #[test]
