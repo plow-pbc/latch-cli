@@ -1027,14 +1027,7 @@ const ENTRIES: &[Entry] = &[
         examples: &[
             ex(
                 "The items saved for a site",
-                &[
-                    "vault",
-                    "--host",
-                    "mac",
-                    "list",
-                    "--site",
-                    "crateandbarrel.com",
-                ],
+                &["vault", "--host", "mac", "list", "--site", "shop.example"],
             ),
             ex(
                 "The cards",
@@ -1042,7 +1035,7 @@ const ENTRIES: &[Entry] = &[
             ),
             ex(
                 "Items whose title or site has a word",
-                &["vault", "--host", "mac", "list", "--search", "costco"],
+                &["vault", "--host", "mac", "list", "--search", "shop"],
             ),
         ],
     },
