@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+from test_env import isolated
 
 ROOT = Path(__file__).resolve().parents[1]
 LATCH = ROOT / "latch"
@@ -254,7 +255,7 @@ def plan(args):
 
 
 def cargo_env(where):
-    env = dict(os.environ)
+    env = isolated()
     if where == "container":
         env["LATCH_CFT_STATE"] = str(DEV / "linux-cft-state")
         env["CARGO_TARGET_DIR"] = str(target_dir(where))
