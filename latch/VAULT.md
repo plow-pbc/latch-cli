@@ -386,9 +386,10 @@ while a filled value may be in a field, as for a password (below), and
 runs once the page was submitted and its fields are empty: from then on
 it could read a number the page repeats. Latch masks what it filled in
 this session before page text goes to the gatekeeper or the decision model:
-a card's number shows at most its last four digits, a password, code or
-identity secret nothing, and a part of one little: at most five digits in a
-row of a card's number, or the first three characters of a secret cut short.
+a card's number shows at most its last four digits, or five in a row of a
+part of it; another secret nothing, or its first three characters if cut
+short. A secret split over lines or elements, or URL-encoded, shows in full.
+A 1×1 or fully transparent frame counts as shown, so its text goes too.
 
 A card fill presses nothing: the card stays in the page's fields, and the
 agent checks the page and presses Pay itself, an ordinary click with its

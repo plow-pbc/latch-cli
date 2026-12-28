@@ -412,9 +412,10 @@ impl<D: Driver> Core<D> {
     /// The page's embedded frames: the title and lines on screen of each that
     /// shows (the middle of its viewport is on screen, and the pages around
     /// it draw nothing over it), and the ids of those no scroll brings up,
-    /// with no size or ending above or left of where the page starts. A
-    /// page's invisible CAPTCHAs are such, and their controls read the same
-    /// as those of the one that shows.
+    /// with no size or ending above or left of where the page starts (also
+    /// one that a container's or a right-to-left page's scroll would bring
+    /// up). A page's invisible CAPTCHAs are such, and their controls read the
+    /// same as those of the one that shows.
     fn embedded(&mut self) -> Result<(Vec<String>, HashSet<String>), Failure> {
         // Camoufox gives a frame the window's `innerWidth`.
         let read = format!(
