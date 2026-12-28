@@ -653,8 +653,8 @@ fn literal_words(literal: &Literal, names: &Names) -> String {
 
 /// The top origin, the input's frame origin and the file.
 pub(super) fn upload(browsers: &Browsers, args: &Value) -> Action {
-    let page = browsers.origin_as(args["page"].as_str().unwrap_or_default());
-    let destination = browsers.origin_as(args["destination"].as_str().unwrap_or_default());
+    let page = browsers.origin_as(args["page"].as_str().expect("pinned page"));
+    let destination = browsers.origin_as(args["destination"].as_str().expect("pinned destination"));
     Action::UploadFile {
         page,
         destination,
@@ -696,11 +696,18 @@ pub(super) async fn download(
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_opaque_upload_still_distinguishes_sibling_services() {
-        let dir = tempfile::tempdir().unwrap();
+    fn test_browsers() -> (tempfile::TempDir, Browsers) {
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
         let state = dir.path().to_path_buf();
         let browsers = Browsers::new(state.clone(), crate::vault::host::Vault::new(state), true);
+        (dir, browsers)
+    }
+
+    #[test]
+    fn an_opaque_upload_still_distinguishes_sibling_services() {
+        let (_dir, browsers) = test_browsers();
         for page in ["https://drive.google.com", "https://mail.google.com"] {
             let args = json!({"page":page, "destination":"opaque", "name":"essay.docx", "size":38});
             let visible = shown(&upload(&browsers, &args), &[]);
@@ -844,13 +851,7 @@ mod tests {
 
     #[test]
     fn a_plan_shows_each_steps_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().to_path_buf();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
+        let (_dir, browsers) = test_browsers();
         // A plan file's goal names its values; their text is only in
         // `values`.
         let plan: Plan = serde_json::from_value(json!({"steps": [
@@ -979,17 +980,10 @@ mod tests {
     async fn a_kept_vault_fill_holds_no_vault_value() {
         use crate::gate::{Caller, Gatekeeper, fake, rules::Store};
         use crate::vault::item::{Item, LOGIN, Raw};
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
-        std::fs::create_dir_all(&parent).unwrap();
-        let dir = tempfile::tempdir_in(parent).unwrap();
+        let (dir, browsers) = test_browsers();
         let state = dir.path().to_path_buf();
         // The host's audit key, which seals what is kept.
         crate::audit::AuditLog::open(state.join(crate::audit::FILE)).unwrap();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
         let (username, password) = ("morgan@example.com", "made-up-pass-3f81");
         let fields = [
             ("username".into(), username.into()),
