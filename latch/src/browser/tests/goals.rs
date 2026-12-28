@@ -18,7 +18,10 @@ use crate::model::{Answer, Asked, CallMeta, Kind, Provider, Question};
 use crate::vault::item::{CARD, Item, LOGIN, Raw};
 use crate::vault::store::Backend;
 
-conformance!(with_no_model_an_instruction_step_sends_nothing);
+conformance!(
+    with_no_model_an_instruction_step_sends_nothing,
+    instruction_steps_offer_only_what_is_possible_and_stop_in_order,
+);
 
 /// What the stand-in model answers on one pass: the step's status, the
 /// evidence line (an option whose text holds this), the operation, and
@@ -288,14 +291,13 @@ fn sent(answer: &Value) -> usize {
     answer["trail"].as_array().map_or(0, |t| t.len())
 }
 
-#[tokio::test]
-async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
-    let (_dir, state, _area) = test_state("cft");
+async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
     let site = serve_shop();
     let told = Arc::new(Told::default());
     let mut h = Harness::start_with(
         &state,
-        "cft",
+        engine,
         Some(told.clone()),
         vec![(site.clone(), "https://shop.example".into())],
     )
