@@ -574,8 +574,10 @@ line (`model_assessed`). Before its first action a step whose result is
 already a field's value, the address or the title ends `already_held`;
 page text alone, such as a message an earlier step left, never counts. A
 pass stops, in this order, at a code stage or a passkey stage
-(`needs_fields`, before the model is asked; a code to SKILL.md's "Signing in" for the code; a passkey stage goes on when a named item that fits holds a password, so the model
-can take the page's password path, and otherwise says to use a password
+(`needs_fields`, before the model is asked; a code stage's stop points to
+SKILL.md's "Signing in" for the code; a passkey stage goes on when a named
+item that fits holds a password, so the model can take the page's
+password path, and otherwise says to use a password
 or code the page offers, else stop and tell the owner: latch's browsers
 offer no passkey, to the agent or to the owner in a handoff), a check that
 a person is there, such as a CAPTCHA, that the model reads on the page or

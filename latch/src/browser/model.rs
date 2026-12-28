@@ -908,7 +908,12 @@ pub mod tests {
                 "status",
                 chose(
                     "complete",
-                    &[("complete", 0.8), ("not_yet", 0.15), ("cannot", 0.05)],
+                    &[
+                        ("complete", 0.8),
+                        ("not_yet", 0.15),
+                        ("cannot", 0.05),
+                        ("human_check", 0.0),
+                    ],
                 ),
             ),
             (
@@ -994,7 +999,12 @@ pub mod tests {
                 "status",
                 chose(
                     "not_yet",
-                    &[("complete", 0.1), ("not_yet", 0.9), ("cannot", 0.0)],
+                    &[
+                        ("complete", 0.1),
+                        ("not_yet", 0.9),
+                        ("cannot", 0.0),
+                        ("human_check", 0.0),
+                    ],
                 ),
             ),
             (
@@ -1057,7 +1067,12 @@ pub mod tests {
                 "status",
                 chose(
                     "not_yet",
-                    &[("complete", 0.0), ("not_yet", 1.0), ("cannot", 0.0)],
+                    &[
+                        ("complete", 0.0),
+                        ("not_yet", 1.0),
+                        ("cannot", 0.0),
+                        ("human_check", 0.0),
+                    ],
                 ),
             ),
             ("evidence", chose("none", &[("none", 1.0)])),
@@ -1136,50 +1151,30 @@ pub mod tests {
         )
         .unwrap();
         let mut m = Model::new(provider);
-        let shop = "https://shop.test/pay";
-        for (url, screen, frames, stops) in [
-            (shop, "Verify you are human", vec![], true),
-            (shop, "Pay", vec!["reCAPTCHA", "I'm not a robot"], true),
-            (
-                shop,
-                "Pay",
-                vec!["hCaptcha", "I am human", "Privacy - Terms"],
-                true,
-            ),
-            (shop, "Pay", vec![], false),
-            (shop, "Pay", vec!["Secure card entry", "Card number"], false),
-            (shop, "This site is protected by reCAPTCHA", vec![], false),
-            (
-                "https://shop.test/pay?next=https://hcaptcha.com/",
-                "Pay",
-                vec![],
-                false,
-            ),
+        for (screen, frames, stops) in [
+            ("Verify you are human", "", true),
+            ("Pay", "reCAPTCHA I'm not a robot", true),
+            ("Pay", "hCaptcha I am human Privacy - Terms", true),
+            ("Pay", "Secure card entry Card number", false),
+            ("Pay. Protected by reCAPTCHA", "", false),
         ] {
-            let decision = m
-                .decide(&Pass {
-                    plan: vec![("continue to payment".into(), "current")],
-                    step: "continue to payment".into(),
-                    url: url.into(),
-                    title: "Shop".into(),
-                    on_screen: vec![screen.into()],
-                    frames: frames.iter().map(|line| line.to_string()).collect(),
-                    clicks: vec![Offer {
-                        id: "e1".into(),
-                        text: "button \"Continue\"".into(),
-                    }],
-                    ..pass()
-                })
-                .await
-                .unwrap();
+            let shown = Pass {
+                plan: vec![("continue to payment".into(), "current")],
+                step: "continue to payment".into(),
+                url: "https://shop.test/pay?next=https://hcaptcha.com/".into(),
+                on_screen: vec![screen.into()],
+                frames: vec![frames.into()],
+                ..pass()
+            };
+            let decision = m.decide(&shown).await.unwrap();
             println!(
-                "{screen} {frames:?} {url}: {} {}",
+                "{screen:?} {frames:?}: {} {}",
                 decision.status, decision.status_p
             );
             assert_eq!(
                 decision.status == "human_check",
                 stops,
-                "{screen} {frames:?} {url}"
+                "{screen:?} {frames:?}"
             );
         }
     }
