@@ -206,7 +206,8 @@ pub struct Gate<'a> {
 impl Gate<'_> {
     /// Whether `action` may run, in the judge's words for it. An allowed
     /// action the judge was asked about runs only once its gate record is
-    /// in the host's audit log, named in `gate` as `gate_record`.
+    /// in the host's audit log, named in `gate` as `gate_record`. One a
+    /// standing decision covers also needs `settle`, just before it is sent.
     pub async fn judge(&self, action: &impl Serialize) -> Judgment {
         let action = serde_json::value::to_raw_value(action).expect("an action serializes");
         let mut judgment = self.keeper.judge(self.caller, &action).await;
@@ -389,16 +390,7 @@ impl Gatekeeper {
         if class == Class::Free {
             return Ok(());
         }
-        let rule = self.store.deny().map_err(|why| {
-            unavailable(
-                "device_rule_unreadable",
-                &format!("the device rule could not be read: {why}"),
-            )
-        })?;
-        let rule = rule.filter(|text| !text.trim().is_empty());
-        if let Some(text) = &rule {
-            gate["device_rule"] = json!(&rules::revision(text)[..16]);
-        }
+        let rule = self.rule(gate)?;
         let now = jiff::Zoned::now();
         let clock = now.strftime("%a %Y-%m-%d %H:%M %Z").to_string();
         let (uid, cited) = match caller {
@@ -504,25 +496,12 @@ impl Gatekeeper {
         let p = self
             .ask(&asked, now.timestamp(), &clock, action, gate)
             .await?;
-        if let Some(revision) = standing {
+        if standing.is_some() {
             verdict(p, CLEAR_P)?;
             if p.implements.is_none_or(|p| p < CLEAR_P) {
                 return Err(denied(
                     "standing_unclear",
                     "The standing decision does not clearly cover this action.".into(),
-                ));
-            }
-            self.standing(uid, revision, &shown).await?;
-            if self
-                .store
-                .deny()
-                .map_err(|why| unavailable("device_rule_unreadable", &why))?
-                .filter(|text| !text.trim().is_empty())
-                != rule
-            {
-                return Err(denied(
-                    "standing_unverified",
-                    "The device rule changed during judgment.".into(),
                 ));
             }
             return Ok(());
@@ -534,6 +513,21 @@ impl Gatekeeper {
             }
             failure
         })
+    }
+
+    /// The device rule, if there is one, its revision named in `gate`.
+    fn rule(&self, gate: &mut Value) -> Result<Option<String>, Failure> {
+        let rule = self.store.deny().map_err(|why| {
+            unavailable(
+                "device_rule_unreadable",
+                &format!("the device rule could not be read: {why}"),
+            )
+        })?;
+        let rule = rule.filter(|text| !text.trim().is_empty());
+        if let Some(text) = &rule {
+            gate["device_rule"] = json!(&rules::revision(text)[..16]);
+        }
+        Ok(rule)
     }
 
     /// The owner's conversation the agent cites, as the host reads it, or

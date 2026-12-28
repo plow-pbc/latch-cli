@@ -820,7 +820,7 @@ impl Run<'_> {
                     let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
                     self.navigate(n, &url).await
                 }
-                _ => self.dispatch(n, &literal, None, None, None).await,
+                _ => self.dispatch(n, &literal, None, None, None, None).await,
             };
             self.choice = None;
             *acted += 1;

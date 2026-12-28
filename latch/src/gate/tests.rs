@@ -226,9 +226,16 @@ impl Host {
     }
 
     async fn agent(&self, intent: Option<&str>, action: Value) -> Judgment {
-        let action = serde_json::value::to_raw_value(&action).unwrap();
-        let caller = Caller::Agent { uid: AGENT, intent };
-        self.keeper.judge(caller, &action).await
+        let gate = Gate {
+            keeper: &self.keeper,
+            caller: Caller::Agent { uid: AGENT, intent },
+            peer: "agentkey",
+        };
+        let mut judgment = gate.judge(&action).await;
+        if judgment.verdict.is_ok() && gate.caller.standing().is_some() {
+            judgment.verdict = gate.settle(&action, &judgment.gate).await;
+        }
+        judgment
     }
 
     async fn owner(&self, action: Value) -> Judgment {

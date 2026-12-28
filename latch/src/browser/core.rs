@@ -961,8 +961,10 @@ impl<D: Driver> Core<D> {
         match self.driver.run(&frame, "__latch.clickReviewed()") {
             Ok(Value::Bool(true)) => Ok(()),
             Ok(_) => Err(changed()),
-            // The page answered the click with a dialog.
-            Err(failure) if failure.code == "dialog_open" => Ok(()),
+            // It may be this click's, before what it sends, or another tab's.
+            Err(failure) if failure.code == "dialog_open" => {
+                Err(Failure::new(code::outcome_unknown, failure.message))
+            }
             Err(failure) => Err(failure),
         }
     }

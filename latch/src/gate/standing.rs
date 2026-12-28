@@ -44,6 +44,24 @@ impl rules::Store {
     }
 }
 
+impl super::Gate<'_> {
+    /// Refuses `shown` if anything its standing judgment `judged` rests on
+    /// has changed: for the moment it is sent, with nothing left to wait for.
+    pub(crate) async fn settle(&self, shown: &Value, judged: &Value) -> Result<(), Failure> {
+        let (Caller::Agent { uid, .. }, Some(citation)) = (self.caller, self.caller.standing())
+        else {
+            return Err(refused());
+        };
+        let mut now = json!({});
+        self.keeper.standing(uid, citation, shown).await?;
+        self.keeper.rule(&mut now)?;
+        if now["device_rule"] != judged["device_rule"] {
+            return Err(refused());
+        }
+        Ok(())
+    }
+}
+
 impl Gatekeeper {
     pub(super) async fn standing(
         &self,
