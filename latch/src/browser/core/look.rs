@@ -719,7 +719,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
     let mut element = reviewed["element"].clone();
     let row = element.as_object_mut().and_then(|e| e.remove("row"));
     let context = if form {
-        json!([reviewed["values_print"], reviewed["payment"]])
+        json!([reviewed["values_print"]])
     } else {
         json!([
             row,

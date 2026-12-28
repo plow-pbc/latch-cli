@@ -1068,21 +1068,24 @@ impl Run<'_> {
         judged
     }
 
-    /// Sends a standing click, once what it rests on is checked again: with
-    /// the session in hand, so that no wait comes between.
-    async fn click_standing(
-        &mut self,
-        n: usize,
-        gate: Gate<'_>,
-        act: Value,
-    ) -> Result<(Value, Map<String, Value>), Failure> {
-        let mut session = self.entry.idle_session()?;
-        if let Err(failure) = gate.settle(&mut self.audit["gate"]).await {
-            self.audit["gate"]["verdict"] = failure.details["reason"].clone();
-            return Err(failure);
-        }
+    /// Sends an action within the plan's time. A standing click never waits
+    /// for the session, and is sent only once what it rests on is checked
+    /// again with the session in hand, so that no wait comes between.
+    async fn send(&mut self, n: usize, act: Value) -> Result<(Value, Map<String, Value>), Failure> {
+        let standing = self.gate.filter(|gate| gate.caller.standing().is_some());
+        let mut session = match standing {
+            None => self.entry.agent_session().await?,
+            Some(_) => self.entry.idle_session()?,
+        };
         self.in_time(n)?;
-        self.entry.unless_handed_off(())?;
+        if let Some(gate) = standing {
+            if let Err(failure) = gate.settle(&mut self.audit["gate"]).await {
+                self.audit["gate"]["verdict"] = failure.details["reason"].clone();
+                return Err(failure);
+            }
+            self.entry.unless_handed_off(())?;
+            self.in_time(n)?;
+        }
         send(&mut session, act, self.audit).await
     }
 
@@ -1109,12 +1112,7 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let standing = self.gate.filter(|gate| gate.caller.standing().is_some());
-        let reply = match (self.in_time(n), standing) {
-            (Err(late), _) => Err(late),
-            (_, None) => call(self.entry, act, self.audit).await,
-            (_, Some(gate)) => self.click_standing(n, gate, act).await,
-        };
+        let reply = self.send(n, act).await;
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         if let Some(choice) = &self.choice {

@@ -963,18 +963,19 @@ fn a_browser_call_shows_the_judgment_its_own_record_holds() {
 
 #[test]
 fn a_step_and_its_call_agree_that_an_approval_may_be_spent() {
-    let (spent, maybe) = (json!(true), json!("unknown"));
-    for (code, reserved, expected) in [
-        ("gatekeeper_unavailable", &maybe, "approval may be spent"),
-        ("gatekeeper_denied", &maybe, "approval may be spent"),
-        ("gatekeeper_unavailable", &spent, "approval spent"),
-        ("deadline", &spent, "approval spent"),
+    let maybe = "Refused - approval may be spent, nothing sent";
+    let spent = "Refused - approval spent, nothing sent";
+    let unknown = "Stopped - approval spent, action outcome unknown";
+    for (code, reserved, dispatch, expected) in [
+        ("gatekeeper_denied", json!("unknown"), "refused", maybe),
+        ("gatekeeper_unavailable", json!(true), "refused", spent),
+        ("deadline", json!(true), "refused", spent),
+        ("engine_error", json!(true), "", unknown),
     ] {
-        let expected = format!("Refused - {expected}, nothing sent");
         let dashboard = Dashboard::new("host");
         let plan = json!({"command": "do", "session": "s",
             "plan": {"steps": [{"literal": {"op": "click", "ref": "e7"}}]}});
-        let audit = json!({"command": "do", "session": "x", "gate": {"reserved": reserved},
+        let audit = json!({"command": "do", "session": "x", "gate": {"reserved": reserved}, "step_records": [{"dispatch": dispatch}],
             "step_outcomes": [{"step": 1, "outcome": "stopped", "code": code}]});
         let unknown = denied(code, "unknown", Value::Null);
         run(&dashboard, agent(), "browser", plan, audit, unknown, None);

@@ -525,7 +525,7 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
                 {
                     return Some(Outcome::new(State::Stopped, Some(warning)));
                 }
-                step_outcome(outcome, &audit["gate"])
+                step_outcome(outcome, audit)
             }),
         })
         .collect()
@@ -555,13 +555,13 @@ fn step_words(step: &Value) -> String {
     words.join(" ")
 }
 
-pub(super) fn step_outcome(outcome: &Value, gate: &Value) -> Option<Outcome> {
+pub(super) fn step_outcome(outcome: &Value, audit: &Value) -> Option<Outcome> {
     match outcome["outcome"].as_str()? {
         "not_run" => None,
         "stopped" => {
             let code = outcome["code"].as_str().unwrap_or_default();
             Some(
-                refusal(code, &Value::Null, gate)
+                refusal(code, &Value::Null, audit)
                     .unwrap_or_else(|| Outcome::new(State::Stopped, Some(stop_words(code)))),
             )
         }
@@ -654,7 +654,7 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     {
         return Outcome::new(State::Stopped, Some(warning));
     }
-    if let Some(refused) = refusal(code, details, &audit["gate"]) {
+    if let Some(refused) = refusal(code, details, audit) {
         return refused;
     }
     if op == "browser" && (STOPS.iter().any(|(stop, _)| *stop == code) || !audit["stop"].is_null())
@@ -666,10 +666,16 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
 
 /// A refusal: the gatekeeper's, or the host owner's standing settings. No
 /// answer from the judge is said apart from a no.
-fn refusal(code: &str, details: &Value, gate: &Value) -> Option<Outcome> {
+fn refusal(code: &str, details: &Value, audit: &Value) -> Option<Outcome> {
+    let reserved = &audit["gate"]["reserved"];
+    let last = audit["step_records"].as_array().and_then(|all| all.last());
+    if *reserved == true && last.is_none_or(|last| last["dispatch"] != "refused") {
+        let unknown = "approval spent, action outcome unknown";
+        return Some(Outcome::new(State::Stopped, Some(unknown.into())));
+    }
     let why = match code {
-        _ if gate["reserved"] == true => "approval spent, nothing sent",
-        _ if gate["reserved"] == "unknown" => "approval may be spent, nothing sent",
+        _ if *reserved == true => "approval spent, nothing sent",
+        _ if *reserved == "unknown" => "approval may be spent, nothing sent",
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
             Some("exfiltration") => "looked like it sent the owner's data away",

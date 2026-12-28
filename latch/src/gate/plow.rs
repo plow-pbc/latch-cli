@@ -67,7 +67,7 @@ impl ThreadSource for PlowReader {
                 History::Exhausted => Ok(None),
                 History::PageLimit => Err(Unread {
                     reason: "history_incomplete",
-                    why: "the chat could not be read back to the cited message".into(),
+                    why: "the messages from the cited one to the newest can't all be read".into(),
                 }),
             }
         })
