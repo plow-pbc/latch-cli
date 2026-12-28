@@ -115,10 +115,7 @@ pub(super) async fn call(
     call: Value,
     audit: &mut Map<String, Value>,
 ) -> Result<(Value, Map<String, Value>), Failure> {
-    let mut session = match call["guard"]["context"].is_null() {
-        true => entry.agent_session().await?,
-        false => entry.idle_session()?,
-    };
+    let mut session = entry.agent_session().await?;
     send(&mut session, call, audit).await
 }
 
@@ -1073,7 +1070,12 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let reply = call(self.entry, act, self.audit).await;
+        let standing = self.gate.and_then(|gate| gate.caller.standing());
+        let reply = match standing.map(|_| self.entry.idle_session()) {
+            None => call(self.entry, act, self.audit).await,
+            Some(Ok(mut session)) => send(&mut session, act, self.audit).await,
+            Some(Err(busy)) => Err(busy),
+        };
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         if let Some(choice) = &self.choice {

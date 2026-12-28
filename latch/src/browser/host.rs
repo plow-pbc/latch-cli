@@ -292,8 +292,7 @@ impl Entry {
         self.unless_handed_off(self.session.lock().await)
     }
 
-    /// The same for a standing click, whose owner may revoke it while it
-    /// waits: refused while another call has the session.
+    /// The same, never waiting: a standing click could be revoked meanwhile.
     pub(super) fn idle_session(&self) -> Result<tokio::sync::MutexGuard<'_, Session>, Failure> {
         let session = self.session.try_lock().map_err(|_| {
             let why = "another command has this session; nothing was sent. Look at the page again";
