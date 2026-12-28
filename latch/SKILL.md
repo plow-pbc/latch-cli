@@ -150,6 +150,12 @@ value, at most 50 at a time, searches included; `more` says when some are
 left out. While it does, don't say an item is missing: narrow further, or
 list with `--all`.
 
+If a site sent you to another domain to sign in, look for the login under
+the first site too. Before it can fill there, the owner has to add that
+domain to the login's sites. Ask them, naming both domains, to check for
+themselves that the second one takes this same password. "Sign in with
+Google" and the like don't: that is a different account.
+
 If you still need a login, ask once with a phone link. Never ask for a password in chat.
 
 1. `latch vault --host H link --kind login --title TITLE --site SITE
@@ -356,10 +362,9 @@ the one thing to do:
   site (if `error.chat` says `agent_unmapped`, they map you first, as
   above), then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use a saved site or
-  a known site sharing the login. If a saved site's own sign-in link or
-  redirect led to this one, ask the owner to add it to the login's sites.
-  Other permitted pages can only embed the form. A redirect to another
-  allowed domain needs a fresh fill.
+  a known site sharing the login, or ask the owner to add this one as
+  [Signing in](#signing-in) says. Other permitted pages can only embed
+  the form. A redirect to another allowed domain needs a fresh fill.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
 
 Exit 3: the host was unreachable or could not judge; its message says what
