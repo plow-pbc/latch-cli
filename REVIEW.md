@@ -33,7 +33,7 @@ Keep local access, browser and vault behavior, and approval checks here.
 Put cloud decisions in the cloud relay and company procedures in the company wiki.
 An owner’s business rules, workflows and visited sites belong in their private wiki.
 
-### Does this fix more than one problem?
+## Does this fix more than one problem?
 
 Block fixes that special-case a domain, vendor, page or account. Every
 fix must name the general class of failures and solve it. Flag any
