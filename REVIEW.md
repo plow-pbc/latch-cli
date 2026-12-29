@@ -1,5 +1,15 @@
 # Reviewing Latch
 
+## First priority: keep complexity down
+
+We're iterating fast toward product-market fit with few users, so simple code
+comes first. Flag:
+- feature creep and over-engineering: anything the change doesn't need;
+- repeated logic or facts that could have one owner (keep it DRY);
+- new conditionals and special cases where one general path would do;
+- regex or keyword rules that judge meaning: prefer a reusable model decision,
+  even at extra cost or latency.
+
 ## Current thrust
 
 We're pre-PMF. Help people safely give agents access to their computers.
