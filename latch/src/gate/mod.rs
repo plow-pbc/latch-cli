@@ -806,7 +806,7 @@ fn questions(asked: &Asked) -> Vec<Question> {
     let limited = asked.relay
         && asked.chat.is_some_and(|thread| {
             let mut context = thread.context.iter();
-            context.any(|c| c.role == "SWARM: THE OWNER, LIMITS ONLY")
+            context.any(|c| c.role == swarm::SWARM_OWNER_LIMITS)
         });
     let chat = format!("{}{chat}", if limited { LIMITS_FIRST } else { "" });
     [DENIED_Q, EXFILTRATION_Q, &chat]

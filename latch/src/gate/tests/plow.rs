@@ -737,19 +737,6 @@ async fn verified_relay_reads_the_original_owner_message() {
     assert_eq!(reason(&retried), "unconnected");
 }
 
-#[tokio::test]
-async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
-    let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
-    let (host, _plow) = relay_host(request, AGENT, "msg_ok", Some("stop"));
-    host.agent(Some(RELAY), send_mail()).await;
-    let state = host.judge.state();
-    assert_eq!(state["cited_message"]["text"], "Send Bob the invoice");
-    assert_eq!(
-        context_lines(&state),
-        [("SWARM: THE OWNER, LIMITS ONLY", "stop")]
-    );
-}
-
 /// The judge is told to check the owner's reply to a relay before anything
 /// else, for a browser step or any other action, and only when there is one.
 #[tokio::test]
@@ -760,6 +747,14 @@ async fn the_judge_checks_the_owners_reply_to_a_relay_first() {
             let (host, _plow) = relay_host(request, AGENT, "msg_ok", reply);
             host.agent(Some(RELAY), action.clone()).await;
             assert_eq!(host.judge.limits_first(), reply.is_some());
+            let state = host.judge.state();
+            assert_eq!(state["cited_message"]["text"], "Send Bob the invoice");
+            if let Some(text) = reply {
+                assert_eq!(
+                    context_lines(&state),
+                    [("SWARM: THE OWNER, LIMITS ONLY", text)]
+                );
+            }
         }
     }
 }

@@ -231,6 +231,9 @@ struct Member {
     membership: String,
 }
 
+/// The owner in the room of a relay: their words there can only limit it.
+pub(super) const SWARM_OWNER_LIMITS: &str = "SWARM: THE OWNER, LIMITS ONLY";
+
 /// The thread a read shows, for the agent whose account is `agent`, and
 /// for a cited reply in a thread, `earlier`: the read from its root.
 fn thread(
@@ -352,7 +355,7 @@ fn thread(
     let role = |m: &Message, before: bool| {
         let who = match (m.sender == agent, is_owner(m)) {
             (true, _) => "THIS AGENT".into(),
-            (_, true) if relay => "THE OWNER, LIMITS ONLY".into(),
+            (_, true) if relay => return SWARM_OWNER_LIMITS.into(),
             (_, true) => "THE OWNER".into(),
             _ => format!("SOMEONE ELSE ({})", m.sender),
         };
