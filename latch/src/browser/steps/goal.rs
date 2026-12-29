@@ -625,7 +625,7 @@ impl Run<'_> {
                 if let Some(object) = args.as_object_mut() {
                     object.remove("kind");
                 }
-                self.judge_fill(n, &args).await?;
+                self.judge_fill(n, &args, Some(&goal)).await?;
                 self.choice = Some(choice_record(&decision, Some(pick)));
                 let sent = self.fill_now(n, args).await;
                 self.choice = None;

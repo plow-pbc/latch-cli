@@ -465,7 +465,10 @@ each before anything of it reaches the page:
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
   fields and the page's site, never a value. For logins, the judge also
-  sees the session's `open --task` label, if supplied, as agent context.
+  sees the goal being pursued. A literal fill uses the next goal in the
+  plan, and a direct fill uses the last goal reached in the session.
+  Without a goal, latch uses the session's `open --task` label or describes
+  the sign-in using the page title. These are context for the owner's ask.
   The judge is told that agents do not receive vault values, that logins
   fill only on their saved sites and that signing in is a step of a task
   on that site. Code refuses logins elsewhere (`login_site_mismatch`).

@@ -59,7 +59,7 @@ pub(super) enum Action {
         site: Option<String>,
         item: ItemShown,
         fields: Vec<String>,
-        /// The agent's session label, separate from the owner's citation.
+        /// Login context, separate from the owner's citation.
         #[serde(skip_serializing_if = "Option::is_none")]
         task: Option<String>,
         /// What allowing it opens besides: a card's checkout.
@@ -438,12 +438,8 @@ fn in_slots(raw: &crate::vault::item::Raw, fields: &[String]) -> bool {
 }
 
 /// A fill of `args` (its mapping resolved) on `site`.
-pub(super) fn fill(
-    browsers: &Browsers,
-    args: &Value,
-    site: Option<String>,
-    task: Option<&str>,
-) -> Action {
+pub(super) fn fill(browsers: &Browsers, args: &Value, page: Page, task: Option<&str>) -> Action {
+    let site = sites::site_of(&page.url);
     let item = item(browsers, args["item"].as_str().unwrap_or_default());
     let fields = args["fields"]
         .as_array()
@@ -455,7 +451,14 @@ pub(super) fn fill(
     // deny the address it lets through.
     let opens = (item.kind == "card" && site.is_some()).then_some(CHECKOUT_OPENS);
     Action::VaultFill {
-        task: task.filter(|_| item.kind == "login").map(str::to_owned),
+        task: (item.kind == "login").then(|| match task {
+            Some(words) => words.to_owned(),
+            None => match crate::redact::history_text(&page.title).filter(|s| !s.trim().is_empty())
+            {
+                Some(title) => format!("Sign in on page titled {title:?}"),
+                None => "Sign in".to_owned(),
+            },
+        }),
         site,
         item,
         fields,
@@ -998,10 +1001,15 @@ mod tests {
         let added = browsers.vault.with(|store| store.add(item)).unwrap();
         let args =
             json!({"item": added.item, "fields": [["username", ["e1"]], ["password", ["e2"]]]});
-        let task = "Sign in to offer the furniture for free on the local marketplace";
-        let unlabeled = fill(&browsers, &args, Some("shop.example".into()), None);
-        assert!(shown(&unlabeled, &[]).get("task").is_none());
-        let action = fill(&browsers, &args, Some("shop.example".into()), Some(task));
+        let task = "Sign in on page titled \"Neighborhood marketplace\"";
+        let page = Page {
+            url: "https://shop.example/login".into(),
+            title: "Neighborhood marketplace".into(),
+        };
+        let goal = "Offer the furniture for free";
+        let stated = fill(&browsers, &args, page.clone(), Some(goal));
+        assert_eq!(shown(&stated, &[])["task"], goal);
+        let action = fill(&browsers, &args, page, None);
 
         let world = fake::World {
             decide: Some(|_| Some([0.9, 0.08, 0.02])),

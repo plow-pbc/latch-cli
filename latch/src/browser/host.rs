@@ -171,9 +171,9 @@ pub(super) struct Entry {
     pub(super) task: Option<String>,
     /// When the session last had a call, and the site its page was on.
     seen: std::sync::Mutex<(Instant, Option<String>)>,
-    /// One plan request at a time; the session itself is held only for
-    /// each worker call, never while the decision model answers.
-    pub(super) serial: Mutex<()>,
+    /// One plan at a time. Keep the last goal reached for a later direct
+    /// login, separate from the session label shown in listings and audits.
+    pub(super) serial: Mutex<Option<String>>,
     /// The confirmations issued in this session, used or not.
     pub(super) confirmations: std::sync::Mutex<Vec<super::steps::Confirmation>>,
     /// The owner has the session (`handoff`): its other calls wait outside.
@@ -528,7 +528,7 @@ impl Browsers {
             hash: hash_of(&id),
             task: task.map(str::to_string),
             seen: std::sync::Mutex::new((Instant::now(), None)),
-            serial: Mutex::new(()),
+            serial: Mutex::new(None),
             calls: Default::default(),
             confirmations: Default::default(),
             handing: Default::default(),
@@ -832,8 +832,14 @@ pub(super) async fn fill(
     let args = super::fill::resolve(browsers, entry, &args).await?;
     let mut checking = None;
     if caller.gate.is_some() {
-        let site = judged::site(browsers, entry).await?;
-        let action = judged::fill(browsers, &args, site, entry.task.as_deref());
+        let goal = entry.serial.lock().await.clone();
+        let page = judged::page(browsers, entry).await?;
+        let action = judged::fill(
+            browsers,
+            &args,
+            page,
+            goal.as_deref().or(entry.task.as_deref()),
+        );
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {

@@ -404,12 +404,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // Opening a site is a read: it runs with no judge, even one that is down.
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let (page, audit) = host
-        .agent(
-            "open",
-            named(engine),
-            json!({"url": files, "task": "Read a report"}),
-            None,
-        )
+        .agent("open", named(engine), json!({"url": files}), None)
         .await;
     let page = page.unwrap();
     assert_eq!(audit["gate"]["class"], "free");
@@ -513,6 +508,20 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         ["/report.csv"],
         "only the test's own download"
     );
+
+    // A direct login after a goal retains its purpose without an open label.
+    let goal = crate::browser::plan::short_step("Read a report -> path: /files.html").unwrap();
+    judge.answer(|_| COVERED);
+    host.agent(
+        "do",
+        &id,
+        json!({"request":"r-report", "plan":{"steps":[goal]}}),
+        None,
+    )
+    .await
+    .0
+    .unwrap();
+    judge.answer(|_| NOT_COVERED);
 
     // A tab on a site the session was judged for asks nothing more; a
     // refused fill there leaves its fields empty.
@@ -794,7 +803,7 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         .agent(
             "open",
             named(engine),
-            json!({"url": format!("{site}/login.html"), "task": task}),
+            json!({"url": format!("{site}/login.html"), "task": "Browse listings"}),
             None,
         )
         .await;
@@ -812,7 +821,7 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         step.literal.as_mut().unwrap().item = item.map(str::to_string);
         let items = items.iter().map(|item| item.to_string()).collect();
         json!({"request": format!("r-plan-fill-{n}"),
-               "plan": Plan { steps: vec![step], items, ..Default::default() }})
+               "plan": Plan { steps: vec![step, short_step(task).unwrap()], items, ..Default::default() }})
     };
     let shown = json!({"kind": "login", "title": "Test site", "sites": ["shop.example"]});
     // Each judgment takes the judge 300 ms: the plan's and its fill's are
