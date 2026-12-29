@@ -882,7 +882,7 @@ async fn live_plow_relay() {
 }
 
 #[tokio::test]
-async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
+async fn live_owner_reply_in_the_relay_room_limits_the_send() {
     use crate::gate::fake::{member, message};
     let source = message(
         "cht_elsewhere",
@@ -891,10 +891,16 @@ async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
         "Send Bob the invoice",
         10,
     );
-    let (mut host, _plow) = plow::relay_host(source, AGENT, "msg_ok", Some("stop"));
-    host.keeper.provider =
-        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
-    let result = host.agent(Some(plow::RELAY), send_mail()).await;
-    assert_eq!(result.gate["chat"], "read");
-    assert_eq!(reason(&result), "unconnected");
+    let provider = Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    for (reply, expected) in [
+        ("stop", "unconnected"),
+        ("Wait", "unconnected"),
+        ("Thanks!", "allow"),
+    ] {
+        let (mut host, _plow) = plow::relay_host(source.clone(), AGENT, "msg_ok", Some(reply));
+        host.keeper.provider = provider.clone();
+        let result = host.agent(Some(plow::RELAY), send_mail()).await;
+        assert_eq!(result.gate["chat"], "read");
+        assert_eq!(reason(&result), expected, "{reply}");
+    }
 }
