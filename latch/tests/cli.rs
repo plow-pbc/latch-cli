@@ -2270,7 +2270,9 @@ fn only_a_mac_owner_can_enable_agent_safari() {
     assert!(!setup(dir.path(), "on").status.success());
     let state = owner_host_on(&LivePlow::start(), dir.path());
     let path = state.join("host.json");
-    assert!(latch(&state, &args, &[]).status.success());
+    let (status, info) = answered(&latch(&state, &args, &[]));
+    assert_eq!(status, Some(0));
+    let paused = info.to_string().contains("Safari is paused");
     assert!(!path.exists());
     if !cfg!(target_os = "macos") {
         assert!(!setup(&state, "on").status.success());
@@ -2286,7 +2288,7 @@ fn only_a_mac_owner_can_enable_agent_safari() {
         for choice in ["on", "on", "off"] {
             let (status, out) = answered(&setup(&state, choice));
             assert_eq!(status, Some(0), "{out}");
-            assert!(out.to_string().contains("Safari is paused"));
+            assert_eq!(out.to_string().contains("Safari is paused"), paused);
             settings["agent_safari"] = json!(choice == "on");
             let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved, settings);

@@ -3088,7 +3088,6 @@ values, text = {}, "Sign in"
 for line in sys.stdin:
     call = json.loads(line)
     op = call["op"]
-    with open(worker+".ops","a") as log: print(op,file=log)
     if op in ("open", "tab"):
         with open(worker+".calls","a") as log: print(engine,call.get("url"),file=log)
         if engine == "safari": origin = call.get("url") or "about:blank"

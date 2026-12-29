@@ -119,7 +119,8 @@ then read each account's `status` too.
 
 ## Signing in
 
-Safari is paused. Use latch’s own browser with `--engine chrome`.
+Safari is paused. For Chrome, replace `--needs` and its value with
+`--engine chrome` and keep `--intent CHAT/MESSAGE`.
 Don’t ask the owner to turn Safari on.
 Describe the goal of the work in your plan. When going straight to a
 login, describe its purpose with `open --task`. Keep private details out

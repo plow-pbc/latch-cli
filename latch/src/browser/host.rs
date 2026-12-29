@@ -458,9 +458,6 @@ impl Browsers {
         if entry.owner != caller {
             return Err(not_owner());
         }
-        if self.safari_paused && entry.runtime.ready["engine"] == "safari" {
-            return Err(Failure::new(code::not_enabled, super::setup::PAUSE.into()));
-        }
         entry.seen.lock().expect("seen lock").0 = Instant::now();
         Ok(entry)
     }
@@ -708,17 +705,10 @@ impl Browsers {
         let (done, closed) = oneshot::channel();
         let mut closing = self.closing.lock().expect("closing lock");
         while closing.try_join_next().is_some() {}
-        let leave_open = self.safari_paused && entry.runtime.ready["engine"] == "safari";
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = if leave_open {
-                // Safari runs outside the worker’s process group.
-                entry.runtime.stop().await;
-                Ok(())
-            } else {
-                close_runtime(&entry.runtime).await
-            };
+            let result = close_runtime(&entry.runtime).await;
             entry.free_profile();
             let _ = done.send(result);
         });
@@ -1188,7 +1178,7 @@ async fn open(
             Ok(engine)
         };
         if browsers.safari_paused && matches!(engine, Ok("safari")) {
-            return Err(Failure::new(code::not_enabled, super::setup::PAUSE.into()));
+            return Err(super::setup::paused());
         }
         if let Some(url) = url {
             off_web(&settings, url, engine.as_ref().ok().copied()).await?;

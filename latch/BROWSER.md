@@ -145,8 +145,14 @@ tab can be closed in the pane.
 
 Safari is paused in this release while latch improves how it stays in its
 own tab. Saved choices and access from earlier versions are preserved.
-Use `--engine chrome` instead. Automatic sign-in requests use a managed
-browser. Before updating, move your own tabs out of any window latch opened in Safari.
+Use `--engine chrome` instead of `--needs` and keep the original `--intent`.
+Automatic sign-in requests use a managed browser. Before updating, move
+your own tabs out of any window latch opened in Safari.
+
+Changing the saved choice replaces any access carried over for individual
+agents. Saving “on” enables local network access for Safari now and lets all
+trusted agents use signed-in sites when the pause ends. Saving “off” blocks
+future access and leaves local network settings unchanged.
 
 ## Calling from the host itself
 

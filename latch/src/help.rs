@@ -994,7 +994,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Local,
         output: "For Chrome or Camoufox, the installed engine's name, version and folder. For optional terminal-browser, where to install it separately and how to start it. It uses the owner's own browser profile and logins.",
         effect: Repeatable(
-            "downloads and verifies Chrome or Camoufox, prints terminal-browser instructions or explains the temporary Safari pause",
+            "downloads and verifies Chrome or Camoufox, prints terminal-browser instructions or explains the temporary Safari pause. --agent-sign-ins replaces individual access. On permits all trusted agents after the pause and enables Safari local network access now. Off blocks access and leaves network settings unchanged",
         ),
         owner_only: true,
         connector: None,

@@ -656,7 +656,8 @@ pub enum BrowserCommand {
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
-        /// Save the access preference for when the Safari pause ends
+        /// Replace individual Safari access. On grants all trusted agents access after
+        /// the pause and enables Safari local network access now. Off leaves network settings unchanged.
         #[arg(long)]
         agent_sign_ins: Option<OnOff>,
     },
