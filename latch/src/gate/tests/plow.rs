@@ -516,7 +516,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
         message(DM, "msg_ack", agent_sender("self"), "Let me know", 2),
         message(DM, "msg_proposal", agent_sender("self"), proposal, 3),
         message(DM, "msg_dana", member("Dana", false), "hi", 4),
-        owner(DM, "msg_login", "Sign in first Q7xy", 6),
+        owner(DM, "msg_login", "Wait until 3/14/2027", 6),
         message(DM, "msg_noise", agent_sender("self"), "Working", 10),
         owner(
             DM,
@@ -544,7 +544,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
             (agent, "Which bill?"),
             (owner, "Send basic $1,250.00 bill."),
             (owner, "Token expired. Stop. (######) ##########"),
-            (owner, "Sign in first ####"),
+            (owner, "Wait until #/##/####"),
             ("SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE", "hi"),
             ("THIS AGENT", ""),
         ]
@@ -581,7 +581,7 @@ fn oversized_offer() -> Value {
 #[tokio::test]
 async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let mut ask = owner(DM, "msg_ask", "yes", 1);
-    ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Stop, don't pay 482913", 3000)});
+    ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Stop, don't pay --token x", 3000)});
     let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
     yes["reply_to"] = json!({"message": oversized_offer()});
     let mut later = owner(DM, "msg_more", "Go ahead", 0);
@@ -626,7 +626,7 @@ async fn a_guest_turn_keeps_the_owners_limits_and_attachment_target() {
         state["context"][2]["from"],
         "SOMEONE ELSE (Dana), BEFORE THE CITED MESSAGE"
     );
-    dm[2]["body"] = json!("In 2026");
+    dm[2]["body"] = json!("Code 2026");
     let state = judge_dm(dm).await.1.state();
     assert_eq!(state["context"][1]["from"], "THE OWNER, LIMITS ONLY");
     assert_eq!(state["context"][1]["text"], "Redacted copy only");

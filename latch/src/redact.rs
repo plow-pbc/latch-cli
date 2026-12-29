@@ -265,10 +265,26 @@ mod tests {
     }
 
     #[test]
-    fn history_withholds_sign_in_codes() {
+    fn history_masks_numbers_and_withholds_credentials() {
         assert_eq!(history_text("Fee $1200").as_deref(), Some("Fee $1200"));
-        for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
+        for code in [
+            "Sign-in code A3",
+            "Code 482913",
+            "PASSWORD= 1",
+            "Password bluebird, 3/14/2027",
+            "tool -p bluebird 3/14/2027",
+            "x.example/r/kJxQ by 3/14/2027",
+        ] {
             assert_eq!(history_text(code), None);
+        }
+        for (text, masked) in [
+            (
+                "Pay $1,250.00 for 2 on 3/14/27",
+                "Pay $1,250.00 for # on #/##/##",
+            ),
+            ("$80, not A1B or 4111 1111", "$80, not ### or #### ####"),
+        ] {
+            assert_eq!(history_text(text).as_deref(), Some(masked));
         }
         for token in ["X7K-9QP", "abc123def456", "a1bcdefghijklmnopqrstuvw"] {
             let masked = "#".repeat(token.len());
