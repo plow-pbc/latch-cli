@@ -690,6 +690,8 @@ final class AppModel {
     struct Setup: Equatable {
         var step: SetupStep
         var error: LatchError?
+        /// What the step is downloading now, when its size is known.
+        var download: Download?
     }
 
     /// nil before it starts and once every step is done.
@@ -737,7 +739,15 @@ final class AppModel {
         guard let tag = status?.unfinishedInstall?.tag, !installingUpdate else { return }
         installingUpdate = true
         defer { installingUpdate = false }
+        let watching = Task {
+            while !Task.isCancelled {
+                setup?.download = Download.current(in: client.stateDir)
+                try? await Task.sleep(for: .milliseconds(500))
+            }
+        }
         let result = await Self.result { try await self.client.update(tag: tag) }
+        watching.cancel()
+        setup?.download = nil
         await refreshStatus()
         _ = try result?.get()
     }

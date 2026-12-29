@@ -6,7 +6,8 @@ import SwiftUI
 /// calls back for its buttons, so it can be restyled without touching setup.
 ///
 /// - Running: `SetupFooterText`; the footer's divider, the window's
-///   full width, is the progress line.
+///   full width, is the progress line, filled as far as a download of known
+///   size has got.
 /// - Failed: the step's failure in the middle, over its reason as
 ///   `ErrorText` says it (one line, with Details for latch's own words);
 ///   Quit (the app's own install) or Continue (teams) in Back's place, and
@@ -57,7 +58,7 @@ struct SetupBar: View {
                     }
                 }
             } else {
-                SetupFooterText(line: setup.step.detail)
+                SetupFooterText(line: setup.step.detail, amount: setup.download?.amount)
             }
         }
         .padding(.horizontal, 28)
@@ -70,7 +71,7 @@ struct SetupBar: View {
         .overlay(alignment: .top) {
             // The divider; while setup runs, its progress line.
             if setup.error == nil {
-                IndeterminateLine(track: Brand.line, height: 1, still: still)
+                ProgressLine(track: Brand.line, height: 1, download: setup.download, still: still)
             } else {
                 Rectangle().fill(Brand.line).frame(height: 1)
             }
@@ -157,37 +158,42 @@ struct SetupDetails: View {
 }
 
 /// Setup's running text: "Getting Plow ready…" where Back would be, and
-/// the step's detail (`SetupStep.detail`) where Get started will be.
+/// the step's detail (`SetupStep.detail`) where Get started will be, with
+/// how much has downloaded when that's known. VoiceOver reads the amount on
+/// the progress line only, so it isn't read out at every change.
 struct SetupFooterText: View {
     var line: String
+    var amount: String?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("Getting Plow ready…").fontWeight(.semibold)
             Spacer(minLength: 0)
-            Text(line)
+            Text(amount.map { "\(line) · \($0)" } ?? line).monospacedDigit()
         }
         .font(.system(size: 13))
         .foregroundStyle(Brand.muted)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Getting Plow ready…, \(line)")
     }
 }
 
-/// The footer's divider as an indeterminate progress line: a third of the
-/// window's width, in the brand accent, sweeps in from the left edge and out
-/// at the right, again and again. Setup reports its step, not how far
-/// along it is, so the line has no value to fill to. Still, at the left,
-/// under Reduce Motion.
-struct IndeterminateLine: View {
+/// The footer's divider as a progress line, in the brand accent. With a
+/// download of known size it fills from the left as far as that has got.
+/// Otherwise setup reports only its step, and a third of the window's width
+/// sweeps in from the left edge and out at the right, again and again; still,
+/// at the left, under Reduce Motion.
+struct ProgressLine: View {
     var track: Color
     var height: CGFloat
+    var download: Download?
     var still = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion || still)) { context in
+        TimelineView(.animation(paused: reduceMotion || still || download != nil)) { context in
             GeometryReader { proxy in
-                let width = proxy.size.width / 3
+                let width = proxy.size.width * (download?.fraction ?? 1 / 3)
                 // 1.6 seconds a sweep, eased in and out.
                 let t = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.6) / 1.6
                 let eased = still ? 0.4 : 0.5 - cos(t * .pi) / 2
@@ -195,7 +201,7 @@ struct IndeterminateLine: View {
                     .overlay(alignment: .leading) {
                         Rectangle().fill(Brand.volt)
                             .frame(width: width)
-                            .offset(x: reduceMotion ? 0 : -width + (proxy.size.width + width) * eased)
+                            .offset(x: reduceMotion || download != nil ? 0 : -width + (proxy.size.width + width) * eased)
                     }
                     .clipped()
             }
@@ -203,6 +209,7 @@ struct IndeterminateLine: View {
         .frame(height: height)
         .accessibilityElement()
         .accessibilityLabel("Setup progress")
-        .accessibilityValue("In progress")
+        .accessibilityValue(download?.amount ?? "In progress")
+        .accessibilityAddTraits(.updatesFrequently)
     }
 }

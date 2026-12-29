@@ -1,5 +1,19 @@
 # Sourced by install-binary.sh and browser-engines.sh, which define say and
-# die: installs system packages as root, under one sudo.
+# die.
+
+# Downloads URL to FILE. While it runs, DIR/download.part links to FILE and
+# DIR/download.headers holds the response's headers, the size among them: what
+# the Mac app shows of a download.
+#
+#   download DIR URL FILE
+download() {
+  rm -f "$1/download.part" "$1/download.headers"
+  ln -s "$3" "$1/download.part" 2>/dev/null || :
+  curl -fsSL --proto '=https' -D "$1/download.headers" -o "$3" "$2" || return 1
+  rm -f "$1/download.part" "$1/download.headers"
+}
+
+# Installs system packages as root, under one sudo.
 #
 #   as_root_install [--then STEP NOTE] PACKAGE...
 #

@@ -53,7 +53,7 @@ fi
 cft_tmp=""
 fox_tmp=""
 
-# as_root_install, which install-binary.sh uses too.
+# download and as_root_install, which install-binary.sh uses too.
 . "$here/install-packages.sh"
 trap 'rm -rf ${cft_tmp:+"$cft_tmp"} ${fox_tmp:+"$fox_tmp"}' EXIT
 
@@ -98,7 +98,7 @@ chrome() {
   mkdir -p "$cft_dir"
   cft_tmp=$(mktemp -d "$cft_dir/.download.XXXXXX")
   say "downloading Chrome for Testing $cft_version (about 200 MB)"
-  curl -fsSL --proto '=https' -o "$cft_tmp/cft.zip" "$cft_url" || die "could not download $cft_url"
+  download "$state_dir" "$cft_url" "$cft_tmp/cft.zip" || die "could not download $cft_url"
   got=$(sha256 "$cft_tmp/cft.zip")
   [ "$got" = "$cft_zip_sha256" ] || die "$cft_url has sha256 $got, not the pinned $cft_zip_sha256; nothing installed"
   # Each unpacks as scripts/cft-pin.py did for the pin's tree hash.
@@ -152,7 +152,7 @@ camoufox() {
   # Absolute: npm runs from inside it.
   fox_tmp=$(cd "$(mktemp -d "$fox_dir/.download.XXXXXX")" && pwd)
   fetch() { # URL SHA256 FILE
-    curl -fsSL --proto '=https' -o "$3" "$1" || die "could not download $1"
+    download "$state_dir" "$1" "$3" || die "could not download $1"
     got=$(sha256 "$3")
     [ "$got" = "$2" ] || die "$1 has sha256 $got, not the pinned $2; nothing installed"
   }

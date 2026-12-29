@@ -410,6 +410,8 @@ package enum SnapshotRunner {
             // Setup in Welcome's bottom bar: the app's own install, what teams
             // run on, each failing, and done (Get started).
             ("01-welcome-setup-installing", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app)) }),
+            ("01-welcome-setup-downloading", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, download: .init(received: 120_000_000, total: 312_665_777))) }),
+            ("01-welcome-setup-downloading-nearly-done", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, download: .init(received: 305_000_000, total: 312_665_777))) }),
             ("01-welcome-setup-teams", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude)) }),
             ("01-welcome-setup-app-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .app, error: Fixtures.setupOffline)) }),
             ("01-welcome-setup-teams-failed", .welcome, Fixtures.loggedOut, Progress(), { $0.app.stage(setup: .init(step: .claude, error: Fixtures.setupOffline)) }),

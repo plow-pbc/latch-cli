@@ -1137,3 +1137,42 @@ async fn an_unverified_installer_never_runs() {
         assert!(!home.join("plow-installer").exists());
     }
 }
+
+#[tokio::test]
+async fn a_download_of_known_size_shows_how_far_it_has_got() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/latch.tar.gz", listener.local_addr().unwrap());
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    // Sends half the file, then the rest once the test has looked.
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+        while lines.next().is_some_and(|line| !line.unwrap().is_empty()) {}
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 8\r\nconnection: close\r\n\r\nhalf")
+            .unwrap();
+        wait.recv().unwrap();
+        stream.write_all(b"rest").unwrap();
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let [part, headers] =
+        ["download.part", "download.headers"].map(|name| folder.path().join(name));
+    let watching = async {
+        while std::fs::read(&part).unwrap_or_default() != b"half" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            std::fs::read_to_string(&headers).unwrap(),
+            "content-length: 8\n"
+        );
+        go.send(()).unwrap();
+    };
+    let (bytes, ()) = tokio::time::timeout(Duration::from_secs(60), async {
+        tokio::join!(fetch_shown(&url, Some(folder.path())), watching)
+    })
+    .await
+    .unwrap();
+    assert_eq!(bytes.unwrap(), b"halfrest");
+    assert!(!part.exists() && !headers.exists());
+    server.join().unwrap();
+}

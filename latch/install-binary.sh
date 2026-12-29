@@ -612,7 +612,8 @@ if [ -z "$client_only" ]; then
     (umask 077 && mkdir -p "$state_dir")
     mkdir -p "$gog_dir"
     tmp=$(mktemp -d "$gog_dir/.download.XXXXXX")
-    curl -fsSL --proto '=https' -o "$tmp/gog.tar.gz" "$url" || die "could not download $url"
+    . "$(dirname "$0")/install-packages.sh"
+    download "$state_dir" "$url" "$tmp/gog.tar.gz" || die "could not download $url"
     # Only the one file, written by this script, so the archive chooses no
     # path, owner or mode.
     tar -xzOf "$tmp/gog.tar.gz" ./gog > "$tmp/gog" || die "$url has no gog in it"

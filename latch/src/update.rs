@@ -21,6 +21,7 @@ mod tests;
 
 pub use clis::ensure as ensure_clis;
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -160,11 +161,18 @@ impl Source {
 
     /// `folder/file`, once release `tag`'s signed `folder/SHA256SUMS` lists
     /// it with its digest.
-    async fn download(&self, folder: &str, tag: &str, file: &str) -> Result<Vec<u8>, Failure> {
+    /// With `shown`, a state folder, the file's download shows there.
+    async fn download(
+        &self,
+        folder: &str,
+        tag: &str,
+        file: &str,
+        shown: Option<&Path>,
+    ) -> Result<Vec<u8>, Failure> {
         let sums = self
             .signed(&format!("{folder}/SHA256SUMS"), |_| Ok(tag.into()))
             .await?;
-        let bytes = self.get(&format!("{folder}/{file}")).await?;
+        let bytes = fetch_shown(&format!("{}/{folder}/{file}", self.url), shown).await?;
         let listed = String::from_utf8_lossy(&sums)
             .lines()
             .find_map(|line| {
@@ -261,21 +269,53 @@ pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> 
 
 /// The file at `url`.
 async fn fetch(url: &str) -> Result<Vec<u8>, Failure> {
+    fetch_shown(url, None).await
+}
+
+/// The file at `url`. With `shown`, a state folder, and a response that says
+/// its size, `download.part` and `download.headers` there say how far it has
+/// got while it arrives, as the installer's `download` does.
+async fn fetch_shown(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure> {
     let unreachable = |why: String| {
         let message = format!("could not download {url}: {why}");
         Failure::new(code::releases_unreachable, message)
     };
-    let response = http()?
+    let mut response = http()?
         .get(url)
         .send()
         .await
         .map_err(|err| unreachable(err.to_string()))?;
     match response.status() {
-        status if status.is_success() => Ok(response
-            .bytes()
-            .await
-            .map_err(|err| unreachable(err.to_string()))?
-            .to_vec()),
+        status if status.is_success() => {
+            let shown = shown.zip(response.content_length()).map(|(folder, size)| {
+                let [part, headers] =
+                    ["download.part", "download.headers"].map(|name| folder.join(name));
+                // Only for show: a failure to write it fails nothing.
+                let _ = std::fs::remove_file(&part);
+                let file = std::fs::File::create_new(&part).ok();
+                let _ = std::fs::write(&headers, format!("content-length: {size}\n"));
+                (file, part, headers)
+            });
+            let (mut file, written) = match shown {
+                Some((file, part, headers)) => (file, Some([part, headers])),
+                None => (None, None),
+            };
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .map_err(|err| unreachable(err.to_string()))?
+            {
+                if let Some(file) = &mut file {
+                    let _ = file.write_all(&chunk);
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            for path in written.iter().flatten() {
+                let _ = std::fs::remove_file(path);
+            }
+            Ok(bytes)
+        }
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN => Err(Failure::new(
             code::no_such_release,
             format!("{url} does not exist"),
@@ -543,7 +583,12 @@ async fn install(
     let name = format!("latch-{}-{}", release.tag, target()?);
     let folder = format!("releases/{}", release.tag);
     let archive = source
-        .download(&folder, &release.tag, &format!("{name}.tar.gz"))
+        .download(
+            &folder,
+            &release.tag,
+            &format!("{name}.tar.gz"),
+            Some(&state.path),
+        )
         .await?;
     let unpacked = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
     let path = unpacked.path().join(format!("{name}.tar.gz"));

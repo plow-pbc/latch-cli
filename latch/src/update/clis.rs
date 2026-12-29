@@ -307,7 +307,10 @@ impl Cli {
         replacing: Option<&Path>,
     ) -> Result<(), Failure> {
         let folder = format!("{}/{tag}", self.folder);
-        let bytes = self.source.download(&folder, tag, "install.sh").await?;
+        let bytes = self
+            .source
+            .download(&folder, tag, "install.sh", None)
+            .await?;
         let (_dir, mut command) = script("sh", &bytes, home)?;
         command
             .args((self.arguments)(tag))
