@@ -72,7 +72,8 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
     let long = long_number(text);
     let link_or_flag = |word: &str| {
         word.split_once('.')
-            .is_some_and(|(_, rest)| rest.contains('/'))
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .is_some_and(|(host, _)| host.contains(char::is_alphabetic))
             || word.starts_with('-') && word.contains(char::is_alphabetic)
     };
     if says("sign-in code|sign in code|verification code|one-time code")
@@ -293,6 +294,7 @@ mod tests {
                 "Pay $1,250.00 for # on #/##/##",
             ),
             ("$80, not A1B or 4111 1111", "$80, not ### or #### ####"),
+            ("$12.50/month to 3/14/2027", "$12.50/month to #/##/####"),
         ] {
             assert_eq!(history_text(text).as_deref(), Some(masked));
         }
