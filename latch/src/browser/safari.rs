@@ -59,6 +59,7 @@ function run() {
   let out = null;
   switch (op) {
     case 'page': out = {url: tab.url() || '', title: tab.name() || ''}; break;
+    case 'document': out = [s.doJavaScript(arg, {in: tab}), tab.url()]; break;
     case 'navigate': tab.url = arg; break;
     case 'js': out = s.doJavaScript(arg, {in: tab}); break;
     case 'raise': win.index = 1; break;
@@ -192,18 +193,23 @@ impl Safari {
         }
     }
 
+    /// Bind the page's document token to the origin Safari itself reports.
+    fn document(&self) -> Result<String, Failure> {
+        let script = "globalThis.__latchDocument ??= Math.random().toString(36).slice(2)";
+        let pair = self.safari("document", json!(script))?;
+        let (Some(token), Some(url)) = (pair[0].as_str(), pair[1].as_str()) else {
+            return Err(failed(
+                "Safari could not identify the active document".into(),
+            ));
+        };
+        Ok(format!("{} {token}", super::core::audited(url)))
+    }
+
     /// Waits out the pace before an input, and counts it.
     fn act(&mut self, loads: bool) -> Result<(), Failure> {
         let wait = self.pace.next(Instant::now(), loads)?;
         std::thread::sleep(wait.min(self.by(wait).saturating_duration_since(Instant::now())));
         Ok(())
-    }
-
-    /// The session's window ahead of the owner's in Safari, so its keys go
-    /// there; answers it as accessibility sees it.
-    fn raise(&self) -> Result<CFType, Failure> {
-        self.safari("raise", Value::Null)?;
-        Ok(self.ax.clone())
     }
 
     /// The element at CSS point (`x`, `y`), and the page's web area; only
@@ -297,12 +303,10 @@ impl Driver for Safari {
     }
 
     fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
-        let document =
-            self.js("globalThis.__latchDocument ??= Math.random().toString(36).slice(2)")?;
         Ok(vec![Frame {
             id: "main".into(),
             parent: None,
-            document: document.as_str().unwrap_or_default().into(),
+            document: self.document()?,
         }])
     }
 
@@ -313,9 +317,10 @@ impl Driver for Safari {
     fn call(&mut self, _: &Frame, _: &str, _: Vec<Value>) -> Result<Value, Failure> {
         Err(Failure::new(
             code::fill_refused,
-            "Safari can't fill from the vault: latch can't keep a filled value from leaving \
-             the owner's own browser. Ask the owner to sign in, or use another engine"
-                .into(),
+            format!(
+                "Safari can't fill from the vault: latch can't keep a filled value from leaving the owner's own browser. {}",
+                super::OWN_SAFARI
+            ),
         ))
     }
 
@@ -331,10 +336,17 @@ impl Driver for Safari {
         Ok((0.0, 0.0))
     }
 
+    fn pace_input(&mut self, keys: bool) -> Result<bool, Failure> {
+        self.act(false)?;
+        if keys {
+            self.safari("raise", Value::Null)?;
+        }
+        Ok(true)
+    }
+
     /// Presses the element at the point, focused first as a click would;
     /// only an element of the session's page.
     fn click(&mut self, x: f64, y: f64) -> Result<(), Failure> {
-        self.act(false)?;
         let (element, _) = self.element_at(x, y)?;
         // SAFETY: `element` is a live AXUIElement.
         let pressed = unsafe {
@@ -354,17 +366,15 @@ impl Driver for Safari {
     }
 
     fn type_text(&mut self, text: &str) -> Result<(), Failure> {
-        self.act(false)?;
-        let window = self.raise()?;
         for ch in text.chars() {
             let (key, shift) = key_of(ch).unwrap_or((0, false));
-            self.key(&window, key, if shift { SHIFT } else { 0 }, Some(ch))?;
+            self.key(key, if shift { SHIFT } else { 0 }, Some(ch))?;
         }
         Ok(())
     }
 
     fn select_all(&mut self) -> Result<(), Failure> {
-        self.key(&self.raise()?, 0, COMMAND, None)
+        self.key(0, COMMAND, None)
     }
 
     fn press(&mut self, key: &str) -> Result<(), Failure> {
@@ -374,8 +384,7 @@ impl Driver for Safari {
                 format!("unknown key {key:?}; keys: {}", KEY_NAMES.join(", ")),
             )
         })?;
-        self.act(false)?;
-        self.key(&self.raise()?, code, 0, None)
+        self.key(code, 0, None)
     }
 
     fn wheel(&mut self, _: f64, _: f64, delta_y: f64) -> Result<(), Failure> {
@@ -480,25 +489,27 @@ impl Runtime for Safari {
 
 impl Safari {
     /// One key to Safari, only while the session's window holds its focus.
-    fn key(
-        &self,
-        window: &CFType,
-        key: u16,
-        flags: u64,
-        text: Option<char>,
-    ) -> Result<(), Failure> {
+    fn key(&self, key: u16, flags: u64, text: Option<char>) -> Result<(), Failure> {
         let app = ax_app(self.pid);
-        let window_focused =
-            ax_attribute(&app, "AXFocusedWindow").is_some_and(|focused| same(&focused, window));
-        let page = find_web_area(window);
-        let in_page = ax_attribute(&app, "AXFocusedUIElement")
-            .zip(page)
-            .is_some_and(|(focused, page)| in_page(&focused, &page));
-        if !(window_focused && in_page) {
-            return Err(Failure::new(
+        let stopped = |reason: &str| {
+            Failure::new(
                 code::not_focused,
-                "latch couldn't verify focus on the session's Safari page; keyboard input stopped"
-                    .into(),
+                format!(
+                    "latch couldn't verify focus on the session's Safari page ({reason}); keyboard input stopped"
+                ),
+            )
+        };
+        let window =
+            ax_attribute(&app, "AXFocusedWindow").ok_or_else(|| stopped("no focused window"))?;
+        if !same(&window, &self.ax) {
+            return Err(stopped("another window has focus"));
+        }
+        let page = find_web_area(&self.ax).ok_or_else(|| stopped("couldn't find the page"))?;
+        let focused = ax_attribute(&app, "AXFocusedUIElement")
+            .ok_or_else(|| stopped("no focused element"))?;
+        if !in_page(&focused, &page) {
+            return Err(stopped(
+                "couldn't confirm the focused element belongs to this page",
             ));
         }
         for down in [true, false] {

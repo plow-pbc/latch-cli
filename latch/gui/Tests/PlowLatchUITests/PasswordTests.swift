@@ -1,0 +1,53 @@
+import AppKit
+import LocalAuthentication
+import Testing
+@testable import PlowLatchUI
+
+/// With a stand-in for macOS's owner check: nothing asks for Touch ID.
+@MainActor
+struct PasswordTests {
+    private func shop() throws -> VaultList.Item { (try Fixtures.decode(Fixtures.vaultShows["v1"]!) as VaultShow).item }
+
+    @Test func eachRevealAsksThenHidesAfterItsTimeOrOnLosingFocus() async throws {
+        let gate = Gate(), time = Gate(), reveal = PasswordReveal(), item = try shop()
+        var asked = 0
+        let reader = PasswordReader(checkOwner: { _ in asked += 1; await gate.wait() }) { "secret of \($0)" }
+        reveal.show(item, with: reader, until: { await time.wait() }, focused: { true })
+        await waitUntil { asked == 1 }
+        #expect(reveal.state == .asking)
+        gate.open()
+        await waitUntil { reveal.state == .shown("secret of v1") }
+        time.open()
+        await waitUntil { reveal.state == .hidden }
+        // The focus comes back a moment after the owner check.
+        var looks = 0
+        reveal.show(item, with: reader, until: { try await Task.sleep(for: .seconds(600)) }, focused: { looks += 1; return looks > 3 })
+        await waitUntil { reveal.state == .shown("secret of v1") }
+        #expect(asked == 2)
+        NSWindow().resignKey()
+        #expect(reveal.state == .hidden)
+        // The focus went elsewhere before the read finished.
+        reveal.show(item, with: reader, focused: { false })
+        await waitUntil { reveal.state != .asking }
+        #expect(reveal.state == .hidden)
+    }
+
+    // Refused, or the item left while macOS still asks.
+    @Test(arguments: [LAError.userCancel, .passcodeNotSet, nil])
+    func withoutTheOwnerNothingIsRead(_ code: LAError.Code?) async throws {
+        let gate = Gate(), reveal = PasswordReveal()
+        var started = false
+        let reader = PasswordReader(checkOwner: { _ in
+            started = true
+            await gate.wait()
+            if let code { throw LAError(code) }
+        }) { _ in Issue.record("read"); return nil }
+        reveal.show(try shop(), with: reader)
+        await waitUntil { started }
+        if code == nil { reveal.hide() }
+        gate.open()
+        await reveal.task?.value
+        #expect(reveal.state == (code == nil ? .hidden : .failed(code == .passcodeNotSet
+            ? "Set a password for this Mac to see saved passwords." : "Couldn't confirm it's you.")))
+    }
+}

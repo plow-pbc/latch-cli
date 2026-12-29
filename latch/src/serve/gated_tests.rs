@@ -1242,8 +1242,8 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     for (kind, title, sites, values) in [
         (
             LOGIN,
-            "Parentsquare",
-            vec!["parentsquare.com".into()],
+            "School portal",
+            vec!["school.example".into()],
             &login[..],
         ),
         (CARD, "Visa", vec![], &card[..]),
@@ -1283,7 +1283,7 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     assert_eq!(
         listed["items"],
         json!([
-            {"item": "v1", "kind": "login", "title": "Parentsquare", "username": "morgan@example.com", "sites": ["parentsquare.com"]},
+            {"item": "v1", "kind": "login", "title": "School portal", "username": "morgan@example.com", "sites": ["school.example"]},
             {"item": "v2", "kind": "card", "title": "Visa", "sites": []},
         ])
     );
@@ -1312,6 +1312,28 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
         .await;
     assert_eq!(refusal(&answer).1, "owner_only");
     assert_eq!(t.judged(), 0);
+}
+
+/// The Mac app's window reads a password inside its own process: no command,
+/// socket message or network call does.
+#[tokio::test]
+async fn no_caller_can_ask_for_a_saved_password() {
+    let t = start(judged_by(never_connected)).await;
+    let (device, agent) = (t.caller("device").await, t.caller("agent").await);
+    let reveal = || json!({"command": "reveal", "item": "v1"});
+    let (from_device, _) = t.call(&device, "vault", reveal()).await;
+    let (from_agent, _) = t.call(&agent, "vault", reveal()).await;
+    assert_eq!(refusal(&from_device).1, "bad_command");
+    assert_eq!(refusal(&from_agent).1, "owner_only");
+    let on_socket = t.local_call("vault", reveal()).await;
+    assert_eq!(refusal(&on_socket).1, "bad_command");
+    let records = crate::audit::read_all(&t.state.join(crate::audit::FILE)).unwrap();
+    let said = records
+        .iter()
+        .filter_map(crate::dashboard::recorded_command);
+    assert_eq!(said.collect::<Vec<_>>(), ["latch vault reveal"; 3]);
+    let command = ["latch", "vault", "reveal", "v1"];
+    assert!(<crate::cli::Cli as clap::Parser>::try_parse_from(command).is_err());
 }
 
 #[tokio::test]

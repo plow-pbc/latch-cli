@@ -114,13 +114,13 @@ latch browser open --host my-mac https://example.com
 | `latch browser fill` | Agent | Fill a page's fields from a vault item.<br>Sign in with the login saved for the page's site: `latch browser --host mac fill --field username=e4 --field password=e5 --press e6` |
 | `latch browser sessions` | Agent | Your open sessions, without their ids.<br>List your sessions: `latch browser --host mac sessions` |
 | `latch browser close` | Agent | End the session and close its browser or terminal-browser tab.<br>End this session: `latch browser --host mac close` |
-| `latch browser setup` | Host | Install Chrome or Camoufox, or show how to set up terminal-browser. Owner only. |
+| `latch browser setup` | Host | Install Chrome or Camoufox, or configure Safari or terminal-browser. Owner only. |
 
 ## Vault
 
 | Command | For | What it does, and an example |
 |---|---|---|
-| `latch vault list` | Host Agent | The items' metadata, a login's username included (never a secret value).<br>The items saved for a site: `latch vault --host mac list --site crateandbarrel.com` |
+| `latch vault list` | Host Agent | The items' metadata, a login's username included (never a secret value).<br>The items saved for a site: `latch vault --host mac list --site shop.example` |
 | `latch vault show` | Host | One item's metadata and its non-secret values (never a secret one). Owner only.<br>Show an item: `latch vault --host mac show v3` |
 | `latch vault add` | Host | Add an item to the vault. Owner only.<br>Add a login with its password as JSON on stdin: `latch vault add --kind login --title Shop --site shop.example --field username=ada --stdin` |
 | `latch vault edit` | Host | Change an item's title, sites or fields, at its current revision. Owner only.<br>Change a login's password, given as JSON on stdin: `latch vault edit v1 --revision 2 --stdin` |

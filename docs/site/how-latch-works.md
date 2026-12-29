@@ -45,12 +45,13 @@ run.
   there included. A missing citation, someone else's message, a thread you
   closed with ✅ or ❌, or a history the host can't read in full gives no
   conversation: only the exfiltration check runs, and your device rule's if
-  you set one. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
+  you set one. A judged browser plan, state-changing step, `eval` script or confirmation
+  with an unusable citation is refused outright. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.
-- **A saved login fills only on its saved sites,** matched by domain (one
-  saved for `www.example.com` also fills on `login.example.com`), and only
-  when the page and the field's frame both use HTTPS.
+- **A saved login fills on its saved domains and known domains sharing
+  that login.** Both page and frame must use HTTPS. An extra embedding
+  permission applies only to the page surrounding the form.
 - **It fails closed.** If the host can't judge a step, that step doesn't run.
   Earlier steps of a browser plan may already have acted.
 

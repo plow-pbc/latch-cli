@@ -172,7 +172,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
 
     func vaultShow(_ item: String, host: String?) async throws -> VaultShow {
         guard let index = Int(item.dropFirst()), (0..<spec.vault).contains(index) else { throw LatchError.unreachable("no such item") }
-        return try await read(#"{"item":\#(Self.vaultItem(index)),"values":{"username":"user\#(index)@example.com"}}"#)
+        return try await read(#"{"item":\#(Self.vaultItem(index)),"editable_secrets":[],"values":{"username":"user\#(index)@example.com"}}"#)
     }
 
     /// Logins, cards and notes, in turn; no values, so no secrets.
@@ -254,7 +254,7 @@ nonisolated struct SyntheticLatchClient: LatchClient {
 
     func setupStatus() async throws -> SetupStatus {
         let (on, accounts) = connectors.state.withLock { (Array($0.on), $0.accounts) }
-        let google = spec.connectors > 0 ? Fixtures.googleConnected(accounts) : nil
+        let google = spec.connectors > 0 ? Fixtures.googleConnected(accounts, on: on.contains("google")) : nil
         return try await read(Fixtures.setup(on: spec.connectors > 0 ? on : [], google: google,
                                              host: #"{"step":"host","state":"done","reason":"latch is running.","args":null}"#))
     }
@@ -270,7 +270,6 @@ nonisolated struct SyntheticLatchClient: LatchClient {
         }
     }
     func rulesSet(_ text: String, host: String?, revision: String?) async throws {}
-    func rulesTry(message: String, action: String) async throws -> Ruling { try await base.rulesTry(message: message, action: action) }
     func auditSuggest(_ record: String, host: String?) async throws -> AuditSuggest { try Fixtures.decode(#"{"suggestion":null}"#) }
     func vaultAdd(_ draft: VaultDraft, host: String?) async throws -> VaultList.Item { try await base.vaultAdd(draft, host: host) }
     func vaultEdit(_ item: String, revision: Int, _ draft: VaultDraft, host: String?) async throws -> VaultList.Item {

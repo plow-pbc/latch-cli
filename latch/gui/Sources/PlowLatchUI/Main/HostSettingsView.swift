@@ -256,20 +256,28 @@ enum KeepAwakeSwitch {
     static let title = "Keep this Mac awake while plugged in"
     static let detail = "This setting controls system sleep. Closing the lid still sleeps the Mac."
 
-    /// What the host does about the choice, and a failed save. On Start,
-    /// with Run Latch now on, a host not running yet is about to be.
+    /// What the host does about the choice, and a failed save.
     struct Said: View {
-        var willRun = false
+        /// Onboarding's: only what the switch doesn't show already (not
+        /// held, or about to be once Plow runs), a failed save in clay, and
+        /// curly apostrophes.
+        var onboarding = false
         @Environment(AppModel.self) private var app
 
         var body: some View {
             if let error = app.keepAwakeError {
-                ErrorText(error: error).foregroundStyle(.red)
+                ErrorText(error: error, said: onboarding ? curl(ErrorCopy.said(error)) : nil)
+                    .foregroundStyle(onboarding ? Brand.clay : .red)
             } else if app.status != nil, app.status?.thisMachine.hosting.keepAwake == nil {
-                Text("Plow couldn't read this Mac's settings.")
-            } else if let keepAwake = app.status?.thisMachine.hosting.keepAwake, let said = keepAwake.said(willRun: willRun) {
-                Text(said)
+                Text(curl("Plow couldn't read this Mac's settings."))
+            } else if let keepAwake = app.status?.thisMachine.hosting.keepAwake, let said = keepAwake.said(),
+                      !(onboarding && (keepAwake.held == true || keepAwake.reason == "not_serving")) {
+                Text(curl(said))
             }
+        }
+
+        private func curl(_ said: String) -> String {
+            onboarding ? said.replacingOccurrences(of: "'", with: "’") : said
         }
     }
 }

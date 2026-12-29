@@ -837,6 +837,7 @@ impl<D: Driver> Core<D> {
             }
         }
         result.insert("dispatched".into(), json!(true));
+        audit.insert("dispatched".into(), json!(true));
         let events = self.settle()?;
         self.no_secret_sent()?;
         // A dialog the click opened blocks the page's scripts: it is the
@@ -923,6 +924,14 @@ impl<D: Driver> Core<D> {
         Ok(())
     }
 
+    fn prepare_input(&mut self, frame: &Frame, keys: bool) -> Result<bool, Failure> {
+        let paced = self.driver.pace_input(keys)?;
+        if paced {
+            self.check_document(frame)?;
+        }
+        Ok(paced)
+    }
+
     /// One input on the element at `position` in `snapshot`.
     fn dispatch(
         &mut self,
@@ -935,6 +944,7 @@ impl<D: Driver> Core<D> {
         match action {
             Action::Click => {
                 let at = self.locate(snapshot, position)?;
+                self.prepare_input(&frame, false)?;
                 self.driver.click(at.x, at.y)
             }
             Action::Type => {
@@ -946,16 +956,27 @@ impl<D: Driver> Core<D> {
                         "type needs a text field".into(),
                     ));
                 }
+                self.prepare_input(&frame, false)?;
                 self.driver.click(at.x, at.y)?;
                 // A dialog's focus lock left active under a dialog stacked on
                 // it puts the focus straight back where it was, and keys would
                 // go there: the value goes in as a page's own script sets one,
                 // with its input and change events.
-                if !self.takes_focus(&frame, snapshot, index)? {
+                if !self.takes_focus(&frame, snapshot, index, true)? {
                     return self.set_text(&frame, snapshot, position, text, None);
                 }
+                // Read the value after focus handlers run and verify the target in the same call.
                 let typed = format!("__latch.typedInto({snapshot:?}, {index})");
                 let before = self.driver.run(&frame, &typed)?;
+                if before.is_null() {
+                    return Err(stale());
+                }
+                if before["focused"] != true {
+                    return Err(Failure::new(
+                        code::not_focused,
+                        "focus moved away from the target; no key was sent".into(),
+                    ));
+                }
                 // Keys go only where the engine can verify its page holds the
                 // focus; where it can't (Safari behind another window or
                 // app), the value goes in the same way, unless it carries a
@@ -1042,7 +1063,7 @@ impl<D: Driver> Core<D> {
     /// Gives the element the focus, so keys go to it; refused when it does
     /// not take it (hidden, disabled, or not focusable).
     fn focus(&mut self, frame: &Frame, snapshot: &str, index: usize) -> Result<(), Failure> {
-        if !self.takes_focus(frame, snapshot, index)? {
+        if !self.takes_focus(frame, snapshot, index, false)? {
             return Err(Failure::new(
                 code::not_focused,
                 "that element did not take the focus (hidden, disabled, not focusable, or a dialog keeps the focus to itself); no key was sent"
@@ -1106,10 +1127,22 @@ impl<D: Driver> Core<D> {
         frame: &Frame,
         snapshot: &str,
         index: usize,
+        typing: bool,
     ) -> Result<bool, Failure> {
-        let focused = self
+        // Pacing and raising a background window can both move focus.
+        let paced = self.prepare_input(frame, true)?;
+        let mut focused = self
             .driver
             .run(frame, &format!("__latch.focus({snapshot:?}, {index})"))?;
+        // A focus handler can navigate or queue a move to another control.
+        if paced {
+            self.check_document(frame)?;
+            if !typing && focused == true {
+                focused = self
+                    .driver
+                    .run(frame, &format!("__latch.hasFocus({snapshot:?}, {index})"))?;
+            }
+        }
         if focused.is_null() {
             return Err(stale());
         }
@@ -1503,6 +1536,11 @@ impl<D: Driver> Core<D> {
             return Err(stale());
         }
         let (id, frame) = (snapshot.id.clone(), entry.frame.clone());
+        self.check_document(&frame)?;
+        Ok((id, position))
+    }
+
+    fn check_document(&mut self, frame: &Frame) -> Result<(), Failure> {
         let now = self.driver.frames()?;
         if !now
             .iter()
@@ -1510,7 +1548,7 @@ impl<D: Driver> Core<D> {
         {
             return Err(stale());
         }
-        Ok((id, position))
+        Ok(())
     }
 
     /// The element as `snapshot` listed it, looked up again by the reader.
@@ -1662,6 +1700,12 @@ mod tests {
     struct Bare {
         url: String,
         typed: Option<Value>,
+        documents: std::collections::VecDeque<String>,
+        clicked: bool,
+        focused: bool,
+        redirect: bool,
+        replaced: bool,
+        rejects_keys: bool,
         secret: bool,
         events: Vec<Event>,
     }
@@ -1703,10 +1747,15 @@ mod tests {
             Ok(())
         }
         fn back(&mut self) -> Result<bool, Failure> {
-            unreachable!()
+            self.url = "blob:https://shop.example/receipt".into();
+            Ok(true)
         }
         fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
-            unreachable!()
+            Ok(vec![Frame {
+                id: "F0".into(),
+                parent: None,
+                document: self.documents.pop_front().unwrap(),
+            }])
         }
         fn run(&mut self, _: &Frame, script: &str) -> Result<Value, Failure> {
             assert!(self.typed.is_some());
@@ -1723,8 +1772,15 @@ mod tests {
             let (call, args) = script.split_once('(').unwrap();
             Ok(match call {
                 "__latch.locate" => json!({"x": 10, "y": 10, "kind": "text"}),
-                "__latch.focus" => json!(true),
-                "__latch.typedInto" => json!({"focused": true, "value": ""}),
+                "__latch.focus" => {
+                    self.focused = !self.redirect;
+                    json!(true)
+                }
+                "__latch.hasFocus" => json!(self.focused),
+                "__latch.typedInto" if self.replaced => Value::Null,
+                "__latch.typedInto" => {
+                    json!({"focused": self.focused, "value": if self.focused { "0" } else { "" }})
+                }
                 "__latch.setText" => {
                     let args: Vec<Value> = serde_json::from_str(&format!(
                         "[{}]",
@@ -1756,19 +1812,29 @@ mod tests {
         fn frame_offset(&mut self, _: &Frame) -> Result<(f64, f64), Failure> {
             Ok((0.0, 0.0))
         }
+        fn pace_input(&mut self, _: bool) -> Result<bool, Failure> {
+            self.focused = false;
+            Ok(!self.documents.is_empty())
+        }
         fn click(&mut self, _: f64, _: f64) -> Result<(), Failure> {
             assert!(self.typed.is_some());
+            self.clicked = true;
             Ok(())
         }
         fn type_text(&mut self, _: &str) -> Result<(), Failure> {
-            unreachable!()
+            assert!(self.rejects_keys);
+            Ok(())
         }
         fn select_all(&mut self) -> Result<(), Failure> {
             assert!(self.typed.is_some());
+            if self.rejects_keys {
+                return Ok(());
+            }
             Err(Failure::new(code::not_focused, "not focused".into()))
         }
         fn press(&mut self, _: &str) -> Result<(), Failure> {
-            unreachable!()
+            assert!(self.focused, "focus was lost during the input delay");
+            Ok(())
         }
         fn wheel(&mut self, _: f64, _: f64, _: f64) -> Result<(), Failure> {
             unreachable!()
@@ -1836,6 +1902,12 @@ mod tests {
             assert!(failure.message.contains(scheme), "{}", failure.message);
             assert_eq!(core.driver.url, "about:blank");
         }
+        // The audit says so when the action that led there was made.
+        core.driver.url = "https://shop.example/".into();
+        let back = serde_json::from_value(json!({"op": "act", "action": "back"})).unwrap();
+        let failure = core.call(back, None).err().unwrap();
+        assert_eq!(failure.code, "url_refused");
+        assert_eq!(failure.details["audit"]["dispatched"], true);
     }
 
     #[test]
@@ -1880,8 +1952,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
+    fn field_snapshot() -> Core<Bare> {
         let mut core = Core::new(Bare {
             typed: Some(Value::Null),
             ..Bare::default()
@@ -1903,6 +1974,58 @@ mod tests {
                 origin: "https://shop.example".into(),
             }],
         });
+        core
+    }
+
+    #[test]
+    fn paced_press_checks_the_document_and_target_after_focus() {
+        for (document, redirect, expected) in [
+            ("D", false, None),
+            ("other", false, Some("stale_snapshot")),
+            ("D", true, Some("not_focused")),
+        ] {
+            let mut core = field_snapshot();
+            core.driver.documents = ["D".into(), document.into()].into();
+            core.driver.redirect = redirect;
+            let result = core.dispatch(Action::Press, "s1", 0, Some("Enter"));
+            assert_eq!(result.err().map(|e| e.code).as_deref(), expected);
+        }
+    }
+
+    #[test]
+    fn safari_rechecks_the_page_before_a_delayed_click() {
+        for action in [Action::Click, Action::Type, Action::Press] {
+            let mut core = field_snapshot();
+            core.snapshots[0].refs[0].frame.document = "https://shop.example D".into();
+            core.driver
+                .documents
+                .push_back("https://bank.example D".into());
+            let result = core.dispatch(action, "s1", 0, Some("Enter"));
+            assert!(!core.driver.clicked);
+            assert_eq!(result.unwrap_err().code, "stale_snapshot");
+        }
+    }
+
+    #[test]
+    fn a_value_set_by_focus_does_not_count_as_typing() {
+        let mut core = field_snapshot();
+        core.driver.rejects_keys = true;
+        let result = core.dispatch(Action::Type, "s1", 0, Some("abc"));
+        assert_eq!(result.unwrap_err().code, "type_failed");
+    }
+
+    #[test]
+    fn typing_stops_if_the_field_disappears_before_the_keys() {
+        let mut core = field_snapshot();
+        core.driver.replaced = true;
+        let result = core.dispatch(Action::Type, "s1", 0, Some("Ada"));
+        assert_eq!(result.unwrap_err().code, "stale_snapshot");
+        assert_eq!(core.driver.typed, Some(Value::Null));
+    }
+
+    #[test]
+    fn a_field_the_engine_cannot_see_focused_still_gets_its_value() {
+        let mut core = field_snapshot();
         core.dispatch(Action::Type, "s1", 0, Some("Ada \"Lovelace\", 1815"))
             .unwrap();
         assert_eq!(core.driver.typed, Some(json!("Ada \"Lovelace\", 1815")));

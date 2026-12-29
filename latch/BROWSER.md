@@ -143,30 +143,30 @@ tab can be closed in the pane.
 
 ## Safari (macOS)
 
-`--engine safari` opens a window of its own in the **owner's own Safari**,
-with their signed-in sites. It needs Plow in Accessibility, the
-owner's one-time Automation OK for Safari, Develop > Allow JavaScript from
-Apple Events, local browsing allowed for it in `host.json` (Safari
-reaches the local network directly): `{"allow_local_browsing": ["safari"]}`
-allows it for Safari's sessions alone, and Chrome and Camoufox stay off
-the local network. Safari bypasses latch's network proxy, so latch cannot
-restrict where a filled password goes. Vault fill returns `fill_refused`.
+On the Mac, run `latch browser setup --engine safari` for prerequisites.
+Opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
+All trusted agents can use your signed-in sites, including via explicit or default Safari.
+Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
+does not grant access. Upgrades from before 226 try to preserve an agent’s explicit
+or default Safari access if its successful audited open and current LAN settings
+predate the switch. If the installer cannot confirm whether access carried over,
+it warns and continues. Owner choices override imported access. Automatic routing
+requires opt-in. To block new agent sessions, run
+`latch browser setup --engine safari --agent-sign-ins off`. The result is
+“New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
+An owner can close an existing session by hash.
 
-The gatekeeper judges opening Safari, even a blank window, because it keeps
-the display awake. By default the display stays awake during Safari sessions
-only. To keep it awake between sessions, in Host Settings → Sleep turn on
-**Keep the display awake whenever Plow is serving**, or run
-`latch settings set --display-awake always` on the Mac. Return to the
-default with `latch settings set --display-awake safari`. Changes take
-effect without restarting the host.
+The gatekeeper judges even a blank Safari window because it keeps the display awake.
+To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**
+in Host Settings → Sleep or run `latch settings set --display-awake always`.
+Restore the default with `latch settings set --display-awake safari`. Both apply immediately.
 
 Both modes prevent idle display sleep and the lock it triggers, even on
 battery. Anyone nearby can use an unlocked Mac. Latch cannot unlock it.
 After a restart, manual lock or lid close, someone must sign in once.
-On a locked screen, `open` returns `screen_locked`.
-
-Safari has no screenshots, downloads or
-`eval`; a file Safari downloads lands in the owner's Downloads folder.
+For cited agent `--needs sign-in`, a locked or busy Safari falls back before loading to
+managed Chrome or Camoufox. Explicit Safari returns `screen_locked` on a locked screen.
+Safari has no screenshots, uploads, downloads or `eval`. Files Safari saves land in Downloads.
 
 ## Calling from the host itself
 
@@ -219,7 +219,8 @@ at every launch, or Firefox's). Everything a browser keeps on disk stays
 there from one session to the next, through idle expiry and host
 restarts: cookies (HttpOnly ones too), site storage, the cache, site
 settings and service workers, and so the sites the agent signed in to. Its
-tabs don't: each session starts on its first page alone. Another agent's
+tabs don't: each session starts on its first page alone. A Chrome for
+Testing update can sign its Mac profiles out once. Another agent's
 sessions never see any of it. Vault items stay in the vault. There is no
 reset yet: removing the folder, with no session open on it, starts the
 agent over.
@@ -358,7 +359,9 @@ scroll can move the page under it (a header that sticks once the page
 scrolls): one already in view is clicked where it is, one a click would not
 reach at the nearest edge (in a frame, also under the page around the frame)
 is centred, and one a scroll brought into view is found again once the page
-has moved. A target that is hidden, disabled, covered or still moving is
+has moved. If the centre is still covered after centring, latch also checks for exposed points
+near the edges that hit the same control. A target that is hidden, disabled,
+covered or still moving is
 refused with `covered_target`; a covered one's `covered_by` names what a
 click would land on instead (its role and name, or a frame's site), and
 one under a layer of the page around its frame says so. A click that lands
@@ -437,16 +440,24 @@ Every caller's browser commands pass the host's gatekeeper. An agent's
 are judged like its other calls: they run unless the judge clearly finds
 exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
-rule denies. The owner's own devices cite nothing and are allowed
+rule denies. For a judged `do` plan, state-changing `act` step or confirmation with a citation, the
+host must be able to read the owner's request and later messages. Otherwise
+it refuses with `intent_required`. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
-URL` or `tab new URL` on another site) and downloads run unjudged unless
-the call starts Safari. Judged,
+URL` or `tab new URL` on another site) outside Safari and downloads run
+unjudged. Judged,
 each before anything of it reaches the page:
 
 - starting Safari, including its display hold and the initial site origin, even
-  when Safari is the default engine;
+  when Safari is the default engine. For an agent, cite the owner's request
+  with `--intent CHAT/MESSAGE` on open. The host reads that request again
+  for each new origin (scheme, host and port) named by `goto` or `tab new`;
 - each plan (`do`) and each `act`: its steps as written with each
-  step's values, the page it starts on (URL and title), the sites it
+  step's values, the page it starts on (URL and title), up to 12 nearby control names
+  and, for the last button, up to eight lines from its section and four
+  fields on a form it submits (no fields from Safari, secret and vault values
+  hidden), each masked and limited
+  to 100 characters, the sites it
   names and the vault items it may fill (kind, title and saved sites).
   Every click, typing, choice, keypress and fill is judged, one step on
   its own too; only a plan that just scrolls or goes back is not;
@@ -481,12 +492,13 @@ each before anything of it reaches the page:
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
 fill and pause checks above still hold. A refusal is exit 4,
-`gatekeeper_denied`, and nothing was sent; its `next` says the one thing
-to do. With reason `unconnected` or `exfiltration`, ask the owner in chat,
+`gatekeeper_denied`. Its `next` says what to do. When the gatekeeper stops
+`do` before execution, `error.plan_started: false` means that request sent
+nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
-`denied_by_rule`, don't. A gatekeeper that can't judge (the owner's messages or the model
-unreachable) is exit 3, `gatekeeper_unavailable`, and nothing runs; its
-message says what fixes it (below, under the decision model). Owner calls
+`denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
+is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
+Read `steps` and `trail` and check what happened before resending. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the
 judgment as `gate` (verdict, probabilities, model, cost, latency, the
@@ -743,12 +755,9 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 - **A hard block is not a challenge.** A challenge has something to click
   or type (a CAPTCHA, "confirm you are human", a code prompt); a hard
   block ("You have been blocked", "Access denied", a check that never
-  finishes) has nothing, and often loads like any page. If Camoufox
-  or Chrome shows a hard block
-  and the owner authorized their signed-in Safari for this task, close
-  the session and retry the page once with `open --engine safari` on
-  the same Mac. Otherwise, or if still blocked, stop and tell the owner.
-  Do not bypass a CAPTCHA or repeat a submitted action.
+  finishes) has nothing. A block alone doesn't imply an account task. Follow
+  [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
+  Never forward a challenge URL, retry a policy denial, bypass a CAPTCHA or repeat a submission.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the

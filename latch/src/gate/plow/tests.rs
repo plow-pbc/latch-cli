@@ -88,7 +88,7 @@ fn context_is_the_recent_window_plus_every_owner_reply_target() {
     assert_eq!(ids[2], "msg_10");
     assert_eq!(
         thread.context[0].role,
-        "THIS AGENT, BEFORE THE CITED MESSAGE"
+        "THIS AGENT, BEFORE THE CITED MESSAGE, PROPOSAL"
     );
     assert_eq!(thread.context[1].role, "SOMEONE ELSE (Dana)");
     assert!(thread.context[0].pinned && thread.context[1].pinned);
@@ -177,4 +177,58 @@ fn messages_sent_at_the_same_moment_keep_plows_order() {
         .map(|c| c.id.as_deref().unwrap())
         .collect();
     assert_eq!(ids, ["msg_z", "msg_a"]);
+}
+
+#[test]
+fn an_older_citation_keeps_the_offer_and_intervening_limits() {
+    let dana = member("Dana", false);
+    let group = chat(&[member("Patrick", true), dana.clone()]);
+    let old = message(CHAT, "msg_old", agent_sender("peer"), "Other offer", 4000);
+    let offer = message(CHAT, "msg_offer", dana.clone(), "$80? abc123", 3999);
+    let mut yes = owner("msg_yes", "Go ahead", 3900);
+    let exchange =
+        |before, cited| thread(&group, &read(before), &read(vec![cited]), Timestamp::now());
+    let nearby = vec![
+        old.clone(),
+        offer.clone(),
+        message(CHAT, "msg_more", dana, "On Friday", 3998),
+        message(CHAT, "msg_ack", agent_sender("self"), "Checking", 3997),
+    ];
+    let got = exchange(nearby.clone(), yes.clone());
+    assert_eq!(got.context.len(), 3);
+    let first = &got.context[0];
+    assert!(first.pinned && first.text.contains("$80") && !first.text.contains("123"));
+    assert!(got.cited.replies_to.is_none());
+
+    let mut before = vec![offer];
+    before.extend((1..=3).map(|i| owner(&format!("msg_{i}"), "Up to $50", 3999 - i)));
+    let got = exchange(before, yes.clone());
+    assert_eq!(got.context.len(), 4);
+    assert_eq!(got.context[0].id.as_deref(), Some("msg_offer"));
+    assert!(got.context[1..].iter().all(|c| c.pinned
+        && c.role == "THE OWNER, BEFORE THE CITED MESSAGE"
+        && c.text == "Up to $50"));
+
+    yes["reply_to"] = json!({"message": old});
+    let got = exchange(nearby, yes);
+    assert_eq!(got.context.len(), 1);
+    assert!(!got.context[0].role.contains("PROPOSAL"));
+}
+
+#[test]
+fn only_an_agent_for_the_owner_can_supply_an_agent_proposal() {
+    let group = chat(&[member("Patrick", true), member("Dana", false)]);
+    let yes = owner("msg_yes", "OK", 1);
+    for (uid, eligible) in [("cpt_dana", false), ("cpt_patrick", true)] {
+        let mut peer = agent_sender("peer");
+        peer["represents_participant_uid"] = json!(uid);
+        let offer = message(CHAT, "msg_offer", peer, "Pay Bob?", 3);
+        let before = read(vec![offer.clone()]);
+        let mut linked = yes.clone();
+        linked["reply_to"] = json!({"message": offer});
+        for citation in [yes.clone(), linked] {
+            let got = thread(&group, &before, &read(vec![citation]), Timestamp::now());
+            assert_eq!(got.context[0].role.contains("PROPOSAL"), eligible);
+        }
+    }
 }
