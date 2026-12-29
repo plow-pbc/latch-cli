@@ -437,13 +437,6 @@ fn in_slots(raw: &crate::vault::item::Raw, fields: &[String]) -> bool {
     fields.iter().all(|f| classify::slot(raw, f).is_some())
 }
 
-/// Mask before digit redaction or quoting can split a filled value.
-pub(super) fn login_title(title: &str, filled: &[Filled]) -> Option<String> {
-    crate::redact::history_text(&super::shown::masked(title, filled))
-        .filter(|s| !s.trim().is_empty())
-        .map(|title| format!("Sign in on page titled {title:?}"))
-}
-
 /// A fill of `args` (its mapping resolved) on `site`.
 pub(super) fn fill(
     browsers: &Browsers,
@@ -1005,14 +998,6 @@ mod tests {
         let added = browsers.vault.with(|store| store.add(item)).unwrap();
         let args =
             json!({"item": added.item, "fields": [["username", ["e1"]], ["password", ["e2"]]]});
-        let filled = [
-            Filled::Secret("AB\"CD".into()),
-            Filled::Secret("AB12/XYZ".into()),
-        ];
-        let task = "Sign in on page titled \"Neighborhood marketplace •••• ••••\"";
-        let title = login_title("Neighborhood marketplace AB\"CD AB12/XYZ", &filled);
-        let action = fill(&browsers, &args, Some("shop.example".into()), title);
-
         let world = fake::World {
             decide: Some(|_| Some([0.9, 0.08, 0.02])),
             ..Default::default()
@@ -1026,23 +1011,35 @@ mod tests {
         let reader = Box::new(fake::Reader::asked(ask));
         let keeper =
             Gatekeeper::new(std::sync::Arc::new(provider), reader, &state).keeping_requests(&state);
-        let action = serde_json::value::to_raw_value(&shown(&action, &filled)).unwrap();
+
         let caller = Caller::Agent {
             uid: fake::AGENT,
             intent: Some(fake::CITED),
         };
-        let judgment = keeper.judge(caller, &action).await;
-        let id = judgment.gate["kept_request"].as_str().unwrap();
-        let kept = crate::gate::requests::read(&state, id, true).unwrap();
-        let prompt = &kept["request"]["state"];
-        assert_eq!(prompt["cited_message"]["text"], ask);
-        assert_eq!(prompt["proposed_action"]["task"], task);
-        let kept = kept.to_string();
-        assert!(kept.contains("Shop login"), "{kept}");
-        assert!(
-            !kept.contains(password) && !kept.contains(username),
-            "{kept}"
-        );
+        for task in [
+            Some("Offer the furniture for free on a local marketplace"),
+            None,
+        ] {
+            let action = fill(
+                &browsers,
+                &args,
+                Some("shop.example".into()),
+                task.map(str::to_owned),
+            );
+            let action = serde_json::value::to_raw_value(&shown(&action, &[])).unwrap();
+            let judgment = keeper.judge(caller, &action).await;
+            let id = judgment.gate["kept_request"].as_str().unwrap();
+            let kept = crate::gate::requests::read(&state, id, true).unwrap();
+            let prompt = &kept["request"]["state"];
+            assert_eq!(prompt["cited_message"]["text"], ask);
+            assert_eq!(prompt["proposed_action"]["task"], json!(task));
+            let kept = kept.to_string();
+            assert!(kept.contains("Shop login"), "{kept}");
+            assert!(
+                !kept.contains(password) && !kept.contains(username),
+                "{kept}"
+            );
+        }
     }
 
     #[test]

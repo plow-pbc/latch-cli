@@ -467,8 +467,8 @@ each before anything of it reaches the page:
   fields and the page's site, never a value. For logins, the judge also
   sees the goal being pursued. A literal fill uses the next goal in the
   plan, and a direct fill uses the last goal reached in the session.
-  Without a goal, latch uses the session's `open --task` label or describes
-  the sign-in using the page title. These are context for the owner's ask.
+  Without a goal, latch uses the session's `open --task` label if supplied.
+  With neither, the judge still sees the cited request when available.
   The agent receives no vault values. Logins fill on saved sites and known
   sites sharing credentials. See [vault rules](VAULT.md#filling) for
   embedded forms. Code rejects mismatches (`login_site_mismatch`).

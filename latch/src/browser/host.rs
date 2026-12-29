@@ -210,12 +210,8 @@ impl Entry {
         args: &Value,
         goal: Option<&str>,
     ) -> Result<judged::Action, Failure> {
-        let page = judged::page(browsers, self).await?;
-        let task = goal
-            .or(self.task.as_deref())
-            .map(str::to_owned)
-            .or_else(|| judged::login_title(&page.title, &self.filled()));
-        let site = sites::site_of(&page.url);
+        let site = judged::site(browsers, self).await?;
+        let task = goal.or(self.task.as_deref()).map(str::to_owned);
         Ok(judged::fill(browsers, args, site, task))
     }
 

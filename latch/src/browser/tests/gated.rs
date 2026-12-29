@@ -813,8 +813,12 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         .unwrap();
         step.literal.as_mut().unwrap().item = item.map(str::to_string);
         let items = items.iter().map(|item| item.to_string()).collect();
+        let mut steps = vec![step];
+        if n == 0 {
+            steps.push(short_step(task).unwrap());
+        }
         json!({"request": format!("r-plan-fill-{n}"),
-               "plan": Plan { steps: vec![step, short_step(task).unwrap()], items, ..Default::default() }})
+               "plan": Plan { steps, items, ..Default::default() }})
     };
     let shown = json!({"kind": "login", "title": "Test site", "sites": ["shop.example"]});
     // Each judgment takes the judge 300 ms: the plan's and its fill's are
@@ -866,7 +870,10 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         );
         let action = judge.last_action();
         assert_eq!(action["kind"], "vault_fill");
-        assert_eq!(action["task"], task);
+        assert_eq!(
+            action["task"],
+            if n == 0 { task } else { "Browse listings" }
+        );
         assert_eq!(action["item"], shown, "{item:?}");
         let fill = audit["step_records"]
             .as_array()
