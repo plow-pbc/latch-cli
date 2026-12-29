@@ -188,10 +188,12 @@ function adopt(page, opener) {
     id: `t${++owner.nextTab}`,
     page,
     opener,
+    chooser: () => owner.pending.push({ event: "file_chooser", tab: state.id }),
     started: false,
     loading: false,
   };
   owner.tabs.push(state);
+  if (!owner.handedOff) page.on("filechooser", state.chooser);
   const main = (request) => request.isNavigationRequest() && request.frame() === page.mainFrame();
   page.on("request", (request) => {
     if (main(request)) {
@@ -469,7 +471,7 @@ async function launch(params) {
     }
   });
   // The session takes the page the browser started with as its first tab.
-  session = { tabs: [], active: null, nextTab: 0, dialog: null, pending: [], downloads: [] };
+  session = { handedOff: false, tabs: [], active: null, nextTab: 0, dialog: null, pending: [], downloads: [] };
   let page = context.pages()[0];
   if (!page || page.isClosed()) {
     opening += 1;
@@ -530,8 +532,15 @@ const ops = {
 
   /// Brings this session's active tab, its window and the browser to the
   /// front, for the owner: what only a handoff does.
-  async front() {
-    await guarded(activePage().bringToFront());
+  async handoff({ owner }) {
+    const session = share();
+    if (session.handedOff === owner) return {};
+    session.handedOff = owner;
+    for (const { page, chooser } of session.tabs) {
+      if (owner) page.off("filechooser", chooser);
+      else page.on("filechooser", chooser);
+    }
+    if (owner) await guarded(activePage().bringToFront());
     return {};
   },
 

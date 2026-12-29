@@ -439,6 +439,7 @@ impl Cdp {
             // An open dialog blocks its page until latch answers it, so
             // these come one at a time.
             "Page.javascriptDialogOpening"
+            | "Page.fileChooserOpened"
             | "Page.javascriptDialogClosed"
             | "Browser.downloadWillBegin" => true,
             _ => false,

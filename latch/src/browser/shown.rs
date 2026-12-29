@@ -52,7 +52,7 @@ fn page(page: &mut Map<String, Value>) {
     let total = elements.len();
     let shown: Vec<Value> = elements
         .into_iter()
-        .filter(|element| element["offscreen"] != true)
+        .filter(|element| element["offscreen"] != true || element["file"] == true)
         .take(SHOWN)
         .collect();
     let left_out = total - shown.len();

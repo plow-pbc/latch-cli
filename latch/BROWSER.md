@@ -398,6 +398,11 @@ An engine without a command's optional feature (`eval`, `upload`,
 `downloads`; CfT has all three) refuses it with `unsupported_capability`
 before anything is dispatched.
 
+In Camoufox and Chrome, a click that opens a file chooser reports a
+`file_chooser` event. Use the file input's ref (marked `"file": true` in
+`elements`, even when hidden) with `upload`. During a handoff, the owner
+gets the native file picker instead.
+
 The host audits each call: command, session, engine, tab, origin
 (never the path or query), snapshot, target ref and role, the outcome,
 and the client's parent process id. A plan

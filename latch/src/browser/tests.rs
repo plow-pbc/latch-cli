@@ -1946,6 +1946,7 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         const input = document.createElement('input');
         input.type = 'file';
         input.hidden = true;
+        input.setAttribute('aria-hidden', 'true');
         input.onchange = () => document.title = input.files[0].name;
         document.body.append(input);
         input.click()">Choose</button>"#;
@@ -1955,58 +1956,68 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
             .await
             .unwrap();
     let page = session
-        .call(json!({"op":"open","url":format!("http://127.0.0.1:{port}/")}))
+        .call(json!({"op": "open", "url": format!("http://127.0.0.1:{port}/")}))
         .await
         .unwrap()
         .result;
-    let click = json!({"op":"act","action":"click","target":find(&page,"button","Choose")});
-    let windows = || {
-        std::thread::sleep(Duration::from_secs(2));
-        let output = Command::new("osascript")
+    let click = json!({"op": "act", "action": "click", "target": find(&page, "button", "Choose")});
+    async fn windows(engine: &str, stage: &str) {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let output = tokio::process::Command::new("osascript")
             .args([
                 "-l",
                 "JavaScript",
                 "-e",
                 r#"
-        ObjC.import('CoreGraphics')
-        JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(1,0))
-          .filter(w => /chrome|camoufox|panel/i.test(w.kCGWindowOwnerName))
-          .map(w => [w.kCGWindowOwnerName,w.kCGWindowNumber,w.kCGWindowBounds]))"#,
+                ObjC.import('CoreGraphics')
+                JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(1,0))
+                  .filter(w => /chrome|camoufox|panel|open and save/i.test(w.kCGWindowOwnerName))
+                  .map(w => [w.kCGWindowOwnerName,w.kCGWindowNumber,w.kCGWindowBounds]))"#,
             ])
             .output()
+            .await
             .unwrap();
-        println!(
-            "windows {} {}",
-            String::from_utf8_lossy(&output.stdout),
+        assert!(
+            output.status.success(),
+            "{}",
             String::from_utf8_lossy(&output.stderr)
         );
-    };
-    windows();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/ci");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(format!("{engine}-{stage}.json")), output.stdout).unwrap();
+    }
+    windows(engine, "before").await;
     let chosen = session.call(click.clone()).await.unwrap().result;
-    println!("click {chosen}");
-    windows();
+    windows(engine, "click").await;
+    assert_eq!(chosen["events"][0]["event"], "file_chooser");
     let target = chosen["elements"]
         .as_array()
         .unwrap()
         .iter()
-        .find(|e| e["hidden"] == true)
+        .find(|e| e["file"] == true && e["hidden"] == true)
         .unwrap()["ref"]
         .clone();
     let uploaded = session
         .call_with(
-            json!({"op":"upload","target":target,"name":"example.txt","size":1}),
+            json!({"op": "upload", "target": target, "name": "example.txt", "size": 1}),
             Some(&super::runtime::upload_file(b"x")),
         )
         .await
         .unwrap()
         .result;
-    println!("upload {uploaded}");
-    windows();
-    assert_eq!(chosen["events"][0]["event"], "file_chooser");
+
+    windows(engine, "upload").await;
     assert_eq!(uploaded["changed"]["title"], "example.txt");
-    session.call(json!({"op":"front"})).await.unwrap();
+    session.call(json!({"op": "front"})).await.unwrap();
+    session.call(json!({"op": "forget"})).await.unwrap();
+    session.call(json!({"op": "observe"})).await.unwrap();
+    let resumed = session.call(click.clone()).await.unwrap().result;
+    assert_eq!(resumed["events"][0]["event"], "file_chooser");
+
+    // Drive the owner's click through the worker while the host is paused.
+    session.call(json!({"op": "front"})).await.unwrap();
     let owner = session.call(click).await.unwrap().result;
-    windows();
+    windows(engine, "owner").await;
     assert!(owner["events"].is_null(), "{owner}");
     session.close().await.unwrap();
 }

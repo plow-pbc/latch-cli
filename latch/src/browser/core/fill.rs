@@ -752,7 +752,7 @@ mod tests {
 
     impl Driver for Fake {
         fn limit(&mut self, _: Option<std::time::Instant>) {}
-        fn front(&mut self) -> Result<(), Failure> {
+        fn handoff(&mut self, _: bool) -> Result<(), Failure> {
             unreachable!()
         }
         fn tabs(&mut self) -> Result<Vec<Tab>, Failure> {

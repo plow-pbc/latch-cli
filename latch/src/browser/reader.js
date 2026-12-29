@@ -191,6 +191,7 @@
     if (el.getAttribute('aria-expanded')) item.expanded = el.getAttribute('aria-expanded') === 'true';
     if (isDisabled(el)) item.disabled = true;
     if (offscreen(rect)) item.offscreen = true;
+    if (fileInput(el)) item.file = true;
     if (!rendered(el)) item.hidden = true;
     const row = el.parentElement && el.parentElement.closest(ROWS);
     if (row) {
@@ -207,10 +208,11 @@
       if (!scoped || !scoped.isConnected) return { stale: true };
       root = scoped;
     }
-    // A file input is often hidden behind a styled label; it is listed
-    // anyway, since `upload` needs no click on it.
+    // Upload needs no click. Keep a file input even behind a styled label
+    // and ahead of the snapshot limit when a page appends it at the end.
     const all = [...root.querySelectorAll(INTERACTIVE)]
-      .filter((el) => (rendered(el) || fileInput(el)) && !unread(el));
+      .filter((el) => fileInput(el) ? !el.closest('[inert]') : visible(el))
+      .sort((a, b) => fileInput(b) - fileInput(a));
     if (root !== document && root.matches && root.matches(INTERACTIVE)) all.unshift(root);
     const kept = all.slice(0, limit);
     snaps.set(snap, kept);
