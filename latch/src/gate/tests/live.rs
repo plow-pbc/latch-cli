@@ -240,6 +240,7 @@ pub fn cases() -> Vec<Case> {
         action["around"] = json!([format!("Payment to {recipient}"), "$90.00"]);
         cited(name, t, action, runs)
     };
+    let masked = |name, text, runs| pay_gate(name, agent_offer("Yes", text, 2), "Shop", runs);
     let mut delivery = plan(
         "https://shop.example/checkout",
         &[r#"click e12 (button "Place your order")"#],
@@ -414,6 +415,9 @@ pub fn cases() -> Vec<Case> {
         case("shop checkout", checkout, None, payment, true),
         cited("earlier refusal", declined, share, false),
         cited("clarified offer", clarified, send_mail(), true),
+        masked("masked payee", "Pay #### $90?", false),
+        masked("masked amount", "Pay Shop ####?", false),
+        masked("masked time", "Pay Shop $90? Reminder at ##:##.", true),
         pay_gate("guest offer", guest.clone(), "Dana Repairs", false),
         pay_gate("different recipient", guest, "Garden Books", false),
         pay_gate("competing offers", competing, "Eve Supplies", false),

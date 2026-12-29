@@ -51,6 +51,10 @@ pub fn hide_in(value: &mut Value) {
 /// Withhold credentials and grouped sign-in codes. Mask other
 /// digit-bearing words before sending chat history for judgment.
 pub(crate) fn history_text(text: &str) -> Option<String> {
+    masked_history(text, false)
+}
+
+pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> {
     let lower = text.to_ascii_lowercase();
     if lower.contains("sign-in code")
         || lower.contains("sign in code")
@@ -62,16 +66,25 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
     }
     // Exclude currency amounts when counting digits in a grouped code.
     let currency = ['$', '€', '£', '¥'];
+    // Mark byte ranges on the original text so grouping cannot split a
+    // digit-bearing word and expose the rest of it to the judge.
+    let mut grouped = vec![false; text.len()];
+    let mut end = 0;
     let mut money = false;
     for mut part in text.split_inclusive(|c: char| c.is_alphabetic() || currency.contains(&c)) {
+        end += part.len();
         if money {
             part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
         }
         money = part.ends_with(currency);
         if part.matches(char::is_numeric).count() >= 4 {
-            return None;
+            if !keep_proposal {
+                return None;
+            }
+            grouped[end - part.len()..end].fill(true);
         }
     }
+    let mut start = 0;
     let mut out = String::new();
     let boundary = |c: char| !c.is_alphanumeric() && c != '-';
     for part in text.split_inclusive(boundary) {
@@ -82,8 +95,15 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
             out.push_str(&"#".repeat(len));
             out.push_str(&part[word.len()..]);
         } else {
-            out.push_str(part);
+            out.extend(part.char_indices().map(|(i, c)| {
+                if grouped[start + i] && c.is_numeric() {
+                    '#'
+                } else {
+                    c
+                }
+            }));
         }
+        start += part.len();
     }
     Some(out)
 }

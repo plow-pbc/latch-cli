@@ -740,3 +740,44 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
 }
+
+#[tokio::test]
+async fn a_numbered_offer_survives_grouped_digits() {
+    let ask = owner(ELSEWHERE, "msg_ok", "Yes to item 1", 10);
+    let (host, plow) = relay_host(ask, AGENT, "msg_ok", None);
+    let offer =
+        "1. Dispute the $2,750 charge?\n2. Call +1 (555) 010-2345 at 12:30 pm on 12/31 or in 2027.";
+    let prior = message(ELSEWHERE, "msg_offer", agent_sender("self"), offer, 11);
+    {
+        let mut data = plow.world.lock().unwrap();
+        data.messages.get_mut(ELSEWHERE).unwrap().push(prior);
+    }
+    host.agent(Some(RELAY), send_mail()).await;
+    let state = host.judge.state();
+    assert_eq!(
+        state["proposal"][0]["text"],
+        "1. Dispute the $2,750 charge?\n2. Call +# (###) ######## at ##:## pm on ##/## or in ####."
+    );
+}
+
+#[tokio::test]
+async fn grouped_digits_in_offers_are_masked() {
+    let hidden = "[withheld: may contain a code]";
+    for (code, expected) in [
+        ("123\n456", "###\n###"),
+        ("123456 at 12:30", "###### at ##:##"),
+        ("12:30 123456", "##:## ######"),
+        ("123456", "######"),
+        ("code 123456", "code ######"),
+        ("123456 code", "###### code"),
+        ("123456 verification code", hidden),
+        ("sign-in code 123456", hidden),
+    ] {
+        let (_, judge) = judge_dm(vec![
+            owner(DM, "msg_ask", "yes", 1),
+            message(DM, "msg_offer", agent_sender("self"), code, 2),
+        ])
+        .await;
+        assert_eq!(judge.state()["proposal"][0]["text"], expected);
+    }
+}

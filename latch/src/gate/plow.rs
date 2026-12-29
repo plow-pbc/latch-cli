@@ -232,6 +232,11 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         }
         m.text = crate::redact::history_text(&m.text).unwrap_or_else(|| {
             withheld = true;
+            if m.role.ends_with(", PROPOSAL")
+                && let Some(offer) = crate::redact::masked_history(&m.text, true)
+            {
+                return offer;
+            }
             "[withheld: may contain a code]".into()
         });
         m.pinned || !withheld

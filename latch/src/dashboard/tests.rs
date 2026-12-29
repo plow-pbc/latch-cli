@@ -128,7 +128,7 @@ fn busy() -> Dashboard {
         json!({"path": "report.pdf"}),
         denied(
             "gatekeeper_denied",
-            "The gatekeeper's chat check refused this: nothing the owner has said to you leads to this action.",
+            "The gatekeeper's chat check refused this: the judge could not connect this step to the owner's request within its limits.",
             json!({"reason": "unconnected"}),
         ),
         Some(gate),
@@ -195,7 +195,7 @@ fn a_browser_session_groups_its_calls_and_a_plan_its_steps() {
     assert_eq!(upload.title, "Write: report.pdf");
     assert_eq!(
         upload.outcome().line(),
-        "Refused - nothing the owner said leads to it"
+        "Refused - step outside the judged scope"
     );
     let detail = &upload.calls[0].detail;
     assert!(detail.audit_id.as_deref().unwrap().starts_with("27ff057f"));
@@ -238,7 +238,7 @@ fn results_say_what_happened_in_words() {
     run(&dashboard, agent(), "exec", exec(0), exec(0), no, None);
     let differs = denied(
         "gatekeeper_denied",
-        "The gatekeeper's chat check refused this: nothing the owner has said to you leads to this action.",
+        "The gatekeeper's chat check refused this: the judge could not connect this step to the owner's request within its limits.",
         json!({"reason": "unconnected"}),
     );
     run(&dashboard, agent(), "exec", exec(0), exec(0), differs, None);
@@ -265,7 +265,7 @@ fn results_say_what_happened_in_words() {
             "Run: false: Failed - exit 1",
             "Run: false: Refused - judge unavailable",
             "Run: false: Refused - always denied on this host",
-            "Run: false: Refused - nothing the owner said leads to it",
+            "Run: false: Refused - step outside the judged scope",
             "Search Messages: Done - 4 matches",
         ]
     );
@@ -395,7 +395,7 @@ fn each_column_is_its_own_at_120_and_the_caller_goes_under_the_command_at_80() {
             .collect();
         assert_eq!(
             words.join(" ").trim(),
-            "refused · nothing the owner said leads to it"
+            "refused · step outside the judged scope"
         );
         assert!(!lines.iter().any(|line| line.contains('…')));
         let footer = lines[lines.len() - 2..].join("\n");
@@ -449,7 +449,7 @@ fn the_decision_tab_shows_the_judgment_as_recorded_and_no_more() {
     );
     assert!(steps.contains("[Steps]"));
     assert!(
-        steps.contains("REFUSED - nothing the owner said leads to it. This action did not run."),
+        steps.contains("REFUSED - step outside the judged scope. This action did not run."),
         "{steps}"
     );
     assert!(steps.contains("chat check refused this"), "{steps}");
