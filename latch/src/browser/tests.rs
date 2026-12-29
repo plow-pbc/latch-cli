@@ -3114,7 +3114,9 @@ for line in sys.stdin:
         text = "Morgan order 58391"
     if op == "fill_cleanup": result = dict(clean=True)
     reply(ok=dict(result=result,audit={}))
-    if op == "close": break
+    if op == "close":
+        Path(worker+".closed").touch()
+        break
 "#,
     )
     .unwrap();
