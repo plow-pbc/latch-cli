@@ -113,6 +113,8 @@ nonisolated protocol LatchClient: Sendable {
 }
 
 extension LatchClient {
+    /// Where an update the app starts puts its output and download progress.
+    nonisolated var updateFolder: URL { URL(filePath: stateDir).appending(path: "app-update") }
     func update() async throws -> UpdateResult { try await update(tag: nil) }
 }
 
@@ -331,8 +333,6 @@ nonisolated struct LiveLatchClient: LatchClient {
     func unseenUpdateFailure() async -> LatchError? {
         LatchProcess.leftFailure(out: updateFolder.appending(path: "out.json"), err: updateFolder.appending(path: "err.log"))
     }
-
-    private var updateFolder: URL { URL(filePath: stateDir).appending(path: "app-update") }
 
     func logout() async throws -> LogoutResult {
         try decode(LogoutResult.self, try await run(["logout", "--yes"]))

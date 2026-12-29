@@ -282,24 +282,22 @@ async fn fetch(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure> {
         .map_err(|err| unreachable(err.to_string()))?;
     match response.status() {
         status if status.is_success() => {
-            let shown = shown.zip(response.content_length()).map(|(folder, size)| {
+            let mut shown = shown.zip(response.content_length()).map(|(folder, size)| {
                 let [part, headers] =
                     ["download.part", "download.headers"].map(|name| folder.join(name));
                 // Only for show: a failure to write it fails nothing.
                 let _ = std::fs::remove_file(&part);
                 let file = std::fs::File::create_new(&part).ok();
-                let _ = std::fs::write(&headers, format!("content-length: {size}\n"));
-                (file, part, headers)
+                let _ = std::fs::remove_file(&headers);
+                let _ = std::fs::File::create_new(&headers)
+                    .and_then(|mut file| writeln!(file, "content-length: {size}"));
+                (file, [part, headers])
             });
-            let (mut file, written) = match shown {
-                Some((file, part, headers)) => (file, Some([part, headers])),
-                None => (None, None),
-            };
             let mut bytes = Vec::new();
             let ended = loop {
                 match response.chunk().await {
                     Ok(Some(chunk)) => {
-                        if let Some(file) = &mut file {
+                        if let Some((Some(file), _)) = &mut shown {
                             let _ = file.write_all(&chunk);
                         }
                         bytes.extend_from_slice(&chunk);
@@ -307,7 +305,7 @@ async fn fetch(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure> {
                     ended => break ended,
                 }
             };
-            for path in written.iter().flatten() {
+            for path in shown.iter().flat_map(|(_, paths)| paths) {
                 let _ = std::fs::remove_file(path);
             }
             ended.map_err(|err| unreachable(err.to_string()))?;

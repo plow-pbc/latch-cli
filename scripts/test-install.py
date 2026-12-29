@@ -1509,36 +1509,27 @@ cp "{archive}" "$out"
 """)
         return setup, archive, fetched
 
-    def test_a_download_shows_its_file_and_headers_while_it_runs(self):
-        state = self.root / "state"
-        (state / "app-update").mkdir(parents=True)
-        seen = self.root / "seen"
-        # Writes its headers and file, then copies what the app would see.
-        tool(self.tools, "curl", f"""while [ $# -gt 0 ]; do case "$1" in -D) headers=$2; shift 2;; -o) out=$2; shift 2;; *) shift;; esac; done
-echo "content-length: 4" > "$headers"
-printf half > "$out"
-cat "{state}/app-update/download.part" "{state}/app-update/download.headers" > "{seen}"
+    def test_a_download_shows_how_far_it_has_got_when_it_can(self):
+        # Fails as curl does when it cannot write what it was asked for, and
+        # prints what the app would see while it runs.
+        tool(self.tools, "curl", """while [ $# -gt 0 ]; do case "$1" in -D) headers=$2; shift 2;; -o) out=$2; shift 2;; *) shift;; esac; done
+echo "content-length: 4" > "$headers" || exit 23
+printf half > "$out" || exit 23
+[ "$headers" = /dev/null ] || cat "$SHOWN/download.part" "$SHOWN/download.headers"
 """)
-        result = subprocess.run(
-            ["sh", "-c", '. "$1"; download "$2" https://example.invalid/a "$3"', "sh",
-             str(ROOT / "latch/install-packages.sh"), str(state), str(self.root / "file")],
-            env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(seen.read_text(), "halfcontent-length: 4\n")
-        self.assertEqual(list((state / "app-update").iterdir()), [])
-
-    def test_a_download_succeeds_when_its_progress_cannot_be_written(self):
-        state = self.root / "state"
-        (state / "app-update/download.headers").mkdir(parents=True)
-        # As curl does when it cannot write the headers it was asked for.
-        tool(self.tools, "curl", """while [ $# -gt 0 ]; do case "$1" in -D) headers=$2; shift 2;; *) shift;; esac; done
-true > "$headers" || exit 23
-""")
-        result = subprocess.run(
-            ["sh", "-c", '. "$1"; download "$2" https://example.invalid/a "$3"', "sh",
-             str(ROOT / "latch/install-packages.sh"), str(state), str(self.root / "file")],
-            env=self.env, capture_output=True, text=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
+        for blocked in (False, True):
+            with self.subTest(blocked=blocked):
+                state = self.root / str(blocked)
+                shown = state / "app-update"
+                (shown / "download.headers" if blocked else shown).mkdir(parents=True)
+                result = subprocess.run(
+                    ["sh", "-c", '. "$1"; download "$2" https://example.invalid/a "$3"', "sh",
+                     str(ROOT / "latch/install-packages.sh"), str(state), str(state / "file")],
+                    env={**self.env, "SHOWN": str(shown)}, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual((state / "file").read_bytes(), b"half")
+                self.assertEqual(result.stdout, "" if blocked else "halfcontent-length: 4\n")
+                self.assertEqual(list(shown.iterdir()), [shown / "download.headers"] if blocked else [])
 
     def test_linux_x86_64_chrome_installs_its_pinned_build(self):
         setup, _, fetched = self.chrome_fixture(self.tools, "x86_64", "linux_x64", "chrome-linux64")

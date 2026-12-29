@@ -16,7 +16,7 @@ nonisolated struct DownloadTests {
             try Data(count: arrived).write(to: file)
             try FileManager.default.createSymbolicLink(at: folder.appending(path: "download.part"), withDestinationURL: file)
         }
-        return Download.current(in: state.path)
+        return Download.current(in: folder)
     }
 
     @Test func aFileSaysHowMuchOfItHasArrived() throws {

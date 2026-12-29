@@ -741,11 +741,11 @@ final class AppModel {
         defer { installingUpdate = false }
         // A run killed mid-download leaves these, which would show as this one's.
         for name in ["download.part", "download.headers"] {
-            try? FileManager.default.removeItem(at: URL(filePath: client.stateDir).appending(path: "app-update/\(name)"))
+            unlink(client.updateFolder.appending(path: name).path)
         }
         let watching = Task {
             while !Task.isCancelled {
-                setup?.download = Download.current(in: client.stateDir)
+                setup?.download = Download.current(in: client.updateFolder)
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }

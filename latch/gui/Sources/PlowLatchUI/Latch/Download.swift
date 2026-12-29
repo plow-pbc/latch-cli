@@ -12,8 +12,7 @@ nonisolated struct Download: Equatable {
 
     /// nil with nothing arriving, or nothing to say its size: a response
     /// that isn't the file (a redirect), or a size under a megabyte.
-    static func current(in stateDir: String) -> Download? {
-        let folder = URL(filePath: stateDir).appending(path: "app-update")
+    static func current(in folder: URL) -> Download? {
         guard let headers = try? String(contentsOf: folder.appending(path: "download.headers"), encoding: .utf8) else { return nil }
         var total: Int?
         var ok = true

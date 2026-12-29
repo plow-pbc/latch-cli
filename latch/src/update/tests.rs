@@ -1159,6 +1159,10 @@ async fn a_download_of_known_size_shows_how_far_it_has_got() {
     let folder = tempfile::tempdir_in(parent).unwrap();
     let [part, headers] =
         ["download.part", "download.headers"].map(|name| folder.path().join(name));
+    // A link where the headers go is replaced, never written through.
+    let linked = folder.path().join("linked");
+    std::fs::write(&linked, "kept").unwrap();
+    std::os::unix::fs::symlink(&linked, &headers).unwrap();
     let watching = async {
         while std::fs::read(&part).unwrap_or_default() != b"half" {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1176,5 +1180,6 @@ async fn a_download_of_known_size_shows_how_far_it_has_got() {
     .unwrap();
     assert_eq!(bytes.unwrap(), b"halfrest");
     assert!(!part.exists() && !headers.exists());
+    assert_eq!(std::fs::read_to_string(&linked).unwrap(), "kept");
     server.join().unwrap();
 }
