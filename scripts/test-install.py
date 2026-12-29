@@ -1511,13 +1511,13 @@ cp "{archive}" "$out"
 
     def test_a_download_shows_its_file_and_headers_while_it_runs(self):
         state = self.root / "state"
-        state.mkdir()
+        (state / "app-update").mkdir(parents=True)
         seen = self.root / "seen"
         # Writes its headers and file, then copies what the app would see.
         tool(self.tools, "curl", f"""while [ $# -gt 0 ]; do case "$1" in -D) headers=$2; shift 2;; -o) out=$2; shift 2;; *) shift;; esac; done
 echo "content-length: 4" > "$headers"
 printf half > "$out"
-cat "{state}/download.part" "{state}/download.headers" > "{seen}"
+cat "{state}/app-update/download.part" "{state}/app-update/download.headers" > "{seen}"
 """)
         result = subprocess.run(
             ["sh", "-c", '. "$1"; download "$2" https://example.invalid/a "$3"', "sh",
@@ -1525,7 +1525,7 @@ cat "{state}/download.part" "{state}/download.headers" > "{seen}"
             env=self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(seen.read_text(), "halfcontent-length: 4\n")
-        self.assertEqual(list(state.iterdir()), [])
+        self.assertEqual(list((state / "app-update").iterdir()), [])
 
     def test_linux_x86_64_chrome_installs_its_pinned_build(self):
         setup, _, fetched = self.chrome_fixture(self.tools, "x86_64", "linux_x64", "chrome-linux64")

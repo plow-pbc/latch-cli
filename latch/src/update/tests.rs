@@ -1154,7 +1154,9 @@ async fn a_download_of_known_size_shows_how_far_it_has_got() {
         wait.recv().unwrap();
         stream.write_all(b"rest").unwrap();
     });
-    let folder = tempfile::tempdir().unwrap();
+    let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+    std::fs::create_dir_all(&parent).unwrap();
+    let folder = tempfile::tempdir_in(parent).unwrap();
     let [part, headers] =
         ["download.part", "download.headers"].map(|name| folder.path().join(name));
     let watching = async {
@@ -1168,7 +1170,7 @@ async fn a_download_of_known_size_shows_how_far_it_has_got() {
         go.send(()).unwrap();
     };
     let (bytes, ()) = tokio::time::timeout(Duration::from_secs(60), async {
-        tokio::join!(fetch_shown(&url, Some(folder.path())), watching)
+        tokio::join!(fetch(&url, Some(folder.path())), watching)
     })
     .await
     .unwrap();

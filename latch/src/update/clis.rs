@@ -152,7 +152,7 @@ pub(super) async fn tmux(
 
 /// The file at `url`, refused unless its sha256 is `sha256`.
 async fn pinned(url: &str, sha256: &str) -> Result<Vec<u8>, Failure> {
-    let bytes = fetch(url).await?;
+    let bytes = fetch(url, None).await?;
     if to_hex(&Sha256::digest(&bytes)) != sha256 {
         let message = format!("The download from {url} didn't match the expected checksum.");
         return Err(Failure::new(code::bad_download, message));

@@ -57,6 +57,12 @@ fox_tmp=""
 . "$here/install-packages.sh"
 trap 'rm -rf ${cft_tmp:+"$cft_tmp"} ${fox_tmp:+"$fox_tmp"}' EXIT
 
+fetch() { # URL SHA256 FILE
+  download "$state_dir" "$1" "$3" || die "could not download $1"
+  got=$(sha256 "$3")
+  [ "$got" = "$2" ] || die "$1 has sha256 $got, not the pinned $2; nothing installed"
+}
+
 # The pinned Chrome for Testing. The pin's JSON has a fixed shape: each
 # build is one block of "key": "value" lines, which sed reads. This checks
 # the zip's sha256; latch hashes the whole unpacked build before every
@@ -98,9 +104,7 @@ chrome() {
   mkdir -p "$cft_dir"
   cft_tmp=$(mktemp -d "$cft_dir/.download.XXXXXX")
   say "downloading Chrome for Testing $cft_version (about 200 MB)"
-  download "$state_dir" "$cft_url" "$cft_tmp/cft.zip" || die "could not download $cft_url"
-  got=$(sha256 "$cft_tmp/cft.zip")
-  [ "$got" = "$cft_zip_sha256" ] || die "$cft_url has sha256 $got, not the pinned $cft_zip_sha256; nothing installed"
+  fetch "$cft_url" "$cft_zip_sha256" "$cft_tmp/cft.zip"
   # Each unpacks as scripts/cft-pin.py did for the pin's tree hash.
   if [ "$(uname -s)" = Darwin ]; then
     ditto -x -k "$cft_tmp/cft.zip" "$cft_tmp/x" || die "could not unpack $cft_url"
@@ -151,11 +155,6 @@ camoufox() {
   mkdir -p "$fox_dir"
   # Absolute: npm runs from inside it.
   fox_tmp=$(cd "$(mktemp -d "$fox_dir/.download.XXXXXX")" && pwd)
-  fetch() { # URL SHA256 FILE
-    download "$state_dir" "$1" "$3" || die "could not download $1"
-    got=$(sha256 "$3")
-    [ "$got" = "$2" ] || die "$1 has sha256 $got, not the pinned $2; nothing installed"
-  }
   say "downloading Camoufox $fox_version and Node"
   fetch "$(fox camoufox url)" "$(fox camoufox sha256)" "$fox_tmp/camoufox.zip"
   fetch "$(fox node url)" "$(fox node sha256)" "$fox_tmp/node.tar.gz"

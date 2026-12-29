@@ -1,16 +1,25 @@
 # Sourced by install-binary.sh and browser-engines.sh, which define say and
 # die.
 
-# Downloads URL to FILE. While it runs, DIR/download.part links to FILE and
-# DIR/download.headers holds the response's headers, the size among them: what
-# the Mac app shows of a download.
+# Downloads URL to FILE. In STATE/app-update, which the Mac app makes before
+# it runs an update, download.part links to FILE and download.headers holds
+# the response's headers, the size among them, while it runs: what the app
+# shows of a download. With no such folder it only downloads.
 #
-#   download DIR URL FILE
+#   download STATE URL FILE
 download() {
-  rm -f "$1/download.part" "$1/download.headers"
-  ln -s "$3" "$1/download.part" 2>/dev/null || :
-  curl -fsSL --proto '=https' -D "$1/download.headers" -o "$3" "$2" || return 1
-  rm -f "$1/download.part" "$1/download.headers"
+  shown="$1/app-update"
+  if [ -d "$shown" ]; then
+    rm -f "$shown/download.part" "$shown/download.headers"
+    ln -s "$3" "$shown/download.part" 2>/dev/null || :
+    headers="$shown/download.headers"
+  else
+    headers=/dev/null
+  fi
+  ended=0
+  curl -fsSL --proto '=https' -D "$headers" -o "$3" "$2" || ended=$?
+  rm -f "$shown/download.part" "$shown/download.headers"
+  return "$ended"
 }
 
 # Installs system packages as root, under one sudo.

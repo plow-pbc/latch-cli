@@ -121,7 +121,7 @@ impl Source {
 
     /// One file under the releases' URL.
     async fn get(&self, path: &str) -> Result<Vec<u8>, Failure> {
-        fetch(&format!("{}/{path}", self.url)).await
+        fetch(&format!("{}/{path}", self.url), None).await
     }
 
     /// `path`, once its minisign signature (`path.minisig`) checks out for
@@ -161,7 +161,7 @@ impl Source {
 
     /// `folder/file`, once release `tag`'s signed `folder/SHA256SUMS` lists
     /// it with its digest.
-    /// With `shown`, a state folder, the file's download shows there.
+    /// With `shown`, the app's update folder, the file's download shows there.
     async fn download(
         &self,
         folder: &str,
@@ -172,7 +172,7 @@ impl Source {
         let sums = self
             .signed(&format!("{folder}/SHA256SUMS"), |_| Ok(tag.into()))
             .await?;
-        let bytes = fetch_shown(&format!("{}/{folder}/{file}", self.url), shown).await?;
+        let bytes = fetch(&format!("{}/{folder}/{file}", self.url), shown).await?;
         let listed = String::from_utf8_lossy(&sums)
             .lines()
             .find_map(|line| {
@@ -267,15 +267,10 @@ pub fn verify_file(key: &str, tag: &str, file: &Path) -> Result<Value, Failure> 
     Ok(json!({ "verified": file }))
 }
 
-/// The file at `url`.
-async fn fetch(url: &str) -> Result<Vec<u8>, Failure> {
-    fetch_shown(url, None).await
-}
-
-/// The file at `url`. With `shown`, a state folder, and a response that says
-/// its size, `download.part` and `download.headers` there say how far it has
-/// got while it arrives, as the installer's `download` does.
-async fn fetch_shown(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure> {
+/// The file at `url`. With `shown`, the app's update folder if there is one,
+/// and a response that says its size, `download.part` and `download.headers`
+/// there say how far it has got, as the installer's `download` does.
+async fn fetch(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure> {
     let unreachable = |why: String| {
         let message = format!("could not download {url}: {why}");
         Failure::new(code::releases_unreachable, message)
@@ -301,19 +296,21 @@ async fn fetch_shown(url: &str, shown: Option<&Path>) -> Result<Vec<u8>, Failure
                 None => (None, None),
             };
             let mut bytes = Vec::new();
-            while let Some(chunk) = response
-                .chunk()
-                .await
-                .map_err(|err| unreachable(err.to_string()))?
-            {
-                if let Some(file) = &mut file {
-                    let _ = file.write_all(&chunk);
+            let ended = loop {
+                match response.chunk().await {
+                    Ok(Some(chunk)) => {
+                        if let Some(file) = &mut file {
+                            let _ = file.write_all(&chunk);
+                        }
+                        bytes.extend_from_slice(&chunk);
+                    }
+                    ended => break ended,
                 }
-                bytes.extend_from_slice(&chunk);
-            }
+            };
             for path in written.iter().flatten() {
                 let _ = std::fs::remove_file(path);
             }
+            ended.map_err(|err| unreachable(err.to_string()))?;
             Ok(bytes)
         }
         reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::FORBIDDEN => Err(Failure::new(
@@ -587,7 +584,7 @@ async fn install(
             &folder,
             &release.tag,
             &format!("{name}.tar.gz"),
-            Some(&state.path),
+            Some(&state.path.join("app-update")),
         )
         .await?;
     let unpacked = tempfile::tempdir().map_err(|err| io_failure("a download folder", err))?;
