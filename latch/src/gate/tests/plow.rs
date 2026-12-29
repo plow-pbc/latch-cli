@@ -773,6 +773,7 @@ async fn grouped_digits_in_offers_are_masked() {
         ("123456 code", "###### code"),
         ("123456 verification code", hidden),
         ("sign-in code 123456", hidden),
+        ("Sign in at 12:30? Password: tulip", hidden),
     ] {
         let (_, judge) = judge_dm(vec![
             owner(DM, "msg_ask", "yes", 1),

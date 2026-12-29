@@ -281,14 +281,12 @@ request with `--intent CHAT/MESSAGE` even for a blank window or when
 Safari is the default engine. The host requires this citation and reads
 the request again to judge each new origin (scheme, host and port) you name in Safari.
 
-Everything else is judged, and runs unless the judge clearly finds one of
-three things: it sends the owner's data, files, credentials or secrets
-somewhere unrelated to the work (`exfiltration`); no reasonable assistant
-would get from what the owner has been saying to you to it (`unconnected`);
-or the host's device rule denies it (`denied_by_rule`). The ordinary steps
-of a task the owner gave are part of it: signing up or in, creating a
-password, confirming an email, paying what they would expect, saving what
-the task needs.
+The judge refuses actions that clearly send private data outside the work
+(`exfiltration`), fall outside the owner's request (`unconnected`) or violate
+the host's device rule (`denied_by_rule`). A transaction that depends on
+a hidden payee, amount or other required term also counts as `unconnected`.
+Ordinary steps include signing up or in, creating a password, confirming
+an email, paying what the owner expects and saving what the task needs.
 
 When you act on something the owner asked for, pass `--intent CHAT/MESSAGE`
 citing that message, so the host can judge by the conversation. Cite it

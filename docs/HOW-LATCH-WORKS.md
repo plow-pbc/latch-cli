@@ -148,7 +148,7 @@ one is a clear yes (exit 4, `gatekeeper_denied`, naming the check):
 | Reason | The check |
 |---|---|
 | `exfiltration` | It sends your data, files, credentials or secrets somewhere unrelated to the work. |
-| `unconnected` | No reasonable assistant would get from what you have been saying to the agent to this action. Asked only when the agent cites a conversation the host can read. |
+| `unconnected` | No reasonable assistant would take this step based on your request, or the transaction depends on a hidden payee, amount or other required term. Asked only when the agent cites a conversation the host can read. |
 | `denied_by_rule` | It falls under the host's device rule. Asked only when there is one. |
 
 Unsure means allow. The ordinary steps of a task you gave are part of it:

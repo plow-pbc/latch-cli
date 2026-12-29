@@ -29,12 +29,12 @@ model up.
   copies in, Google writes, the browser's risky steps and any operation
   the host doesn't know go to the host's gatekeeper before they run. The
   agents are trusted, so the judge, a model, catches mistakes and obvious
-  attacks rather than approving each step: an action runs unless it
-  clearly sends the owner's data somewhere unrelated to the work, has
-  nothing to do with the owner's request, or falls under the host's
-  deny-only device rule. With no usable citation, only the first and last
-  are asked. A cited browser plan, state-changing step, `eval` script or confirmation
-  requires readable owner history or the host refuses it.
+  attacks. It checks for clear exfiltration, steps outside the owner's
+  request (including transactions that depend on hidden terms), and
+  violations of the host's deny-only device rule. With no usable citation,
+  it checks exfiltration and device rules. A cited browser plan, state-changing
+  step, `eval` script or confirmation requires readable owner history or
+  the host refuses it.
 - **It fails closed.** If the gatekeeper can't judge, nothing runs.
 - **The host reads citations itself.** It checks the owner's message in a
   chat shared with the agent. For a relay, it verifies the configured chief

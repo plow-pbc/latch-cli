@@ -182,12 +182,14 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                     }
                 }
             }
-            for (equals, _) in lower.match_indices('=') {
+            for (equals, _) in lower.match_indices(|c| c == '=' || !command && c == ':') {
+                let field = lower[..equals].trim_end_matches([' ', '\t', '"', '\'']);
                 let name = lower[..equals].rsplit(boundary).next().unwrap();
-                if name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                    && ["_token", "_key", "_secret", "password"]
-                        .iter()
-                        .any(|suffix| name.ends_with(suffix))
+                if !command && FLAGS.iter().any(|flag| field.ends_with(&flag[2..]))
+                    || name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                        && ["_token", "_key", "_secret", "password"]
+                            .iter()
+                            .any(|suffix| name.ends_with(suffix))
                 {
                     spans.push((equals + 1, arg.len()));
                 }

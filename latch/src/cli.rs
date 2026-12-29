@@ -110,8 +110,8 @@ Agents:
 
   Exit 4 means denied. Anything but a read is judged: it runs unless it
   clearly sends the owner's data somewhere unrelated to the work
-  (exfiltration), has nothing to do with what the owner has been saying to
-  you (unconnected), or falls under the owner's device rule
+  (exfiltration), falls outside the owner's request or depends on hidden
+  transaction terms (unconnected), or falls under the owner's device rule
   (denied_by_rule). When you act on something the owner asked for, pass
   --intent CHAT/MESSAGE citing that message, the `chat` and `message` of
   its <plow-message> tag, from any chat you share with them (your 1:1 or a
