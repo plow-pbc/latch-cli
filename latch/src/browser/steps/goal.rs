@@ -278,7 +278,7 @@ impl Run<'_> {
                 let mut failure = stopped(
                     code::needs_fields,
                     format!(
-                        "step {n} reached a CAPTCHA. Do it yourself: look with `observe` and `screenshot`, act with literal steps such as `do 'click eN'`, press the button that continues the same way, then go on with a new plan. Only if you can't get past it, {}",
+                        "step {n} reached a CAPTCHA. Do it yourself: look with `observe` and `screenshot`, act with literal steps such as `do 'click eN'`, press the button that continues the same way, then go on with a new plan. If you have really tried and can't solve it, {}",
                         handoff::to_owner(self.browsers.screen(), "captcha")
                     ),
                 );

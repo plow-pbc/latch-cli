@@ -766,7 +766,9 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 - **Do a challenge yourself.** Look with `observe` and `screenshot`, act with
   literal steps (`do 'click eN'`), press the button that continues the same
   way, then go on with a new plan: a step in words stops while a CAPTCHA
-  shows. `handoff` only one you can't get past.
+  shows. Do this only for the owner, on the owner's accounts and errands or
+  research the owner asked for, at a human pace, and never through a solving
+  service. One you have really tried and can't solve goes to the owner by `handoff`.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the

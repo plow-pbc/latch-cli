@@ -393,8 +393,10 @@ fixes it.
   retry a policy denial or repeat a submitted action.
 - Do a CAPTCHA or other challenge yourself: look with `observe` and `screenshot`,
   act with literal steps (`do 'click eN'`), press the button that continues the
-  same way, then go on with a new plan. One you can't get past is `handoff`'s;
-  on a host with no screen (`no_screen`), stop and tell the owner what the page needs.
+  same way, then go on with a new plan. Only for the owner, on the owner's accounts
+  and errands or research the owner asked for, at a human pace, never through a
+  solving service. One you have really tried and can't solve is `handoff`'s; on a
+  host with no screen (`no_screen`), stop and tell the owner what the page needs.
 - Never drive a tab, window or page the owner may be using. When the owner
   is working on a site or you ask them to take a step there, pause all
   activity on that site in every tab, browser and engine until they say
