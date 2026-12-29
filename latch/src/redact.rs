@@ -71,9 +71,10 @@ pub(crate) fn history_text(text: &str) -> Option<String> {
     let says = |words: &str| words.split('|').any(|word| lower.contains(word));
     let long = long_number(text);
     let link_or_flag = |word: &str| {
-        word.split_once('.')
-            .and_then(|(_, rest)| rest.split_once('/'))
-            .is_some_and(|(host, _)| host.contains(char::is_alphabetic))
+        !word.starts_with(CURRENCY)
+            && word
+                .split_once('.')
+                .is_some_and(|(_, rest)| rest.contains('/'))
             || word.starts_with('-') && word.contains(char::is_alphabetic)
     };
     if says("sign-in code|sign in code|verification code|one-time code")
@@ -284,6 +285,7 @@ mod tests {
             "PASSWORD= 1",
             "Password bluebird, 3/14/2027",
             "tool -p bluebird 3/14/2027",
+            "192.0.2.1/r/kJxQ by 3/14/2027",
             "x.example/r/kJxQ by 3/14/2027",
         ] {
             assert_eq!(history_text(code), None);
