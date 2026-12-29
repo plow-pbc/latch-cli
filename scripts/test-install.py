@@ -877,7 +877,7 @@ class MacAppFolder(unittest.TestCase):
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
                 arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
                 may_update=True, previous=None, interrupted=False, migrate_ok=True,
-                another_id="co.plow.domo-desktop", taken=(), locked=False):
+                another_id="co.plow.domo-desktop", taken=(), rename_refused=False):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -887,7 +887,8 @@ class MacAppFolder(unittest.TestCase):
         `another_app`, if given, is the folder ("shared" or "own") holding
         another app named Plow.app, with a bundle id that isn't
         latch's, or `another_id`. `taken` names folders already in the
-        stand-in /Applications, which `locked` then makes read-only.
+        stand-in /Applications. `rename_refused` makes `mv` of the Plow.app
+        there fail.
         `engines_fail_first` runs the install once before, stopped
         by its browser engines. `arrives`, if given, is the name of an
         unrelated folder that gets to ~/Applications while they install.
@@ -953,9 +954,11 @@ class MacAppFolder(unittest.TestCase):
                 plistlib.dumps({"CFBundleIdentifier": another_id}))
         for name in taken:
             (applications / name).mkdir()
-        if locked:
-            applications.chmod(0o555)
-            self.addCleanup(applications.chmod, 0o755)
+        if rename_refused:
+            (tools / "mv").write_text(
+                f'#!/bin/sh\n[ "$1" != {shlex.quote(str(applications / "Plow.app"))} ] || exit 1\n'
+                'exec /bin/mv "$@"\n')
+            (tools / "mv").chmod(0o755)
         if legacy:
             window_app = (applications if legacy == "shared" else home / "Applications") / "Plow Latch.app"
             write_app(window_app, fake_latch("0.1.0 (1)", log), legacy_id)
@@ -1200,11 +1203,9 @@ class MacAppFolder(unittest.TestCase):
     def test_a_retired_desktop_app_that_cannot_be_renamed_is_left_in_place(self):
         for running in [True, False]:
             with self.subTest(running=running):
-                if not running and os.geteuid() == 0:
-                    self.skipTest("root writes everything")
                 window = self.window("sleep 60") if running else None
                 result, _, home, applications = self.install(
-                    another_app="shared", another_id="co.plow.app", window=window, locked=not running)
+                    another_app="shared", another_id="co.plow.app", window=window, rename_refused=not running)
                 self.assert_installed_in(home / "Applications", home, result)
                 self.assertTrue((applications / "Plow.app/Contents/MacOS/Plow").exists())
                 self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
