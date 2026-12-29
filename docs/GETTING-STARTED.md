@@ -315,9 +315,9 @@ People who text the agent need its new number:
 email, messages, contacts, files and the web, and write Gmail drafts,
 without asking. What they read goes back to the agent. Everything else
 (running programs, copying files in, sending, booking, buying, browser
-steps) is judged, and runs unless it clearly sends your data somewhere
-unrelated to the work, has nothing to do with what you've been saying to
-the agent, or your device rule denies it. When an agent acts on something
+steps) is judged. The judge checks for unrelated data sharing, actions
+outside your request, transactions that depend on hidden terms and
+violations of your device rule. When an agent acts on something
 you asked for, it cites your message with `--intent`, from any chat you
 share with it (your 1:1, a group or an iMessage chat); the host then reads
 that message and your later ones itself, and a later “stop” wins.
