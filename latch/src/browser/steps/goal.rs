@@ -859,9 +859,12 @@ impl Run<'_> {
         values: &[(String, String)],
         context: &Context,
     ) -> Result<Seen, Failure> {
-        let view = self
+        let mut view = self
             .model_read(json!({"op": "view", "step": mark.0, "begin": mark.1}))
             .await?;
+        for lines in ["on_screen", "lines"] {
+            mask_lines(&mut view[lines], &self.entry.filled());
+        }
         let elements: Vec<&Value> = view["elements"].as_array().into_iter().flatten().collect();
         let usable = |e: &&&Value| {
             e["disabled"] != true

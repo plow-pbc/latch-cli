@@ -1301,11 +1301,11 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     assert_eq!(signed["status"], "reached", "{signed:#}");
     assert!(!told.offered(0, "operation").contains(&"fill".to_string()));
 
-    // A site that shows the password back, in a frame.
+    // A site that shows the password back, whole and split, also in a frame.
     let (start, rest) = PASSWORD.split_at(2);
-    let echo = format!(
-        "<iframe srcdoc='Your password is<!----> <!---->{start}<!---->{rest}<br>3 items'></iframe>"
-    );
+    let split =
+        format!("Your password is <b>{start}</b>{rest}<br>{start}<br>{rest}<br>$12<br>3 items");
+    let echo = format!("<p>{split}</p><iframe srcdoc='{split}'></iframe>");
     let script = format!("document.body.insertAdjacentHTML('afterbegin', {echo:?})");
     eval(&mut h, &script).await;
     told.tell(|_| choose("stuck", None));
@@ -1314,7 +1314,10 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     let evidence = told.offered(0, "evidence").join("\n");
     for shown in [page["on_screen"].to_string(), evidence] {
         assert!(shown.contains("Your password is ••••"), "{shown}");
-        assert!(!shown.contains("••••3 items"), "{shown}");
+        assert!(
+            !shown.contains(rest) && shown.contains("$12 3 items"),
+            "{shown}"
+        );
     }
 
     // A card the plan names: the model's choice of latch's suggestion fills

@@ -390,8 +390,7 @@ this session before page text goes to the gatekeeper or the decision model:
 a card's number shows at most its last four digits, or five in a row of a
 part of it; another secret nothing, or its first three characters if cut
 short. A card number with non-ASCII digits or unsupported separators
-(such as en dashes) can remain fully readable. A secret split over lines
-or elements, or URL-encoded, can also show in full.
+(such as en dashes) can remain fully readable, as can a URL-encoded secret.
 A 1×1 or fully transparent frame counts as shown, so its text goes too.
 
 A card fill presses nothing: the card stays in the page's fields, and the

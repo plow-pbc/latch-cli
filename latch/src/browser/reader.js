@@ -926,21 +926,17 @@
       rewritten = false;
     };
     const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node && lines.length < max; node = walker.nextNode()) {
-      if (node.nodeType === Node.ELEMENT_NODE) {
-        if (node.tagName === 'BR' && rendered(node)) push();
-        continue;
-      }
       const parent = node.parentElement;
-      if (!parent || SKIP_TEXT.has(parent.tagName) || !rendered(parent)) continue;
+      if (!parent || SKIP_TEXT.has(parent.tagName) || !node.textContent.trim() || !rendered(parent)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const rect = range.getBoundingClientRect();
       if ((rect.width === 0 && rect.height === 0) || rect.bottom < 0 || rect.top > innerHeight) continue;
       const at = blockOf(parent);
       if (at !== block) { push(); block = at; }
-      line += node.textContent;
+      line += ' ' + node.textContent;
       if (step != null && !other && written.size && [...written].some((el) => el.contains(node))) rewritten = true;
     }
     push();

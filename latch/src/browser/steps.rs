@@ -44,6 +44,7 @@ use super::judged;
 use super::model::{self, CHECKABLE_P, RISKY_P};
 use super::plan::{Check, CheckKind, Literal, Op, Plan, Step};
 use super::session::Session;
+use super::shown::mask_lines;
 use crate::failure::{Code, Exit, Failure, code};
 use crate::gate::{Caller, Gate};
 use crate::model::Model;
@@ -825,13 +826,14 @@ impl Run<'_> {
             return Err(model_unavailable(&self.model, "a click or Enter"));
         }
         let what = action_line(&reviewed, enter, literal.op == Op::Type);
-        let lines = strings(&reviewed["lines"]);
+        let mut lines = reviewed["lines"].clone();
+        mask_lines(&mut lines, &self.entry.filled());
         let judged = self
             .model
             .risky(
                 reviewed["title"].as_str().unwrap_or_default(),
                 &what,
-                &lines,
+                &strings(&lines),
             )
             .await;
         record_model(&self.model, self.audit);
@@ -1337,7 +1339,8 @@ impl Run<'_> {
         }
         let deadline = Instant::now() + within;
         let verdict = loop {
-            let seen = self.model_read(json!({"op": "lines"})).await?;
+            let mut seen = self.model_read(json!({"op": "lines"})).await?;
+            mask_lines(&mut seen["lines"], &self.entry.filled());
             let lines: Vec<String> = strings(&seen["lines"])
                 .into_iter()
                 .chain(strings(&seen["fields"]))
