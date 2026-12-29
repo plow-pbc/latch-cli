@@ -17,13 +17,10 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
-
-use crate::browser::shown::{Filled, mask_filled, masked};
 
 /// One question in a call. Several go in one call; each is answered on
 /// its own, so each states everything it assumes.
@@ -157,8 +154,6 @@ pub struct Model {
     pub calls: Vec<Value>,
     /// Each call's exchange, when its provider gave one.
     pub exchanges: Vec<Exchange>,
-    /// The session's filled card numbers and secrets, masked in what is asked.
-    pub filled: Arc<Mutex<Vec<Filled>>>,
 }
 
 impl Model {
@@ -169,7 +164,6 @@ impl Model {
             reason: None,
             calls: Vec::new(),
             exchanges: Vec::new(),
-            filled: Arc::default(),
         }
     }
 
@@ -180,7 +174,6 @@ impl Model {
             reason: Some("no_model".to_string()),
             calls: Vec::new(),
             exchanges: Vec::new(),
-            filled: Arc::default(),
         }
     }
 
@@ -209,25 +202,14 @@ impl Model {
 
     /// One call, its answers checked against its questions. `purpose` and
     /// `sent` (the kinds of data in `state`) go to the audit. A provider
-    /// that fails or answers badly is off for the rest of the request. A
-    /// page may show a value latch filled: `filled` never leaves the host.
+    /// that fails or answers badly is off for the rest of the request.
     pub async fn ask(
         &mut self,
         purpose: &str,
         sent: &[&str],
-        mut state: Value,
-        mut questions: Vec<Question>,
+        state: Value,
+        questions: Vec<Question>,
     ) -> Result<HashMap<String, Answer>, String> {
-        let filled = self.filled.lock().expect("masks lock").clone();
-        mask_filled(&mut state, &filled);
-        for question in &mut questions {
-            mask_filled(&mut question.instructions, &filled);
-            if let Kind::Choose(options) = &mut question.kind {
-                for (_, text) in options {
-                    *text = masked(text, &filled);
-                }
-            }
-        }
         let state = serde_json::value::to_raw_value(&state).expect("a JSON value serializes");
         self.ask_as_written(purpose, sent, state, questions).await
     }
@@ -683,36 +665,6 @@ pub mod tests {
         assert!(
             !m.calls[0].to_string().contains("zebra"),
             "the audit's record keeps no content"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_request_masks_the_values_filled_so_far_wherever_the_page_shows_them() {
-        let chose = json!({"choice": "a", "probabilities": {"a": 1.0}});
-        let (url, seen) = plow_route(200, json!({"answers": {"q": chose}}));
-        let mut m = Model::new(Box::new(Plow::new(&url, "made-up-login".into())));
-        let filled = m.filled.clone();
-        filled.lock().unwrap().extend([
-            Filled::Card("4242424242424242".into()),
-            Filled::Secret("078-05-1120".into()),
-        ]);
-        let shown = "Card 4242 4242 4242 4242, SSN 078-05-1120";
-        let question = Question {
-            id: "q".into(),
-            instructions: json!({"question": shown}),
-            kind: Kind::Choose(vec![("a".into(), shown.into())]),
-        };
-        let state = json!({"page": {"frames": [shown]}});
-        let _ = m.ask("test", &[], state, vec![question]).await;
-        let sent = seen.recv().unwrap();
-        assert!(
-            !sent.contains("4242 4242") && !sent.contains("078-05"),
-            "{sent}"
-        );
-        assert_eq!(
-            sent.matches("Card •••• 4242, SSN ••••").count(),
-            3,
-            "{sent}"
         );
     }
 

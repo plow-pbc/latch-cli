@@ -666,14 +666,16 @@ impl Run<'_> {
                 ),
                 ("type", Some(t)) => {
                     let text = t.text.clone().unwrap_or_default();
-                    let literal = Literal {
-                        op: Op::Type,
-                        text: Some(text.clone()),
-                        snapshot: snapshot.clone(),
-                        ..Literal::click(&t.at)
-                    };
-                    let key = format!("type|{}|{text}", identity(view, &t.at));
-                    (literal, format!("typed {text:?} into {}", t.label), key)
+                    (
+                        Literal {
+                            op: Op::Type,
+                            text: Some(text.clone()),
+                            snapshot: snapshot.clone(),
+                            ..Literal::click(&t.at)
+                        },
+                        format!("typed {text:?} into {}", t.label),
+                        format!("type|{}|{text}", identity(view, &t.at)),
+                    )
                 }
                 ("select", Some(t)) => {
                     let option = t.text.clone().unwrap_or_default();
@@ -798,13 +800,14 @@ impl Run<'_> {
 
             // 11. The action, judged for risk where it clicks or presses Enter.
             self.choice = Some(choice_record(&decision, pick.as_ref()));
-            let sent = if op == "navigate" {
-                let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
-                self.navigate(n, &url).await
-            } else {
-                self.literal(n, &literal, None, Some(&goal))
-                    .await
-                    .map(|_| ())
+            let sent = match op.as_str() {
+                "click" => self.risky(n, &literal, false).await,
+                "press_enter" => self.risky(n, &literal, true).await,
+                "navigate" => {
+                    let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
+                    self.navigate(n, &url).await
+                }
+                _ => self.dispatch(n, &literal, None, None, None).await,
             };
             self.choice = None;
             *acted += 1;
@@ -901,19 +904,13 @@ impl Run<'_> {
                 Some("file") => {}
                 Some("text") if e["secret"] != true && e["filled"] != true => {
                     for (k, (name, text)) in values.iter().enumerate() {
-                        // A line break would press Enter in a field of one
-                        // line, which is an operation of its own.
-                        let text = match e["multiline"] == true {
-                            true => text.clone(),
-                            false => text.lines().collect::<Vec<_>>().join(" "),
-                        };
                         types.push(Target {
                             offer: Offer {
                                 id: format!("{at}#{k}"),
                                 text: format!("{label}  ←  {text:?} ({name})"),
                             },
                             at: at.clone(),
-                            text: Some(text),
+                            text: Some(text.clone()),
                             label: label.clone(),
                             role: e["role"].clone(),
                             name: e["name"].clone(),

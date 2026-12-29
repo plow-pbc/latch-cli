@@ -56,7 +56,7 @@ pub mod runtime;
 pub mod safari;
 pub mod session;
 pub(crate) mod setup;
-pub(crate) mod shown;
+mod shown;
 mod steps;
 pub mod suggest;
 pub mod tags;

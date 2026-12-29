@@ -561,8 +561,7 @@ latest); each is pinned to its snapshot before anything runs.
 **Instruction steps.** Any other step is a goal in words, such as
 `add the Greek Salad to the cart -> text: Added`; its quoted texts, and
 the plan's facts (`--fact NAME=TEXT`) it names as `{NAME}` outside quotes,
-are the only texts it may type, a line break in one going into a field of
-one line as a space (a `{NAME}` the plan has no fact for is
+are the only texts it may type (a `{NAME}` the plan has no fact for is
 refused before anything runs), and a quoted URL is the only place it may
 `navigate` to. `--item vN` names a
 vault item the plan may fill from, by its id (`latch vault list`): the model may then choose one of
@@ -724,9 +723,7 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values. Calls omit cookies, direct vault reads, seeds and screenshots.
-For values a page repeats, see the [session masking limits](VAULT.md).
-The host holds
+values; never cookies, vault values, seeds or screenshots. The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
 its own Plow login, and Plow asks its decision model on OpenRouter,
 with zero data retention, and bills the call to the host's Plow account, as

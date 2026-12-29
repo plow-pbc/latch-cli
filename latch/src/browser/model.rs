@@ -631,11 +631,7 @@ impl Model {
             return Err(missing());
         };
         let chosen = pick("evidence").ok_or_else(missing)?;
-        let filled = self.filled.lock().expect("masks lock");
-        let line_of = |id: &str| {
-            let (_, line, kind) = evidence.iter().find(|(option, ..)| option == id)?;
-            Some((super::shown::masked(line, &filled), *kind))
-        };
+        let line_of = |id: &str| evidence.iter().find(|(option, ..)| option == id);
         let none_p = probabilities
             .iter()
             .find(|(o, _)| o == "none")
@@ -654,11 +650,11 @@ impl Model {
         Ok(Decision {
             status: status.id,
             status_p: status.p,
-            evidence: line_of(&chosen.id),
+            evidence: line_of(&chosen.id).map(|(_, line, kind)| (line.clone(), *kind)),
             none_p,
             top_lines: ranked
                 .iter()
-                .filter_map(|(id, _)| line_of(id).map(|(line, _)| line))
+                .filter_map(|(id, _)| line_of(id).map(|(_, line, _)| line.clone()))
                 .take(3)
                 .collect(),
             operation,
@@ -897,7 +893,6 @@ pub mod tests {
 
     #[tokio::test]
     async fn a_decision_offers_only_what_is_possible_and_reads_its_evidence_by_kind() {
-        use crate::browser::shown::Filled;
         let answers = vec![
             (
                 "status",
@@ -949,10 +944,6 @@ pub mod tests {
             sent: Mutex::new((0, Value::Null)),
         });
         let mut m = Model::new(Box::new(provider.clone()));
-        m.filled
-            .lock()
-            .unwrap()
-            .push(Filled::Secret("driver".into()));
         let decision = m.decide(&pass()).await.unwrap();
         let asked = provider.asked.lock().unwrap().clone();
         let ids: Vec<&str> = asked.iter().map(|(id, _)| id.as_str()).collect();
@@ -966,10 +957,18 @@ pub mod tests {
         // A field × value question always offers none, even with one pair.
         assert_eq!(options("type"), ["e3=street", "none"]);
         assert!(decision.complete());
-        let masked = r#"[field] textbox "Note for the ••••": empty"#;
-        assert_eq!(decision.evidence, Some((masked.into(), Line::Field)));
+        assert_eq!(
+            decision.evidence,
+            Some((
+                "[field] textbox \"Note for the driver\": empty".to_string(),
+                Line::Field
+            ))
+        );
         assert!(decision.evidence.as_ref().unwrap().1.is_state());
-        assert_eq!(decision.top_lines[0], masked);
+        assert_eq!(
+            decision.top_lines[0],
+            "[field] textbox \"Note for the driver\": empty"
+        );
         assert_eq!(decision.operation.id, "type");
         assert_eq!(decision.typed.as_ref().unwrap().id, "none");
         let click = decision.click.unwrap();

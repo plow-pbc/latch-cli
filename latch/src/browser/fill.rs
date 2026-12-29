@@ -480,6 +480,36 @@ pub async fn run(
         }
     };
     let result = fill(browsers, &mut session, &item, &plan, args, checking, audit).await;
+    // A card or an identity secret whose values went toward the page: the
+    // gatekeeper is shown the card's number by its last four digits from
+    // now on, and the secret not at all.
+    if audit.get("released") == Some(&json!(true)) {
+        let mut filled = Vec::new();
+        if meta.kind == "card"
+            && let Ok(number) = release(&item, "number")
+        {
+            let digits: String = number.chars().filter(char::is_ascii_digit).collect();
+            if !digits.is_empty() {
+                filled.push(Filled::Card(digits));
+            }
+        }
+        if meta.kind == "identity" {
+            for (label, _) in &plan.fields {
+                if suggest::secret_field(&meta, label)
+                    && let Ok(value) = release(&item, label)
+                    && !value.is_empty()
+                {
+                    filled.push(Filled::Secret(value));
+                }
+            }
+        }
+        let mut masks = entry.masks.lock().expect("masks lock");
+        for value in filled {
+            if !masks.contains(&value) {
+                masks.push(value);
+            }
+        }
+    }
     entry.runtime.filling.store(false, Ordering::SeqCst);
     result
 }
@@ -1147,17 +1177,6 @@ async fn release_and_set(
         let label = labels[at];
         let boxes: Vec<Value> = field["boxes"].as_array().cloned().unwrap_or_default();
         let value = release(item, label)?;
-        if suggest::secret_field(&meta, label) {
-            let mask = if meta.kind == "card" && label == "number" {
-                Filled::Card(value.chars().filter(char::is_ascii_digit).collect())
-            } else {
-                Filled::Secret(value.clone())
-            };
-            let mut masks = session.runtime.masks.lock().expect("masks lock");
-            if !masks.contains(&mask) {
-                masks.push(mask);
-            }
-        }
         let value = if meta.kind == "login" {
             value
         } else {

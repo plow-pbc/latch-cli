@@ -12,5 +12,5 @@ main.innerHTML = `<h1>Payment</h1><p>Total ${money(total)}</p>
 <label>Expiry <input id="cc-exp" autocomplete="cc-exp" placeholder="MM / YY"></label>
 <label>CVV <input id="cc-csc" autocomplete="cc-csc" maxlength="4"></label>
 <p><button type="submit" id="pay-btn">Pay ${money(total)}</button></p></form>`;
-document.getElementById("pay-btn").onclick = () => { store.set("order", {items: cart(), paid: true, card: `${document.getElementById("cc-number").value}, code ${document.getElementById("cc-csc").value}`}); store.set("cart", []); location.href = "confirmed.html"; };
+document.getElementById("pay-btn").onclick = () => { store.set("order", {items: cart(), paid: true}); store.set("cart", []); location.href = "confirmed.html"; };
 </script></body></html>

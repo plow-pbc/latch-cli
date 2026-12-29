@@ -385,14 +385,9 @@ agent as it shows it to a person, in answers and in plans' journals. A
 script (`eval`) is refused
 while a filled value may be in a field, as for a password (below), and
 runs once the page was submitted and its fields are empty: from then on
-it could read a number the page repeats. Latch masks what it filled in
-this session before page text goes to the gatekeeper or the decision model:
-a card's number shows at most its last four digits, or five in a row of a
-part of it; another secret nothing, or its first three characters if cut
-short. A card number with non-ASCII digits or unsupported separators
-(such as en dashes) can remain fully readable. A secret split over lines
-or elements, or URL-encoded, can also show in full.
-A 1×1 or fully transparent frame counts as shown, so its text goes too.
+it could read a number the page repeats. The gatekeeper alone is shown a
+filled card's number only as its last four digits and an identity's
+secret not at all, wherever a page put it.
 
 A card fill presses nothing: the card stays in the page's fields, and the
 agent checks the page and presses Pay itself, an ordinary click with its
