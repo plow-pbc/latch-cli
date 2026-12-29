@@ -724,7 +724,9 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values; never cookies, vault values, seeds or screenshots. The host holds
+values. Calls omit cookies, direct vault reads, seeds and screenshots.
+For values a page repeats, see the [session masking limits](VAULT.md).
+The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
 its own Plow login, and Plow asks its decision model on OpenRouter,
 with zero data retention, and bills the call to the host's Plow account, as

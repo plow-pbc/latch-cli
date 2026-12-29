@@ -926,8 +926,12 @@
       rewritten = false;
     };
     const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node && lines.length < max; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'BR' && rendered(node)) push();
+        continue;
+      }
       const parent = node.parentElement;
       if (!parent || SKIP_TEXT.has(parent.tagName) || !rendered(parent)) continue;
       const range = document.createRange();
