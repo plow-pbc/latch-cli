@@ -291,7 +291,7 @@ impl<D: Driver> Core<D> {
         self.no_dialog()?;
         let page = self.page(audit)?;
         let lines = self.first_lines(MAX_LINES)?;
-        let fields = self.field_lines(&HashSet::new())?;
+        let fields = self.field_lines(None)?;
         let (origin, path) = super::origin_and_path(page["url"].as_str().unwrap_or_default());
         Ok(json!({
             "page": {"origin": origin, "path": path, "title": page["title"]},
@@ -301,11 +301,11 @@ impl<D: Driver> Core<D> {
     }
 
     /// Every frame's non-secret fields as lines (`combobox "Size": "Large"`),
-    /// but for the frames `without`.
-    fn field_lines(&mut self, without: &HashSet<String>) -> Result<Vec<String>, Failure> {
+    /// or those of the frames `within`.
+    fn field_lines(&mut self, within: Option<&HashSet<String>>) -> Result<Vec<String>, Failure> {
         let mut fields = Vec::new();
         for frame in self.driver.frames()? {
-            if !without.contains(&frame.id)
+            if within.is_none_or(|within| within.contains(&frame.id))
                 && let Ok(listed) = self
                     .driver
                     .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
@@ -343,7 +343,7 @@ impl<D: Driver> Core<D> {
             .collect();
         let main = self.main_frame()?;
         let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
-        let mut away = HashSet::new();
+        let mut within = HashSet::from([main.id.clone()]);
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
@@ -353,8 +353,9 @@ impl<D: Driver> Core<D> {
                     .ok()
                     .and_then(|found| found.as_array().cloned())
                     .unwrap_or_default();
-                if frame.id != main.id && !self.reachable(frame, &scrolled) {
-                    away.insert(frame.id.clone());
+                if frame.id == main.id || self.reachable(frame, &scrolled) {
+                    within.insert(frame.id.clone());
+                } else {
                     found.iter_mut().for_each(|e| e["hidden"] = json!(true));
                 }
                 extras.insert(frame.id.clone(), found);
@@ -385,7 +386,7 @@ impl<D: Driver> Core<D> {
                 lines.push(line);
             }
         }
-        let mut fields = self.field_lines(&away)?;
+        let mut fields = self.field_lines(Some(&within))?;
         fields.truncate(FIELD_LINES);
         let scroll = self.driver.run(&main, "__latch.scroll()")?;
         let document = document_key(&main);
@@ -403,20 +404,15 @@ impl<D: Driver> Core<D> {
         result.insert("lines".into(), json!(lines));
         result.insert("fields".into(), json!(fields));
         result.insert("scroll".into(), scroll);
-        let mut controls = self.inventory(&reading.snapshot)?["controls"].take();
-        if let Some(controls) = controls.as_array_mut() {
-            controls.retain(|c| !away.contains(c["frame"].as_str().unwrap_or_default()));
-        }
-        result.insert("controls".into(), controls);
+        let controls = self.inventory(&reading.snapshot, Some(&within))?;
+        result.insert("controls".into(), controls["controls"].clone());
         result.insert("state".into(), json!(state));
         Ok(Value::Object(result))
     }
 
-    /// Whether a scroll could bring `frame` up, on a page at `scrolled`: not
-    /// one with no size, or ending above or left of where the page starts
-    /// (even if a container's or a right-to-left page's scroll would). A
-    /// page's invisible CAPTCHAs are such, and their controls read the same
-    /// as those of the one that shows.
+    /// Whether scrolling the page, now at `scrolled`, could bring `frame` up.
+    /// It can't where a page keeps its invisible CAPTCHAs (no size, or above or
+    /// left of the page's start), which read the same as the one that shows.
     fn reachable(&mut self, frame: &Frame, scrolled: &Value) -> bool {
         // Camoufox gives a frame the window's `innerWidth`.
         let size = "[visualViewport.width, visualViewport.height]";

@@ -1341,10 +1341,8 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
     let asked = format!("{:?} {:?}", told.states, told.asked);
     assert!(asked.contains("••••,•••• 4242"), "{asked}");
-    assert!(
-        !asked.contains(PASSWORD) && !asked.contains(NUMBER),
-        "{asked}"
-    );
+    let shown = [PASSWORD, NUMBER].iter().any(|v| asked.contains(v));
+    assert!(!shown, "{asked}");
     h.close().await;
 }
 

@@ -26,6 +26,7 @@
 //! on a page (a fill without a press), in whichever tab, `eval` is refused
 //! and a screenshot shows the filled fields blank, until its page goes.
 
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -212,16 +213,24 @@ impl<D: Driver> Core<D> {
             Some(id) => self.snapshot(id)?.id.clone(),
             None => self.last_shown.clone().ok_or_else(stale)?,
         };
-        self.inventory(&snapshot)
+        self.inventory(&snapshot, None)
     }
 
-    pub(super) fn inventory(&mut self, snapshot: &str) -> Result<Value, Failure> {
+    /// The same, of the frames `within` alone where given.
+    pub(super) fn inventory(
+        &mut self,
+        snapshot: &str,
+        within: Option<&HashSet<String>>,
+    ) -> Result<Value, Failure> {
         let main = self.main_frame()?;
         let top = self
             .driver
             .run(&main, "self.origin === 'null' ? 'opaque' : self.origin")?;
         let mut controls = Vec::new();
         for (frame, refs) in self.frames_of(snapshot)? {
+            if within.is_some_and(|within| !within.contains(&frame.id)) {
+                continue;
+            }
             let Some(found) = self.in_frame(&frame, &format!("__latch.controls({snapshot:?})"))?
             else {
                 continue;
@@ -297,7 +306,7 @@ impl<D: Driver> Core<D> {
         // latch's own reading of the new stage, not the agent's.
         self.quiet = true;
         let reading = self.read(None)?;
-        let mut stage = self.inventory(&reading.snapshot)?;
+        let mut stage = self.inventory(&reading.snapshot, None)?;
         stage["events"] = json!(events);
         Ok(stage)
     }

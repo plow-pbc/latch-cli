@@ -1147,7 +1147,7 @@ async fn release_and_set(
         let label = labels[at];
         let boxes: Vec<Value> = field["boxes"].as_array().cloned().unwrap_or_default();
         let value = release(item, label)?;
-        if suggest::secret_field(&meta, label) {
+        if suggest::secret_field(&meta, label) && !value.is_empty() {
             let mask = if meta.kind == "card" && label == "number" {
                 Filled::Card(value.chars().filter(char::is_ascii_digit).collect())
             } else {
