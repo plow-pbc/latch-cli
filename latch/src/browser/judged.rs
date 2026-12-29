@@ -204,18 +204,10 @@ fn audited(mut value: Value) -> Value {
 /// and its other secrets not at all.
 pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
     let mut shown = serde_json::to_value(action).expect("an action serializes");
-    let raw = shown.clone();
+    // The gate checks this host-generated discriminator even if a secret overlaps it.
+    let kind = shown["kind"].take();
     super::shown::mask_filled(&mut shown, filled);
-    // The gate checks these host-generated values even if a secret overlaps
-    // them; an item's title is only for the judge.
-    for key in ["kind", "site", "item"] {
-        if let Some(raw) = raw.get(key) {
-            shown[key] = raw.clone();
-        }
-    }
-    if let Some(title) = shown.pointer_mut("/item/title") {
-        super::shown::mask_filled(title, filled);
-    }
+    shown["kind"] = kind;
     shown
 }
 
@@ -773,25 +765,14 @@ mod tests {
 
     #[test]
     fn cited_browser_masking_preserves_the_host_action_kind() {
-        let action = Action::VaultFill {
-            site: Some("https://login.example".into()),
-            item: ItemShown {
-                kind: "login".into(),
-                title: "My login".into(),
-                sites: vec!["login.example".into()],
-                other_top_sites: vec![],
-            },
-            fields: vec![],
-            task: Some("fill the login".into()),
-            opens: None,
+        let action = Action::RunScript {
+            site: Some("https://script.example".into()),
+            script: "click script".into(),
         };
-        let filled = ["login", "fill"].map(|text| Filled::Secret(text.into()));
-        let value = shown(&action, &filled);
-        assert_eq!(value["kind"], "vault_fill");
-        assert_eq!(value["site"], "https://login.example");
-        let item = json!({"kind": "login", "title": "My ••••", "sites": ["login.example"]});
-        assert_eq!(value["item"], item);
-        assert_eq!(value["task"], "•••• the ••••");
+        let value = shown(&action, &[Filled::Secret("script".into())]);
+        assert_eq!(value["kind"], "run_script");
+        assert_eq!(value["site"], "https://••••.example");
+        assert_eq!(value["script"], "click ••••");
     }
 
     #[test]

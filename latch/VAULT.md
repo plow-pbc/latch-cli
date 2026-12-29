@@ -387,7 +387,9 @@ while a filled value may be in a field, as for a password (below), and
 runs once the page was submitted and its fields are empty: from then on
 it could read a number the page repeats. The gatekeeper and the decision
 model are shown a filled card's number only as its last four digits and any
-other filled secret not at all, wherever a page put it whole.
+other filled secret not at all, where a page shows it whole or a `…` cuts
+it short (up to three leading characters of a cut one can show, besides
+spaces and dashes).
 
 A card fill presses nothing: the card stays in the page's fields, and the
 agent checks the page and presses Pay itself, an ordinary click with its

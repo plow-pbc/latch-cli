@@ -172,7 +172,26 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
     filled.sort_by_key(|value| match value {
         Filled::Card(text) | Filled::Secret(text) => std::cmp::Reverse(text.len()),
     });
-    filled.into_iter().fold(text.to_string(), without)
+    filled.into_iter().fold(text.to_string(), |text, value| {
+        let text = without(text, value);
+        text.split_inclusive('…')
+            .map(|part| without_start(part, value))
+            .collect()
+    })
+}
+
+/// `part` with a value's start, four characters or more besides spaces and
+/// dashes, put out of sight where the `…` that ends `part` cuts it short.
+fn without_start(part: &str, value: &Filled) -> String {
+    let (Filled::Card(value) | Filled::Secret(value)) = value;
+    let bare = |text: &str| text.replace([' ', '-'], "");
+    let mut ends = part.char_indices().filter(|_| part.ends_with('…'));
+    let cut = ends.find(|&(at, first)| {
+        let rest = bare(&part[at..]);
+        let start = rest.strip_suffix('…').filter(|start| start.len() > 3);
+        !matches!(first, ' ' | '-') && start.is_some_and(|start| bare(value).starts_with(start))
+    });
+    cut.map_or(part.into(), |(at, _)| format!("{}••••…", &part[..at]))
 }
 
 /// `text` with one value put out of sight.
@@ -229,7 +248,8 @@ mod tests {
     fn a_card_number_shows_as_its_last_four_as_a_site_prints_it() {
         let cards = [Filled::Card("4242424242424242".into())];
         let mut answer = json!({
-            "lines": ["Paid with 4242 4242 4242 4242.", "Card 4242-4242-4242-4242 or 4242424242424242"],
+            "lines": ["Paid with 4242 4242 4242 4242.", "Card 4242-4242-4242-4242 or 4242424242424242",
+                      "Card 424242424242424… or 4242 4242 …", "Order 1234… or 424…"],
             "elements": [{"value": "4242424242424242 04/31"}],
             "order": "Order 1234567890123, total $10.00",
             "total": "Total $10.00\n\n4242 4242 4242 4242",
@@ -238,7 +258,8 @@ mod tests {
         assert_eq!(
             answer,
             json!({
-                "lines": ["Paid with •••• 4242.", "Card •••• 4242 or •••• 4242"],
+                "lines": ["Paid with •••• 4242.", "Card •••• 4242 or •••• 4242",
+                          "Card ••••… or ••••…", "Order 1234… or 424…"],
                 "elements": [{"value": "•••• 4242 04/31"}],
                 "order": "Order 1234567890123, total $10.00",
                 "total": "Total $10.00\n\n•••• 4242",
@@ -273,14 +294,14 @@ mod tests {
             Filled::Secret("X1234567".into()),
         ];
         let mut answer = json!({
-            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1234567."],
+            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1234567, X12345…"],
             "order": "Order 1234567890123",
         });
         mask_filled(&mut answer, &filled);
         assert_eq!(
             answer,
             json!({
-                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••."],
+                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••, ••••…"],
                 "order": "Order 1234567890123",
             })
         );

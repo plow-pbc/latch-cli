@@ -1334,14 +1334,14 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
             "a value reached the model or the audit"
         );
     }
-    // Nor on a CAPTCHA's page that shows them back.
-    h.open(&at(&format!("recaptcha/check.html#{PASSWORD},{NUMBER}")))
-        .await;
+    // Nor on a CAPTCHA's page that shows them back, one cut at a line's end.
+    let back = format!("{PASSWORD},{NUMBER}{:.<110}{NUMBER}", "");
+    h.open(&at(&format!("recaptcha/check.html#{back}"))).await;
     told.tell(|_| choose("stuck", None));
     let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
     let asked = format!("{:?} {:?}", told.states, told.asked);
     assert!(asked.contains("••••,•••• 4242"), "{asked}");
-    let shown = [PASSWORD, NUMBER].iter().any(|v| asked.contains(v));
+    let shown = [PASSWORD, &NUMBER[..8]].iter().any(|v| asked.contains(v));
     assert!(!shown, "{asked}");
     h.close().await;
 }
