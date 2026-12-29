@@ -147,7 +147,11 @@ no other user's copy is there. Otherwise, as for a standard user, it goes to
 `~/Applications`, this user's own. An app there by the same name that isn't
 latch (another bundle id) is never quit, moved or removed: latch goes in
 the other folder, and when the only folder it can use holds one, the
-install stops before changing anything. Two "Plow" apps can then show in
+install stops before changing anything. The exception is the retired Plow
+desktop app (`co.plow.app`) at `/Applications/Plow.app`: it is renamed to
+`Plow (old).app` there (or `Plow (old 2).app`, and so on), never removed, and
+latch takes its place. While it runs, or if it can't be renamed, it is left
+like any other app. Two "Plow" apps can then show in
 Spotlight: delete the other one when you no longer use it, and the next
 update moves latch to `/Applications` when you can write there. The installer never asks for sudo on macOS. It
 replaces the copy there unless every file is the same (a new window with the

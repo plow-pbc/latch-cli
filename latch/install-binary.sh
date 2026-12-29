@@ -38,12 +38,15 @@
 # Full Disk Access, and ~/.local/bin/latch becomes a link to the latch
 # inside it. Another app by the same name (another bundle id) is never
 # quit, moved or removed: the app goes in the other folder, and with no
-# other folder the install stops before anything changes. This user's copy in the other folder, from an earlier install,
-# is removed once the rest of the install is done, so only one app has latch's
-# bundle id; "Start when you log in", if it was on for that copy, is turned
-# on again for the new one, and a window open from it is quit first and the
-# new one opened in its place. A copy under the app's name through build 217,
-# Plow Latch.app, goes the same way. $LATCH_APPLICATIONS names a folder to use in place of
+# other folder the install stops before anything changes. The one exception:
+# the retired Plow desktop app (co.plow.app) in /Applications is renamed to
+# "Plow (old).app", unless it is running or can't be renamed. This user's copy
+# in the other folder, from an earlier install, is removed once the rest of
+# the install is done, so only one app has latch's bundle id; "Start when you
+# log in", if it was on for that copy, is turned on again for the new one, and
+# a window open from it is quit first and the new one opened in its place. A
+# copy under the app's name through build 217, Plow Latch.app, goes the same
+# way. $LATCH_APPLICATIONS names a folder to use in place of
 # /Applications (tests and dev installs, which never touch the real one).
 #
 # It also installs gog, the Google CLI a host runs for `latch google`: the
@@ -259,6 +262,26 @@ if [ -n "$app" ]; then
   ours=$(bundle_id "$app")
   team=$(codesign -dv "$app" 2>&1 | sed -n 's/^TeamIdentifier=//p')
   [ "$team" != "not set" ] || team=""
+  # The retired Plow desktop app has the same file name. It is renamed,
+  # never removed, so latch's app can take it; not while it runs.
+  retired="$shared/$name"
+  if [ ! -L "$retired" ] && [ "$(bundle_id "$retired")" = co.plow.app ]; then
+    if command -v lsappinfo >/dev/null 2>&1 && [ -n "$(lsappinfo find bundlepath="$retired")" ]; then
+      say "$retired, the retired Plow desktop app, is running, so it was not renamed"
+    else
+      aside="$shared/${name%.app} (old).app"
+      n=1
+      while [ -e "$aside" ] || [ -L "$aside" ]; do
+        n=$((n + 1))
+        aside="$shared/${name%.app} (old $n).app"
+      done
+      if mv "$retired" "$aside" 2>/dev/null; then
+        say "renamed the retired Plow desktop app from $retired to $aside"
+      else
+        say "could not rename $retired, the retired Plow desktop app, so it was left in place"
+      fi
+    fi
+  fi
   if [ -e "$shared/$name" ] && [ ! -O "$shared/$name" ]; then
     say "$shared/$name is another user's; installing to $own, for this user only"
     apps=$own
