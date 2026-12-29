@@ -189,6 +189,7 @@ the chat check also considers your messages from the past day among the
 at a message that appears to contain credentials. Before sending earlier
 messages, the host replaces flagged pinned text with a placeholder and
 masks digit-bearing words of at least four characters, including hyphens, except amounts prefixed by a currency symbol.
+In a message with a long number it masks every number except those amounts, and the words around them stay readable.
 Codes split by spaces can slip through. A later “stop” wins.
 Only your own words say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any

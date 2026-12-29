@@ -167,7 +167,8 @@ impl<D: Driver> Core<D> {
             )
         {
             for line in strings(&read["lines"]).iter().take(8) {
-                if let Some(text) = crate::redact::history_text(line)
+                if !crate::redact::long_number(line)
+                    && let Some(text) = crate::redact::history_text(line)
                     && !around.contains(&text)
                 {
                     around.push(text);
