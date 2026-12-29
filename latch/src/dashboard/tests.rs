@@ -962,6 +962,62 @@ fn a_browser_call_shows_the_judgment_its_own_record_holds() {
 }
 
 #[test]
+fn a_failed_destination_check_keeps_the_dispatch_warning_after_restart() {
+    for (dispatch, multi, expected) in [
+        ("sent", false, "action sent"),
+        ("unknown", false, "action outcome unknown"),
+        ("sent", true, "step 1 action sent, 0 completed"),
+        (
+            "unknown",
+            true,
+            "step 1 action outcome unknown, 0 completed",
+        ),
+    ] {
+        let mut record =
+            crate::audit::record("agent-key", None, "browser", "deny", "gatekeeper_denied");
+        record.args = json!({"command":"do","step_records":[{"step":1,"dispatch":dispatch}]});
+        if multi {
+            record.args["stop"] = json!({"step":1});
+            record.args["step_outcomes"] = json!([{"step":1,"outcome":"stopped","code":"gatekeeper_denied"},
+                                                   {"step":2,"outcome":"not_run"}]);
+        }
+        let response = denied("gatekeeper_denied", "Check the payment.", Value::Null);
+        let live = finished(
+            "browser",
+            &Value::Null,
+            &record.args,
+            &response,
+            None,
+            None,
+            Duration::ZERO,
+        );
+        assert_eq!(live.detail.message.as_deref(), Some("Check the payment."));
+        let (_, _, restored) = recorded(&record, "host-key").unwrap();
+        for call in [live, restored] {
+            assert_eq!(call.outcome.text.as_deref(), Some(expected));
+            assert_eq!(call.outcome.state, State::Stopped);
+        }
+    }
+}
+
+#[test]
+fn a_withheld_payment_keeps_its_confirmation_prompt_after_a_fill() {
+    let plan = json!({"command":"do","plan":{"steps":[{"goal":"Pay"}]}});
+    let audit = json!({"stop":{"step":1,"code":"confirm_needed"},
+        "step_records":[{"step":1,"op":"fill","dispatch":"sent"},
+                        {"step":1,"op":"click","dispatch":"refused"}],
+        "step_outcomes":[{"step":1,"outcome":"stopped","code":"confirm_needed"}]});
+    let pause = denied("confirm_needed", "Confirm payment.", Value::Null);
+    let call = finished("browser", &plan, &audit, &pause, None, None, Duration::ZERO);
+    for outcome in [&call.outcome, call.steps[0].outcome.as_ref().unwrap()] {
+        assert_eq!(
+            outcome.text.as_deref(),
+            Some("needs your confirmation, earlier action sent")
+        );
+    }
+}
+
+#[test]
 fn a_fill_refused_part_way_through_a_plan_says_what_ran_first() {
     let dashboard = Dashboard::new("host");
     let plan = json!({"command": "do", "session": "s",

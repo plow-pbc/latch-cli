@@ -37,17 +37,17 @@ gatekeeper what="checks":
     #!/bin/sh
     set -eu
     state="$(cd .. && pwd)/.dev/state"
-    if ! cargo run --quiet --locked -- --state-dir "$state" status | grep -q '"login":{'; then
+    export LATCH_GATEKEEPER_STATE="$state"
+    if ! ../scripts/test_env.py cargo run --quiet --locked -- --state-dir "$state" status | grep -q '"login":{'; then
         echo "just gatekeeper asks Plow on the login of $state: run \`just dev-login\` first" >&2
         exit 2
     fi
-    export LATCH_GATEKEEPER_STATE="$state"
     case "{{what}}" in
     checks)
-        cargo test --locked --features live-model -- gate::tests::live browser::tests::steps::live --nocapture ;;
+        ../scripts/test_env.py cargo test --locked --bin latch --features live-model -- gate::tests::live browser::tests::steps::live --nocapture ;;
     scenario)
         just engines
-        cargo test --locked --features fake-gog,live-model --test cli scenario::the_owner_returns_items_from_an_emailed_order_through_the_real_judge -- --exact --nocapture ;;
+        ../scripts/test_env.py cargo test --locked --features fake-gog,live-model --test cli scenario::the_owner_returns_items_from_an_emailed_order_through_the_real_judge -- --exact --nocapture ;;
     *)
         echo "usage: just gatekeeper [checks | scenario]" >&2
         exit 2 ;;

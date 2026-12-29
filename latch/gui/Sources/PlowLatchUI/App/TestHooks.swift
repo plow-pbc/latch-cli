@@ -65,7 +65,6 @@ enum TestHooks {
             opened.append("login item \(on ? "on" : "off")")
         }
         app.loginItemIsOn = { loginItem }
-        app.openLoginItems = { opened.append("login items settings") }
         if headless {
             Task { await app.resumeOnboarding() }
         }
@@ -79,7 +78,6 @@ enum TestHooks {
         // Times each hook after it, until "measure" with no path (`run`).
         on("measure") { path in timings = path.map { URL(filePath: $0) } }
         on("primary") { _ in app.onboarding?.primary() }
-        on("skip") { _ in app.onboarding?.skip() }
         on("back") { _ in app.onboarding?.back() }
         on("use-name") { name in
             app.onboarding?.loginName = name ?? ""

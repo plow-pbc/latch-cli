@@ -116,9 +116,9 @@ Agents:
   --intent CHAT/MESSAGE citing that message, the `chat` and `message` of
   its <plow-message> tag, from any chat you share with them (your 1:1 or a
   group), so the host reads that conversation too; a Swarm message is
-  cited as ROOM/EVENT. A later stop counts only in the chat you cite, read
-  by the host: not on an uncited call, a citation of another chat or one
-  the host can't use, nor on an unjudged read. A refusal names the check
+  cited as ROOM/EVENT. For a configured chief's Swarm handoff, use
+  --intent relay:ROOM/EVENT. The host checks the original Plow request
+  and later stops in both conversations. Invalid relays are refused. A refusal names the check
   and its next step. On
   exfiltration or unconnected, ask the owner in chat, in your own words,
   what you will do, and cite their answer; never ask them to retype an
@@ -301,6 +301,9 @@ pub enum Command {
     /// unless a host runs on the state folder; the installer runs it
     #[command(hide = true)]
     PruneHelpers,
+    /// Internal: preserve Safari use when replacing a pre-opt-in app
+    #[command(hide = true)]
+    MigrateSafari,
     /// Internal: prints the state folder's path alone, reading and making
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]
@@ -405,6 +408,8 @@ pub struct BrowserArgs {
     pub command: BrowserCommand,
 }
 
+pub const BROWSER_NEEDS: [&str; 4] = ["sign-in", "upload", "downloads", "fill"];
+
 #[derive(Subcommand, Debug)]
 pub enum BrowserCommand {
     /// Start a new browser session and load URL
@@ -422,6 +427,9 @@ pub enum BrowserCommand {
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
+        /// Choose a browser for all these needs, separated by commas
+        #[arg(long, value_delimiter = ',', value_parser = BROWSER_NEEDS, conflicts_with = "engine")]
+        needs: Vec<String>,
         /// A label for the session, shown in listings and the audit
         #[arg(long)]
         task: Option<String>,
@@ -640,7 +648,7 @@ pub enum BrowserCommand {
     /// One of the owner's own machines may name any session by the hash the
     /// host's dashboard shows
     Close,
-    /// Install Chrome or Camoufox, or show how to set up terminal-browser
+    /// Install Chrome or Camoufox, or configure Safari or terminal-browser
     ///
     /// Owner only, on the host itself. Get optional terminal-browser separately
     /// at https://terminal-browser.sh and run `terminal-browser open` in a pane.
@@ -648,6 +656,9 @@ pub enum BrowserCommand {
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
+        /// Allow trusted agents to use signed-in Safari on this Mac
+        #[arg(long)]
+        agent_sign_ins: Option<OnOff>,
     },
 }
 
@@ -739,8 +750,8 @@ pub enum VaultCommand {
     ///
     /// The first 50 unless --all, narrowed by --site, --search and --kind
     List {
-        /// Only items saved for this site: a domain or URL, matched by its
-        /// registrable domain (www.shop.example finds shop.example)
+        /// Filter by registrable domain (www.shop.example finds shop.example).
+        /// Logins also match known sites sharing their credentials
         #[arg(long)]
         site: Option<String>,
         /// Only items whose title or a site contains this text, any case
@@ -872,8 +883,8 @@ pub enum VaultCommand {
         kind: String,
         #[arg(long)]
         title: String,
-        /// The one site the login signs up on (fills there and on its
-        /// subdomains)
+        /// The site to sign up on. The login also fills on its subdomains
+        /// and known sites sharing its credentials
         #[arg(long)]
         site: Vec<String>,
         /// A non-secret field: username=…
@@ -1223,9 +1234,9 @@ pub enum AgentsAction {
     /// Map an agent to its Swarm account, on a host
     ///
     /// The host's gatekeeper reads an agent's Swarm --intent as that
-    /// account, from any room it shares with you; an unmapped agent's Swarm
-    /// citations are judged without the conversation. A Plow citation needs
-    /// no mapping.
+    /// account, from any room it shares with you. Without a mapping,
+    /// a cited browser plan, state-changing step or confirmation is refused.
+    /// A Plow citation needs no mapping.
     /// AGENT is its name, the peer name of the latch it calls from, or its
     /// uid; SWARM_ID is like @name:server
     Map {

@@ -186,6 +186,12 @@ pub fn entry_labels(kind: u8) -> Vec<(&'static str, bool)> {
     labels
 }
 
+pub(super) fn custom_name<'a>(kind: &str, label: &'a str) -> Option<&'a str> {
+    label
+        .strip_prefix(super::classify::CUSTOM_PREFIX)
+        .filter(|_| kind == "login")
+}
+
 impl Raw {
     /// An item of `kind` from values by label (`cvv` for a card's `code`).
     pub fn from_labels(kind: u8, title: &str, values: &[(String, String)]) -> Result<Raw, String> {
@@ -220,8 +226,53 @@ impl Raw {
             .ok_or_else(|| format!("a {} has no field {label:?}", kind_name(self.kind)))
     }
 
+    /// Only a unique, stored hidden field can be replaced. An imported
+    /// linked or empty field can own the same name even when not listed.
+    pub(super) fn custom_index(&self, name: &str) -> Result<Option<usize>, String> {
+        if self.kind != LOGIN
+            || name.is_empty()
+            || name.trim() != name
+            || name.contains(char::is_control)
+            || name.starts_with(super::classify::CUSTOM_PREFIX)
+            || self.key(name).is_ok()
+            || super::classify::USERNAME_ALIASES.contains(&name)
+            || name == "otp"
+        {
+            return Err("Use a name other than a built-in field or alias, without surrounding spaces, control characters or a custom: prefix.".into());
+        }
+        let mut matches = self
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name.as_deref() == Some(name));
+        match (matches.next(), matches.next()) {
+            (Some((i, f)), None) if f.kind == super::classify::CUSTOM_HIDDEN => Ok(Some(i)),
+            (None, _) => Ok(None),
+            _ => Err("That name already belongs to another field".into()),
+        }
+    }
+
     /// Sets the field `label`; an empty value clears it.
     pub fn set(&mut self, label: &str, value: &str) -> Result<(), String> {
+        if let Some(name) = custom_name(kind_name(self.kind), label) {
+            match self.custom_index(name)? {
+                Some(i) => {
+                    if value.is_empty() {
+                        self.fields.remove(i);
+                    } else {
+                        self.fields[i].value = Some(value.into());
+                    }
+                }
+                None if !value.is_empty() => self.fields.push(Custom {
+                    name: Some(name.into()),
+                    value: Some(value.into()),
+                    kind: super::classify::CUSTOM_HIDDEN,
+                    linked_id: None,
+                }),
+                None => (),
+            }
+            return Ok(());
+        }
         let key = self.key(label)?;
         let text = (!value.is_empty()).then(|| value.to_string());
         if key == "notes" {
@@ -251,6 +302,9 @@ impl Raw {
     /// The field `label` as stored, if it holds anything; the vault's own,
     /// to tell what an edit changed.
     pub fn get(&self, label: &str) -> Option<String> {
+        if let Some(name) = custom_name(kind_name(self.kind), label) {
+            return super::classify::read(self, name);
+        }
         let key = self.key(label).ok()?;
         let login = self.login.as_ref();
         let value = match (key, self.kind) {

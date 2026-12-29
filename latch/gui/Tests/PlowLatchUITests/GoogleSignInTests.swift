@@ -15,8 +15,6 @@ final class SignInClient: LatchClient, @unchecked Sendable {
     private let stops = Mutex(0)
     var stopped: Int { stops.withLock { $0 } }
     private(set) var enabled: [String] = []
-    /// latch's refusal of a plain enable, when a test gives one.
-    var enableRefusal: LatchFailure?
     /// A link latch has printed by the time the app reads its first line.
     var printed: URL?
 
@@ -34,7 +32,6 @@ final class SignInClient: LatchClient, @unchecked Sendable {
     func setupStatus() async throws -> SetupStatus { try Fixtures.decode(Fixtures.setup(on: [], google: google)) }
     func enable(_ plugin: String) async throws -> GoogleEnabled? {
         enabled.append(plugin)
-        if let enableRefusal { throw LatchError.failed(enableRefusal) }
         // As the host says it: the accounts that work, and the rest apart.
         let step = try await setupStatus().step("google")
         let again = step?.needsSignIn
@@ -81,28 +78,60 @@ struct GoogleSignInTests {
     /// Connect opens latch's first link and waits; a renewed link replaces
     /// it for "open again" without opening a second page; latch's result
     /// is Google on, with no enable of the app's own.
-    /// Every connected account needs signing in again: the enable is
-    /// refused with google_needs_sign_in, and the screen offers Sign In
-    /// Again…, whose sign-in latch runs, never a Try again that repeats the
-    /// refused enable.
-    @Test func signingInAgainOffersSignInAgain() async {
+    /// Every connected account needs signing in again. Nothing turns on
+    /// unasked (latch would save the refusal as Google off here); the press
+    /// runs latch's sign-in:
+    /// - a first run, or Set up again with Google still on here, lists the
+    ///   accounts with Sign In Again…, and still does on coming back;
+    /// - Set up again with Google off here shows a new install's card.
+    @Test(arguments: [(false, false, true), (true, false, false), (true, true, true)])
+    func signingInAgainOffersSignInAgain(rerun: Bool, onHere: Bool, listed: Bool) async {
         let client = SignInClient()
-        client.google = #"{"step":"google","state":"needed","reason":"Google needs you to sign in again with testuser@plow.test: `latch plugins enable google` signs you in.","args":["plugins","enable","google","--events"],"enabled":false,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
-        client.enableRefusal = LatchFailure(code: "google_needs_sign_in", message: "Google needs the owner to sign in again with testuser@plow.test.")
+        let account = "testuser@plow.test"
+        client.google = onHere
+            ? #"{"step":"google","state":"needed","reason":"Google needs you to sign in again.","args":["plugins","enable","google","--events"],"enabled":true,"ready":false,"accounts":["testuser@plow.test"],"needs_sign_in":["testuser@plow.test"]}"#
+            : Fixtures.googleConnected([account], needsSignIn: [account])
         let (app, _, _) = app(client)
-        let flow = app.stage(.access)
-        await flow.checkGoogle()
-        #expect(client.enabled == ["google"])
-        #expect(flow.google == .notConnected)
-        #expect(flow.googleAccounts.signsInAgain("testuser@plow.test"))
+        let flow = app.stage(.access, progress: Progress(rerun: rerun))
+        for _ in 0..<2 {
+            await flow.checkGoogle()
+            #expect(flow.google == .notConnected && client.enabled.isEmpty)
+            #expect(flow.googleAccounts.signsInAgain(account) == listed)
+            // The button reads Sign In Again… for the listed accounts.
+            #expect(flow.googleAccounts.noneWorks == listed && !flow.googleAccounts.addsAccount)
+        }
         flow.connectGoogle()
         #expect(flow.google == .waiting)
+        await waitUntil { client.events != nil }
+        #expect(client.signIns == [false])
+        client.events?.yield(.enabled(GoogleEnabled(accounts: [account])))
+        client.events?.finish()
+        await waitUntil { flow.google == .connected }
+        #expect(client.enabled.isEmpty)
+        #expect(flow.googleAccounts.accounts == [account])
+    }
+
+    /// Set up again with Google off here though an account in Plow works:
+    /// a new install's card, which coming back to the app doesn't change.
+    /// Connect Google is the plain sign-in, which latch answers at once by
+    /// turning Google on; no second enable, no link opened.
+    @Test func settingUpAgainOffersGoogleAsANewInstallDoes() async {
+        let client = SignInClient()
+        client.google = Fixtures.googleConnectedOff
+        let (app, _, opened) = app(client)
+        let flow = app.stage(.access, progress: Progress(rerun: true))
+        await flow.checkGoogle()
+        await flow.checkGoogle()
+        #expect(flow.google == .notConnected)
+        #expect(flow.googleAccounts.accounts.isEmpty && client.enabled.isEmpty)
+        flow.connectGoogle()
         await waitUntil { client.events != nil }
         #expect(client.signIns == [false])
         client.events?.yield(.enabled(GoogleEnabled(accounts: ["testuser@plow.test"])))
         client.events?.finish()
         await waitUntil { flow.google == .connected }
-        #expect(client.enabled == ["google"])
+        #expect(flow.googleAccounts.accounts == ["testuser@plow.test"] && flow.googleAccounts.addsAccount)
+        #expect(client.enabled.isEmpty && opened().isEmpty)
     }
 
     @Test func connectOpensLatchsLinkAndLatchTurnsGoogleOn() async {
@@ -158,10 +187,10 @@ struct GoogleSignInTests {
         #expect(client.signIns == [false, false])
     }
 
-    /// Back, Skip for now, or the window closing stop latch's wait; a late
+    /// Continue, Back, or the window closing stop latch's wait; a late
     /// answer changes nothing.
     @Test func leavingGoogleStopsTheWait() async {
-        for leave in [{ (flow: Onboarding) in flow.skip() }, { $0.back() }, { $0.stopWork() }] {
+        for leave in [{ (flow: Onboarding) in flow.primary() }, { $0.back() }, { $0.stopWork() }] {
             let client = SignInClient()
             let (app, _, _) = app(client)
             let flow = app.stage(.access)
@@ -202,7 +231,7 @@ struct GoogleSignInTests {
         for shown in [Onboarding.couldNotCheck, flow.primaryTitle] + flow.googleAccounts.accounts {
             #expect(!shown.contains(canaryCode))
         }
-        flow.skip()
+        flow.primary()
         let saved = String(decoding: try PropertyListSerialization.data(fromPropertyList: memory.all, format: .xml, options: 0), as: UTF8.self)
         #expect(saved.contains("skipped"))
         #expect(!saved.contains(canaryCode))

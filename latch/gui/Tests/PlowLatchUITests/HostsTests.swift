@@ -244,7 +244,14 @@ final class AccountClient: LatchClient, @unchecked Sendable {
     func auditFollow(host: String?, after: String?, last: Int?) -> AsyncThrowingStream<AuditLine, Error> { AsyncThrowingStream { _ in } }
     func perform(_ args: [String]) async throws {}
     func stop() async throws {}
-    func agents(host: String?) async throws -> AgentsList { try Fixtures.decode(Fixtures.agents) }
+    /// `latch agents`, held while the test holds it.
+    var agentsHold: Gate?
+    private(set) var agentsAsked = 0
+    func agents(host: String?) async throws -> AgentsList {
+        agentsAsked += 1
+        await agentsHold?.wait()
+        return try Fixtures.decode(Fixtures.agents)
+    }
     func logout() async throws -> LogoutResult {
         loggedOut = true
         if let logoutAnswer { return try Fixtures.decode(logoutAnswer) }
@@ -276,14 +283,46 @@ struct AccountTests {
         #expect(app.logOutWarning == "This Mac is logged out, but Plow couldn't take it out of your account. It may still be listed until Plow can be reached.")
     }
 
+    /// A login change the status stream reports, a logout in Terminal or
+    /// another login with no logout seen between, forgets the agents: they
+    /// were the last login's. The same login keeps them.
+    @Test(arguments: [Fixtures.loggedOut, Fixtures.laptop])
+    func aLoginChangeForgetsTheAgents(_ next: String) throws {
+        let app = AppModel(client: AccountClient(), store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.stage(status: try Fixtures.decode(Fixtures.serving))
+        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
+        app.statusChanged(try Fixtures.decode(Fixtures.serving))
+        #expect(app.agents != nil)
+        app.statusChanged(try Fixtures.decode(next))
+        #expect(app.agents == nil)
+    }
+
+    /// A `latch agents` read that a logout overtook keeps nothing.
+    @Test func anAgentsReadTheLogoutOvertookIsDropped() async throws {
+        let client = AccountClient()
+        let hold = Gate()
+        client.agentsHold = hold
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
+        app.stage(status: try Fixtures.decode(Fixtures.serving))
+        let read = Task { await app.refreshAgentList() }
+        await waitUntil { client.agentsAsked == 1 }
+        app.statusChanged(try Fixtures.decode(Fixtures.loggedOut))
+        hold.open()
+        #expect(await read.value == false)
+        #expect(app.agents == nil)
+    }
+
     /// The status stream said "logged out" while the logout still ran.
     @Test func aLogoutTheStreamAnnouncedFirstStillOpensOnboarding() async throws {
         let client = AccountClient()
         client.plowRemoves = true
         let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: "/s"), still: true)
         app.stage(status: try Fixtures.decode(Fixtures.serving))
+        app.stage(agents: try Fixtures.decode(#"{"agents":[]}"#), standings: [:])
         try await app.logOut()
         #expect(app.logOutWarning == nil)
         #expect(app.onboarding != nil)
+        // The account's agents went with it.
+        #expect(app.agents == nil)
     }
 }

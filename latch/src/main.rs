@@ -565,6 +565,14 @@ async fn run(
             Ok(Printed(String::new()))
         }
         Command::PruneHelpers => json(pretty, plugins::prune_alone(&state.path)?),
+        Command::MigrateSafari => {
+            let login = state.load_config()?;
+            if cfg!(target_os = "macos") && login.is_some_and(|c| c.peer.kind == "device") {
+                // The switch landed 2026-12-26 17:24:20 UTC, before build 226.
+                browser::setup::migrate_safari(&state.path, 1_798_305_860)?;
+            }
+            Ok(Printed(String::new()))
+        }
         Command::MayUpdate => json(pretty, update::may_update_here(&state)?),
         Command::Clis { name } => json(pretty, update::ensure_clis(&state, &name).await?),
         #[cfg(target_os = "macos")]

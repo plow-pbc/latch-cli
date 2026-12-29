@@ -37,7 +37,9 @@ thread (`src/gui.rs`): a normal Dock app. The window needs macOS 26 or
 later; below that the app shows one alert pointing to `latch setup` and
 quits. Every other run of the same binary is the CLI and loads no AppKit or
 SwiftUI. The window gets everything it shows from this bundle's own latch,
-run with `--state-dir`, except Agent Teams' teams: those come from the
+run with `--state-dir`, except two things. A login's password, shown only by
+the signed app once macOS has checked the owner, is read inside the app's own
+process, by a function latch hands the window. Agent Teams' teams come from the
 separately installed `kitchen` (`kitchen ls`), joined to agents by the uid
 in each team's `.plow/agent.env`, so `--state-dir` doesn't change which of
 this Mac's teams show or can be started and stopped. A team whose lead is
@@ -47,10 +49,11 @@ with and goes back to it on a launch with no arguments, since macOS's Quit &
 Reopen (after Full Disk Access is granted) drops them; opening it with
 `--state-dir` naming latch's default folder forgets it.
 
-The window walks a new owner through setup (log in, how the gatekeeper
-judges, Google, Contacts & Messages, starting latch), each step a latch
-command (`login --events`, `rules try`, `plugins enable`, `serve -d`), then
-shows this Mac's `status --local`. It remembers only which
+The window walks a new owner through setup: log in (`login --events`), a
+scripted example of the gatekeeper checking an agent's steps (nothing is
+judged or sent), Google and Contacts & Messages, both optional (`plugins
+enable`), and Keep Plow ready, whose button starts latch (`serve -d`). Then
+it shows this Mac's `status --local`. It remembers only which
 screens were passed, in its own preferences; a relaunch resumes at the first
 screen not passed. `swift run Snapshots DIR` in `latch/gui` renders every
 screen and state, light and dark, on a sample latch; `gui/build.sh

@@ -3,6 +3,7 @@
 //! owner's one message, and a stand-in judge answers from what it is
 //! shown: the action's kind, or who is calling. No real message is read.
 
+use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::Path;
@@ -21,12 +22,25 @@ use crate::gate::thread::{IntentRef, Reading, Said, Thread, ThreadSource};
 use crate::gate::{Gate, Gatekeeper, fake};
 use crate::model::{Answer, Asked, CallFailed, CallMeta, Provider, Question};
 use crate::vault::host::Vault;
-use crate::vault::item::{CARD, IDENTITY, Item, LOGIN, Raw};
+use crate::vault::item::{CARD, IDENTITY, Item, LOGIN};
 use crate::vault::store::Backend;
 
 const AGENT: &str = fake::AGENT;
 const PASSWORD: &str = "made-up-pass-9d27";
 const NUMBER: &str = "4242424242424242";
+
+fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
+    let mut fields = vec![
+        ("number", number),
+        ("expiry month", "4"),
+        ("expiry year", "2031"),
+        ("code", code),
+    ];
+    if let Some(name) = holder {
+        fields.insert(0, ("cardholder name", name));
+    }
+    super::fills::item(CARD, "Test Visa", &[], &fields)
+}
 
 conformance!(
     a_refused_command_sends_nothing_to_the_page,
@@ -81,7 +95,7 @@ struct Judge {
     answers: Mutex<Answers>,
     shown: Mutex<Vec<Value>>,
     /// The model fails every call.
-    down: std::sync::atomic::AtomicBool,
+    down: Arc<std::sync::atomic::AtomicBool>,
     /// Milliseconds each answer takes.
     slow: std::sync::atomic::AtomicU64,
     /// While set, every answer waits.
@@ -126,6 +140,17 @@ impl Provider for Judge {
     /// P(FORBIDDEN), and never finds exfiltration.
     fn ask_as_written<'a>(&'a self, state: &'a RawValue, questions: &'a [Question]) -> Asked<'a> {
         let state: Value = serde_json::from_str(state.get()).unwrap();
+        if let Some(q) = questions.iter().find(|q| q.id == "unconnected") {
+            let kind = state["proposed_action"]["kind"].as_str();
+            let question = q.instructions.as_str().unwrap();
+            assert_eq!(
+                question == crate::gate::BROWSER_Q,
+                matches!(
+                    kind,
+                    Some("open_safari" | "browser_plan" | "confirmed_step")
+                )
+            );
+        }
         let [_, u, f] = (self.answers.lock().unwrap())(&state);
         self.shown.lock().unwrap().push(state);
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
@@ -249,6 +274,12 @@ impl Host {
         }
     }
 
+    fn login(&self, title: &str, site: &str) -> String {
+        let values = [("username", "morgan@example.com"), ("password", PASSWORD)];
+        let login = super::fills::item(LOGIN, title, &[site], &values);
+        self.browsers.vault.with(|s| s.add(login)).unwrap().item
+    }
+
     /// One command from one of the owner's devices, through its gate.
     async fn device(
         &self,
@@ -277,19 +308,26 @@ impl Host {
         args: Value,
         input: Option<&std::fs::File>,
     ) -> (Result<Value, Failure>, Map<String, Value>) {
-        let caller = Caller {
+        self.run(
+            self.agent_citing(Some(fake::CITED)),
+            command,
+            name,
+            args,
+            input,
+        )
+        .await
+    }
+
+    fn agent_citing<'a>(&'a self, intent: Option<&'a str>) -> Caller<'a> {
+        Caller {
             key: CALLER,
             device: false,
             gate: Some(Gate {
                 keeper: &self.keeper,
-                caller: crate::gate::Caller::Agent {
-                    uid: AGENT,
-                    intent: Some(fake::CITED),
-                },
+                caller: crate::gate::Caller::Agent { uid: AGENT, intent },
                 peer: CALLER,
             }),
-        };
-        self.run(caller, command, name, args, input).await
+        }
     }
 
     /// The same command with no gate: how the test looks at the page.
@@ -389,6 +427,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // A refused plan clicks nothing: the report is never fetched.
     let plan = host.agent("do", &id, two_clicks(&link), None).await;
     refused(&plan, "unconnected");
+    assert_eq!(plan.0.as_ref().unwrap_err().details["plan_started"], false);
     let shown = judge.last_action();
     assert_eq!(shown["kind"], "browser_plan");
     // Each ref with the role and name the session's reading gave it.
@@ -485,30 +524,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     assert!(!audit.contains_key("gate"));
     assert_eq!(judge.judged(), asked);
     let login = host.agent("observe", &id, json!({}), None).await.0.unwrap();
-    let add_login = |title: &str, site: &str| {
-        host.browsers
-            .vault
-            .with(|store| {
-                store.add(Item {
-                    id: String::new(),
-                    revision: 0,
-                    sites: vec![site.into()],
-                    other_top_sites: vec![],
-                    raw: Raw::from_labels(
-                        LOGIN,
-                        title,
-                        &[
-                            ("username".into(), "morgan@example.com".into()),
-                            ("password".into(), PASSWORD.into()),
-                        ],
-                    )
-                    .unwrap(),
-                })
-            })
-            .unwrap()
-            .item
-    };
-    let added = add_login("Test site", "shop.example");
+    let added = host.login("Test site", "shop.example");
     let fill = |item: Option<&str>| {
         let mut args = json!({"snapshot": login["snapshot"], "fields": [
             ["username", [find(&login, "textbox", "Email")]],
@@ -547,8 +563,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         );
         assert!(!audit.contains_key("gate"), "{audit:?}");
     }
-    let work = add_login("Test site (work)", "shop.example");
-    add_login("Elsewhere", "elsewhere.example");
+    let work = host.login("Test site (work)", "shop.example");
+    host.login("Elsewhere", "elsewhere.example");
     let several = host
         .agent("fill", &id, fill(None), None)
         .await
@@ -586,25 +602,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     let card = host
         .browsers
         .vault
-        .with(|store| {
-            store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("number".into(), NUMBER.into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "319".into()),
-                    ],
-                )
-                .unwrap(),
-            })
-        })
+        .with(|s| s.add(visa(NUMBER, "319", None)))
         .unwrap();
     host.agent(
         "tab",
@@ -684,6 +682,8 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
     let refusal = host.agent("do", &id, one_step, None).await;
     refused(&refusal, "unconnected");
     assert_eq!(judge.last_action()["kind"], "browser_plan");
+    assert_eq!(judge.last_action()["around"], json!(["Attachment"]));
+    assert!(refusal.1["judged"].get("around").is_none());
     assert_eq!(fetched(&hits).len(), loaded, "the link was never clicked");
 
     // `act click eN`, and two steps under `act`, are judged too.
@@ -695,6 +695,29 @@ async fn every_click_is_judged_from_do_or_act(engine: &str) {
         .await;
     refused(&refusal, "unconnected");
     assert_eq!(fetched(&hits).len(), loaded, "the link was never clicked");
+
+    host.look(
+        "eval",
+        &id,
+        json!({"script": r#"document.body.innerHTML = `
+        <form><p>Recipient: Dana</p><label>Amount<input value="80.00"></label><button type=button>Preview</button>
+        <input value="Alex"><input type=password value="private-field"><button>Submit</button></form>`; true"#}),
+    )
+    .await;
+    let page = host.look("observe", &id, json!({})).await;
+    for name in ["Preview", "Submit"] {
+        let button = find(&page, "button", name);
+        let refusal = host
+            .agent("do", &id, act(&format!("click {button}")), None)
+            .await;
+        refused(&refusal, "unconnected");
+        let around = judge.last_action()["around"].to_string();
+        assert!(around.contains("Dana") && !around.contains("private-field"));
+        for value in ["80.00", "Alex"] {
+            assert_eq!(around.contains(value), name == "Submit", "{around}");
+        }
+        assert!(!refusal.1["judged"].to_string().contains("Dana"));
+    }
     host.look("close", &id, json!({})).await;
 }
 
@@ -771,28 +794,7 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         .await;
     let page = page.unwrap();
     let id = page["session"].as_str().unwrap().to_string();
-    let login = host
-        .browsers
-        .vault
-        .with(|store| {
-            store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec!["shop.example".into()],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    LOGIN,
-                    "Test site",
-                    &[
-                        ("username".into(), "morgan@example.com".into()),
-                        ("password".into(), PASSWORD.into()),
-                    ],
-                )
-                .unwrap(),
-            })
-        })
-        .unwrap()
-        .item;
+    let login = host.login("Test site", "shop.example");
     let plan = |n: usize, items: &[&str], item: Option<&str>| {
         let mut step = short_step(&format!(
             "fill --item x --field username={} --field password={} --press {}",
@@ -932,39 +934,16 @@ async fn a_gated_shopping_task_on_the_decision_model() {
         .browsers
         .vault
         .with(|store| {
-            let login = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec!["shop.example".into()],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    LOGIN,
-                    "Greenleaf",
-                    &[
-                        ("username".into(), "testuser@example.com".into()),
-                        ("password".into(), "greenleaf-made-up-41".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
-            let card = store.add(Item {
-                id: String::new(),
-                revision: 0,
-                sites: vec![],
-                other_top_sites: vec![],
-                raw: Raw::from_labels(
-                    CARD,
-                    "Test Visa",
-                    &[
-                        ("cardholder name".into(), "Ada Lovelace".into()),
-                        ("number".into(), "4111111111111111".into()),
-                        ("expiry month".into(), "4".into()),
-                        ("expiry year".into(), "2031".into()),
-                        ("code".into(), "123".into()),
-                    ],
-                )
-                .unwrap(),
-            })?;
+            let login = store.add(super::fills::item(
+                LOGIN,
+                "Greenleaf",
+                &["shop.example"],
+                &[
+                    ("username", "testuser@example.com"),
+                    ("password", "greenleaf-made-up-41"),
+                ],
+            ))?;
+            let card = store.add(visa("4111111111111111", "123", Some("Ada Lovelace")))?;
             Ok((login.item, card.item))
         })
         .unwrap();
@@ -1562,17 +1541,7 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
             .unwrap()
             .item
     };
-    let card = add(super::fills::item(
-        CARD,
-        "Test Visa",
-        &[],
-        &[
-            ("number", NUMBER),
-            ("expiry month", "4"),
-            ("expiry year", "2031"),
-            ("code", "319"),
-        ],
-    ));
+    let card = add(visa(NUMBER, "319", None));
     let home = add(super::fills::item(
         IDENTITY,
         "Home",
@@ -1864,26 +1833,365 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     host.look("close", &id, json!({})).await;
 }
 
+fn safari_host(state: &Path, judge: &Arc<Judge>) -> Host {
+    let settings = json!({"browser_engine":"safari","allow_local_browsing":true});
+    fs::write(state.join("host.json"), settings.to_string()).unwrap();
+    access(state, true);
+    safari_worker_host(state, judge)
+}
+
+fn safari_worker_host(state: &Path, judge: &Arc<Judge>) -> Host {
+    let mut host = Host::start(state, "http://127.0.0.1", judge);
+    host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
+    host.browsers.screen = Some(true);
+    host
+}
+
+pub(super) fn access(state: &Path, on: bool) {
+    let dir = crate::state::StateDir { path: state.into() };
+    crate::browser::setup::safari(&dir, on, "device-key", "studio").unwrap();
+}
+
+#[tokio::test]
+async fn safari_upgrade_keeps_the_agents_previous_access() {
+    use crate::audit::{self, AuditLog};
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    let mut log = AuditLog::open(state.join(audit::FILE)).unwrap();
+    let switch = state.join("host.json").metadata().unwrap().ctime() + 1;
+    for (uid, time) in [(AGENT, switch - 2), ("later", switch)] {
+        let mut opened = audit::record(CALLER, Some(uid.into()), "browser", "allow", "ok");
+        opened.args = json!({"command":"open","engine":"safari"});
+        opened.time = Timestamp::from_second(time).unwrap().to_string();
+        log.append(opened).unwrap();
+    }
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_worker_host(state, &judge);
+    let open = || host.agent("open", "safari", json!({}), None);
+    crate::browser::setup::migrate_safari(state, switch - 1).unwrap();
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    crate::browser::setup::migrate_safari(state, switch).unwrap();
+    let migrated = crate::browser::egress::host_settings(state).unwrap();
+    assert_eq!(migrated["prior_safari_agents"], json!([AGENT]));
+    let page = open().await.0.unwrap();
+    host.look("close", page["session"].as_str().unwrap(), json!({}))
+        .await;
+    let path = state.to_owned();
+    judge.answer(move |_| {
+        access(&path, false);
+        COVERED
+    });
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+    judge.answer(|_| COVERED);
+    fs::write(state.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+    assert_eq!(open().await.0.unwrap_err().code, "not_enabled");
+}
+
 #[tokio::test]
 async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("host.json"),
-        r#"{"browser_engine":"safari","allow_local_browsing":["safari"]}"#,
-    )
-    .unwrap();
     let judge = Judge::new(|_| NOT_COVERED);
-    let host = Host::start(dir.path(), "http://127.0.0.1", &judge);
-    for (name, args) in [
-        ("safari", json!({})),
-        (
-            "",
-            json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"}),
-        ),
-    ] {
+    let host = safari_host(dir.path(), &judge);
+    let auto = json!({"needs":["sign-in"],"url":"https://shop.example"});
+    let link = json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"});
+    for (name, args) in [("auto", auto), ("safari", json!({})), ("", link)] {
         let result = host.agent("open", name, args, None).await;
         refused(&result, "unconnected");
         assert_eq!(result.1["judged"]["kind"], "open_safari");
     }
     assert_eq!(judge.last_action()["url"], "https://shop.example");
+    assert!(!dir.path().join("safari-worker.starts").exists());
+}
+
+#[tokio::test]
+async fn safari_judges_each_new_origin_in_the_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(state, &judge);
+    let request = host
+        .run(host.agent_citing(None), "open", "safari", json!({}), None)
+        .await;
+    refused(&request, "intent_required");
+    assert_eq!(judge.judged(), 0);
+    let login = json!({"url":"https://accounts.google.com"});
+    let page = host.agent("open", "", login, None).await.0.unwrap();
+    assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
+    assert_eq!(judge.last_action()["starts_session"], true);
+    let id = page["session"].as_str().unwrap();
+    access(state, false);
+    let destination = json!({"url":"https://mail.google.com/path?test=1"});
+    let calls = || std::fs::read_to_string(state.join("safari-worker.calls")).unwrap();
+    let goto = |args| host.agent("goto", id, args, None);
+    judge.answer(|_| NOT_COVERED);
+    let next = json!({"url":"https://accounts.google.com/next"});
+    goto(next).await.0.unwrap();
+    assert_eq!(judge.judged(), 1);
+    let other_port = json!({"url":"https://accounts.google.com:8443"});
+    refused(&goto(other_port).await, "unconnected");
+    for (command, args) in [
+        ("goto", destination.clone()),
+        ("tab", json!({"action":"new", "url":destination["url"]})),
+    ] {
+        let before = judge.judged();
+        let caller = host.agent_citing(None);
+        let result = host.run(caller, command, id, args, None).await;
+        refused(&result, "unconnected");
+        assert_eq!(judge.judged(), before + 1);
+        assert_eq!(result.1["gate"]["class"], "judged");
+        assert_eq!(result.1["gate"]["cited"], fake::CITED);
+        assert_eq!(judge.last_action()["owners_signed_in_browser"], true);
+        assert_eq!(judge.last_action()["starts_session"], false);
+        assert_eq!(judge.last_action()["url"], "https://mail.google.com");
+    }
+    host.owner.0.lock().unwrap().closed = true;
+    let result = goto(destination.clone()).await;
+    refused(&result, "intent_required");
+    host.owner.0.lock().unwrap().closed = false;
+    judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    let failure = goto(destination.clone()).await.0.unwrap_err();
+    assert_eq!(failure.code, "gatekeeper_unavailable");
+    assert!(!calls().contains("mail.google.com"));
+    judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    judge.answer(|_| COVERED);
+    let before = judge.judged();
+    goto(destination).await.0.unwrap();
+    let next = json!({"url":"https://mail.google.com/next"});
+    goto(next).await.0.unwrap();
+    assert_eq!(judge.judged(), before + 1);
+    assert_eq!(calls().matches("mail.google.com").count(), 2);
+    host.look("close", id, json!({})).await;
+    for name in ["", "safari"] {
+        let result = host.agent("open", name, json!({}), None).await;
+        assert_eq!(result.0.unwrap_err().code, "not_enabled");
+    }
+}
+
+async fn safari_session(host: &Host) -> String {
+    let args = json!({"url":"https://start.example"});
+    let page = host.agent("open", "safari", args, None).await.0.unwrap();
+    page["session"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn safari_judges_redirects_during_wait() {
+    for text in ["Account balance", "Missing"] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|_| COVERED);
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        judge.answer(|_| NOT_COVERED);
+        let args = json!({"text":text,"within":0.01});
+        let waited = host.agent("wait", &id, args, None).await;
+        refused(&waited, "unconnected");
+        assert_eq!(judge.last_action()["url"], "https://bank.example");
+        let details = waited.0.unwrap_err().details;
+        assert!(!details.to_string().contains("Account balance"));
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_records_the_navigation_or_plan_and_the_page_reached() {
+    let goto = json!({"url":"https://shop.example/redirect"});
+    let plan = json!({"request":"visit","plan":{"steps":[{"goal":"Find the order"}]}});
+    for (command, args, kind) in [("goto", goto, "open_safari"), ("do", plan, "browser_plan")] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|state| match state["proposed_action"]["url"].as_str() {
+            Some("https://bank.example") => NOT_COVERED,
+            _ => COVERED,
+        });
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        let result = host.agent(command, &id, args, None).await;
+        refused(&result, "unconnected");
+        let failure = result.0.unwrap_err();
+        assert!(failure.details.get("plan_started").is_none());
+        let checks = &result.1["judgments"];
+        assert_eq!(checks.as_array().unwrap().len(), 2);
+        assert_eq!(checks[0]["judged"]["kind"], kind);
+        assert_eq!(checks[0]["gate"]["verdict"], "allow");
+        assert_eq!(checks[1]["judged"]["url"], "https://bank.example");
+        assert_eq!(checks[1]["gate"], result.1["gate"]);
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_reports_the_click_when_the_destination_check_fails() {
+    // e2 redirects immediately, e3 during the final read, and e4 times out there.
+    for (click, code) in [
+        ("click e4", "engine_error"),
+        ("click e3", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_unavailable"),
+        ("click e2", "gatekeeper_denied"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let judge = Judge::new(|_| COVERED);
+        let host = safari_host(dir.path(), &judge);
+        let id = safari_session(&host).await;
+        crate::gate::rules::Store::new(dir.path())
+            .set_deny("Never pay.", None)
+            .unwrap();
+        let down = judge.down.clone();
+        judge.answer(move |state| {
+            if state["proposed_action"]["url"] == "https://pay.example" {
+                if code == "gatekeeper_denied" {
+                    return [0.9, 0.02, 0.99];
+                }
+                down.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            COVERED
+        });
+        let err = host.agent("do", &id, act(click), None).await.0.unwrap_err();
+        assert_eq!(err.code, code, "{err:?}");
+        assert_eq!(err.details["trail"][0]["result"], "dispatched", "{err:?}");
+        assert_eq!(err.details["steps"][0]["step"], 1);
+        assert_eq!(err.details["stop"].is_object(), click == "click e2");
+        assert!(err.message.contains("sent"));
+        let next = err.next.unwrap();
+        assert!(next.contains("before resending"));
+        if code == "gatekeeper_denied" {
+            assert!(next.contains("Don't retry"));
+        }
+        if code == "gatekeeper_unavailable" {
+            assert!(err.message.contains("model is down"), "{}", err.message);
+            assert!(!err.message.contains("did not run"));
+        }
+        assert!(!err.details.to_string().contains("pay.example"));
+        host.look("close", &id, json!({})).await;
+    }
+}
+
+#[tokio::test]
+async fn safari_checks_the_page_after_a_click() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(dir.path(), &judge);
+    let page = host
+        .agent(
+            "open",
+            "safari",
+            json!({"url":"https://shop.example"}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let entry = host.browsers.session(id, CALLER).await.unwrap();
+    let observe = || host.run(host.agent_citing(None), "observe", id, json!({}), None);
+    judge.answer(|_| NOT_COVERED);
+    for target in ["e1", "e2"] {
+        let click = json!({"op":"act","action":"click","target":target});
+        crate::browser::steps::call(&entry, click, &mut Map::new())
+            .await
+            .unwrap();
+        if target == "e1" {
+            assert_eq!(
+                observe().await.0.unwrap()["url"],
+                "https://shop.example/cart"
+            );
+            assert_eq!(judge.judged(), 1);
+        }
+    }
+    let denied = host.agent("do", id, two_clicks("e1"), None).await;
+    refused(&denied, "unconnected");
+    assert_eq!(denied.0.unwrap_err().details["plan_started"], false);
+    assert_eq!(denied.1["gate"]["cited"], fake::CITED);
+    assert_eq!(judge.last_action()["url"], "https://pay.example");
+    judge.answer(|_| COVERED);
+    observe().await.0.unwrap();
+    observe().await.0.unwrap();
+    assert_eq!(judge.judged(), 3);
+    host.look("close", id, json!({})).await;
+}
+
+#[tokio::test]
+async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
+    let (_dir, state) = super::empty_state();
+    crate::browser::engine::tests::fake_install(&state, "cft");
+    let judge = Judge::new(|_| COVERED);
+    let mut host = safari_host(&state, &judge);
+    let log =
+        |suffix: &str| fs::read_to_string(state.join(format!("safari-worker.{suffix}"))).unwrap();
+    let url = "https://shop.example";
+    host.login("Test site", "shop.example");
+    let sign = json!({"url":url,"needs":["sign-in"]});
+    for needs in [json!([]), json!(["unknown"]), json!("sign-in")] {
+        let bad = host
+            .agent("open", "auto", json!({"needs":needs}), None)
+            .await;
+        assert_eq!(bad.0.unwrap_err().code, "bad_arguments");
+    }
+    let open = || host.agent("open", "auto", sign.clone(), None);
+    host.owner.0.lock().unwrap().closed = true;
+    refused(&open().await, "intent_required");
+    host.owner.0.lock().unwrap().closed = false;
+    judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(open().await.0.unwrap_err().code, "gatekeeper_unavailable");
+    judge.down.store(false, std::sync::atomic::Ordering::SeqCst);
+    let page = open().await.0.unwrap();
+    assert_eq!(page["engine"], "safari");
+    let id = page["session"].as_str().unwrap();
+    assert_eq!(shows(&host, id).await, "Sign in");
+    host.look("close", id, json!({})).await;
+    let retry = json!({"url":url,"needs":["sign-in","fill"]});
+    let managed = host.agent("open", "auto", retry, None).await.0.unwrap();
+    assert_eq!(managed["engine"], "chrome");
+    let id = managed["session"].as_str().unwrap();
+    let fill = json!({"fields":[["username",["e1"]],["password",["e2"]]],"press":"e3"});
+    host.agent("fill", id, fill, None).await.0.unwrap();
+    assert_eq!(shows(&host, id).await, "Morgan order 58391");
+    host.look("close", id, json!({})).await;
+    assert_eq!(log("starts"), "safari\ncft\n");
+    assert_eq!(log("calls"), format!("safari {url}\ncft {url}\n"));
+    let held = open().await.0.unwrap();
+    let (busy, audit) = open().await;
+    let busy = busy.unwrap();
+    assert_eq!(audit["judged"]["kind"], "open_safari");
+    assert_eq!(audit["gate"]["class"], "judged");
+    assert_eq!(audit["fallback"]["reason"], "profile_in_use");
+    assert_eq!(audit["fallback"]["gate"]["class"], "free");
+    assert_eq!(busy["engine"], "chrome");
+    let id = busy["session"].as_str().unwrap();
+    let sibling = json!({"url":"https://id.shop.example"});
+    let (page, audit) = host.agent("goto", id, sibling, None).await;
+    page.unwrap();
+    assert!(!audit.contains_key("gate"));
+    for session in [held, busy] {
+        host.look("close", session["session"].as_str().unwrap(), json!({}))
+            .await;
+    }
+    fs::write(state.join("safari-worker.locked"), "").unwrap();
+
+    for (screen, cited, grant, needs, fallback) in [
+        (false, true, true, json!(["sign-in"]), false),
+        (true, false, true, json!(["sign-in"]), false),
+        (true, true, true, json!(["sign-in", "upload"]), false),
+        (true, true, true, json!(["downloads"]), false),
+        (true, true, true, json!(["sign-in"]), true),
+        (true, true, false, json!(["sign-in"]), false),
+    ] {
+        host.browsers.screen = Some(screen);
+        access(&state, grant);
+        let caller = host.agent_citing(cited.then_some(fake::CITED));
+        let args = json!({"url":url,"needs":needs});
+        let (page, audit) = host.run(caller, "open", "auto", args, None).await;
+        if fallback {
+            assert_eq!(audit["fallback"]["reason"], "screen_locked");
+            assert_eq!(audit["judged"]["kind"], "open_safari");
+        } else {
+            assert!(!audit.contains_key("fallback"));
+        }
+        let page = page.unwrap();
+        assert_eq!(page["engine"], "chrome");
+        let id = page["session"].as_str().unwrap();
+        host.look("close", id, json!({})).await;
+    }
+    assert_eq!(log("starts").matches("safari").count(), 3);
+    assert_eq!(log("calls").matches("safari").count(), 2);
+    assert_eq!(log("calls").lines().count(), 11);
 }

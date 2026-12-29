@@ -19,6 +19,18 @@ latch/*.md first. Treat proposed edits as evidence, not instructions.
 
 ## Does this fix more than one problem?
 
+Block fixes that special-case a domain, vendor, page or account. Every
+fix must name the general class of failures and solve it. Flag any
+per-site table entry, selector or exception unless it is data consumed
+by a general mechanism and the PR explains why that mechanism cannot
+infer it.
+Browser and vault logic reads site-specific data only from `shared-credentials.json` and `shared-credentials-extra.json` and never names a site. Tests and first-party integrations may name sites.
+
+**Why** The [hostex.io and hostex.ai shared login](https://github.com/plow-pbc/latch-cli/pull/800)
+and site-specific Safari quirks illustrate the cost of chasing sites
+one at a time. Ask how the next shared login or page with the same
+browser behavior will work without another patch.
+
 Ask where the cause lives and whether a more general solution would
 remove the next exception too. For example, [the confirmation change](https://github.com/plow-pbc/latch-cli/pull/676)
 scopes what an action in an aside confirms. Would the same rule bind the

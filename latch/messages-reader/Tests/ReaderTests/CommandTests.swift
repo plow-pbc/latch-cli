@@ -39,6 +39,20 @@ func everyday() -> Fixture {
 }
 
 @Test
+func messageTimesAreUTC() {
+    let f = Fixture()
+    let sent = Date(timeIntervalSince1970: 1_798_466_959)
+    f.handle(10, "+15550000001")
+    f.chat(1, "+15550000001", members: [10])
+    f.message(101, chat: 1, handle: 10, at: date(0, now: sent), text: "lunch?")
+    for args in [["thread", "--chat-id", "1"], ["search"], ["unreplied"], ["chats"]] {
+        let result = read(f, args, now: sent.addingTimeInterval(60))
+        let key = args == ["chats"] ? "last_message_at" : "at"
+        #expect(result.rows.first?[key] as? String == "2026-12-28T14:09:19Z")
+    }
+}
+
+@Test
 func searchFindsTextWhereverItLivesWithNamesInline() throws {
     let f = everyday()
     let found = read(f, ["search", "CODE IS"], now: now)

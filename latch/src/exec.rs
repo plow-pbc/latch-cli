@@ -508,7 +508,19 @@ async fn run_program(
         secret_env: args.secret_env.clone(),
         error_token: to_hex(&rand::random::<[u8; 32]>()),
     };
-    let started_exec = workers.start_exec(args, tmpdir, &private.error_token, kill_after);
+    #[cfg(target_os = "macos")]
+    let signals = match tempfile::tempfile_in(&workers.state_dir) {
+        Ok(file) => file,
+        Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
+    };
+    let started_exec = workers.start_exec(
+        args,
+        tmpdir,
+        &private.error_token,
+        kill_after,
+        #[cfg(target_os = "macos")]
+        &signals,
+    );
     let mut child = match started_exec {
         Ok(child) => child,
         Err(error) => return Done::worker(error, audit),
@@ -529,6 +541,19 @@ async fn run_program(
         });
     }
     let (status, end) = wait_or_kill(&mut child, limits).await;
+    // The supervisor shares our offset in the unlinked file. Read from
+    // zero. An ordinary exit (including 128 + N) leaves it empty.
+    #[cfg(target_os = "macos")]
+    let status = if status.code().is_some() {
+        let mut signal = [0];
+        match std::os::unix::fs::FileExt::read_at(&signals, &mut signal, 0) {
+            Ok(0) => status,
+            Ok(_) => ExitStatus::from_raw(i32::from(signal[0])),
+            Err(err) => return Done::failed(code::worker_failed, err.to_string(), audit),
+        }
+    } else {
+        status
+    };
     let timed_out = matches!(end, End::TimedOut);
     // Both streams get the same grace, side by side.
     let ((stdout, stdout_cut), (stderr, stderr_cut)) = tokio::join!(
@@ -770,6 +795,7 @@ mod tests {
             state_dir: dir.path().join("state"),
             program,
         };
+        std::fs::create_dir(&workers.state_dir).unwrap();
         (dir, workers)
     }
 
@@ -949,7 +975,6 @@ mod tests {
         let (dir, mut workers) = worker_setup();
         let binary = std::env::current_exe().unwrap();
         workers.program = binary.parent().unwrap().parent().unwrap().join("latch");
-        std::fs::create_dir(&workers.state_dir).unwrap();
         let tmp = dir.path().join("tmp");
         std::fs::create_dir(&tmp).unwrap();
         let marker = "worker-argv-private-marker-4a7d";
@@ -960,7 +985,14 @@ mod tests {
         .unwrap();
         let args = value.0;
         let mut child = workers
-            .start_exec(&args, &tmp, "startup-test-token", 5)
+            .start_exec(
+                &args,
+                &tmp,
+                "startup-test-token",
+                5,
+                #[cfg(target_os = "macos")]
+                &tempfile::tempfile_in(&workers.state_dir).unwrap(),
+            )
             .unwrap();
         let pid = child.id().unwrap();
         let read_arguments = || {

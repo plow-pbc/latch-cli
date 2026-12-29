@@ -728,7 +728,6 @@ pub fn find(dir: &Path, id: &str) -> Result<Option<Record>, Failure> {
 }
 
 /// Every record of the log at `path`: the chain checked, each record opened.
-#[cfg(test)]
 pub fn read_all(path: &Path) -> Result<Vec<Record>, Failure> {
     open_text(&read_locked(path)?, path)
 }

@@ -1,0 +1,3 @@
+# Also isolate cargo test invoked directly in a workspace member.
+[target.'cfg(unix)']
+runner = "./scripts/test_env.py"

@@ -123,20 +123,61 @@ impl<D: Driver> Core<D> {
 
     /// Each of `targets` as its snapshot listed it: `{"role", "name"}`, or
     /// `null` for a ref or snapshot it doesn't know.
-    pub(super) fn named(&self, targets: &[super::Named]) -> Value {
+    pub(super) fn named(&mut self, targets: &[super::Named]) -> Value {
         let latest = self.last_shown.clone();
+        // Nearby controls often name the item a generic button acts on.
+        let mut around = Vec::new();
+        let mut button = None;
         let named: Vec<Value> = targets
             .iter()
             .map(|named| {
                 let number = named.target.strip_prefix('e')?.parse::<usize>().ok()?;
                 let id = named.snapshot.as_deref().or(latest.as_deref())?;
                 let found = self.snapshot(id).ok()?;
-                let r = found.refs.iter().find(|r| r.number == number)?;
+                let at = found.refs.iter().position(|r| r.number == number)?;
+                let r = &found.refs[at];
+                if r.role == "button" {
+                    button = Some(named);
+                }
+                for other in found.refs.iter().skip(at.saturating_sub(5)).take(11) {
+                    if around.len() == 12 {
+                        break;
+                    }
+                    if other.frame.id == r.frame.id
+                        && other.number != number
+                        && !other.name.is_empty()
+                        && !around.contains(&other.name)
+                    {
+                        around.push(other.name.clone());
+                    }
+                }
                 Some(json!({"role": r.role, "name": r.name}))
             })
             .map(|named| named.unwrap_or(Value::Null))
             .collect();
-        json!({"named": named})
+        // Review pages often show the recipient and total as plain text.
+        // Use the same region and non-secret fields as confirmation.
+        if let Some(button) = button
+            && let Ok(read) = self.review(
+                button.snapshot.as_deref(),
+                &button.target,
+                false,
+                !self.driver.reader_in_page(),
+                &mut Map::new(),
+            )
+        {
+            for line in strings(&read["lines"]).iter().take(8) {
+                if let Some(text) = crate::redact::history_text(line)
+                    && !around.contains(&text)
+                {
+                    around.push(text);
+                }
+            }
+            if read["acts_on"]["role"] == "form" {
+                around.extend(strings(&read["values"]).into_iter().take(4));
+            }
+        }
+        json!({"named": named, "around": around})
     }
 
     /// The snapshot `target` is read in, if it holds that ref. The page
@@ -675,11 +716,11 @@ mod tests {
             &path
         ));
         let origin = Condition::Origin {
-            origin: "https://www.doordash.com".into(),
+            origin: "https://www.shop.example".into(),
         };
-        assert!(at(&url("https://www.doordash.com:443/store/1"), &origin));
-        assert!(!at(&url("https://doordash.com/"), &origin));
-        assert!(!at(&url("http://www.doordash.com/"), &origin));
+        assert!(at(&url("https://www.shop.example:443/store/1"), &origin));
+        assert!(!at(&url("https://shop.example/"), &origin));
+        assert!(!at(&url("http://www.shop.example/"), &origin));
         let query = Condition::Query {
             name: "q".into(),
             value: "salad bowl".into(),

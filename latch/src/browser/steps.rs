@@ -142,6 +142,9 @@ async fn send(
         Err(mut failure) => {
             let mut worker = Map::new();
             take_audit(&mut failure, &mut worker);
+            if worker.get("dispatched").is_some() {
+                failure = after_input(failure);
+            }
             (Err(failure), worker)
         }
     };
@@ -151,6 +154,17 @@ async fn send(
         }
     }
     outcome.map(|result| (result, worker))
+}
+
+/// What a failure after an action's input means: a refusal then was of what
+/// the page did next, so the action itself may have gone through.
+fn after_input(failure: Failure) -> Failure {
+    if !refused(&failure) {
+        return failure;
+    }
+    let mut unknown = Failure::new(code::outcome_unknown, failure.message);
+    unknown.details = failure.details;
+    unknown
 }
 
 fn usage(message: String) -> Failure {
@@ -475,6 +489,7 @@ pub async fn run(
     let mut end = json!({"t": "end", "status": status});
     if let Some((step, failure)) = &stop {
         end["stop"] = stopped_at(*step, failure, &run.model);
+        run.audit.insert("stop".into(), end["stop"].clone());
     }
     let journaled = run.journal.write(end);
     browsers.running(&running, false);
@@ -520,6 +535,12 @@ pub async fn run(
             && failure.details.get("candidates").is_none()
             && failure.details.get("field").is_none()
     });
+    // A refused destination ends the plan before its final page read.
+    if judged::safari_refused(audit)
+        && let Some((_, failure)) = stop
+    {
+        return Err(destination_error(failure, &trail, audit));
+    }
     let page = if untouched {
         call(entry, json!({"op": "page"}), audit)
             .await
@@ -561,7 +582,6 @@ pub async fn run(
         return Ok(out);
     };
     rebase(&mut failure.details, &page);
-    audit.insert("stop".into(), stopped_at(step, &failure, &model));
     let mut shown = json!({"step": step, "code": failure.code, "message": failure.message});
     for (key, value) in failure.details.as_object().into_iter().flatten() {
         shown[key] = value.clone();
@@ -577,6 +597,44 @@ pub async fn run(
     out["stop"] = shown;
     failure.details = out;
     Err(failure)
+}
+
+/// A destination check can fail after a click or during the final read.
+/// Keep the outcomes without disclosing the refused page or its screenshots.
+pub(super) fn destination_error(
+    mut failure: Failure,
+    trail: &[Value],
+    audit: &Map<String, Value>,
+) -> Failure {
+    let what = if trail.iter().any(|a| a["result"] == "dispatched") {
+        "were"
+    } else if trail.iter().any(|a| a["result"] == "unknown") {
+        "may have been"
+    } else {
+        return failure;
+    };
+    failure.message = format!(
+        "Actions {what} sent before the Safari destination check failed. {}",
+        failure.message
+    );
+    let guidance = match failure.exit {
+        Exit::Denied => failure.next.take().unwrap_or_default(),
+        _ => "Do not repeat completed actions.".into(),
+    };
+    failure.next = Some(format!("Check what happened before resending. {guidance}").into());
+    failure.details["steps"] = audit["step_outcomes"].clone();
+    failure.details["trail"] = trail
+        .iter()
+        .map(|a| {
+            json!({
+                "step":a["step"], "action":a["action"], "op":a["op"], "result":a["result"]
+            })
+        })
+        .collect();
+    if let Some(stop) = audit.get("stop") {
+        failure.details["stop"] = stop.clone();
+    }
+    failure
 }
 
 /// A screenshot of the page now, kept with request `request` as shot
@@ -664,7 +722,7 @@ impl<'a> Run<'a> {
             self.checking = Some(covered);
             return Ok(());
         }
-        let opens = judged::Checkout::opened_by(item, &fill);
+        let checking = judged::Checking::for_fill(item, &fill);
         let action = judged::shown(&fill, &self.entry.filled());
         let judging = Instant::now();
         let judgment = gate.judge(&action).await;
@@ -672,7 +730,7 @@ impl<'a> Run<'a> {
         let record = judgment.gate;
         match judgment.verdict {
             Ok(()) => {
-                self.checking = opens;
+                self.checking = checking;
                 self.judgment = Some(record);
                 Ok(())
             }
@@ -802,15 +860,18 @@ impl Run<'_> {
         Err(failure)
     }
 
+    /// Check the page that supplied a model input before sharing its contents.
+    async fn model_read(&mut self, request: Value) -> Result<Value, Failure> {
+        let (read, _) = call(self.entry, request, self.audit).await?;
+        self.entry
+            .check_read(self.browsers, self.gate, &read, self.audit)
+            .await?;
+        Ok(read)
+    }
+
     async fn review(&mut self, literal: &Literal, enter: bool) -> Result<Value, Failure> {
-        let (reviewed, _) = call(
-            self.entry,
-            json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
-                   "fields": true}),
-            self.audit,
-        )
-        .await?;
-        Ok(reviewed)
+        self.model_read(json!({"op": "review", "snapshot": literal.snapshot, "target": literal.target, "enter": enter,
+                   "fields": true})).await
     }
 
     /// A new confirmation, bound to what `reviewed` shows.
@@ -960,6 +1021,9 @@ impl Run<'_> {
         confirmation: Option<&str>,
         guard: Option<Guard>,
     ) -> Result<(), Failure> {
+        self.entry
+            .check_safari(self.browsers, self.gate, None, self.audit)
+            .await?;
         let action = self.begin(n, literal.op, json!({"ref": literal.target}))?;
         let mut act = json!({
             "op": "act", "action": action_of(literal.op), "quiet": true,
@@ -1060,7 +1124,10 @@ impl Run<'_> {
         }
         self.records.push(record);
         self.trail.push(shown);
-        outcome
+        outcome?;
+        self.entry
+            .check_safari(self.browsers, self.gate, None, self.audit)
+            .await
     }
 
     /// A screenshot after action `action`, for the trail: its handle in the
@@ -1126,12 +1193,13 @@ impl Run<'_> {
         )?;
         let mut fill_audit = Map::new();
         let checking = self.checking.take();
-        let within = judged::Checking::within(&checking);
+        let bound = checking.as_ref();
         let outcome =
-            super::fill::run(self.browsers, self.entry, &args, within, &mut fill_audit).await;
+            super::fill::run(self.browsers, self.entry, &args, bound, &mut fill_audit).await;
         judged::Checking::settle(checking, self.entry, outcome.is_ok(), &fill_audit);
         let result = match &outcome {
             Ok(_) => "dispatched",
+            Err(failure) if failure.details["first_stage"] == "submitted" => "dispatched",
             Err(failure) if refused(failure) => "refused",
             Err(_) => "unknown",
         };
@@ -1259,7 +1327,7 @@ impl Run<'_> {
         }
         let deadline = Instant::now() + within;
         let verdict = loop {
-            let (seen, _) = call(self.entry, json!({"op": "lines"}), self.audit).await?;
+            let seen = self.model_read(json!({"op": "lines"})).await?;
             let lines: Vec<String> = strings(&seen["lines"])
                 .into_iter()
                 .chain(strings(&seen["fields"]))
@@ -1602,6 +1670,20 @@ mod tests {
         assert!(request_id(&json!({})).is_err());
         assert!(request_id(&json!({"request": "r 1"})).is_err());
         assert_eq!(request_id(&json!({"request": "r1a2"})).unwrap(), "r1a2");
+    }
+
+    #[test]
+    fn a_refusal_after_the_input_leaves_its_outcome_unknown() {
+        for (code, after) in [
+            (code::url_refused, "outcome_unknown"),
+            (code::dialog_open, "outcome_unknown"),
+            (code::get_form, "get_form"),
+            (code::browser_gone, "browser_gone"),
+        ] {
+            let failure = after_input(Failure::new(code, "why".into()));
+            assert_eq!((failure.code.as_str(), refused(&failure)), (after, false));
+            assert_eq!(failure.message, "why");
+        }
     }
 
     #[test]

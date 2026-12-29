@@ -8,6 +8,7 @@
 //! page address and an opaque origin (a sandboxed frame) are all refused.
 
 use std::net::IpAddr;
+use std::sync::LazyLock;
 
 use url::Url;
 
@@ -88,10 +89,44 @@ pub fn check(origin: &str) -> Result<Checked, String> {
     })
 }
 
+/// One entry of a shared-credentials list: domains that take each other's
+/// logins, or `from` domains whose logins the `to` domains take, one way.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct Shared {
+    shared: Vec<String>,
+    from: Vec<String>,
+    to: Vec<String>,
+}
+
+/// Apple's list, then latch's own for the groups it doesn't have.
+static SHARED: LazyLock<Vec<Shared>> = LazyLock::new(|| {
+    [
+        include_str!("shared-credentials.json"),
+        include_str!("shared-credentials-extra.json"),
+    ]
+    .iter()
+    .flat_map(|list| serde_json::from_str::<Vec<Shared>>(list).expect("a shared-credentials list"))
+    .collect()
+});
+
+/// Whether a login saved for `saved` signs in on `site`, both registrable
+/// domains. A listed subdomain (`id.example.com`) never matches: it says
+/// nothing of the rest of its domain. Only logins are shared; browsing,
+/// audit, embedded-page permissions and other item kinds keep the actual site.
+pub fn same_login_site(saved: &str, site: &str) -> bool {
+    let has = |list: &[String], domain: &str| list.iter().any(|d| d == domain);
+    saved == site
+        || SHARED.iter().any(|entry| {
+            has(&entry.shared, saved) && has(&entry.shared, site)
+                || has(&entry.from, saved) && has(&entry.to, site)
+        })
+}
+
 /// Whether `item` may be filled into a field whose frame has origin
 /// `frame` on a page whose top-level origin is `top`:
-/// - a login: both share one of its sites' registrable domains (the top
-///   may instead be one of its other top-level sites);
+/// - a login: both match a saved site (the top may instead be an explicit
+///   embedding site). Same-site frames may also use a shared login group;
 /// - a card or identity: any top-level site, or one of its "only on these
 ///   sites"; the frame (a payment processor's, say) may be another site;
 /// - a note: any site.
@@ -101,16 +136,22 @@ pub fn check(origin: &str) -> Result<Checked, String> {
 pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked), String> {
     let frame = check(frame).map_err(|why| format!("field frame: {why}"))?;
     let top = check(top).map_err(|why| format!("top-level page: {why}"))?;
-    let ours = |domain: &str, list: &[String]| list.iter().any(|site| site == domain);
     match item.kind {
         "login" => {
-            if !ours(&frame.domain, &item.sites) {
+            // Only the page site is judged. A cross-site frame must have
+            // explicit permission even when the sites share credentials.
+            let shared = frame.domain == top.domain
+                && item.sites.iter().any(|s| same_login_site(s, &top.domain));
+            if !shared && !item.sites.contains(&frame.domain) {
                 return Err(format!(
                     "the field is on {}, not on this login's site",
                     frame.domain
                 ));
             }
-            if !ours(&top.domain, &item.sites) && !ours(&top.domain, &item.other_top_sites) {
+            if !shared
+                && !item.sites.contains(&top.domain)
+                && !item.other_top_sites.contains(&top.domain)
+            {
                 return Err(format!(
                     "the page is on {}, not on this login's site",
                     top.domain
@@ -118,7 +159,7 @@ pub fn allows(item: &Meta, frame: &str, top: &str) -> Result<(Checked, Checked),
             }
         }
         "card" | "identity" => {
-            if !item.sites.is_empty() && !ours(&top.domain, &item.sites) {
+            if !item.sites.is_empty() && !item.sites.contains(&top.domain) {
                 return Err(format!(
                     "the page is on {}, not on this item's sites",
                     top.domain
@@ -249,9 +290,51 @@ mod tests {
     }
 
     #[test]
+    fn a_login_fills_only_within_its_shared_credential_group() {
+        let login = item(LOGIN, &["gmail.com"], &[]);
+        let page = "https://accounts.google.com";
+        assert!(allows(&login, page, page).is_ok());
+        for other in [
+            "https://icloud.com",
+            "https://google.com.evil.example",
+            "http://google.com",
+        ] {
+            assert!(allows(&login, other, page).is_err());
+            assert!(allows(&login, page, other).is_err());
+        }
+        let portal = "https://portal.example";
+        let hosted = item(LOGIN, &["gmail.com"], &["portal.example"]);
+        assert!(allows(&hosted, "https://gmail.com", portal).is_ok());
+        assert!(allows(&hosted, page, portal).is_err());
+        assert!(allows(&hosted, page, "https://gmail.com").is_err());
+        assert!(allows(&hosted, "https://gmail.com", page).is_err());
+        let embedded = item(LOGIN, &["bank.example"], &["gmail.com"]);
+        assert!(allows(&embedded, page, page).is_err());
+        assert!(allows(&embedded, "https://bank.example", page).is_err());
+        assert!(allows(&item(CARD, &["gmail.com"], &[]), page, page).is_err());
+        let login = item(LOGIN, &["protonmail.com"], &[]);
+        assert!(allows(&login, "https://account.proton.me", "https://proton.me").is_ok());
+    }
+
+    #[test]
+    fn every_shared_entry_is_one_kind_and_no_domain_is_in_two_groups() {
+        let mut seen = std::collections::HashSet::new();
+        for entry in SHARED.iter() {
+            let one_way = !entry.from.is_empty() && !entry.to.is_empty();
+            assert!(
+                one_way != (entry.shared.len() > 1),
+                "an entry of neither kind"
+            );
+            for domain in &entry.shared {
+                assert!(seen.insert(domain), "{domain} is in two groups");
+            }
+        }
+    }
+
+    #[test]
     fn cards_fill_on_any_site_unless_listed_and_notes_anywhere() {
         let card = item(CARD, &[], &[]);
-        assert!(allows(&card, "https://js.stripe.com", "https://shop.example").is_ok());
+        assert!(allows(&card, "https://js.payments.example", "https://shop.example").is_ok());
         assert!(allows(&card, "http://shop.example", "https://shop.example").is_err());
         assert!(allows(&card, "opaque", "https://shop.example").is_err());
         let listed = item(IDENTITY, &["shop.example"], &[]);

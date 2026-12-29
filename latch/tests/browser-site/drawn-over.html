@@ -8,6 +8,7 @@
 <style>
   .wrap { position: relative; display: inline-block; padding: 8px; }
   .over::after { content: ''; position: absolute; inset: 0; background: #ddd; }
+  .partial::after { left: 45%; }
   .shade::after { content: ''; position: absolute; inset: 0; background: #0001; pointer-events: none; }
   .card { position: relative; display: flex; gap: 8px; padding: 12px; border: 1px solid #ccc; width: 240px; }
   .card input { height: 0; opacity: 0; position: absolute; width: 0; }
@@ -16,10 +17,26 @@
 <div class="wrap" id="plain"><button id="send" style="pointer-events: none">Send</button></div>
 <div class="wrap over" id="boxed"><span style="pointer-events: none"><input type="checkbox" id="gift" aria-label="Gift wrap"></span></div>
 <div class="card shade" id="card"><span>Gift box</span><span style="pointer-events: none"><input type="checkbox" id="box"></span></div>
+<div class="wrap over partial"><button id="partial" style="width:200px">Choose</button></div>
+<div class="wrap over partial"><div role="button" aria-label="Preview">
+  <iframe style="display:block;border:0;width:200px;height:40px" title="Embedded preview"></iframe>
+</div></div>
+<div class="wrap over partial"><div role="button" aria-label="Options">
+  <label for="gift" style="display:block;width:200px">Gift options</label>
+</div></div>
+<div class="wrap over partial"><label for="gift">
+  <span role="button" style="display:block;width:200px">Details</span>
+</label></div>
 <p id="out">nothing clicked</p>
+<button id="below" style="position:absolute;top:150vh;height:40px">Below</button>
+<div style="height:200vh"></div>
+<footer style="position:fixed;bottom:0;width:100%;height:24px;background:#234"></footer>
 <script>
   const out = document.getElementById('out');
-  for (const id of ['save', 'send', 'gift']) {
+  document.getElementById('below').onclick = (e) => {
+    out.textContent = e.clientY < innerHeight - 40 ? 'centred' : 'edge';
+  };
+  for (const id of ['save', 'send', 'gift', 'partial']) {
     document.getElementById(id).addEventListener('click', (e) => { e.stopPropagation(); out.textContent = `clicked ${id}`; });
   }
   for (const id of ['over', 'plain', 'boxed']) {

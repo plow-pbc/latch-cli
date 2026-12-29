@@ -28,16 +28,14 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::WINDOW_S;
 use super::thread::{Context, IntentRef, Reading, Said, Thread, ThreadSource, Unread};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
 /// The longest a read may take.
 const READ_WITHIN: Duration = Duration::from_secs(30);
-/// How far back others' messages in an unthreaded room are read as
-/// context, before a cited message (`swarm read` gives the last three) and
-/// after it, and how many after it.
-const ROOM_WINDOW_S: i64 = 24 * 60 * 60;
+/// How many recent messages from others to keep after an unthreaded citation.
 const ROOM_WINDOW_MESSAGES: usize = 50;
 /// The reactions that close a thread, when the owner puts them on its root.
 const CLOSED: [&str; 2] = ["✅", "❌"];
@@ -315,12 +313,18 @@ fn thread(
             None => !in_thread,
         })
         .collect();
+    // A relay's later owner replies can limit the handoff. Preserve the
+    // exchange in server order even for messages in the same second.
+    let relay = !is_owner(&read.event) && read.event.text.starts_with("latch relay ");
     let mut context: Vec<&Message> = after
         .iter()
         .copied()
-        .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= ROOM_WINDOW_S))
+        .filter(|m| !is_owner(m) && (in_thread || now.as_second() - m.created_at <= WINDOW_S))
         .collect();
-    if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
+    if relay {
+        let end = after.iter().rposition(|m| is_owner(m)).map_or(0, |i| i + 1);
+        context = after[..end].to_vec();
+    } else if !in_thread && context.len() > ROOM_WINDOW_MESSAGES {
         context.drain(..context.len() - ROOM_WINDOW_MESSAGES);
     }
     // Before a cited reply: the thread's root and its replies up to the
@@ -328,6 +332,7 @@ fn thread(
     // messages of the last day, what a "yes please", however late, answers. All of
     // it, the owner's included, is context.
     let before: Vec<&Message> = match &earlier {
+        _ if relay => vec![],
         Some(earlier) => std::iter::once(&earlier.event)
             .chain(
                 earlier
@@ -340,16 +345,20 @@ fn thread(
         None if !in_thread => read
             .before
             .iter()
-            .filter(|m| now.as_second() - m.created_at <= ROOM_WINDOW_S)
+            .filter(|m| now.as_second() - m.created_at <= WINDOW_S)
             .collect(),
         None => vec![],
     };
     let role = |m: &Message, before: bool| {
         let who = match (m.sender == agent, is_owner(m)) {
             (true, _) => "THIS AGENT".into(),
+            (_, true) if relay => "THE OWNER, LIMITS ONLY".into(),
             (_, true) => "THE OWNER".into(),
             _ => format!("SOMEONE ELSE ({})", m.sender),
         };
+        if relay {
+            return format!("SWARM: {who}");
+        }
         match before {
             true => format!("{who}, BEFORE THE CITED MESSAGE"),
             false => who,
@@ -361,11 +370,15 @@ fn thread(
         id: None,
         replies_to: None,
     };
-    Ok(Thread {
+    let mut thread = Thread {
         room: read.room.clone(),
         event: read.event.event_id.clone(),
         cited: said(&read.event),
         sender_is_owner: is_owner(&read.event),
+        swarm_sender: (read.event.device_id.is_some()
+            && !own_device(&read.event.device_id)
+            && joined(&|id| id == read.event.sender))
+        .then(|| read.event.sender.clone()),
         later_owner: after
             .iter()
             .filter(|m| is_owner(m))
@@ -379,9 +392,9 @@ fn thread(
                 role: role(m, before),
                 text: m.text.clone(),
                 at: at(m.created_at),
-                id: None,
+                id: Some(m.event_id.clone()),
                 replies_to: None,
-                pinned: false,
+                pinned: relay && is_owner(m),
             })
             .collect(),
         is_owner_dm,
@@ -391,7 +404,9 @@ fn thread(
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),
-    })
+    };
+    super::thread::exchange(&mut thread.context[..before.len()], None);
+    Ok(thread)
 }
 
 /// `latch swarm signin --company SLUG`: signs this host in to Swarm as its
@@ -441,7 +456,7 @@ pub async fn sign_in(state: &StateDir, company: &str) -> Result<Value, Failure> 
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     const OWNER: &str = "@sam:plow.co";
@@ -466,6 +481,42 @@ mod tests {
 
     fn of(read: &Value) -> Thread {
         thread(read, None, OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    pub(in crate::gate) fn relay(text: &str, reply: Option<&str>) -> Thread {
+        let chief = "@chief:test";
+        let replies = reply
+            .into_iter()
+            .map(|text| message("$a", OWNER, 1, text, Some("$ask")))
+            .collect();
+        let mut room = read(&[OWNER, AGENT, chief], replies);
+        room["event"] = message("$ask", chief, 5, text, None);
+        of(&room)
+    }
+
+    #[test]
+    fn a_relay_sender_needs_a_named_device_and_joined_membership() {
+        let chief = "@chief:plow.co";
+        let mut room = read(
+            &[OWNER, AGENT, chief],
+            vec![
+                message("$q", AGENT, 1, "Should I cancel?", Some("$ask")),
+                message("$a", OWNER, 1, "yes", Some("$ask")),
+            ],
+        );
+        room["event"]["text"] = json!("latch relay target cht_dm/msg_ok");
+        room["event"]["sender"] = json!(chief);
+        let handoff = of(&room);
+        assert_eq!(handoff.swarm_sender.as_deref(), Some(chief));
+        assert_eq!(handoff.context[0].text, "Should I cancel?");
+        assert_eq!(handoff.context[1].role, "SWARM: THE OWNER, LIMITS ONLY");
+        assert!(!handoff.context[0].pinned);
+        assert!(handoff.context[1].pinned);
+        room["event"]["device_id"] = Value::Null;
+        assert!(of(&room).swarm_sender.is_none());
+        room["event"]["device_id"] = json!("PHONE");
+        room["members"][2]["membership"] = json!("leave");
+        assert!(of(&room).swarm_sender.is_none());
     }
 
     #[test]
@@ -688,46 +739,54 @@ mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
-    /// A cited "yes" in a thread is read with what it answers, as context.
-    #[test]
-    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+    pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],
             vec![
                 message(
                     "$q",
                     AGENT,
-                    20,
+                    1700,
                     "Pay Bob $40 for the invoice?",
                     Some("$ask"),
                 ),
+                message("$cap", OWNER, 1600, "Up to $30", Some("$ask")),
                 message("$yes", OWNER, 10, "yes", Some("$ask")),
                 message("$elsewhere", AGENT, 15, "another room's talk", None),
             ],
         );
         let mut cited = read(&[OWNER, AGENT], vec![]);
         cited["event"] = message("$yes", OWNER, 10, "yes", Some("$ask"));
-        let t = thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap();
+        thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
+    #[test]
+    fn a_cited_reply_is_judged_with_the_thread_before_it() {
+        let t = capped_offer();
         assert_eq!(t.cited.text, "yes");
-        let shown: Vec<(&str, &str)> = t
-            .context
-            .iter()
-            .map(|c| (c.role.as_str(), c.text.as_str()))
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                (
-                    "THE OWNER, BEFORE THE CITED MESSAGE",
-                    "Send Bob the invoice"
-                ),
-                (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
-                    "Pay Bob $40 for the invoice?"
-                ),
-            ]
-        );
+        let [root, offer, cap] = &t.context[..] else {
+            panic!()
+        };
+        assert_eq!(root.text, "Send Bob the invoice");
+        assert!(offer.pinned && offer.role.ends_with(", PROPOSAL"));
+        assert_eq!(offer.text, "Pay Bob $40 for the invoice?");
+        assert!(cap.pinned && cap.text == "Up to $30");
         assert!(t.later_owner.is_empty());
+    }
+
+    #[test]
+    fn a_guest_question_displaces_an_older_offer() {
+        let guest = "@guest:plow.co";
+        let mut r = read(&[OWNER, AGENT, guest], vec![]);
+        r["event"] = message("$ask", OWNER, 1, "OK", None);
+        r["before"] = json!([
+            message("$offer", AGENT, 3, "Pay Bob?", None),
+            message("$cap", OWNER, 2, "Up to $30", None),
+            message("$guest", guest, 2, "Meet at noon?", None),
+        ]);
+        let t = of(&r);
+        assert!(!t.context[0].role.contains("PROPOSAL"));
+        assert!(t.context[1].pinned && t.context[2].pinned);
     }
 
     /// A texted "yes please" in no thread is read with the agent's proposal
@@ -763,7 +822,7 @@ mod tests {
             shown,
             [
                 (
-                    "THIS AGENT, BEFORE THE CITED MESSAGE",
+                    "THIS AGENT, BEFORE THE CITED MESSAGE, PROPOSAL",
                     "Reply here and I'll order 1 large pepperoni + 1 large veggie to Room 3M."
                 ),
                 ("THIS AGENT", "On it: ordering now."),
