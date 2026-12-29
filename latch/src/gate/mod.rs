@@ -915,7 +915,7 @@ fn state<'a>(
     if shown["kind"] == "run_script" {
         rules_of_judgment.push(RUN_SCRIPT);
     }
-    if shown["kind"].is_string() {
+    if shown["operation"].is_null() {
         rules_of_judgment.push(BROWSER_STEP);
     }
     if asked.chat.is_some_and(hides) {

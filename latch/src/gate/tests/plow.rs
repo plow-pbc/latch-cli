@@ -589,6 +589,10 @@ async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
         let rules = host.judge.state()["rules_of_judgment"].to_string();
         assert_eq!(rules.contains("not a yes, a no or a stop"), hidden);
         assert!(rules.contains("can explain a step, never permit it"));
+        let create = json!({"operation": "vault.create", "kind": "login"});
+        host.agent(Some(ASK), create).await;
+        let rules = host.judge.state()["rules_of_judgment"].to_string();
+        assert!(!rules.contains("can explain a step"), "not a browser step");
     }
 }
 
