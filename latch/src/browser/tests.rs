@@ -395,6 +395,7 @@ conformance!(
     mac:
     the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing,
     the_core_reads_frames_and_acts_by_ref_with_trusted_input,
+    file_choosers_follow_the_handoff,
     eval_upload_and_download_move_values_and_files,
     sessions_keep_their_callers_profile_and_share_nothing_with_anothers,
     a_busy_browser_dies_with_its_host,
@@ -1936,6 +1937,78 @@ async fn a_popup_that_asks_for_a_passkey_as_it_loads_raises_no_sheet(engine: &st
         ),
         "{text}"
     );
+}
+
+async fn file_choosers_follow_the_handoff(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let html = br#"<!doctype html><button onclick="
+        document.querySelector('input')?.remove();
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.hidden = true;
+        input.onchange = () => document.title = input.files[0].name;
+        document.body.append(input);
+        input.click()">Choose</button>"#;
+    let port = serve(vec![("/".into(), html.to_vec())]);
+    let mut session =
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), false)
+            .await
+            .unwrap();
+    let page = session
+        .call(json!({"op":"open","url":format!("http://127.0.0.1:{port}/")}))
+        .await
+        .unwrap()
+        .result;
+    let click = json!({"op":"act","action":"click","target":find(&page,"button","Choose")});
+    let windows = || {
+        std::thread::sleep(Duration::from_secs(2));
+        let output = Command::new("osascript")
+            .args([
+                "-l",
+                "JavaScript",
+                "-e",
+                r#"
+        ObjC.import('CoreGraphics')
+        JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(1,0))
+          .filter(w => /chrome|camoufox|panel/i.test(w.kCGWindowOwnerName))
+          .map(w => [w.kCGWindowOwnerName,w.kCGWindowNumber,w.kCGWindowBounds]))"#,
+            ])
+            .output()
+            .unwrap();
+        println!(
+            "windows {} {}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    windows();
+    let chosen = session.call(click.clone()).await.unwrap().result;
+    println!("click {chosen}");
+    windows();
+    let target = chosen["elements"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["hidden"] == true)
+        .unwrap()["ref"]
+        .clone();
+    let uploaded = session
+        .call_with(
+            json!({"op":"upload","target":target,"name":"example.txt","size":1}),
+            Some(&super::runtime::upload_file(b"x")),
+        )
+        .await
+        .unwrap()
+        .result;
+    println!("upload {uploaded}");
+    windows();
+    assert_eq!(chosen["events"][0]["event"], "file_chooser");
+    assert_eq!(uploaded["changed"]["title"], "example.txt");
+    session.call(json!({"op":"front"})).await.unwrap();
+    let owner = session.call(click).await.unwrap().result;
+    windows();
+    assert!(owner["events"].is_null(), "{owner}");
+    session.close().await.unwrap();
 }
 
 async fn eval_upload_and_download_move_values_and_files(engine: &str) {
