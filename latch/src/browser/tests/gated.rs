@@ -1861,6 +1861,7 @@ fn safari_worker_host(state: &Path, judge: &Arc<Judge>) -> Host {
     let mut host = Host::start(state, "http://127.0.0.1", judge);
     host.browsers.test.as_mut().unwrap().0 = super::safari_worker(state);
     host.browsers.screen = Some(true);
+    host.browsers.safari_paused = false;
     host
 }
 
@@ -1892,6 +1893,11 @@ async fn safari_upgrade_keeps_the_agents_previous_access() {
     crate::browser::setup::migrate_safari(state, switch).unwrap();
     let migrated = crate::browser::egress::host_settings(state).unwrap();
     assert_eq!(migrated["prior_safari_agents"], json!([AGENT]));
+    let paused = Host::start(state, "http://127.0.0.1", &judge);
+    let result = paused.agent("open", "safari", json!({}), None).await;
+    assert_eq!(result.0.unwrap_err().message, crate::browser::setup::PAUSE);
+    let after = crate::browser::egress::host_settings(state).unwrap();
+    assert_eq!(after, migrated);
     let page = open().await.0.unwrap();
     host.look("close", page["session"].as_str().unwrap(), json!({}))
         .await;
@@ -2211,4 +2217,45 @@ async fn safari_routes_cited_sign_ins_and_reopens_for_a_saved_login() {
     assert_eq!(log("starts").matches("safari").count(), 3);
     assert_eq!(log("calls").matches("safari").count(), 2);
     assert_eq!(log("calls").lines().count(), 11);
+}
+
+#[tokio::test]
+async fn safari_pause_preserves_saved_access() {
+    let (_dir, state) = super::empty_state();
+    crate::browser::engine::tests::fake_install(&state, "cft");
+    let judge = Judge::new(|_| COVERED);
+    // host.json written by release 236 after the owner opted in.
+    let saved = br#"{"agent_safari":true,"allow_local_browsing":true,"browser_engine":"safari"}"#;
+    fs::write(state.join("host.json"), saved).unwrap();
+    let mut host = safari_worker_host(&state, &judge);
+    host.browsers.safari_paused = crate::browser::setup::SAFARI_PAUSED;
+    for name in ["safari", ""] {
+        let result = host.agent("open", name, json!({}), None).await;
+        let error = result.0.unwrap_err();
+        assert_eq!(error.code, "not_enabled");
+        assert_eq!(
+            error.message,
+            "Safari is paused in this release while we fix how latch stays in its own tab. Your settings are saved. Use latch’s own browser with --engine chrome. Don’t ask the owner to turn Safari on."
+        );
+    }
+    assert!(!state.join("safari-worker.starts").exists());
+    let sign = json!({"url":"https://shop.example","needs":["sign-in"]});
+    let page = host.agent("open", "auto", sign, None).await.0.unwrap();
+    assert_eq!(page["engine"], "chrome");
+    assert_eq!(fs::read(state.join("host.json")).unwrap(), saved);
+    host.look("close", page["session"].as_str().unwrap(), json!({}))
+        .await;
+    host.browsers.settled().await;
+    host.browsers.safari_paused = false;
+    let id = safari_session(&host).await;
+    let ops = || fs::read(state.join("safari-worker.ops")).unwrap();
+    let before = ops();
+    host.browsers.safari_paused = true;
+    for command in ["observe", "close"] {
+        let result = host.agent(command, &id, json!({}), None).await;
+        assert_eq!(result.0.unwrap_err().message, crate::browser::setup::PAUSE);
+    }
+    host.browsers.close_all().await;
+    assert_eq!(ops(), before);
+    assert_eq!(fs::read(state.join("host.json")).unwrap(), saved);
 }

@@ -421,9 +421,8 @@ pub enum BrowserCommand {
     Open {
         /// The browser engine the session runs on: chrome, camoufox,
         /// terminal-browser (the owner's own browser and logins, if the host
-        /// has it running), or safari (the owner's own Safari on a Mac host,
-        /// paced like a person; no screenshots, uploads, downloads or vault
-        /// fill) [default: the host's `browser_engine` in host.json,
+        /// has it running). Safari is paused. Use --engine chrome instead.
+        /// [default: the host's `browser_engine` in host.json,
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]
         engine: Option<EngineArg>,
@@ -649,7 +648,7 @@ pub enum BrowserCommand {
     /// One of the owner's own machines may name any session by the hash the
     /// host's dashboard shows
     Close,
-    /// Install Chrome or Camoufox, or configure Safari or terminal-browser
+    /// Install Chrome or Camoufox, or configure terminal-browser (Safari is paused)
     ///
     /// Owner only, on the host itself. Get optional terminal-browser separately
     /// at https://terminal-browser.sh and run `terminal-browser open` in a pane.
@@ -657,7 +656,7 @@ pub enum BrowserCommand {
     Setup {
         #[arg(long, value_enum, default_value_t = EngineArg::Camoufox)]
         engine: EngineArg,
-        /// Allow trusted agents to use signed-in Safari on this Mac
+        /// Save the access preference for when the Safari pause ends
         #[arg(long)]
         agent_sign_ins: Option<OnOff>,
     },
@@ -674,7 +673,7 @@ pub enum EngineArg {
     /// their own profile; optional, from https://terminal-browser.sh
     #[value(name = "terminal-browser")]
     TerminalBrowser,
-    /// Safari, the owner's own on a Mac host
+    /// Safari is paused in this release
     Safari,
 }
 

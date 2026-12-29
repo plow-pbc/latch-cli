@@ -143,30 +143,10 @@ tab can be closed in the pane.
 
 ## Safari (macOS)
 
-On the Mac, run `latch browser setup --engine safari` for prerequisites.
-Opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
-All trusted agents can use your signed-in sites, including via explicit or default Safari.
-Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
-does not grant access. Upgrades from before 226 try to preserve an agent’s explicit
-or default Safari access if its successful audited open and current LAN settings
-predate the switch. If the installer cannot confirm whether access carried over,
-it warns and continues. Owner choices override imported access. Automatic routing
-requires opt-in. To block new agent sessions, run
-`latch browser setup --engine safari --agent-sign-ins off`. The result is
-“New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
-An owner can close an existing session by hash.
-
-The gatekeeper judges even a blank Safari window because it keeps the display awake.
-To extend that hold between sessions, enable **Keep the display awake whenever Plow is serving**
-in Host Settings → Sleep or run `latch settings set --display-awake always`.
-Restore the default with `latch settings set --display-awake safari`. Both apply immediately.
-
-Both modes prevent idle display sleep and the lock it triggers, even on
-battery. Anyone nearby can use an unlocked Mac. Latch cannot unlock it.
-After a restart, manual lock or lid close, someone must sign in once.
-For cited agent `--needs sign-in`, a locked or busy Safari falls back before loading to
-managed Chrome or Camoufox. Explicit Safari returns `screen_locked` on a locked screen.
-Safari has no screenshots, uploads, downloads or `eval`. Files Safari saves land in Downloads.
+Safari is paused in this release while latch improves how it stays in its
+own tab. Saved choices and access from earlier versions are preserved.
+Use `--engine chrome` instead. Automatic sign-in requests use a managed
+browser. Before updating, move your own tabs out of any window latch opened in Safari.
 
 ## Calling from the host itself
 
@@ -448,10 +428,6 @@ URL` or `tab new URL` on another site) outside Safari and downloads run
 unjudged. Judged,
 each before anything of it reaches the page:
 
-- starting Safari, including its display hold and the initial site origin, even
-  when Safari is the default engine. For an agent, cite the owner's request
-  with `--intent CHAT/MESSAGE` on open. The host reads that request again
-  for each new origin (scheme, host and port) named by `goto` or `tab new`;
 - each plan (`do`) and each `act`: its steps as written with each
   step's values, the page it starts on (URL and title), up to 12 nearby control names
   and, for the last button, up to eight lines from its section and four

@@ -19,6 +19,9 @@ use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
+pub(crate) const SAFARI_PAUSED: bool = true;
+pub(super) const PAUSE: &str = "Safari is paused in this release while we fix how latch stays in its own tab. Your settings are saved. Use latch’s own browser with --engine chrome. Don’t ask the owner to turn Safari on.";
+
 const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including services you use to sign in or pay on other sites. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
 
 /// What `browser-engines.sh` reads, at the paths it reads them from.
@@ -75,6 +78,9 @@ pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result
         return safari(state, choice == OnOff::On, &owner.key, &owner.name);
     }
     if matches!(engine, EngineArg::Safari) {
+        if SAFARI_PAUSED {
+            return Ok(json!({"engine":"safari","setup":PAUSE}));
+        }
         let setup = format!(
             "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."
         );
@@ -164,7 +170,9 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
             return Err(error);
         }
     }
-    let setup = if on {
+    let setup = if SAFARI_PAUSED {
+        PAUSE
+    } else if on {
         SAFARI_ACCESS
     } else {
         "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
@@ -217,7 +225,8 @@ fn safari_changes_appear_in_activity() {
         path: dir.path().into(),
     };
     for on in [true, true, false] {
-        safari(&state, on, "device-key", "studio").unwrap();
+        let result = safari(&state, on, "device-key", "studio").unwrap();
+        assert_eq!(result["setup"], PAUSE);
     }
     let path = state.path.join(audit::FILE);
     let records = audit::read_all(&path).unwrap();

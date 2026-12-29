@@ -66,7 +66,9 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
         run: |
           gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "$TITLE" \
-            --notes "Built from \`$REF_NAME\` @ \`$GITHUB_SHA\`."
+            --notes "Updating closes any Safari window latch has open, so move your own tabs out of it first.
+
+          Built from \`$REF_NAME\` @ \`$GITHUB_SHA\`."
   build:
     needs: version
     uses: ./.github/workflows/package.yml

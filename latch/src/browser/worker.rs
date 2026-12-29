@@ -241,6 +241,9 @@ pub fn run(
             // The owner's own window, so never on a host whose browsers run headless.
             #[cfg(target_os = "macos")]
             "safari" if !headless => {
+                if super::setup::SAFARI_PAUSED {
+                    return Err(Failure::new(code::not_enabled, super::setup::PAUSE.into()));
+                }
                 // Safari goes around the worker's proxy: only an owner who
                 // lets browsing reach local addresses gets it.
                 if !local {

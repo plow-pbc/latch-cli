@@ -68,4 +68,8 @@ pub mod terminal_browser;
 mod tests;
 pub mod worker;
 
-pub const OWN_SAFARI: &str = "Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in --intent CHAT/MESSAGE` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback";
+pub const OWN_SAFARI: &str = if setup::SAFARI_PAUSED {
+    "Use latch’s own browser with `--needs sign-in,fill` and a matching saved login. Safari is paused. Don’t ask the owner to turn it on"
+} else {
+    "Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in --intent CHAT/MESSAGE` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback"
+};

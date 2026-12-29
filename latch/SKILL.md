@@ -119,19 +119,17 @@ then read each account's `status` too.
 
 ## Signing in
 
-Only the Mac owner can let all trusted agents use their Safari sign-ins.
-They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
+Safari is paused. Use latch’s own browser with `--engine chrome`.
+Don’t ask the owner to turn Safari on.
 Describe the goal of the work in your plan. When going straight to a
 login, describe its purpose with `open --task`. Keep private details out
 of the label. The login judge sees the goal or label as context.
 The host chooses signed-in Safari when
-eligible for `--needs sign-in` with the original citation. Include `upload`,
-`downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
-Keep a working session. Safari has one visible tab, keeps the display awake
-and refuses vault fills, transfers, eval and screenshots. Visit only covered
-sites, verify the account and destination before writing and close promptly.
-
-Not signed in here? If a matching login is saved and you’re in Safari, close it and reopen once with `--needs sign-in,fill` and the original `--intent CHAT/MESSAGE`, then fill there. If already in a managed browser, use the saved login there. Without a saved login, try `--needs sign-in --intent CHAT/MESSAGE` only from a managed session that hasn’t already requested sign-in and only for an account task that needs no other capabilities. Never retry Safari from Safari or after a managed fallback.
+running some older versions with saved access. On those hosts, specify
+`--engine chrome` explicitly. In this release, `--needs sign-in` selects a
+managed browser. Include `upload`, `downloads` or `fill` as needed.
+Visit only covered sites, verify the account and destination before writing
+and close managed sessions promptly. Use a matching saved login if available.
 Use the original safe landing URL. Only fill a login matching the site and intended account.
 
 In a managed session on the site's sign-in page, `observe`,
@@ -275,11 +273,6 @@ Reads run with no citation: looking things up in the owner's calendar,
 email, messages, contacts, files and the web (including downloads and links
 outside Safari), listing the vault, and writing Gmail drafts
 (a draft sends nothing).
-
-Starting Safari keeps the display awake and is judged. Cite the owner's
-request with `--intent CHAT/MESSAGE` even for a blank window or when
-Safari is the default engine. The host requires this citation and reads
-the request again to judge each new origin (scheme, host and port) you name in Safari.
 
 Everything else is judged, and runs unless the judge clearly finds one of
 three things: it sends the owner's data, files, credentials or secrets

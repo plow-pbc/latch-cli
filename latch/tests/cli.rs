@@ -2286,10 +2286,7 @@ fn only_a_mac_owner_can_enable_agent_safari() {
         for choice in ["on", "on", "off"] {
             let (status, out) = answered(&setup(&state, choice));
             assert_eq!(status, Some(0), "{out}");
-            if choice == "off" {
-                let message = out.to_string();
-                assert!(message.contains("Open sessions continue until closed"));
-            }
+            assert!(out.to_string().contains("Safari is paused"));
             settings["agent_safari"] = json!(choice == "on");
             let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved, settings);

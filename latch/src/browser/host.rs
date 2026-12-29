@@ -80,6 +80,7 @@ pub(super) async fn settle_for(took: Duration) {
 }
 
 pub struct Browsers {
+    pub(super) safari_paused: bool,
     state_dir: PathBuf,
     /// Every session's engine runs with no window (`serve --headless-browsers`).
     headless: bool,
@@ -331,6 +332,7 @@ impl Browsers {
         super::profile::reap(&state_dir);
         super::opened::prune(&state_dir);
         Browsers {
+            safari_paused: super::setup::SAFARI_PAUSED,
             state_dir,
             started: jiff::Timestamp::now(),
             headless,
@@ -455,6 +457,9 @@ impl Browsers {
         };
         if entry.owner != caller {
             return Err(not_owner());
+        }
+        if self.safari_paused && entry.runtime.ready["engine"] == "safari" {
+            return Err(Failure::new(code::not_enabled, super::setup::PAUSE.into()));
         }
         entry.seen.lock().expect("seen lock").0 = Instant::now();
         Ok(entry)
@@ -703,10 +708,17 @@ impl Browsers {
         let (done, closed) = oneshot::channel();
         let mut closing = self.closing.lock().expect("closing lock");
         while closing.try_join_next().is_some() {}
+        let leave_open = self.safari_paused && entry.runtime.ready["engine"] == "safari";
         closing.spawn(async move {
             let _all = entry.calls.write().await;
             let _turn = entry.session.lock().await;
-            let result = close_runtime(&entry.runtime).await;
+            let result = if leave_open {
+                // Safari runs outside the worker’s process group.
+                entry.runtime.stop().await;
+                Ok(())
+            } else {
+                close_runtime(&entry.runtime).await
+            };
             entry.free_profile();
             let _ = done.send(result);
         });
@@ -1143,6 +1155,7 @@ async fn open(
     let settings = super::egress::host_settings(&browsers.state_dir)?;
     let granted = settings["agent_safari"] == true;
     let mut safari = auto
+        && !browsers.safari_paused
         && needs.iter().all(|n| n == "sign-in")
         && caller.agent_intent().is_some()
         && browsers.screen()
@@ -1174,6 +1187,9 @@ async fn open(
             };
             Ok(engine)
         };
+        if browsers.safari_paused && matches!(engine, Ok("safari")) {
+            return Err(Failure::new(code::not_enabled, super::setup::PAUSE.into()));
+        }
         if let Some(url) = url {
             off_web(&settings, url, engine.as_ref().ok().copied()).await?;
         }
