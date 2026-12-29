@@ -464,11 +464,12 @@ each before anything of it reaches the page:
 - every vault fill: a `fill`, each fill a plan makes (a literal fill step
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
-  fields and the page's site, never a value. The judge is told that the
-  agent never receives the values and that a login fills only on its own
-  sites, and that signing in is a step of any task on that site; a login
-  fill on any other site is refused by code (`login_site_mismatch`). A refused
-  fill in a plan stops the plan at that step, the reason in its `stop`.
+  fields and the page's site, never a value. For logins, the judge also
+  sees the session's `open --task` label, if supplied, as agent context.
+  The judge is told that agents do not receive vault values, that logins
+  fill only on their saved sites and that signing in is a step of a task
+  on that site. Code refuses logins elsewhere (`login_site_mismatch`).
+  A refused fill stops the plan at that step with the reason in `stop`.
   One exception: a card fill that was allowed and filled opens its
   checkout for 10 minutes, and the judge is told so when it judges the
   card. In that session, on that site and into the frames the card went

@@ -430,7 +430,7 @@ pub enum BrowserCommand {
         /// Choose a browser for all these needs, separated by commas
         #[arg(long, value_delimiter = ',', value_parser = BROWSER_NEEDS, conflicts_with = "engine")]
         needs: Vec<String>,
-        /// A label for the session, shown in listings and the audit
+        /// A session label shown in listings, the audit and login judgments
         #[arg(long)]
         task: Option<String>,
         url: Option<String>,

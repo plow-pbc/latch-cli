@@ -713,7 +713,7 @@ impl<'a> Run<'a> {
             return Ok(());
         };
         let site = judged::site(self.browsers, self.entry).await?;
-        let fill = judged::fill(self.browsers, args, site);
+        let fill = judged::fill(self.browsers, args, site, self.entry.task.as_deref());
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) =
             judged::Checkout::covering(self.browsers, self.entry, item, &fill)

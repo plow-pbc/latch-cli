@@ -167,8 +167,8 @@ pub(super) struct Entry {
     owner: String,
     /// A short hash of the session's id: what the audit records.
     pub(super) hash: String,
-    /// The label `open --task` gave it, for listings and the audit.
-    task: Option<String>,
+    /// The label from `open --task`, also shown when judging a login.
+    pub(super) task: Option<String>,
     /// When the session last had a call, and the site its page was on.
     seen: std::sync::Mutex<(Instant, Option<String>)>,
     /// One plan request at a time; the session itself is held only for
@@ -833,7 +833,7 @@ pub(super) async fn fill(
     let mut checking = None;
     if caller.gate.is_some() {
         let site = judged::site(browsers, entry).await?;
-        let action = judged::fill(browsers, &args, site);
+        let action = judged::fill(browsers, &args, site, entry.task.as_deref());
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {

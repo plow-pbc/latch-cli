@@ -404,7 +404,12 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // Opening a site is a read: it runs with no judge, even one that is down.
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
     let (page, audit) = host
-        .agent("open", named(engine), json!({"url": files}), None)
+        .agent(
+            "open",
+            named(engine),
+            json!({"url": files, "task": "Read a report"}),
+            None,
+        )
         .await;
     let page = page.unwrap();
     assert_eq!(audit["gate"]["class"], "free");
@@ -543,7 +548,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         assert_eq!(filled.1["item"], json!(added), "{item:?}");
         assert_eq!(
             judge.last_action(),
-            json!({"kind": "vault_fill", "site": "shop.example",
+            json!({"kind": "vault_fill", "site": "shop.example", "task": "Read a report",
                    "item": {"kind": "login", "title": "Test site", "sites": ["shop.example"]},
                    "fields": ["username", "password"]}),
             "{item:?}"
@@ -784,11 +789,12 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         _ => COVERED,
     });
     let host = Host::start(&state, &site, &judge);
+    let task = "List a free table on the local marketplace";
     let (page, _) = host
         .agent(
             "open",
             named(engine),
-            json!({"url": format!("{site}/login.html")}),
+            json!({"url": format!("{site}/login.html"), "task": task}),
             None,
         )
         .await;
@@ -857,6 +863,7 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
             "{written}"
         );
         assert_eq!(judge.last_action()["kind"], "vault_fill");
+        assert_eq!(judge.last_action()["task"], task);
         assert_eq!(judge.last_action()["item"], shown, "{item:?}");
         let fill = audit["step_records"]
             .as_array()
