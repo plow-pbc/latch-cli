@@ -166,13 +166,20 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
 /// apart by single spaces or dashes, as a site prints one), a card's as
 /// `•••• 4242`, a secret's as `••••`. The digits around it stay.
 pub fn masked(text: &str, filled: &[Filled]) -> String {
-    let mut filled: Vec<&Filled> = filled.iter().collect();
+    // Each secret as it was filled, and as a quoted label escapes it.
+    let mut filled = filled.to_vec();
+    for value in filled.clone() {
+        if let Filled::Secret(secret) = value {
+            let quoted = json!(secret).to_string();
+            filled.push(Filled::Secret(quoted[1..quoted.len() - 1].into()));
+        }
+    }
     // The longest first: a security code its card's number happens to hold
     // would otherwise break that number up.
     filled.sort_by_key(|value| match value {
         Filled::Card(text) | Filled::Secret(text) => std::cmp::Reverse(text.len()),
     });
-    filled.into_iter().fold(text.to_string(), |text, value| {
+    filled.iter().fold(text.to_string(), |text, value| {
         let text = without(text, value);
         text.split_inclusive('…')
             .map(|part| without_start(part, value))
@@ -197,10 +204,7 @@ fn without_start(part: &str, value: &Filled) -> String {
 /// `text` with one value put out of sight.
 fn without(mut text: String, value: &Filled) -> String {
     if let Filled::Secret(secret) = value {
-        // As it was filled, then as a quoted label escapes it.
-        let quoted = json!(secret).to_string();
         text = text.replace(secret.as_str(), "••••");
-        text = text.replace(&quoted[1..quoted.len() - 1], "••••");
     }
     let Some((number, shown)) = value.digits().filter(|(n, _)| !n.is_empty()) else {
         return text;
@@ -297,14 +301,14 @@ mod tests {
             Filled::Secret("X1\"3\\567".into()),
         ];
         let mut answer = json!({
-            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1\"3\\567, X1\"3…", r#"link "X1\"3\\567""#],
+            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1\"3\\567, X1\"3…", r#"link "X1\"3\\567", "X1\"3…""#],
             "order": "Order 1234567890123",
         });
         mask_filled(&mut answer, &filled);
         assert_eq!(
             answer,
             json!({
-                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••, ••••…", "link \"••••\""],
+                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••, ••••…", "link \"••••\", \"••••…\""],
                 "order": "Order 1234567890123",
             })
         );
