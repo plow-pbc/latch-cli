@@ -353,6 +353,11 @@ mod tests {
             (&code[1..], "Visa ending in 4242", "Visa ending in 4242"),
             (
                 &code[1..],
+                "4242 (ending), order 13371337",
+                "4242 (ending), order 13371337",
+            ),
+            (
+                &code[1..],
                 "•••• 4242, expires 04/31",
                 "•••• 4242, expires 04/31",
             ),
