@@ -45,6 +45,14 @@ const PER_CHARACTER: Duration = Duration::from_millis(200);
 /// The most frames one snapshot reads; the rest are left out (`truncated`).
 pub const MAX_FRAMES: usize = 50;
 
+/// Fields whose stored separators a page may replace.
+#[derive(Deserialize, Serialize, Debug, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldFormat {
+    Card,
+    Phone,
+}
+
 /// One call from the host, as the worker reads it.
 #[derive(Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -171,10 +179,7 @@ pub enum Call {
         /// request may carry it while it may be on the page.
         #[serde(default)]
         secret: bool,
-        /// A value sites format as they like (a card's number or expiry): the field
-        /// keeps it whatever separators either side puts in it.
-        #[serde(default)]
-        formatted: bool,
+        formatted: Option<FieldFormat>,
     },
     FillSubmit {
         target: String,

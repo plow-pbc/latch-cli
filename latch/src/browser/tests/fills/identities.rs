@@ -14,7 +14,10 @@ use crate::vault::host::Vault;
 use crate::vault::item::IDENTITY;
 use crate::vault::store::Backend;
 
-conformance!(an_identity_secret_fills_like_a_card);
+conformance!(
+    an_identity_secret_fills_like_a_card,
+    identity_phone_formatting
+);
 
 /// A harness on a form site (`https://forms.example`), and the vault's one
 /// identity, saved with no sites: its id, the site's address, and what
@@ -28,7 +31,12 @@ async fn forms(engine: &str) -> (Harness, String, String, impl Sized) {
                 IDENTITY,
                 "Ada",
                 &[],
-                &[("first name", "Ada"), ("ssn", SSN)],
+                &[
+                    ("first name", "Ada"),
+                    ("ssn", SSN),
+                    ("phone", "+1 (23) 4-56"),
+                    ("postal code", "00000"),
+                ],
             ))
         })
         .unwrap();
@@ -107,4 +115,40 @@ async fn an_identity_secret_fills_like_a_card(engine: &str) {
         "the number reached a result or the audit"
     );
     h.call("close", json!({})).await.ok();
+}
+
+async fn identity_phone_formatting(engine: &str) {
+    let (mut h, identity, local, _keep) = forms(engine).await;
+    for (query, expected) in [
+        ("", "ok"),
+        ("?clear", "needs_owner"),
+        ("?country", "needs_owner"),
+        ("?mask", "needs_owner"),
+        ("?restore", "session_paused"),
+    ] {
+        let page = h
+            .call("open", json!({"url": format!("{local}/phone.html{query}")}))
+            .await
+            .unwrap();
+        let fields = json!([
+            ["phone", [find(&page, "textbox", "Phone")]],
+            ["postal code", [find(&page, "textbox", "Postal code")]],
+        ]);
+        let (result, _) = h
+            .gated_fill(json!({"item": identity, "fields": fields}))
+            .await;
+        match result {
+            Ok(page) => {
+                assert_eq!(expected, "ok");
+                assert_eq!(page["submitted"], false);
+            }
+            Err(error) => {
+                assert_eq!(error.code, expected, "{query}: {}", error.message);
+                if expected == "session_paused" {
+                    assert!(error.message.contains("(needs_owner)"));
+                }
+            }
+        }
+    }
+    h.call("close", json!({})).await.unwrap();
 }

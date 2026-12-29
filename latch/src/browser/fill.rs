@@ -46,6 +46,7 @@ use std::sync::atomic::Ordering;
 use serde_json::{Map, Value, json};
 
 use super::OWN_SAFARI;
+use super::core::FieldFormat;
 use super::host::{Browsers, Entry, paused, take_audit};
 use super::judged::Checking;
 use super::plan::Op;
@@ -1268,13 +1269,14 @@ fn not_kept(
     )
 }
 
-/// Whether a site may format field `label` of an item of `kind` as it
-/// likes, so that the page keeps it whatever separators either side puts
-/// in it: a card's number and expiry, which checkouts space and slash as
-/// they please. Every other value stays as it is, a login's above all: a
-/// username or password a page changed is no longer the account's.
-fn formatted(kind: &str, label: &str) -> bool {
-    kind == "card" && (label == "number" || label.starts_with("expiry"))
+/// A login must keep every saved character: dropping punctuation can
+/// identify another account. Only these fields tolerate reformatting.
+fn formatted(kind: &str, label: &str) -> Option<FieldFormat> {
+    match kind {
+        "identity" if label == "phone" => Some(FieldFormat::Phone),
+        "card" if label == "number" || label.starts_with("expiry") => Some(FieldFormat::Card),
+        _ => None,
+    }
 }
 
 /// A field `item` lacks, refused with the fields it has.

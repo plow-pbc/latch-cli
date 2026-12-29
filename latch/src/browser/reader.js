@@ -326,6 +326,7 @@
   // so latch can tell whether one is still on the page, and clear them.
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const filled = new Set();
+  const phones = new WeakSet();
   // What a field held when a fill's keys were to type over it.
   const typedOver = new WeakMap();
 
@@ -589,7 +590,7 @@
     }
     return i === want.length;
   };
-  // For a value sites format as they like (a card's number and expiry),
+  // For a value sites format as they like (phone, card number or expiry),
   // the separators either side puts between its characters are set aside:
   // one stored with spaces is kept by a field that drops them. The GET
   // guards (`cdp.rs`, `helper.mjs`) match every value so.
@@ -631,6 +632,7 @@
     el.focus();
     if (!focused(el)) return { assign: true };
     filled.add(el);
+    phones.delete(el);
     typedOver.delete(el);
     // A field the page shows something for while it holds text (X's Log in
     // button) is never emptied on the way: the keys type over what it holds.
@@ -684,6 +686,8 @@
   // Whether the field holds `value` (`formatted`: a value sites format as
   // they like), never the value.
   const held = (el, value, formatted) => {
+    if (formatted === 'phone' && /[0-9]/.test(value)) phones.add(el);
+    else phones.delete(el);
     const same = formatted ? keepsFormatted : keeps;
     if (el.localName === 'select' || same(current(el), value)) return { held: true };
     // A single-line field drops line breaks, as it does from a paste: it
@@ -699,8 +703,9 @@
     return { held: false, page };
   };
 
-  // How many filled elements still hold something.
-  const holding = () => [...filled].filter((el) => el.isConnected && current(el)).length;
+  // An empty phone mask can leave separators behind. Even one digit counts.
+  const holding = () => [...filled].filter((el) =>
+    el.isConnected && (phones.has(el) ? bare(current(el)) : current(el))).length;
   // Empties every filled field. They stay watched: a page that puts a
   // value back still counts as holding it.
   const clearFilled = () => {

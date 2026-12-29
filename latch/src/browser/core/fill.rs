@@ -323,7 +323,7 @@ impl<D: Driver> Core<D> {
         value: &str,
         whole: Option<&str>,
         secret: bool,
-        formatted: bool,
+        formatted: Option<super::FieldFormat>,
     ) -> Result<Value, Failure> {
         let Some(at) = self.fill.targets.iter().position(|t| t.reference == target) else {
             return Err(Failure::new(
@@ -419,7 +419,7 @@ impl<D: Driver> Core<D> {
         value: &str,
         origin: &str,
         token: &str,
-        formatted: bool,
+        formatted: Option<super::FieldFormat>,
     ) -> Result<Value, Failure> {
         let at = value
             .char_indices()
@@ -937,7 +937,7 @@ mod tests {
                 origin: "https://shop.example".into(),
                 token: "t".into(),
             });
-            let typed = core.set_value(field, value, None, true, false);
+            let typed = core.set_value(field, value, None, true, None);
             assert_eq!(typed.unwrap_err().code, "fill_refused");
         }
         let stops = |url: &str| crate::browser::cdp::carries(url, &core.driver.guarded);
