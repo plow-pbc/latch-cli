@@ -1302,14 +1302,18 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     assert!(!told.offered(0, "operation").contains(&"fill".to_string()));
 
     // A site that shows the password back, in a frame.
-    let echo = format!("<iframe srcdoc='Your password is {PASSWORD}'></iframe>");
+    let (start, rest) = PASSWORD.split_at(2);
+    let echo =
+        format!("<iframe srcdoc='Your password is<!----> <!---->{start}<!---->{rest}'></iframe>");
     let script = format!("document.body.insertAdjacentHTML('afterbegin', {echo:?})");
     eval(&mut h, &script).await;
     told.tell(|_| choose("stuck", None));
     let _ = h.send(plan(&["open the orders"], &site, &[], &[])).await;
     let page = told.states.lock().unwrap()[0]["page"].clone();
-    let shown = page["on_screen"].to_string();
-    assert!(shown.contains("Your password is ••••"), "{page}");
+    let evidence = told.offered(0, "evidence").join("\n");
+    for shown in [page["on_screen"].to_string(), evidence] {
+        assert!(shown.contains("Your password is ••••"), "{shown}");
+    }
 
     // A card the plan names: the model's choice of latch's suggestion fills
     // it, pressing nothing; its next choice, Pay, pays.
