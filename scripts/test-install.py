@@ -876,7 +876,8 @@ class MacAppFolder(unittest.TestCase):
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
                 arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
-                may_update=True, previous=None, interrupted=False, migrate_ok=True):
+                may_update=True, previous=None, interrupted=False, migrate_ok=True,
+                another_id="co.plow.domo-desktop", taken=(), locked=False):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -885,7 +886,9 @@ class MacAppFolder(unittest.TestCase):
         window open from the ~/Applications copy, or from `another_app`'s.
         `another_app`, if given, is the folder ("shared" or "own") holding
         another app named Plow.app, with a bundle id that isn't
-        latch's. `engines_fail_first` runs the install once before, stopped
+        latch's, or `another_id`. `taken` names folders already in the
+        stand-in /Applications, which `locked` then makes read-only.
+        `engines_fail_first` runs the install once before, stopped
         by its browser engines. `arrives`, if given, is the name of an
         unrelated folder that gets to ~/Applications while they install.
         `legacy`, if given, is the folder ("shared" or "own") holding Plow
@@ -947,7 +950,12 @@ class MacAppFolder(unittest.TestCase):
             (window_app / "Contents/MacOS").mkdir(parents=True)
             (window_app / "Contents/MacOS/Plow").write_text("#!/bin/sh\n")
             (window_app / "Contents/Info.plist").write_bytes(
-                plistlib.dumps({"CFBundleIdentifier": "co.plow.domo-desktop"}))
+                plistlib.dumps({"CFBundleIdentifier": another_id}))
+        for name in taken:
+            (applications / name).mkdir()
+        if locked:
+            applications.chmod(0o555)
+            self.addCleanup(applications.chmod, 0o755)
         if legacy:
             window_app = (applications if legacy == "shared" else home / "Applications") / "Plow Latch.app"
             write_app(window_app, fake_latch("0.1.0 (1)", log), legacy_id)
@@ -1160,6 +1168,50 @@ class MacAppFolder(unittest.TestCase):
                     self.assertIn(f"{theirs} is a different app; leaving it in place and "
                                   f"installing to {home}/Applications, for this user only",
                                   result.stdout)
+
+    def assert_renamed(self, applications, aside, result):
+        old = applications / aside
+        self.assertTrue((old / "Contents/MacOS/Plow").exists())
+        self.assertIn(f"renamed the retired Plow desktop app from {applications}/Plow.app to {old}\n",
+                      result.stdout)
+
+    def test_the_retired_desktop_app_is_renamed_and_latch_takes_its_name(self):
+        # A first install, and an update of a Mac that has latch in
+        # ~/Applications because of the retired app.
+        for own in [None, "0.1.0 (1)"]:
+            with self.subTest(own=own):
+                result, calls, home, applications = self.install(
+                    own=own, host="managed" if own else "none", login_item="enabled",
+                    another_app="shared", another_id="co.plow.app")
+                self.assert_installed_in(applications, home, result)
+                self.assert_renamed(applications, "Plow (old).app", result)
+                self.assertFalse((home / "Applications/Plow.app").exists())
+                self.assertEqual(calls, ["0.1.0 (2) stop", "0.1.0 (2) serve -d --again",
+                                         "0.1.0 (2) login-item --again"] if own else [])
+
+    def test_the_retired_desktop_app_takes_a_free_name(self):
+        taken = ["Plow (old).app", "Plow (old 2).app"]
+        result, _, home, applications = self.install(another_app="shared", another_id="co.plow.app",
+                                                     taken=taken)
+        self.assert_installed_in(applications, home, result)
+        self.assert_renamed(applications, "Plow (old 3).app", result)
+        self.assertEqual([list((applications / name).iterdir()) for name in taken], [[], []])
+
+    def test_a_retired_desktop_app_that_cannot_be_renamed_is_left_in_place(self):
+        for running in [True, False]:
+            with self.subTest(running=running):
+                if not running and os.geteuid() == 0:
+                    self.skipTest("root writes everything")
+                window = self.window("sleep 60") if running else None
+                result, _, home, applications = self.install(
+                    another_app="shared", another_id="co.plow.app", window=window, locked=not running)
+                self.assert_installed_in(home / "Applications", home, result)
+                self.assertTrue((applications / "Plow.app/Contents/MacOS/Plow").exists())
+                self.assertEqual([path.name for path in applications.iterdir()], ["Plow.app"])
+                said = "is running, so it was not renamed" if running else "could not rename"
+                self.assertIn(said, result.stdout)
+                if running:
+                    self.assertTrue(self.is_running(window))
 
     def test_what_gets_to_the_users_folder_during_an_install_is_left_there(self):
         for own, arrives in [(None, "Plow.app"), (None, "Plow.app.old"), ("0.1.0 (1)", "Plow.app.new")]:
