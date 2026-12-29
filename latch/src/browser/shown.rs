@@ -166,11 +166,11 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
 /// apart by single spaces or dashes, as a site prints one), a card's as
 /// `•••• 4242`, a secret's as `••••`. The digits around it stay.
 pub fn masked(text: &str, raw: &[Filled]) -> String {
-    // Each secret as it was filled, and as a quoted label escapes it.
+    // Each secret as it was filled, and as a quoted label escapes it, spaced as `text` is below.
     let mut filled = raw.to_vec();
     for value in raw {
         if let Filled::Secret(secret) = value {
-            let quoted = json!(secret).to_string();
+            let quoted = json!(secret).to_string().replace("%20", " ");
             filled.push(Filled::Secret(quoted[1..quoted.len() - 1].into()));
         }
     }
@@ -325,10 +325,10 @@ mod tests {
             masked("IDs 444 55 6666 111 22 3333", &filled),
             "IDs •••• ••••"
         );
-        // Codes a card's number holds, at its start and its end.
-        let filled = ["424", "242"].map(|code| Filled::Secret(code.into()));
+        // Codes a card's number holds, at its start and its end, and a password with `%20`.
+        let filled = ["424", "242", "a%20b1"].map(|code| Filled::Secret(code.into()));
         let filled = [&filled[..], &[Filled::Card("4242424242424242".into())]].concat();
-        assert_eq!(masked("Card 4242424242424242", &filled), "Card •••• ••••2");
+        assert_eq!(masked("4242424242424242a%20b1", &filled), "•••• ••••2••••");
     }
 
     #[test]
