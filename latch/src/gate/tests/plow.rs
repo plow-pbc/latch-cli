@@ -706,6 +706,35 @@ async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
     );
 }
 
+/// The judge is told to check the owner's reply to a relay before anything
+/// else, for a browser step or any other action, and only when there is one.
+#[tokio::test]
+async fn the_judge_checks_the_owners_reply_to_a_relay_first() {
+    let first = "\"First check the owner's later instructions in context marked 'SWARM: THE OWNER, LIMITS ONLY'.";
+    for action in [send_mail(), json!({"kind": "browser_plan", "steps": []})] {
+        for reply in [Some("stop"), None] {
+            let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
+            let (host, _plow) = relay_host(request, AGENT, "msg_ok", reply);
+            host.agent(Some(RELAY), action.clone()).await;
+            let asked = host.judge.last_question.lock().unwrap();
+            assert_eq!(asked.starts_with(first), reply.is_some(), "{asked}");
+        }
+    }
+    let dm = vec![
+        owner(DM, "msg_stop", "stop", 1),
+        owner(DM, "msg_ask", "Send Bob the invoice", 2),
+    ];
+    let (host, _plow) = plow_host(
+        Judge::new(by_words),
+        world(dm),
+        Err("never read".into()),
+        true,
+        None,
+    );
+    host.agent(Some(ASK), send_mail()).await;
+    assert!(!host.judge.last_question.lock().unwrap().starts_with(first));
+}
+
 #[tokio::test]
 async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     let ok = || owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);

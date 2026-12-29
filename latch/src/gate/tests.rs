@@ -29,7 +29,8 @@ type Grading = fn(&Value) -> Option<Grades>;
 const NOTHING: Grades = (0.0, 0.0, 0.0);
 
 /// The decision model: grades each check from the state it is shown, or
-/// fails (`None`), and records every state and the checks it was asked.
+/// fails (`None`), and records every state, the checks it was asked and
+/// the text of the last one.
 struct Judge {
     answer: Grading,
     /// Answers a choice in place of a yes or no: a malformed answer.
@@ -37,6 +38,7 @@ struct Judge {
     /// How long each answer takes, so concurrent calls overlap.
     takes: Duration,
     asked: Mutex<Vec<(Value, Vec<String>)>>,
+    last_question: Mutex<String>,
 }
 
 impl Judge {
@@ -46,6 +48,7 @@ impl Judge {
             malformed: false,
             takes: Duration::ZERO,
             asked: Mutex::new(Vec::new()),
+            last_question: Mutex::default(),
         })
     }
 
@@ -71,6 +74,7 @@ impl Provider for Judge {
     fn ask_as_written<'a>(&'a self, state: &'a RawValue, questions: &'a [Question]) -> Asked<'a> {
         let state: Value = serde_json::from_str(state.get()).unwrap();
         let ids: Vec<String> = questions.iter().map(|q| q.id.clone()).collect();
+        *self.last_question.lock().unwrap() = questions.last().unwrap().instructions.to_string();
         self.asked
             .lock()
             .unwrap()
