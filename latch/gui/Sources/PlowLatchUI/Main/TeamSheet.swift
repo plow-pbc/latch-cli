@@ -19,7 +19,7 @@ final class TeamSheet {
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// Claude's own sign-in, from Sign In until it's cancelled.
+    /// Claude's own sign-in, from Sign in until it's cancelled.
     private(set) var signIn: ProcessTerminal?
     /// Its program is over: still signed out, it failed.
     var signInEnded = false
@@ -107,14 +107,16 @@ final class TeamSheet {
 
 /// That teams lack something here, and the button that sets it up.
 struct MissingNotice: View {
+    /// In New Team, worded as the first-run screens are.
+    var newTeam = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
         if let setup = app.setup, setup.error == nil {
             Text(setup.step.line)
         } else {
-            Text("Teams aren't set up on this Mac.")
-            Button("Set Up") { Task { await app.setUp() } }
+            Text(newTeam ? "Teams aren’t set up on this Mac." : "Teams aren't set up on this Mac.")
+            Button(newTeam ? "Set up" : "Set Up") { Task { await app.setUp() } }
         }
     }
 }
@@ -129,24 +131,23 @@ private struct ClaudeSignIn: View {
         @Bindable var flow = flow
         HStack {
             if flow.signIn == nil {
-                Image(systemName: "sparkle").foregroundStyle(.orange).accessibilityHidden(true)
+                PhosphorIcon(.lock, size: 16).foregroundStyle(Brand.volt)
                 Text("Sign in to Claude so this team can start.")
             } else if flow.signInEnded {
-                Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                Text("Couldn't sign in to Claude.")
+                PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.clay)
+                Text("Couldn’t sign in to Claude.").foregroundStyle(Brand.clay)
             } else {
                 ProgressView().controlSize(.small).accessibilityHidden(true)
                 Text("Finish signing in to Claude in your browser.")
             }
             Spacer()
             if flow.signIn == nil || flow.signInEnded {
-                Button(flow.signIn == nil ? "Sign In" : "Try Again") { flow.signInToClaude(app: app) }
-                    .buttonStyle(.borderedProminent)
+                Button(flow.signIn == nil ? "Sign in" : "Try Again") { flow.signInToClaude(app: app) }
             } else {
-                Button("Cancel Sign-In") { flow.cancelSignIn() }
+                Button("Cancel sign-in") { flow.cancelSignIn() }
             }
         }
-        .controlSize(.small)
+        .buttonStyle(OutlineButtonStyle())
         if let terminal = flow.signIn {
             DisclosureGroup(flow.signInEnded ? "Details" : "Paste a sign-in code", isExpanded: $flow.showsSignIn) {
                 HeldTerminal(terminal: terminal).frame(height: 150).padding(6)
@@ -168,57 +169,64 @@ private struct AlmostSet: View {
 
     var body: some View {
         let name = setup.name, folder = (setup.folder as NSString).abbreviatingWithTildeInPath
-        VStack(spacing: 22) {
-            VStack(spacing: 12) {
-                Image(systemName: "person.3").font(.title2).foregroundStyle(.tint).frame(width: 52, height: 52)
-                    .background(.tint.opacity(0.1), in: .rect(cornerRadius: 14)).accessibilityHidden(true)
-                Text("You're almost set").font(.title2.bold())
+        VStack(spacing: 0) {
+            Text("You’re almost set").font(Brand.headline).tracking(-0.3).accessibilityAddTraits(.isHeader)
+                .padding(.top, 20).padding(.bottom, 28)
+            if let line = setup.line {
+                item(.chatCircle, "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
+                Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
+                item(.code, "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it’s ready, keeps going even if you close the app.")
+            } else {
+                item(.code, "Opens in a terminal here", "\(name) opens in a live terminal inside Plow.")
+                Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
+                item(.monitor, "Keeps running in the background", "Once it’s ready, \(name) keeps running if you close Plow. Its files live in \(folder).")
             }
-            VStack(alignment: .leading, spacing: 16) {
-                if let line = setup.line {
-                    item("message", "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
-                    item("terminal", "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it's ready, keeps going even if you close the app.")
-                } else {
-                    item("terminal", "Opens in a terminal here", "\(name) opens in a live terminal inside Plow.")
-                    item("folder", "Keeps running in the background", "Once it's ready, \(name) keeps running if you close Plow. Its files live in \(folder).")
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            Divider()
+            Rectangle().fill(Brand.line).frame(height: 1).padding(.top, 20).padding(.bottom, 19)
             HStack {
                 if let team = app.team(in: setup.folder), team.leadLive, team.lead == .ready {
-                    Circle().fill(.green).frame(width: 7, height: 7)
+                    Circle().fill(Brand.volt).frame(width: 7, height: 7)
                     Text("\(name) is ready")
                 } else if setup.ended {
-                    Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange).accessibilityHidden(true)
-                    Text("Couldn't start \(name).")
+                    PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.clay)
+                    Text("Couldn’t start \(name).").foregroundStyle(Brand.clay)
                 } else if setup.revealed {
-                    Image(systemName: "questionmark.circle").foregroundStyle(.orange).accessibilityHidden(true)
+                    PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.amber)
                     Text("\(name) may need you. Press Continue.")
                 } else {
                     ProgressView().controlSize(.small).accessibilityHidden(true)
                     Text("Setting up \(name)…")
                 }
                 Spacer()
-                Button("Continue") {
+                Button {
                     guard !NSApp.keyRepeats else { return }
                     app.close(.team(flow))
                     app.proceed(to: setup)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Continue")
+                        PhosphorIcon(.arrowRight, size: 14)
+                    }
                 }
+                .buttonStyle(PrimaryButtonStyle())
                 .keyboardShortcut(.defaultAction)
             }
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Brand.muted)
         }
     }
 
-    private func item(_ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 13) {
-            Image(systemName: symbol).font(.title3).foregroundStyle(.tint).frame(width: 24).accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
+    /// Laid out as a promise on the first-run Privacy screen is.
+    private func item(_ icon: Phosphor, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 16) {
+            PhosphorIcon(icon, size: 16).frame(width: 28, height: 28)
+                .background(Brand.accentGray, in: .rect(cornerRadius: 7, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title).fontWeight(.semibold)
-                Text(detail).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(detail).foregroundStyle(Brand.muted).fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -260,7 +268,7 @@ struct TeamSheetView: View {
                     if app.claudeSignedOut {
                         Section { ClaudeSignIn(flow: flow) }
                     } else if flow.signIn != nil, app.teamsMissing == nil {
-                        Label("Signed in to Claude.", systemImage: "checkmark").foregroundStyle(.green)
+                        Label { Text("Signed in to Claude.") } icon: { PhosphorIcon(.check, size: 13) }.foregroundStyle(Brand.volt)
                     }
                     TextField("Name", text: $flow.name, prompt: Text("e.g. samson"))
                         .focused($naming)
@@ -292,10 +300,10 @@ struct TeamSheetView: View {
                     ProgressView().controlSize(.small)
                 }
                 if app.teamsMissing != nil {
-                    VStack(alignment: .leading, spacing: 6) { MissingNotice() }
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice(newTeam: flow.team == nil) }
                 }
                 if let error = flow.error {
-                    ErrorText(error: error)
+                    ErrorText(error: error, said: flow.team == nil ? ErrorCopy.said(error).replacing("'", with: "’") : nil)
                     if flow.lines == nil { Button("Try Again") { Task { await flow.load(app: app) } } }
                 }
             }
@@ -315,11 +323,12 @@ struct TeamSheetView: View {
                     app.close(.team(flow))
                 }
                 .keyboardShortcut(.cancelAction)
-                Button(flow.team == nil ? "Create" : "Give Line") {
+                let submit = Button(flow.team == nil ? "Create" : "Give Line") {
                     if !NSApp.keyRepeats { Task { await flow.submit(app: app) } }
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(!flow.ready || app.teamsMissing != nil || flow.team == nil && app.claudeSignedOut)
+                if flow.team == nil { submit.buttonStyle(PrimaryButtonStyle()) } else { submit }
             }
         }
     }

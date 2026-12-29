@@ -281,7 +281,7 @@ final class TeamTerminalTests {
         try await Task.sleep(for: .milliseconds(200))
         #expect(sheet.setup == nil && !sheet.working)
         #expect(try window.performKeyEquivalent(with: returnKey(in: window)))
-        await waitUntil { self.said(in: window).contains("You're almost set") }
+        await waitUntil { self.said(in: window).contains("You’re almost set") }
         await waitUntil { !sheet.working }
         for _ in 0..<5 { #expect(try window.performKeyEquivalent(with: returnKey(in: window, held: true))) }
         #expect(app.sheet == .team(sheet) && app.setups == [sheet.setup])
@@ -370,7 +370,7 @@ final class TeamTerminalTests {
         let sheet = newTeam(app)
         sheet.setup = setup
         let expecting = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
-        await waitUntil { self.said(in: expecting).contains(stops ? "Couldn't start samson." : "samson may need you. Press Continue.") }
+        await waitUntil { self.said(in: expecting).contains(stops ? "Couldn’t start samson." : "samson may need you. Press Continue.") }
         let row = show(NSHostingView(rootView: Row(row: .setup(setup))))
         await waitUntil { self.said(in: row).contains(stops ? "samson, Not running" : "samson, Setting up…") }
         app.endSetups()
@@ -399,7 +399,7 @@ final class TeamTerminalTests {
                 terminal.process.send(data: Array("\(code)\n".utf8)[...])
             }
             try await signIn("bad")
-            await waitUntil { sheet.signInEnded && self.said(in: window).contains("Couldn't sign in to Claude.") }
+            await waitUntil { sheet.signInEnded && self.said(in: window).contains("Couldn’t sign in to Claude.") }
             sheet.signInToClaude(app: app)
             let group = try #require(sheet.signIn).process.shellPid
             sheet.cancelSignIn()
@@ -416,7 +416,7 @@ final class TeamTerminalTests {
             await waitUntil { !app.claudeSignedOut && self.said(in: window).contains("Signed in to Claude.") }
             // Signed out again, it isn't still signing in.
             app.stage(teams: [], missing: .claudeSignIn)
-            await waitUntil { self.said(in: window).contains("Couldn't sign in to Claude.") }
+            await waitUntil { self.said(in: window).contains("Couldn’t sign in to Claude.") }
             await sheet.submit(app: app)
             #expect(sheet.setup != nil && !said(in: window).contains(ask))
             app.endSetups()
