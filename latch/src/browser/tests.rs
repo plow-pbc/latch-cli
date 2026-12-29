@@ -1952,7 +1952,7 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         input.click()">Choose</button>"#;
     let port = serve(vec![("/".into(), html.to_vec())]);
     let mut session =
-        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), false)
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
             .await
             .unwrap();
     let page = session
@@ -1961,42 +1961,12 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         .unwrap()
         .result;
     let click = json!({"op": "act", "action": "click", "target": find(&page, "button", "Choose")});
-    async fn windows(engine: &str, stage: &str) {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        let output = tokio::process::Command::new("osascript")
-            .args([
-                "-l",
-                "JavaScript",
-                "-e",
-                r#"
-                ObjC.import('CoreGraphics')
-                JSON.stringify(ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(1,0))
-                  .filter(w => /chrome|camoufox|panel|open and save/i.test(w.kCGWindowOwnerName))
-                  .map(w => [w.kCGWindowOwnerName,w.kCGWindowNumber,w.kCGWindowBounds]))"#,
-            ])
-            .output()
-            .await
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/ci");
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(format!("{engine}-{stage}.json")), output.stdout).unwrap();
-    }
-    windows(engine, "before").await;
     let chosen = session.call(click.clone()).await.unwrap().result;
-    windows(engine, "click").await;
     assert_eq!(chosen["events"][0]["event"], "file_chooser");
-    let target = chosen["elements"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|e| e["file"] == true && e["hidden"] == true)
-        .unwrap()["ref"]
-        .clone();
+    let input = &chosen["elements"][0];
+    assert_eq!(input["file"], true);
+    assert_eq!(input["hidden"], true);
+    let target = &input["ref"];
     let uploaded = session
         .call_with(
             json!({"op": "upload", "target": target, "name": "example.txt", "size": 1}),
@@ -2006,7 +1976,6 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         .unwrap()
         .result;
 
-    windows(engine, "upload").await;
     assert_eq!(uploaded["changed"]["title"], "example.txt");
     session.call(json!({"op": "front"})).await.unwrap();
     session.call(json!({"op": "forget"})).await.unwrap();
@@ -2014,10 +1983,11 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
     let resumed = session.call(click.clone()).await.unwrap().result;
     assert_eq!(resumed["events"][0]["event"], "file_chooser");
 
-    // Drive the owner's click through the worker while the host is paused.
+    // Simulate the owner's click directly through the worker during handoff.
     session.call(json!({"op": "front"})).await.unwrap();
     let owner = session.call(click).await.unwrap().result;
-    windows(engine, "owner").await;
+    assert_eq!(owner["elements"][0]["file"], true);
+    assert_ne!(owner["elements"][0]["ref"], resumed["elements"][0]["ref"]);
     assert!(owner["events"].is_null(), "{owner}");
     session.close().await.unwrap();
 }
