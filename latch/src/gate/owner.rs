@@ -18,7 +18,7 @@ use crate::plow::Plow;
 use crate::serve::Done;
 
 /// What `show` always says.
-pub const WARNING: &str = "The device rule only denies. The judge checks for rule violations, unrelated data sharing, actions outside your request and transactions that depend on hidden terms. Judgment can be wrong. Code enforces --deny-exec.";
+pub const WARNING: &str = "The device rule only denies. The judge checks for rule violations, unrelated data sharing, actions outside your request and transactions that depend on hidden terms. Judgment can be wrong. --deny-exec is enforced in code.";
 
 /// `rules`: one owner command on the device rule or agent map in
 /// `state_dir`, for the host named `host`. `kind` is the caller's kind as
