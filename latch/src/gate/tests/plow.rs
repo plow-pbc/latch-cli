@@ -597,7 +597,8 @@ async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
         let refusal = host.agent(Some(ASK), action).await.verdict.unwrap_err();
         assert_eq!(refusal.message.contains("latch hid a message"), hidden);
         let rules = host.judge.state()["rules_of_judgment"].to_string();
-        assert_eq!(rules.contains("not a yes, a no or a stop"), hidden);
+        assert_eq!(rules.contains("may be a limit or a stop"), hidden);
+        assert!(rules.contains("does not settle it: the script is unconnected"));
         assert!(rules.contains("can explain a step, never permit it"));
         let create = json!({"operation": "vault.create", "kind": "login"});
         host.agent(Some(ASK), create).await;
