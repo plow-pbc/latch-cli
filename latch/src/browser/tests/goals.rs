@@ -18,7 +18,10 @@ use crate::model::{Answer, Asked, CallMeta, Kind, Provider, Question};
 use crate::vault::item::{CARD, Item, LOGIN, Raw};
 use crate::vault::store::Backend;
 
-conformance!(with_no_model_an_instruction_step_sends_nothing);
+conformance!(
+    with_no_model_an_instruction_step_sends_nothing,
+    instruction_steps_offer_only_what_is_possible_and_stop_in_order,
+);
 
 /// What the stand-in model answers on one pass: the step's status, the
 /// evidence line (an option whose text holds this), the operation, and
@@ -206,23 +209,23 @@ impl Provider for Told {
                 answers.insert(question.id.clone(), certain(options, &pick, p));
             }
         } else {
+            let action = state["action"].as_str().unwrap_or_default();
             for question in questions {
                 let yes = match question.id.as_str() {
                     "risky" => {
-                        let action = state["action"].as_str().unwrap_or_default();
-                        let near = state["lines_near"].to_string();
-                        if action.contains("Place order")
-                            || action.contains("Delete my account")
-                            || near.contains("places your order")
-                        {
-                            0.95
-                        } else {
-                            0.03
-                        }
+                        ["Place order", "Delete my account"]
+                            .iter()
+                            .any(|risk| action.contains(risk))
+                            || state["lines_near"]
+                                .to_string()
+                                .contains("places your order")
                     }
-                    _ => 0.95,
+                    _ => true,
                 };
-                answers.insert(question.id.clone(), Answer::Yes(yes));
+                answers.insert(
+                    question.id.clone(),
+                    Answer::Yes(if yes { 0.95 } else { 0.03 }),
+                );
             }
         }
         let meta = CallMeta {
@@ -274,14 +277,13 @@ fn sent(answer: &Value) -> usize {
     answer["trail"].as_array().map_or(0, |t| t.len())
 }
 
-#[tokio::test]
-async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
-    let (_dir, state, _area) = test_state("cft");
+async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
     let site = serve_shop();
     let told = Arc::new(Told::default());
     let mut h = Harness::start_with(
         &state,
-        "cft",
+        engine,
         Some(told.clone()),
         vec![(site.clone(), "https://shop.example".into())],
     )
@@ -755,38 +757,51 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order() {
     let (code, _) = stop(h.send(plan(&["add it to the cart"], &site, &[], &[])).await);
     assert_eq!(code, "blocked");
 
-    // A CAPTCHA, and a card form with no suggestion chosen, stop for the
-    // agent.
-    h.open(&at("recaptcha/check.html")).await;
-    let asked = told.passes();
-    let (code, _) = stop(
-        h.send(plan(&["proceed to checkout"], &site, &[], &[]))
-            .await,
-    );
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a CAPTCHA stops before the model is asked"
-    );
-    // CAPTCHA frames a page loads but does not show are no stop; one shown
-    // over the page is.
-    h.open(&at("captcha-frames.html")).await;
-    told.tell(|_| Choice {
-        status: "cannot",
-        ..choose("stuck", None)
-    });
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "blocked", "hidden CAPTCHA frames are no wall");
-    h.open(&at("captcha-frames.html?shown")).await;
-    let asked = told.passes();
-    let (code, _) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
-    assert_eq!(code, "needs_owner");
-    assert_eq!(
-        told.passes(),
-        asked,
-        "a shown CAPTCHA stops before the model is asked"
-    );
+    // The model is shown the page's own text, never a frame's, and offered no
+    // control in a frame no scroll could bring up.
+    told.tell(|_| choose("stuck", None));
+    for (page, shown, boxes) in [
+        ("human-check.html", true, 1),
+        ("human-check-frames.html?shown", false, 1),
+        ("human-check-frames.html?below", false, 1),
+        ("human-check-frames.html", false, 0),
+    ] {
+        h.open(&at(page)).await;
+        let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        let seen = told.states.lock().unwrap().last().unwrap()["page"].clone();
+        let read = seen["on_screen"].to_string();
+        assert_eq!(
+            read.contains("Verify you are human"),
+            shown,
+            "{page}: {seen}"
+        );
+        let offered = told.offered(told.passes() - 1, "click");
+        let found = offered.iter().filter(|o| o.contains("not a robot")).count();
+        assert_eq!(found, boxes, "{page}: {offered:?}");
+    }
+    // A CAPTCHA is a page like any other, on its own or in a frame.
+    for page in ["human-check.html", "human-check-frames.html?shown"] {
+        h.open(&at(page)).await;
+        told.tell(
+            |s| match s["actions_in_this_step"].as_array().unwrap().len() {
+                0 => choose("click", Some("not a robot")),
+                1 => choose("click", Some("button \"Verify\"")),
+                _ => choose("stuck", None),
+            },
+        );
+        let script = |js: &str| json!({"script": js});
+        h.call("eval", script("localStorage.setItem('captcha', 'true')"))
+            .await;
+        let (_, details) = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+        let left = h
+            .call("eval", script("localStorage.getItem('captcha')"))
+            .await;
+        assert!(
+            left["value"].is_null(),
+            "{page} was not passed: {details:#}"
+        );
+    }
+    // A card form with no suggestion chosen stops for the agent.
     let card = h
         .browsers
         .vault
@@ -1363,7 +1378,7 @@ async fn a_popup_a_step_opens_is_followed() {
     h.close().await;
 }
 
-/// A plan stopped for the owner (a CAPTCHA) goes on in a new plan once the
+/// A plan stopped at a CAPTCHA it can't pass goes on in a new plan once the
 /// owner has had the session through `handoff` and handed it back.
 #[tokio::test]
 async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
@@ -1377,11 +1392,20 @@ async fn a_plan_stopped_for_the_owner_goes_on_after_the_handoff() {
     ))
     .await;
     h.open(&format!("{site}/cart.html")).await;
-    told.tell(|_| choose("click", Some("Proceed to checkout")));
+    // This model can't get past the challenge.
+    told.tell(
+        |state| match title(state).contains("Verify you are human") {
+            true => Choice {
+                status: "cannot",
+                ..choose("stuck", None)
+            },
+            false => choose("click", Some("Proceed to checkout")),
+        },
+    );
     let steps = ["proceed to checkout -> path: checkout.html"];
     let (code, details) = stop(h.send(plan(&steps, &site, &[], &[])).await);
     println!("captcha: {code} {}", details["stop"]);
-    assert_eq!(code, "needs_owner");
+    assert_eq!(code, "blocked");
 
     // The agent hands the session to the owner, who acts in its window and
     // hands it back on the host.
