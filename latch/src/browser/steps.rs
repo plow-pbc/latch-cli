@@ -142,6 +142,9 @@ async fn send(
         Err(mut failure) => {
             let mut worker = Map::new();
             take_audit(&mut failure, &mut worker);
+            if worker.get("dispatched").is_some() {
+                failure = after_input(failure);
+            }
             (Err(failure), worker)
         }
     };
@@ -151,6 +154,17 @@ async fn send(
         }
     }
     outcome.map(|result| (result, worker))
+}
+
+/// What a failure after an action's input means: a refusal then was of what
+/// the page did next, so the action itself may have gone through.
+fn after_input(failure: Failure) -> Failure {
+    if !refused(&failure) {
+        return failure;
+    }
+    let mut unknown = Failure::new(code::outcome_unknown, failure.message);
+    unknown.details = failure.details;
+    unknown
 }
 
 fn usage(message: String) -> Failure {
@@ -308,7 +322,7 @@ pub async fn run(
     if entry.runtime.filling.load(Ordering::SeqCst) {
         return Err(paused());
     }
-    let _serial = entry.serial.lock().await;
+    let mut last_goal = entry.serial.lock().await;
     audit.insert(
         "engine".into(),
         entry.session.lock().await.ready["engine"].clone(),
@@ -422,10 +436,16 @@ pub async fn run(
             }
             Work::Literal(literal, check) => {
                 shown["op"] = json!(literal.op);
-                run.literal(step_no, &literal, check.as_ref()).await
+                let purpose = plan.steps[step_no - first..]
+                    .iter()
+                    .find_map(|step| step.goal.as_deref())
+                    .or(last_goal.as_deref());
+                run.literal(step_no, &literal, check.as_ref(), purpose)
+                    .await
             }
             Work::Goal(step) => {
                 shown["goal"] = json!(step.goal);
+                last_goal.clone_from(&step.goal);
                 run.goal(step_no, n, &step, &context).await
             }
         };
@@ -695,12 +715,16 @@ fn stopped(code: Code, message: String) -> Failure {
 impl<'a> Run<'a> {
     /// Judges a vault fill the plan is about to make, as `fill` is
     /// judged; a refusal is recorded and stops the plan, nothing sent.
-    async fn judge_fill(&mut self, n: usize, args: &Value) -> Result<(), Failure> {
+    async fn judge_fill(
+        &mut self,
+        n: usize,
+        args: &Value,
+        goal: Option<&str>,
+    ) -> Result<(), Failure> {
         let Some(gate) = self.gate else {
             return Ok(());
         };
-        let site = judged::site(self.browsers, self.entry).await?;
-        let fill = judged::fill(self.browsers, args, site);
+        let fill = self.entry.fill_action(self.browsers, args, goal).await?;
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) =
             judged::Checkout::covering(self.browsers, self.entry, item, &fill)
@@ -750,6 +774,7 @@ impl Run<'_> {
         n: usize,
         literal: &Literal,
         check: Option<&Check>,
+        goal: Option<&str>,
     ) -> Result<Done, Failure> {
         if self.left().is_zero() {
             return Err(stopped(
@@ -775,7 +800,12 @@ impl Run<'_> {
             _ => Vec::new(),
         };
         match literal.op {
-            Op::Fill => self.fill(n, literal).await?,
+            Op::Fill => {
+                let args =
+                    super::fill::resolve(self.browsers, self.entry, &fill_args(literal)).await?;
+                self.judge_fill(n, &args, goal).await?;
+                self.fill_now(n, args).await?;
+            }
             Op::Click => self.risky(n, literal, false).await?,
             _ if presses_enter(literal) => self.risky(n, literal, true).await?,
             _ if presses_space(literal) => self.risky(n, literal, false).await?,
@@ -1160,13 +1190,6 @@ impl Run<'_> {
             record["target"] = target.clone();
         }
         self.journal.write(record)
-    }
-
-    /// A literal fill, judged, then carried out.
-    async fn fill(&mut self, n: usize, literal: &Literal) -> Result<(), Failure> {
-        let args = super::fill::resolve(self.browsers, self.entry, &fill_args(literal)).await?;
-        self.judge_fill(n, &args).await?;
-        self.fill_now(n, args).await
     }
 
     /// A vault fill as one action: pause, origin match, set, press, clean
@@ -1657,6 +1680,20 @@ mod tests {
         assert!(request_id(&json!({})).is_err());
         assert!(request_id(&json!({"request": "r 1"})).is_err());
         assert_eq!(request_id(&json!({"request": "r1a2"})).unwrap(), "r1a2");
+    }
+
+    #[test]
+    fn a_refusal_after_the_input_leaves_its_outcome_unknown() {
+        for (code, after) in [
+            (code::url_refused, "outcome_unknown"),
+            (code::dialog_open, "outcome_unknown"),
+            (code::get_form, "get_form"),
+            (code::browser_gone, "browser_gone"),
+        ] {
+            let failure = after_input(Failure::new(code, "why".into()));
+            assert_eq!((failure.code.as_str(), refused(&failure)), (after, false));
+            assert_eq!(failure.message, "why");
+        }
     }
 
     #[test]

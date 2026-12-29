@@ -288,7 +288,7 @@ codes! {
     fill_refused: Denied,
     gatekeeper_denied: Denied,
     gatekeeper_unavailable: Unreachable,
-    get_form: Denied,
+    get_form: Unknown,
     gog_not_configured: Failed,
     gog_not_executable: Failed,
     gog_unverified: Denied,

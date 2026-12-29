@@ -167,13 +167,13 @@ pub(super) struct Entry {
     owner: String,
     /// A short hash of the session's id: what the audit records.
     pub(super) hash: String,
-    /// The label `open --task` gave it, for listings and the audit.
+    /// The label from `open --task`, also shown when judging a login.
     task: Option<String>,
     /// When the session last had a call, and the site its page was on.
     seen: std::sync::Mutex<(Instant, Option<String>)>,
-    /// One plan request at a time; the session itself is held only for
-    /// each worker call, never while the decision model answers.
-    pub(super) serial: Mutex<()>,
+    /// One plan at a time. Keep the last goal reached for a later direct
+    /// login, separate from the session label shown in listings and audits.
+    pub(super) serial: Mutex<Option<String>>,
     /// The confirmations issued in this session, used or not.
     pub(super) confirmations: std::sync::Mutex<Vec<super::steps::Confirmation>>,
     /// The owner has the session (`handoff`): its other calls wait outside.
@@ -201,6 +201,17 @@ impl Drop for InUse {
 }
 
 impl Entry {
+    pub(super) async fn fill_action(
+        &self,
+        browsers: &Browsers,
+        args: &Value,
+        goal: Option<&str>,
+    ) -> Result<judged::Action, Failure> {
+        let site = judged::site(browsers, self).await?;
+        let task = goal.or(self.task.as_deref()).map(str::to_owned);
+        Ok(judged::fill(browsers, args, site, task))
+    }
+
     fn judgment_key(&self, url: &str) -> Option<String> {
         if self.runtime.ready["engine"] == "safari" {
             let url = url::Url::parse(url).ok()?;
@@ -525,7 +536,7 @@ impl Browsers {
             hash: hash_of(&id),
             task: task.map(str::to_string),
             seen: std::sync::Mutex::new((Instant::now(), None)),
-            serial: Mutex::new(()),
+            serial: Mutex::new(None),
             calls: Default::default(),
             confirmations: Default::default(),
             handing: Default::default(),
@@ -828,8 +839,8 @@ pub(super) async fn fill(
     let args = super::fill::resolve(browsers, entry, &args).await?;
     let mut checking = None;
     if caller.gate.is_some() {
-        let site = judged::site(browsers, entry).await?;
-        let action = judged::fill(browsers, &args, site);
+        let goal = entry.serial.lock().await.clone();
+        let action = entry.fill_action(browsers, &args, goal.as_deref()).await?;
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {

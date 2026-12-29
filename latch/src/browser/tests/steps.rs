@@ -1023,6 +1023,14 @@ async fn a_key_on_an_element_that_cannot_take_the_focus_is_refused(engine: &str)
         h.text().await.contains("Search the shop"),
         "the form was not sent"
     );
+    // The click went in; only the page it led to is refused.
+    let receipt = find(&page, "button", "Receipt");
+    let failure = h.short(&[&format!("click {receipt}")]).await.unwrap_err();
+    assert_eq!(
+        refused(&failure),
+        (Exit::Unknown, "outcome_unknown"),
+        "{failure:?}"
+    );
     h.close().await;
 }
 

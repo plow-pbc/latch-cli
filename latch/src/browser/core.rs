@@ -837,6 +837,7 @@ impl<D: Driver> Core<D> {
             }
         }
         result.insert("dispatched".into(), json!(true));
+        audit.insert("dispatched".into(), json!(true));
         let events = self.settle()?;
         self.no_secret_sent()?;
         // A dialog the click opened blocks the page's scripts: it is the
@@ -1746,7 +1747,8 @@ mod tests {
             Ok(())
         }
         fn back(&mut self) -> Result<bool, Failure> {
-            unreachable!()
+            self.url = "blob:https://shop.example/receipt".into();
+            Ok(true)
         }
         fn frames(&mut self) -> Result<Vec<Frame>, Failure> {
             Ok(vec![Frame {
@@ -1900,6 +1902,12 @@ mod tests {
             assert!(failure.message.contains(scheme), "{}", failure.message);
             assert_eq!(core.driver.url, "about:blank");
         }
+        // The audit says so when the action that led there was made.
+        core.driver.url = "https://shop.example/".into();
+        let back = serde_json::from_value(json!({"op": "act", "action": "back"})).unwrap();
+        let failure = core.call(back, None).err().unwrap();
+        assert_eq!(failure.code, "url_refused");
+        assert_eq!(failure.details["audit"]["dispatched"], true);
     }
 
     #[test]

@@ -509,6 +509,13 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         "only the test's own download"
     );
 
+    // A direct login after a goal retains its purpose without an open label.
+    let goal = crate::browser::plan::short_step("Read a report -> path: /files.html").unwrap();
+    judge.answer(|_| COVERED);
+    let plan = json!({"request": "r-report", "plan": {"steps": [goal]}});
+    host.agent("do", &id, plan, None).await.0.unwrap();
+    judge.answer(|_| NOT_COVERED);
+
     // A tab on a site the session was judged for asks nothing more; a
     // refused fill there leaves its fields empty.
     let asked = judge.judged();
@@ -543,7 +550,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         assert_eq!(filled.1["item"], json!(added), "{item:?}");
         assert_eq!(
             judge.last_action(),
-            json!({"kind": "vault_fill", "site": "shop.example",
+            json!({"kind": "vault_fill", "site": "shop.example", "task": "Read a report",
                    "item": {"kind": "login", "title": "Test site", "sites": ["shop.example"]},
                    "fields": ["username", "password"]}),
             "{item:?}"
@@ -784,11 +791,12 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         _ => COVERED,
     });
     let host = Host::start(&state, &site, &judge);
+    let task = "List a free table on the local marketplace";
     let (page, _) = host
         .agent(
             "open",
             named(engine),
-            json!({"url": format!("{site}/login.html")}),
+            json!({"url": format!("{site}/login.html"), "task": "Browse listings"}),
             None,
         )
         .await;
@@ -805,8 +813,12 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
         .unwrap();
         step.literal.as_mut().unwrap().item = item.map(str::to_string);
         let items = items.iter().map(|item| item.to_string()).collect();
+        let mut steps = vec![step];
+        if n == 0 {
+            steps.push(short_step(task).unwrap());
+        }
         json!({"request": format!("r-plan-fill-{n}"),
-               "plan": Plan { steps: vec![step], items, ..Default::default() }})
+               "plan": Plan { steps, items, ..Default::default() }})
     };
     let shown = json!({"kind": "login", "title": "Test site", "sites": ["shop.example"]});
     // Each judgment takes the judge 300 ms: the plan's and its fill's are
@@ -856,8 +868,13 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
             written.starts_with(&format!("fill --item {login} ")),
             "{written}"
         );
-        assert_eq!(judge.last_action()["kind"], "vault_fill");
-        assert_eq!(judge.last_action()["item"], shown, "{item:?}");
+        let action = judge.last_action();
+        assert_eq!(action["kind"], "vault_fill");
+        assert_eq!(
+            action["task"],
+            if n == 0 { task } else { "Browse listings" }
+        );
+        assert_eq!(action["item"], shown, "{item:?}");
         let fill = audit["step_records"]
             .as_array()
             .into_iter()
