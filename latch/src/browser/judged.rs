@@ -781,6 +781,20 @@ mod tests {
     }
 
     #[test]
+    fn a_judged_page_is_its_address_without_title_query_or_fragment() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().to_path_buf();
+        let browsers = Browsers::new(state.clone(), crate::vault::host::Vault::new(state), true);
+        let reviewed = json!({"url": "https://who:pw@mail.example/inbox/7?token=t#t",
+            "title": "Your results"});
+        let action = confirmed_step(&browsers, "click".into(), &reviewed);
+        assert_eq!(
+            shown(&action, &[])["page"],
+            json!({"url": "https://mail.example/inbox/7"})
+        );
+    }
+
+    #[test]
     fn the_audit_copy_keeps_no_titles_plan_words_or_url_paths() {
         let judged = json!({"kind": "browser_plan",
             "page": {"url": "https://who:pw@shop.example/reset/s3cret?t=1", "title": "Reset"},

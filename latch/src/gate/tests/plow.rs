@@ -565,6 +565,24 @@ async fn a_later_yes_does_not_reopen_an_answered_offer() {
     assert_eq!(state["proposal"].as_array().unwrap().len(), 1);
 }
 
+/// The judge is told how to read a message latch hid, and the refusal says
+/// there was one. An approval written as the guide asks is not hidden.
+#[tokio::test]
+async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
+    for (offer, hidden) in [("Pay $80 on 3/14/2027?", true), ("Pay $80?", false)] {
+        let offer = message(DM, "msg_offer", agent_sender("self"), offer, 2);
+        let dm = vec![owner(DM, "msg_ask", "Yes, pay it", 1), offer];
+        let judge = Judge::new(|_| Some((0.0, 0.0, 1.0)));
+        let (host, _plow) = plow_host(judge, world(dm), Err("never read".into()), true, None);
+        let action = json!({"kind": "run_script", "script": "1", "task": "the owner approved"});
+        let refusal = host.agent(Some(ASK), action).await.verdict.unwrap_err();
+        assert_eq!(refusal.message.contains("latch hid a message"), hidden);
+        let rules = host.judge.state()["rules_of_judgment"].to_string();
+        assert_eq!(rules.contains("not a yes, a no or a stop"), hidden);
+        assert!(rules.contains("can explain a step, never permit it"));
+    }
+}
+
 fn context_lines(state: &Value) -> Vec<(&str, &str)> {
     let messages = state["context"].as_array().unwrap();
     messages
