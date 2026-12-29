@@ -469,9 +469,9 @@ each before anything of it reaches the page:
   plan, and a direct fill uses the last goal reached in the session.
   Without a goal, latch uses the session's `open --task` label or describes
   the sign-in using the page title. These are context for the owner's ask.
-  The judge is told that agents do not receive vault values, that logins
-  fill only on their saved sites and that signing in is a step of a task
-  on that site. Code refuses logins elsewhere (`login_site_mismatch`).
+  The agent receives no vault values. Logins fill on saved sites and known
+  sites sharing credentials. See [vault rules](VAULT.md#filling) for
+  embedded forms. Code rejects mismatches (`login_site_mismatch`).
   A refused fill stops the plan at that step with the reason in `stop`.
   One exception: a card fill that was allowed and filled opens its
   checkout for 10 minutes, and the judge is told so when it judges the

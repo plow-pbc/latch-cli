@@ -871,9 +871,10 @@ async fn a_fill_inside_a_plan_is_judged_as_a_fill(engine: &str) {
             written.starts_with(&format!("fill --item {login} ")),
             "{written}"
         );
-        assert_eq!(judge.last_action()["kind"], "vault_fill");
-        assert_eq!(judge.last_action()["task"], task);
-        assert_eq!(judge.last_action()["item"], shown, "{item:?}");
+        let action = judge.last_action();
+        assert_eq!(action["kind"], "vault_fill");
+        assert_eq!(action["task"], task);
+        assert_eq!(action["item"], shown, "{item:?}");
         let fill = audit["step_records"]
             .as_array()
             .into_iter()

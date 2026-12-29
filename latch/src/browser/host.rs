@@ -834,12 +834,8 @@ pub(super) async fn fill(
     if caller.gate.is_some() {
         let goal = entry.serial.lock().await.clone();
         let page = judged::page(browsers, entry).await?;
-        let action = judged::fill(
-            browsers,
-            &args,
-            page,
-            goal.as_deref().or(entry.task.as_deref()),
-        );
+        let task = goal.as_deref().or(entry.task.as_deref());
+        let action = judged::fill(browsers, &args, page, task);
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {
