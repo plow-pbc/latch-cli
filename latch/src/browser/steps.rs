@@ -723,9 +723,7 @@ impl<'a> Run<'a> {
         let Some(gate) = self.gate else {
             return Ok(());
         };
-        let page = judged::page(self.browsers, self.entry).await?;
-        let task = goal.or(self.entry.task.as_deref());
-        let fill = judged::fill(self.browsers, args, page, task);
+        let fill = self.entry.fill_action(self.browsers, args, goal).await?;
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) =
             judged::Checkout::covering(self.browsers, self.entry, item, &fill)

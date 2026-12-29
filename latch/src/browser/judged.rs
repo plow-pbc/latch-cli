@@ -437,9 +437,20 @@ fn in_slots(raw: &crate::vault::item::Raw, fields: &[String]) -> bool {
     fields.iter().all(|f| classify::slot(raw, f).is_some())
 }
 
+/// Mask before digit redaction or quoting can split a filled value.
+pub(super) fn login_title(title: &str, filled: &[Filled]) -> Option<String> {
+    crate::redact::history_text(&super::shown::masked(title, filled))
+        .filter(|s| !s.trim().is_empty())
+        .map(|title| format!("Sign in on page titled {title:?}"))
+}
+
 /// A fill of `args` (its mapping resolved) on `site`.
-pub(super) fn fill(browsers: &Browsers, args: &Value, page: Page, task: Option<&str>) -> Action {
-    let site = sites::site_of(&page.url);
+pub(super) fn fill(
+    browsers: &Browsers,
+    args: &Value,
+    site: Option<String>,
+    task: Option<String>,
+) -> Action {
     let item = item(browsers, args["item"].as_str().unwrap_or_default());
     let fields = args["fields"]
         .as_array()
@@ -451,14 +462,7 @@ pub(super) fn fill(browsers: &Browsers, args: &Value, page: Page, task: Option<&
     // deny the address it lets through.
     let opens = (item.kind == "card" && site.is_some()).then_some(CHECKOUT_OPENS);
     Action::VaultFill {
-        task: (item.kind == "login").then(|| match task {
-            Some(words) => words.to_owned(),
-            None => match crate::redact::history_text(&page.title).filter(|s| !s.trim().is_empty())
-            {
-                Some(title) => format!("Sign in on page titled {title:?}"),
-                None => "Sign in".to_owned(),
-            },
-        }),
+        task: task.filter(|_| item.kind == "login"),
         site,
         item,
         fields,
@@ -1001,15 +1005,13 @@ mod tests {
         let added = browsers.vault.with(|store| store.add(item)).unwrap();
         let args =
             json!({"item": added.item, "fields": [["username", ["e1"]], ["password", ["e2"]]]});
-        let task = "Sign in on page titled \"Neighborhood marketplace\"";
-        let page = Page {
-            url: "https://shop.example/login".into(),
-            title: "Neighborhood marketplace".into(),
-        };
-        let goal = "Offer the furniture for free";
-        let stated = fill(&browsers, &args, page.clone(), Some(goal));
-        assert_eq!(shown(&stated, &[])["task"], goal);
-        let action = fill(&browsers, &args, page, None);
+        let filled = [
+            Filled::Secret("AB\"CD".into()),
+            Filled::Secret("AB12/XYZ".into()),
+        ];
+        let task = "Sign in on page titled \"Neighborhood marketplace •••• ••••\"";
+        let title = login_title("Neighborhood marketplace AB\"CD AB12/XYZ", &filled);
+        let action = fill(&browsers, &args, Some("shop.example".into()), title);
 
         let world = fake::World {
             decide: Some(|_| Some([0.9, 0.08, 0.02])),
@@ -1024,7 +1026,7 @@ mod tests {
         let reader = Box::new(fake::Reader::asked(ask));
         let keeper =
             Gatekeeper::new(std::sync::Arc::new(provider), reader, &state).keeping_requests(&state);
-        let action = serde_json::value::to_raw_value(&action).unwrap();
+        let action = serde_json::value::to_raw_value(&shown(&action, &filled)).unwrap();
         let caller = Caller::Agent {
             uid: fake::AGENT,
             intent: Some(fake::CITED),

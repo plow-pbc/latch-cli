@@ -512,15 +512,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // A direct login after a goal retains its purpose without an open label.
     let goal = crate::browser::plan::short_step("Read a report -> path: /files.html").unwrap();
     judge.answer(|_| COVERED);
-    host.agent(
-        "do",
-        &id,
-        json!({"request":"r-report", "plan":{"steps":[goal]}}),
-        None,
-    )
-    .await
-    .0
-    .unwrap();
+    let plan = json!({"request": "r-report", "plan": {"steps": [goal]}});
+    host.agent("do", &id, plan, None).await.0.unwrap();
     judge.answer(|_| NOT_COVERED);
 
     // A tab on a site the session was judged for asks nothing more; a

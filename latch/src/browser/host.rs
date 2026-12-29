@@ -168,7 +168,7 @@ pub(super) struct Entry {
     /// A short hash of the session's id: what the audit records.
     pub(super) hash: String,
     /// The label from `open --task`, also shown when judging a login.
-    pub(super) task: Option<String>,
+    task: Option<String>,
     /// When the session last had a call, and the site its page was on.
     seen: std::sync::Mutex<(Instant, Option<String>)>,
     /// One plan at a time. Keep the last goal reached for a later direct
@@ -204,6 +204,21 @@ impl Drop for InUse {
 }
 
 impl Entry {
+    pub(super) async fn fill_action(
+        &self,
+        browsers: &Browsers,
+        args: &Value,
+        goal: Option<&str>,
+    ) -> Result<judged::Action, Failure> {
+        let page = judged::page(browsers, self).await?;
+        let task = goal
+            .or(self.task.as_deref())
+            .map(str::to_owned)
+            .or_else(|| judged::login_title(&page.title, &self.filled()));
+        let site = sites::site_of(&page.url);
+        Ok(judged::fill(browsers, args, site, task))
+    }
+
     fn judgment_key(&self, url: &str) -> Option<String> {
         if self.runtime.ready["engine"] == "safari" {
             let url = url::Url::parse(url).ok()?;
@@ -833,9 +848,7 @@ pub(super) async fn fill(
     let mut checking = None;
     if caller.gate.is_some() {
         let goal = entry.serial.lock().await.clone();
-        let page = judged::page(browsers, entry).await?;
-        let task = goal.as_deref().or(entry.task.as_deref());
-        let action = judged::fill(browsers, &args, page, task);
+        let action = entry.fill_action(browsers, &args, goal.as_deref()).await?;
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {
