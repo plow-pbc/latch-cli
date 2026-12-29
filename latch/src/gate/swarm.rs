@@ -375,6 +375,7 @@ fn thread(
         event: read.event.event_id.clone(),
         cited: said(&read.event),
         sender_is_owner: is_owner(&read.event),
+        plow_author: None,
         swarm_sender: (read.event.device_id.is_some()
             && !own_device(&read.event.device_id)
             && joined(&|id| id == read.event.sender))

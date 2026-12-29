@@ -179,7 +179,7 @@ latch browser --session SESSION close
 ```
 
 A saved local host resolves without Plow and connects through the private
-`serve-v4.sock` in its state folder; `--host` naming this machine does the same.
+`serve-v5.sock` in its state folder; `--host` naming this machine does the same.
 These calls use the same browser sessions, vault, gatekeeper and
 audit as remote calls, with caller kind `owner_on_host`. A stopped receiver
 returns `serve_required`, with instructions to start `latch serve`.
@@ -501,7 +501,11 @@ fill and pause checks above still hold. A refusal is exit 4,
 nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
 `denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
-is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
+is exit 4 with reason `intent_required`. A standing citation has its own
+reasons: exit 4 with `standing_unverified` once the decision, its message or
+the device rule no longer holds, or `standing_unclear` when it does not clearly
+cover the action, and exit 3 with `thread_unreadable` when its chat can't be
+read. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
 Read `steps` and `trail` and check what happened before resending. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the
@@ -638,7 +642,20 @@ deadline; nothing is replayed or retried. Exit 0 is `reached` or
 `dispatched`; a stop exits 1, or 4 for `confirm_needed`, `confirm_stale` and
 `step_not_allowed`.
 
-**Confirmations.** Before a click, latch asks the decision model whether it
+**Confirmations.** A standing decision always pauses without a preliminary risk
+request. Repeat its original `--intent` with `do --confirm C` alone. Its message must
+be among its chat's newest 100, read in one answer. It requires an
+enabled native button on an isolated top-level page. Any associated form must submit
+to the same origin. Hidden submitted values or clipped terms stop preparation.
+Changed displayed terms, including choice labels, invalidate confirmation.
+A POST to an address with a query the page's own lacks also stops it.
+The worker restricts the whole session to the reviewed origin, then clicks the
+button itself, not a point on the page: the page sees a script's click
+(`isTrusted` is false). A hidden, disabled or covered button is still refused,
+and so is a click that would wait for another command (`session_paused`).
+Use a new session to browse elsewhere.
+
+For ordinary clicks, latch asks the decision model whether it
 would pay, place an order, send, publish or delete something, close or
 cancel an account, order, subscription or ticket, sign out, create
 credentials or otherwise can't be undone (closing a dialog, popup, banner
@@ -670,7 +687,7 @@ its state, what it acts on (its form or submit control), where the form
 or link goes, and the state of every control its action submits, hidden ones
 included (a quantity, a limit price, an account, a recipient, an amount).
 A secret or vault-filled control is bound only as hidden, so its value
-may change. Text the page shows but the form does not submit is not
+may change. For ordinary confirmations, text the page shows but the form does not submit is not
 bound, so a live quote, a clock, an ad, a choice's label or a total the
 page reprices leaves the confirmation valid. Otherwise it is
 `confirm_stale` with a fresh page (a quantity typed from 10 to 20 is

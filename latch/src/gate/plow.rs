@@ -61,16 +61,19 @@ impl ThreadSource for PlowReader {
                 .await
                 .map_err(unread)?
             {
-                History::Found { earlier, from } => {
-                    Ok(Some(thread(&chat, &earlier, &from, Timestamp::now())))
+                History::Found {
+                    earlier,
+                    from,
+                    whole,
+                } => {
+                    let mut thread = thread(&chat, &earlier, &from, Timestamp::now());
+                    thread.plow_author = thread.plow_author.filter(|_| whole);
+                    Ok(Some(thread))
                 }
                 History::Exhausted => Ok(None),
                 History::PageLimit => Err(Unread {
                     reason: "history_incomplete",
-                    why: format!(
-                        "the cited message isn't among the chat's newest {} messages",
-                        chat::PAGES * chat::PAGE
-                    ),
+                    why: "the messages from the cited one to the newest can't all be read".into(),
                 }),
             }
         })
@@ -254,6 +257,10 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         sender_is_owner: matches!(&cited.sender, Sender::Member {role: Role::Owner, uid, ..}
             if !uid.is_empty() && chat.participants.iter().any(|p| matches!(p,
                 Participant::Member { role: Role::Owner, uid: owner, .. } if uid == owner))),
+        plow_author: match &cited.sender {
+            Sender::Member { uid, .. } => Some(uid.clone()),
+            _ => None,
+        },
         swarm_sender: None,
         later_owner: later_owner.iter().map(|m| said(m)).collect(),
         context: before

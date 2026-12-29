@@ -231,6 +231,7 @@ impl<D: Driver> Core<D> {
             "snapshot": snapshot,
             "ref": target,
             "document": document_key(&frame),
+            "isolated_top": frame.parent.is_none() && self.proxy.is_some(),
             "uid": read["uid"],
             "region": read["region"],
             "element": read["element"],
@@ -249,7 +250,11 @@ impl<D: Driver> Core<D> {
             reviewed["witness"] = witness;
         }
         if fields {
-            reviewed["values"] = json!(value_lines(&read["submitted"]));
+            let (values, complete) = value_lines(&read["submitted"]);
+            reviewed["complete_fields"] = json!(complete && read["complete"] == true);
+            reviewed["native_button"] = read["nativeButton"].clone();
+            reviewed["same_origin"] = read["sent"]["sameOrigin"].clone();
+            reviewed["values"] = json!(values);
             reviewed["values_print"] =
                 json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
         }
@@ -617,8 +622,11 @@ const VALUE_FIELDS: usize = 20;
 
 /// The fields an action submits (`__latch.review`'s `submitted`) as lines:
 /// the first [`VALUE_FIELDS`], each text cut to [`VALUE_CHARS`], saying so.
-fn value_lines(submitted: &Value) -> Vec<String> {
-    let all = submitted.as_array().map(Vec::as_slice).unwrap_or_default();
+fn value_lines(submitted: &Value) -> (Vec<String>, bool) {
+    let Some(all) = submitted.as_array() else {
+        return (vec![], false);
+    };
+    let mut complete = all.len() <= VALUE_FIELDS;
     let mut lines: Vec<String> = all
         .iter()
         .take(VALUE_FIELDS)
@@ -631,6 +639,7 @@ fn value_lines(submitted: &Value) -> Vec<String> {
             let kept: String = text.chars().take(VALUE_CHARS).collect();
             let mut line = format!("{label}: {}", json!(kept));
             if count > VALUE_CHARS {
+                complete = false;
                 line.push_str(&format!(" (cut short: the field holds {count} characters)"));
             }
             line
@@ -640,7 +649,18 @@ fn value_lines(submitted: &Value) -> Vec<String> {
         let more = all.len() - VALUE_FIELDS;
         lines.push(format!("({more} more fields not shown)"));
     }
-    lines
+    (lines, complete)
+}
+
+/// The terms include visible labels, even when their submitted values are unchanged.
+pub fn standing_context(reviewed: &Value) -> String {
+    let shown = json!([
+        fingerprint(reviewed, false),
+        reviewed["values"],
+        reviewed["complete_fields"],
+        reviewed["native_button"]
+    ]);
+    to_hex(&Sha256::digest(shown.to_string().as_bytes()))
 }
 
 /// What a reviewed context (`Core::review`) binds an action to, hashed:
@@ -667,6 +687,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
     let bound = json!([
         reviewed["url"],
         reviewed["document"],
+        reviewed["isolated_top"],
         reviewed["uid"],
         element,
         reviewed["acts_on"],

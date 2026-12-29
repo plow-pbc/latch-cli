@@ -75,6 +75,30 @@ permission:
 - Nothing an agent reads can change the device rule, a sandbox policy or how a
   browser starts.
 
+## Standing decisions
+
+The owner can pin a self-contained Plow decision in the host's private state.
+Review a UTF-8 JSON file, name it by its lowercase SHA-256 digest over the
+exact bytes, and install it mode 0600 in `gatekeeper/standing/`. Give the
+agent only that revision. Remove the file on each host to revoke it there.
+Any later owner message on the source chat invalidates it on all hosts.
+A reply that depends on another message cannot serve as the decision.
+
+The fields are `author` (the owner's Plow chat participant uid), `agent`
+(the caller's Plow uid), `citation` (CHAT/MESSAGE), `text` (the owner's
+exact message) and `page` (one exact HTTPS URL). The host checks them twice
+against the authenticated caller, Plow history and reviewed action. Only
+a clear affirmative judgment allows the action. The page and submitted
+fields are evidence, never authority. A standing citation covers one
+confirmed click at a time. It cannot start Safari or run a script.
+
+Pin only a page you trust. The host checks what the page shows and its form
+holds. The page's own scripts and server decide what a click finally sends or
+means. The decision model is sent the page's full address, as for any action.
+
+This path excludes payments. The audit records the revision, author,
+message reference and judgment, never the decision text.
+
 ## Known limits
 
 These are part of the design. Reports that a change makes one of them worse

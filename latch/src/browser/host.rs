@@ -300,7 +300,19 @@ impl Entry {
     pub(super) async fn agent_session(
         &self,
     ) -> Result<tokio::sync::MutexGuard<'_, Session>, Failure> {
-        let session = self.session.lock().await;
+        self.unless_handed_off(self.session.lock().await)
+    }
+
+    /// The same, never waiting: a standing click could be revoked meanwhile.
+    pub(super) fn idle_session(&self) -> Result<tokio::sync::MutexGuard<'_, Session>, Failure> {
+        let session = self.session.try_lock().map_err(|_| {
+            let why = "another command has this session; nothing was sent. Look at the page again";
+            Failure::new(code::session_paused, why.into())
+        })?;
+        self.unless_handed_off(session)
+    }
+
+    pub(super) fn unless_handed_off<T>(&self, session: T) -> Result<T, Failure> {
         if self.handing.load(Ordering::SeqCst) {
             return Err(super::handoff::handed_off());
         }
@@ -971,7 +983,10 @@ async fn answer(
         }
         _ => args,
     };
+    // A standing plan can only prepare one click. The runner always
+    // stops for confirmation and judges the concrete action on resume.
     if let Some(gate) = caller.gate
+        && !(command == "do" && gate.caller.standing().is_some())
         && let Some(action) = judged_action(browsers, &entry, command, args).await?
     {
         if let judged::Action::BrowserPlan { page, .. } = &action {
@@ -1445,18 +1460,17 @@ fn profile_in_use(engine: &str) -> Failure {
                 .into(),
         );
     }
-    let mut failure = Failure::new(
+    Failure::new(
         code::profile_in_use,
         format!(
             "you already have a {} session open on this host, and your browser profile runs \
              one session at a time: open more tabs in it (`latch browser tab new URL`), or \
-             `latch browser close` it first. `latch browser sessions` lists it; one whose id \
+             `latch browser close` it first, which a session used for a standing decision needs \
+             before another origin. `latch browser sessions` lists it; one whose id \
              is lost closes itself after 30 idle minutes",
             super::engine::named(engine)
         ),
-    );
-    failure.next = Some("latch browser tab new URL".into());
-    failure
+    )
 }
 
 fn session_ended(started: jiff::Timestamp) -> Failure {

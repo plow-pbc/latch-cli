@@ -163,6 +163,7 @@ fn asked(text: &str) -> Thread {
         event: "$ask".into(),
         cited: said(text),
         sender_is_owner: true,
+        plow_author: None,
         swarm_sender: None,
         later_owner: vec![],
         context: vec![],
@@ -225,9 +226,16 @@ impl Host {
     }
 
     async fn agent(&self, intent: Option<&str>, action: Value) -> Judgment {
-        let action = serde_json::value::to_raw_value(&action).unwrap();
-        let caller = Caller::Agent { uid: AGENT, intent };
-        self.keeper.judge(caller, &action).await
+        let gate = Gate {
+            keeper: &self.keeper,
+            caller: Caller::Agent { uid: AGENT, intent },
+            peer: "agentkey",
+        };
+        let mut judgment = gate.judge(&action).await;
+        if judgment.verdict.is_ok() && gate.caller.standing().is_some() {
+            judgment.verdict = gate.settle(&judgment.gate).await;
+        }
+        judgment
     }
 
     async fn owner(&self, action: Value) -> Judgment {
@@ -755,6 +763,10 @@ fn a_plans_refused_fill_is_its_judgment() {
     });
     let judgment = suggest::judgment(&record);
     assert_eq!(judgment["kept_request"], "fill");
+    assert_eq!(
+        suggest::verdict(&json!({"verdict":"denied_by_rule","p":{"implements":0.1}})),
+        None
+    );
     assert_eq!(
         suggest::answer(suggest::verdict(&judgment), None),
         json!({"suggestion": "ask_in_message"})

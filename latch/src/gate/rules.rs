@@ -56,7 +56,7 @@ impl Store {
         }
     }
 
-    fn dir(&self) -> PathBuf {
+    pub(super) fn dir(&self) -> PathBuf {
         self.state.join(DIR)
     }
 

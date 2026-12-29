@@ -75,6 +75,7 @@ pub struct Confirmation {
 
 #[derive(Clone)]
 enum Confirms {
+    Standing(String),
     Click,
     /// Keys that activate: `press` Enter or Space, or `type` text with a
     /// line break; the op and its text as written.
@@ -286,6 +287,27 @@ pub async fn run(
     plan.validate().map_err(usage)?;
     plan.resolve_facts();
     let confirm = args["confirm"].as_str().map(str::to_string);
+    if gate.is_some_and(|g| g.caller.standing().is_some()) {
+        match (confirm.as_ref(), plan.steps.as_slice()) {
+            (Some(_), []) => (),
+            (
+                None,
+                [
+                    Step {
+                        literal: Some(click),
+                        check: None,
+                        ..
+                    },
+                ],
+            ) if click.op == Op::Click => (),
+            _ => {
+                return Err(usage(
+                    "Use one literal click or its confirmation alone with a standing decision."
+                        .into(),
+                ));
+            }
+        }
+    }
     if plan.steps.is_empty() && confirm.is_none() {
         return Err(usage("a plan needs a step".into()));
     }
@@ -768,6 +790,14 @@ impl Run<'_> {
         self.deadline.saturating_duration_since(Instant::now())
     }
 
+    fn in_time(&self, n: usize) -> Result<(), Failure> {
+        if self.left().is_zero() {
+            let why = format!("the plan's time ran out before step {n}");
+            return Err(stopped(code::deadline, why));
+        }
+        Ok(())
+    }
+
     async fn literal(
         &mut self,
         n: usize,
@@ -775,12 +805,7 @@ impl Run<'_> {
         check: Option<&Check>,
         goal: Option<&str>,
     ) -> Result<Done, Failure> {
-        if self.left().is_zero() {
-            return Err(stopped(
-                code::deadline,
-                format!("the plan's time ran out before step {n}"),
-            ));
-        }
+        self.in_time(n)?;
         if let Some(check) = check
             && check.require_change
             && self
@@ -820,58 +845,80 @@ impl Run<'_> {
     /// confirmation in its place.
     async fn risky(&mut self, n: usize, literal: &Literal, enter: bool) -> Result<(), Failure> {
         let reviewed = self.review(literal, enter).await?;
-        if !self.model.is_on() {
-            return Err(model_unavailable(&self.model, "a click or Enter"));
+        let standing = self.gate.and_then(|g| g.caller.standing());
+        if standing.is_some()
+            && (reviewed["isolated_top"] != true
+                || reviewed["same_origin"] != true
+                || reviewed["complete_fields"] != true
+                || reviewed["native_button"] != true)
+        {
+            return Err(usage(
+                "A standing decision needs an enabled native button and a same-origin submission on a top-level page in managed Chrome or Camoufox, and Latch must be able to review all terms and submitted values.".into(),
+            ));
         }
         let what = action_line(&reviewed, enter, literal.op == Op::Type);
-        let lines = strings(&reviewed["lines"]);
-        let judged = self
-            .model
-            .risky(
-                reviewed["title"].as_str().unwrap_or_default(),
-                &what,
-                &lines,
-            )
-            .await;
-        record_model(&self.model, self.audit);
-        let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
-        if p < RISKY_P {
-            let guard = Guard {
-                fingerprint: fingerprint(&reviewed, false),
-                enter,
-                form: false,
-            };
-            return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
-                Err(failure) if failure.code == "context_changed" => Err(stopped(
-                    code::stale_snapshot,
-                    format!(
-                        "{what} was judged on a page that changed while latch judged it; nothing was sent. Look at the page again"
-                    ),
-                )),
-                acted => acted,
-            };
-        }
+        // Standing clicks always pause. Only the masked confirmation goes to judgment.
+        let risk = if standing.is_some() {
+            None
+        } else {
+            if !self.model.is_on() {
+                return Err(model_unavailable(&self.model, "a click or Enter"));
+            }
+            let lines = strings(&reviewed["lines"]);
+            let judged = self
+                .model
+                .risky(
+                    reviewed["title"].as_str().unwrap_or_default(),
+                    &what,
+                    &lines,
+                )
+                .await;
+            record_model(&self.model, self.audit);
+            let p = judged.map_err(|_| model_unavailable(&self.model, "a click or Enter"))?;
+            if p < RISKY_P {
+                let guard = Guard {
+                    fingerprint: fingerprint(&reviewed, false),
+                    context: None,
+                    enter,
+                    form: false,
+                };
+                return match self.dispatch(n, literal, Some(p), None, Some(guard)).await {
+                    Err(failure) if failure.code == "context_changed" => Err(stopped(
+                        code::stale_snapshot,
+                        format!(
+                            "{what} was judged on a page that changed while latch judged it; nothing was sent. Look at the page again"
+                        ),
+                    )),
+                    acted => acted,
+                };
+            }
+            Some(model::round(p))
+        };
         let mut record = json!({"step": n, "op": literal.op, "ref": literal.target,
-                                "risk_p": model::round(p), "dispatch": "refused"});
+                                "risk_p": risk, "dispatch": "refused"});
         for (key, value) in self.choice.iter().flat_map(|c| c.as_object()).flatten() {
             record[key] = value.clone();
         }
         let kind = match literal.op {
-            Op::Click => Confirms::Click,
+            Op::Click => standing.map_or(Confirms::Click, |s| Confirms::Standing(s.into())),
             op => Confirms::Keys(op, literal.text.clone().unwrap_or_default()),
         };
         let id = self.issue(kind, &reviewed);
         record["confirmation"] = json!(id);
         self.records.push(record);
-        let mut failure = Failure::new(
-            code::confirm_needed,
+        let message = if standing.is_some() {
+            format!(
+                "{what} needs confirmation. Nothing was sent. Repeat the original --intent with `latch browser do --confirm {id}` and no other steps."
+            )
+        } else {
             format!(
                 "{what} looks like it can't be undone; nothing was sent. If it is what the task needs, confirm it with `latch browser do --confirm {id}`"
-            ),
-        );
+            )
+        };
+        let mut failure = Failure::new(code::confirm_needed, message);
         let mut shown = reviewed_json(&id, &reviewed);
         shown["op"] = json!(literal.op);
-        shown["risk_p"] = json!(model::round(p));
+        shown["risk_p"] = json!(risk);
         failure.details = json!({"confirmation": shown});
         Err(failure)
     }
@@ -940,6 +987,14 @@ impl Run<'_> {
         if used {
             return Err(stale("was already used"));
         }
+        let standing = self.gate.and_then(|g| g.caller.standing());
+        let prepared = match &kind {
+            Confirms::Standing(citation) => Some(citation.as_str()),
+            _ => None,
+        };
+        if prepared != standing {
+            return Err(stale("requires its original standing citation"));
+        }
         let snapshot = issued["snapshot"].as_str().unwrap_or_default().to_owned();
         let target = issued["ref"].as_str().unwrap_or_default();
         // What is carried out: the click, or the keys as written.
@@ -966,8 +1021,13 @@ impl Run<'_> {
         if reviewed["document"] != issued["document"] || reviewed["uid"] != issued["uid"] {
             return Err(stale("is for an element no longer on the page"));
         }
-        let print = fingerprint(&issued, true);
-        if fingerprint(&reviewed, true) != print {
+        let guard = Guard {
+            fingerprint: fingerprint(&issued, true),
+            context: standing.map(|_| crate::browser::core::standing_context(&issued)),
+            enter,
+            form: true,
+        };
+        if !guard.matches(&reviewed) {
             return Err(stale("no longer matches the page or the fields it submits"));
         }
         // An agent's confirmation is judged, with the fields it submits.
@@ -978,11 +1038,6 @@ impl Run<'_> {
             self.judge_confirmed(gate, n, id, &literal, &issued).await?;
         }
         // What was confirmed is what is sent: a change since sends nothing.
-        let guard = Guard {
-            fingerprint: print,
-            enter,
-            form: true,
-        };
         let sent = self
             .dispatch(n, &literal, None, Some(id), Some(guard))
             .await;
@@ -1025,6 +1080,27 @@ impl Run<'_> {
         judged
     }
 
+    /// Sends an action within the plan's time. A standing click never waits
+    /// for the session, and is sent only once what it rests on is checked
+    /// again with the session in hand, so that no wait comes between.
+    async fn send(&mut self, n: usize, act: Value) -> Result<(Value, Map<String, Value>), Failure> {
+        let standing = self.gate.filter(|gate| gate.caller.standing().is_some());
+        let mut session = match standing {
+            None => self.entry.agent_session().await?,
+            Some(_) => self.entry.idle_session()?,
+        };
+        self.in_time(n)?;
+        if let Some(gate) = standing {
+            if let Err(failure) = gate.settle(&self.audit["gate"]).await {
+                self.audit["gate"]["verdict"] = failure.details["reason"].clone();
+                return Err(failure);
+            }
+            self.entry.unless_handed_off(())?;
+            self.in_time(n)?;
+        }
+        send(&mut session, act, self.audit).await
+    }
+
     /// One action, journaled before it is sent and once its result is known.
     /// With `guard` (a reviewed context's fingerprint, whether it was
     /// reviewed as an Enter, and whether it holds the fields' text), the
@@ -1048,7 +1124,7 @@ impl Run<'_> {
         if let Some(guard) = guard {
             act["guard"] = json!(guard);
         }
-        let reply = call(self.entry, act, self.audit).await;
+        let reply = self.send(n, act).await;
         let mut record = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         let mut shown = json!({"step": n, "action": action, "op": literal.op, "chosen": "ref"});
         if let Some(choice) = &self.choice {
@@ -1408,6 +1484,8 @@ fn refused(failure: &Failure) -> bool {
                 | "dialog_open"
                 | "no_history"
                 | "session_paused"
+                | "deadline"
+                | "gatekeeper_unavailable"
                 | "origin_mismatch"
                 | "no_such_item"
                 | "context_changed"
@@ -1489,25 +1567,14 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
         )
     };
     let mut line = if enter {
-        let mut line = if typing {
+        if typing {
             format!(
                 "type text with a line break, which presses Enter, in {}",
                 named(element)
             )
         } else {
             format!("press Enter in {}", named(element))
-        };
-        match reviewed["acts_on"].as_object() {
-            Some(_) if reviewed["acts_on"]["role"] == "form" => {
-                line.push_str(", which submits its form")
-            }
-            Some(_) => line.push_str(&format!(
-                ", which submits its form with {}",
-                named(&reviewed["acts_on"])
-            )),
-            None => {}
         }
-        line
     } else {
         let mut line = format!("click {}", named(element));
         // Checked is said only of what a click checks: on a button it reads
@@ -1521,11 +1588,17 @@ fn action_line(reviewed: &Value, enter: bool, typing: bool) -> String {
             (_, Some(false)) if checks => line.push_str(" (not checked)"),
             _ => {}
         }
-        if reviewed["acts_on"]["role"] == "form" {
-            line.push_str(", which submits its form");
-        }
         line
     };
+    let form = &reviewed["acts_on"];
+    if form["role"] == "form" {
+        line.push_str(", which submits its form");
+        if let Some(name) = form["name"].as_str().filter(|name| !name.is_empty()) {
+            line.push_str(&format!(" {name:?}"));
+        }
+    } else if enter && form.is_object() {
+        line.push_str(&format!(", which submits its form with {}", named(form)));
+    }
     if let Some(row) = state["row"].as_str() {
         line.push_str(&format!(" — in: {row}"));
     }
@@ -1699,6 +1772,12 @@ mod tests {
     fn a_confirmation_is_bound_to_the_element_and_the_values_it_submits() {
         let reviewed = json!({"document": "f/1", "uid": 4, "title": "Checkout", "values_print": "v1",
             "element": {"role": "button", "name": "Place order"}, "lines": ["Total $10.00", "Place order"]});
+        let mut relabeled = reviewed.clone();
+        relabeled["values"] = json!(["Refund until tomorrow"]);
+        assert_ne!(
+            crate::browser::core::standing_context(&reviewed),
+            crate::browser::core::standing_context(&relabeled)
+        );
         let mut repriced = reviewed.clone();
         repriced["lines"][0] = json!("Total $100.00");
         repriced["title"] = json!("Other");
@@ -1750,6 +1829,9 @@ mod tests {
             action_line(&submit, false, false),
             "click button \"Pay $52.40\", which submits its form"
         );
+        let mut terms = submit;
+        terms["acts_on"]["name"] = json!("No refunds in July");
+        assert!(action_line(&terms, false, false).ends_with("its form \"No refunds in July\""));
         let method =
             json!({"element": {"role": "button", "name": "Pay with card", "expanded": false}});
         assert_eq!(

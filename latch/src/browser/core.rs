@@ -23,7 +23,7 @@ use super::driver::{Driver, Event, Frame, Tab};
 mod fill;
 mod look;
 use crate::failure::{Failure, code};
-pub use look::{Condition, fingerprint, strings};
+pub use look::{Condition, fingerprint, standing_context, strings};
 
 /// The most elements one snapshot lists, across all frames.
 pub const MAX_ELEMENTS: usize = 200;
@@ -227,11 +227,24 @@ impl Call {
 #[derive(Deserialize, Serialize, Debug)]
 pub struct Guard {
     pub fingerprint: String,
+    /// A standing decision also depends on the displayed terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
     #[serde(default)]
     pub enter: bool,
     /// For a confirmation: bound to the values its form submits, not the
     /// lines around it (`look::fingerprint`).
     pub form: bool,
+}
+
+impl Guard {
+    pub fn matches(&self, now: &Value) -> bool {
+        fingerprint(now, self.form) == self.fingerprint
+            && self
+                .context
+                .as_ref()
+                .is_none_or(|hash| hash == &look::standing_context(now))
+    }
 }
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy, PartialEq)]
@@ -312,6 +325,7 @@ pub struct Answer {
 
 pub struct Core<D: Driver> {
     pub driver: D,
+    pub(super) proxy: Option<super::egress::Proxy>,
     snapshots: VecDeque<Snapshot>,
     next_snapshot: u32,
     /// Bytes the current call sends after its answer: a screenshot, a download.
@@ -351,6 +365,7 @@ impl<D: Driver> Core<D> {
     pub fn new(driver: D) -> Self {
         Core {
             driver,
+            proxy: None,
             snapshots: VecDeque::new(),
             next_snapshot: 0,
             bytes: None,
@@ -807,6 +822,7 @@ impl<D: Driver> Core<D> {
                     "target".into(),
                     json!({"ref": target, "role": element["role"], "name": element["name"], "row": element["row"]}),
                 );
+                let standing = guard.as_ref().is_some_and(|guard| guard.context.is_some());
                 if let Some(guard) = guard {
                     let now = self.review(
                         Some(&snapshot),
@@ -815,11 +831,13 @@ impl<D: Driver> Core<D> {
                         guard.form,
                         &mut Map::new(),
                     )?;
-                    if fingerprint(&now, guard.form) != guard.fingerprint {
-                        return Err(Failure::new(
-                            code::context_changed,
-                            "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
-                        ));
+                    if !guard.matches(&now)
+                        || (standing
+                            && !self.proxy.as_ref().is_some_and(|proxy| {
+                                proxy.restrict(now["url"].as_str().unwrap_or_default())
+                            }))
+                    {
+                        return Err(changed());
                     }
                 }
                 if matches!(action, Action::Click | Action::Press) {
@@ -827,7 +845,11 @@ impl<D: Driver> Core<D> {
                     let shown = self.driver.run(&frame, "__latch.seen()").ok();
                     clicked = shown.map(|shown| (frame, shown));
                 }
-                self.dispatch(action, &snapshot, position, text)?;
+                if standing {
+                    self.click_reviewed(&snapshot, position)?;
+                } else {
+                    self.dispatch(action, &snapshot, position, text)?;
+                }
             }
             _ => {
                 return Err(Failure::new(
@@ -930,6 +952,22 @@ impl<D: Driver> Core<D> {
             self.check_document(frame)?;
         }
         Ok(paced)
+    }
+
+    /// Clicks the button itself, if a person could and it still reads as it
+    /// was just reviewed.
+    fn click_reviewed(&mut self, snapshot: &str, position: usize) -> Result<(), Failure> {
+        let (frame, _) = self.reference(snapshot, position)?;
+        self.locate(snapshot, position)?;
+        match self.driver.run(&frame, "__latch.clickReviewed()") {
+            Ok(Value::Bool(true)) => Ok(()),
+            Ok(_) => Err(changed()),
+            // It may be this click's, before what it sends, or another tab's.
+            Err(failure) if failure.code == "dialog_open" => {
+                Err(Failure::new(code::outcome_unknown, failure.message))
+            }
+            Err(failure) => Err(failure),
+        }
     }
 
     /// One input on the element at `position` in `snapshot`.
@@ -1639,6 +1677,13 @@ pub fn covering(cover: &Value) -> String {
 /// A frame's document, as a confirmation is bound to it.
 fn document_key(frame: &Frame) -> String {
     format!("{}/{}", frame.id, frame.document)
+}
+
+fn changed() -> Failure {
+    Failure::new(
+        code::context_changed,
+        "what this action acts on, its fields or the lines around it, changed after latch judged it; nothing was sent".into(),
+    )
 }
 
 fn stale() -> Failure {

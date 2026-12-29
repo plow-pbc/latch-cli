@@ -22,8 +22,9 @@
   const ROWS = 'tr, li, [role=row], [role=listitem], [role=gridcell], article, dd';
   const SECRET = /pass|secret|token|otp|one-time|cvv|cvc|cc-number|cc-csc|\bpin\b/i;
 
+  const normalize = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const clean = (text, max = MAX_TEXT) => {
-    const flat = (text || '').replace(/\s+/g, ' ').trim();
+    const flat = normalize(text);
     return flat.length > max ? flat.slice(0, max - 1) + '…' : flat;
   };
 
@@ -48,13 +49,12 @@
     return el.isContentEditable ? 'textbox' : 'generic';
   };
 
+  const namedSecret = (el) => SECRET.test([el.getAttribute('autocomplete'), el.name, el.id].join(' '));
   // A field whose value latch never reads back: passwords, and fields
   // marked or named as secrets.
   const secret = (el) => {
     if (el.localName !== 'input' && el.localName !== 'textarea') return false;
-    if ((el.getAttribute('type') || '').toLowerCase() === 'password') return true;
-    const marks = [el.getAttribute('autocomplete'), el.name, el.id].join(' ');
-    return SECRET.test(marks);
+    return (el.getAttribute('type') || '').toLowerCase() === 'password' || namedSecret(el);
   };
 
   // A label or row's text without the options of a dropdown inside it,
@@ -88,41 +88,42 @@
     return text;
   };
 
-  const name = (el) => {
+  const fullName = (el) => {
     const labelledby = el.getAttribute('aria-labelledby');
-    if (labelledby) { const text = clean(byIds(labelledby)); if (text) return text; }
+    if (labelledby) { const text = normalize(byIds(labelledby)); if (text) return text; }
     const label = el.getAttribute('aria-label');
-    if (label && label.trim()) return clean(label);
+    if (label && label.trim()) return normalize(label);
     if (el.labels && el.labels.length) {
-      const text = clean([...el.labels].map(ownText).join(' '));
+      const text = normalize([...el.labels].map(ownText).join(' '));
       if (text) return text;
     }
     if (el.localName === 'input') {
       const type = (el.getAttribute('type') || '').toLowerCase();
       // A field latch filled is never named by what it holds, even once
       // the page has made it a button.
-      if (['button', 'submit', 'reset'].includes(type) && el.value && !filled.has(el)) return clean(el.value);
-      if (type === 'image' && el.alt) return clean(el.alt);
+      if (['button', 'submit', 'reset'].includes(type) && el.value && !filled.has(el)) return normalize(el.value);
+      if (type === 'image' && el.alt) return normalize(el.alt);
       if (type === 'submit') return 'Submit';
     }
     if (!['input', 'select', 'textarea'].includes(el.localName)) {
-      const text = clean(shownText(el));
+      const text = normalize(shownText(el));
       if (text) return text;
       const img = el.querySelector('img[alt]');
-      if (img && img.alt.trim()) return clean(img.alt);
+      if (img && img.alt.trim()) return normalize(img.alt);
     }
-    const own = clean(el.getAttribute('placeholder') || el.getAttribute('title') || '');
+    const own = normalize(el.getAttribute('placeholder') || el.getAttribute('title') || '');
     if (own || !['checkbox', 'radio'].includes(role(el))) return own;
     // A checkbox or radio with no name of its own, drawn on a selection
     // card: the text of the card around it, the nearest container with
     // text that holds no other checkbox or radio.
     for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
       if (box.querySelectorAll('input[type=checkbox], input[type=radio], [role=checkbox], [role=radio]').length > 1) break;
-      const text = clean(box.innerText);
+      const text = normalize(box.innerText);
       if (text) return text;
     }
     return '';
   };
+  const name = (el) => clean(fullName(el));
 
   const value = (el) => {
     if (secret(el)) return undefined;
@@ -176,6 +177,12 @@
 
   const offscreen = (rect) => rect.bottom < 0 || rect.right < 0 || rect.top > innerHeight || rect.left > innerWidth;
 
+  // The whole text of the row an element is in.
+  const rowText = (el) => {
+    const row = el.parentElement && el.parentElement.closest(ROWS);
+    return row ? normalize(ownText(row)) : '';
+  };
+
   const describe = (el) => {
     const rect = el.getBoundingClientRect();
     const item = { role: role(el), name: name(el) };
@@ -187,16 +194,13 @@
     if (v !== undefined && v !== '') item.value = v;
     if (secret(el)) item.secret = true;
     if (el.localName === 'input' && ['checkbox', 'radio'].includes(el.type)) item.checked = el.checked;
-    else if (el.getAttribute('aria-checked')) item.checked = el.getAttribute('aria-checked') === 'true';
+    else if (!el.matches('input, select, textarea') && el.getAttribute('aria-checked')) item.checked = el.getAttribute('aria-checked') === 'true';
     if (el.getAttribute('aria-expanded')) item.expanded = el.getAttribute('aria-expanded') === 'true';
     if (isDisabled(el)) item.disabled = true;
     if (offscreen(rect)) item.offscreen = true;
     if (!rendered(el)) item.hidden = true;
-    const row = el.parentElement && el.parentElement.closest(ROWS);
-    if (row) {
-      const text = clean(ownText(row), 160);
-      if (text && text !== item.name) item.row = text;
-    }
+    const text = clean(rowText(el), 160);
+    if (text && text !== item.name) item.row = text;
     return item;
   };
 
@@ -779,23 +783,29 @@
     if (!uids.has(el)) uids.set(el, ++nextUid);
     return uids.get(el);
   };
-  const formOf = (form) => ({ role: 'form', name: clean(form.getAttribute('aria-label') || form.getAttribute('name') || '') });
+  const formName = (form) => normalize(form.getAttribute('aria-label') || form.getAttribute('name'));
+  const formOf = (form) => ({ role: 'form', name: clean(formName(form)) });
   // The part of the page an action is judged in, and its first lines: the
   // dialog, section, article or main part `around` is in, else the form
   // `around` is in; or, when those lines miss a shown aside within that
   // part holding both `around` and its whole `form`, that aside.
-  const linesOf = (region) => region.innerText.split('\n').map((line) => clean(line, 160)).filter(Boolean).slice(0, 20);
+  const linesOf = (region) => {
+    const full = region.innerText.split('\n').map((line) => clean(line, Infinity)).filter(Boolean);
+    const lines = full.slice(0, 20).map((line) => clean(line, 160));
+    return { region, lines, complete: lines.length === full.length && lines.every((line, i) => line === full[i]) };
+  };
   const contextOf = (around, form) => {
     const part = around.closest('dialog, [role=dialog], section, article, main');
     const region = part || around.closest('form') || document.body;
-    const lines = linesOf(region);
+    const shown = linesOf(region);
     const aside = form?.closest('aside');
     if (part && aside?.contains(around) && part.contains(aside) && rendered(aside)) {
       const panel = linesOf(aside);
-      const covers = lines.some((_, start) => panel.every((line, at) => lines[start + at] === line));
-      if (!covers) return { region: aside, lines: panel };
+      const covers = shown.lines.some((_, start) => panel.lines.every((line, at) => shown.lines[start + at] === line));
+      if (!covers) return panel;
+      shown.complete &&= panel.complete;
     }
-    return { region, lines };
+    return shown;
   };
   // The native controls `form` owns, in document order, wherever they are drawn.
   const NATIVE = 'input, select, textarea, button';
@@ -805,14 +815,17 @@
   // native one's even where its text is editable.
   const fieldText = (f) => f.isContentEditable && !f.matches(NATIVE) ? f.innerText : f.value ?? '';
   const ariaValue = (f) => f.getAttribute('aria-valuenow');
-  // The fields among them as the judge is shown them: a secret or
-  // vault-filled one only as hidden.
-  const submitted = (controls) => controls.filter((f) => rendered(f) && isField(f)).map((f) => {
+  // `fields` as the judge is shown them: a secret or vault-filled one only
+  // as hidden, and a native one with the name it is submitted under.
+  const submitted = (fields) => fields.map((f) => {
     const item = describe(f);
-    const label = `${item.role} "${item.name}"`;
+    const sentAs = f.matches(NATIVE) && f.name ? ` (submitted as ${JSON.stringify(f.name.slice(0, MAX_TEXT))})` : '';
+    const label = `${item.role} ${JSON.stringify(item.name)}${sentAs}`;
     if (item.secret || item.filled) return { label, state: '(hidden)' };
     if ('checked' in item) return { label, state: item.checked ? 'checked' : 'not checked' };
-    const text = f.localName === 'select' ? item.value || '' : String(fieldText(f) || ariaValue(f) || '');
+    const text = f.localName === 'select'
+      ? JSON.stringify([...f.selectedOptions].map((o) => ({ label: o.label, value: namedSecret(f) ? '(hidden)' : o.value, disabled: o.matches(':disabled') })))
+      : String(fieldText(f) || (!f.matches(NATIVE) && ariaValue(f)) || '');
     return text.trim() ? { label, text } : { label, state: 'empty' };
   });
   // What submitting sends, which the confirmation is bound to: the state of
@@ -822,7 +835,19 @@
   // attributes and its submitter's overrides, against the document's base
   // and address. Read without running any of the page's code.
   const attrs = (el, names) => names.map((a) => el && Element.prototype.getAttribute.call(el, a));
-  const sent = (controls, form, by, el) => ({
+  const destination = (form, by) => {
+    const [override] = attrs(by, ['formaction']);
+    const action = override ?? attrs(form, ['action'])[0];
+    try {
+      return new URL(action || location.href, document.baseURI);
+    } catch {
+      return null;
+    }
+  };
+  // An address as the judge is shown it: a query can hold a site's credential.
+  const place = (url) => url.host ? url.origin + url.pathname : url.protocol;
+  const sent = (controls, form, by, el, to) => ({
+    sameOrigin: !form || (to?.protocol === location.protocol && to.origin === location.origin),
     form: form && uid(form),
     by: controls.indexOf(by),
     to: [...attrs(el.closest('a'), ['href', 'xlink:href']), ...attrs(form, ['action', 'method', 'target', 'enctype']),
@@ -838,16 +863,17 @@
   const review = (snap, index, enter, fields) => {
     const el = element(snap, index);
     if (!el) return null;
+    const nativeButton = el.matches('button,input[type=button],input[type=submit]') && !el.closest('a,label') && !isDisabled(el);
     const { role: r, name: n, row, checked, expanded } = describe(el);
     // What submits it: the submit control it is or is drawn in, or for Enter
     // in a field its form's first submit control, as the browser picks it.
-    const button = el.closest('button') || el;
+    const button = el.matches('input') ? el : el.closest('button') || el;
     const form = button.form || el.closest('form');
     const native = form && owned(form);
     const by = button.form && isSubmit(button) ? button : (enter && native?.find(isSubmit)) || null;
     const around = enter ? by || form || el : el;
     const actsOn = enter && by ? { role: role(by), name: name(by) } : form && (enter || by) ? formOf(form) : null;
-    const { region, lines } = contextOf(around, form);
+    const { region, lines, complete } = contextOf(around, form);
     // The controls it submits, whole: the native ones its form owns and any
     // custom field drawn in it; else both in the part of the page it is in.
     // Links are none, so a rotating ad is not bound.
@@ -855,9 +881,39 @@
       ...(native || region.querySelectorAll(NATIVE)),
       ...[...(form || region).querySelectorAll(INTERACTIVE)].filter((f) => !f.matches(NATIVE) && isField(f)),
     ] : [];
-    return { uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
-      region: uid(region), submitted: fields ? submitted(controls) : undefined,
-      sent: fields ? sent(controls, form, by, el) : undefined, secret: secret(el) };
+    const shown = controls.filter((f) => rendered(f) && (isField(f) || f.localName === 'select') && !f.matches(':disabled'));
+    const to = form && destination(form, by);
+    // Unknown form-associated elements, hidden values, named submitters and
+    // clipped labels or names cannot authorize a standing action: the judge would not
+    // see all that is submitted.
+    const clipped = (f) => fullName(f).length > MAX_TEXT || f.name?.length > MAX_TEXT;
+    const reviewable = !shown.some(namedSecret) && (!form || [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)]
+      .every((f) => f.matches(':disabled, fieldset, output') || (f.matches(NATIVE) && (!f.name ||
+        (isSubmit(f) ? f !== by : shown.includes(f) && !clipped(f) && !secret(f) && !filled.has(f)
+          && !f.matches('input[type=checkbox],input[type=radio],input[type=file],[dirname]'))))));
+    const named = actsOn?.role !== 'form' || formName(form).length <= MAX_TEXT;
+    const elsewhere = (enter || by) && to && place(to) !== place(location) ? [{ label: 'submitted to', text: place(to) }] : [];
+    // A GET form replaces its action's query with its fields; a POST sends it.
+    const method = attrs(by, ['formmethod'])[0] ?? attrs(form, ['method'])[0];
+    const unseen = method?.toLowerCase() === 'post' && to?.search && to.search !== location.search;
+    return { complete: complete && reviewable && named && !unseen && !clipped(el) && rowText(el).length <= 160, nativeButton, uid: uid(el), element: { role: r, name: n, row, checked, expanded }, acts_on: actsOn, lines,
+      region: uid(region), submitted: fields ? [...submitted(shown), ...elsewhere] : undefined,
+      sent: fields ? sent(controls, form, by, el, to) : undefined, secret: secret(el) };
+  };
+  // Clicks the button itself if it still reads as last reviewed, in one task:
+  // no frame, label or hover handler under a pointer can take the click.
+  let last = null;
+  const reviewed = (...args) => {
+    const now = review(...args);
+    last = { args, text: JSON.stringify(now) };
+    return now;
+  };
+  const clickReviewed = () => {
+    const [snap, index] = last.args;
+    if (locate(snap, index).covered !== false) return false;
+    if (JSON.stringify(review(...last.args)) !== last.text) return false;
+    HTMLElement.prototype.click.call(element(snap, index));
+    return true;
   };
 
   // --- What a plan's decision sees ----------------------------------------
@@ -987,7 +1043,8 @@
     screenView,
     viewOf,
     scroll,
-    review,
+    review: reviewed,
+    clickReviewed,
     wall,
     read,
     locate,

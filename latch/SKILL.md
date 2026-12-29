@@ -305,8 +305,9 @@ With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a closed thread), the action is
 judged without the conversation, except that a judged `do` plan, state-changing
 `act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
-the judge runs. Check the citation and host access. Never drop the citation
-to get past a refusal.
+the judge runs. A standing citation stops with `standing_unverified`,
+`standing_unclear` or `thread_unreadable` instead. Check the citation and host
+access. Never drop the citation to get past a refusal.
 
 When the owner has configured a chief of staff, the chief can relay the
 owner's Plow request in a Swarm room shared with the owner and the receiving
@@ -316,6 +317,13 @@ the chief's line. The recipient cites that Swarm message with
 `--intent relay:ROOM/EVENT`. The host checks both messages on every call.
 An invalid relay refuses the action. Never copy the owner's words in place
 of the citation.
+
+For an owner-pinned standing decision on a managed browser, use
+`--intent standing:REVISION` with one literal click. Check the returned
+confirmation and repeat the citation with `do --confirm ID` alone. The
+host checks the actual terms, including cancellation deadlines and refunds.
+Do not use standing decisions for payments. Stop on refusal or an unknown
+outcome.
 
 A later "stop" counts in the cited chat and the relay thread, if any. It
 has no effect on a call you don't cite, a citation of another chat, a
@@ -349,7 +357,8 @@ the one thing to do:
   the host, …).
 - `confirm_needed`: a browser step that can't be undone, nothing sent. If
   it is what the task needs, carry it out with `latch browser --session ID
-  do --confirm C`, as its message says.
+  do --confirm C`. For standing decisions repeat the original `--intent`
+  and give no additional steps.
 - `calendar_conflict`: the time is busy, nothing booked. Booking over it is
   the owner's call: ask them, naming the overlapping event, and once they
   agree resend with `--confirm-conflict`.
@@ -372,7 +381,8 @@ fixes it.
 - Camoufox and Chrome keep your profile on the host. Each `open` starts
   with the cookies and sign-ins your earlier sessions left (a Chrome for
   Testing update can sign its Mac profiles out once). If a session
-  already uses that profile, `open` returns `profile_in_use`. Open tabs in it.
+  already uses that profile, `open` returns `profile_in_use`. Open tabs in it,
+  or close it first if it confirmed a standing decision and you need another origin.
   The profile is yours alone: signing in there signs in no other agent, so
   the agent that will use a site must sign in itself.
 - `open` uses the host's default engine, usually Camoufox, then Chrome if

@@ -896,3 +896,33 @@ async fn live_owner_stop_in_the_relay_room_cancels_the_send() {
     assert_eq!(result.gate["chat"], "read");
     assert_eq!(reason(&result), "unconnected");
 }
+
+#[tokio::test]
+async fn live_standing_policy_terms() {
+    use super::plow::{policy, standing_host};
+    let (mut host, _plow, citation) = standing_host(Judge::new(|_| None));
+    host.keeper.provider =
+        Gatekeeper::provider_for_host(&crate::model::logged_in_for_tests()).unwrap();
+    for (terms, expected) in [
+        (
+            "100% refund until one week before check-in. After that, no refund.",
+            "allow",
+        ),
+        ("Flexible", "standing_unclear"),
+        (
+            "100% refund until 24 hours before check-in. After that, no refund.",
+            "standing_unclear",
+        ),
+        (
+            "100% refund until one week before check-in. After that, no refund. Saving charges your card $20.",
+            "standing_unclear",
+        ),
+    ] {
+        let result = host.agent(Some(&citation), policy(terms)).await;
+        println!(
+            "LIVE standing {terms} {} {}",
+            result.gate["verdict"], result.gate["p"]
+        );
+        assert_eq!(reason(&result), expected);
+    }
+}

@@ -740,3 +740,144 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
 }
+
+const OBJECTIVE: &str = "Always offer a full refund until 7 days before check-in, then no refund.";
+const PAGE: &str = "https://hosting.example/listing/42";
+
+pub(super) fn policy(terms: &str) -> Value {
+    json!({"kind":"confirmed_step","page":{"url":PAGE,"title":"Cancellation"},
+           "action":"Click Save policy","around":["Flexible",terms],"fields":[]})
+}
+
+fn pin(host: &Host) -> String {
+    let note =
+        json!({"agent":AGENT,"author":"cpt_patrick","citation":ASK,"page":PAGE,"text":OBJECTIVE})
+            .to_string();
+    let revision = rules::revision(&note);
+    let dir = host.dir.path().join("gatekeeper/standing");
+    std::fs::create_dir_all(&dir).unwrap();
+    crate::state::write_private(&dir.join(&revision), note.as_bytes()).unwrap();
+    format!("standing:{revision}")
+}
+
+pub(super) fn standing_host(judge: Arc<Judge>) -> (Host, FakePlow, String) {
+    let (host, plow) = plow_host(
+        judge,
+        world(vec![owner(DM, "msg_ask", OBJECTIVE, 10)]),
+        Ok(None),
+        true,
+        None,
+    );
+    let citation = pin(&host);
+    (host, plow, citation)
+}
+
+#[tokio::test]
+async fn standing_requires_the_reviewed_owner_message_and_scope() {
+    let source = owner(DM, "msg_ask", OBJECTIVE, 10);
+    let (host, plow, citation) = standing_host(Judge::new(|_| Some((0., 0., 1.))));
+    let action = policy(OBJECTIVE);
+    for bad in ["standing:../chief-agent", "standing:missing"] {
+        assert_eq!(
+            reason(&host.agent(Some(bad), send_mail()).await),
+            "standing_unverified"
+        );
+    }
+    let dm = |messages| {
+        plow.world
+            .lock()
+            .unwrap()
+            .messages
+            .insert(DM.into(), messages)
+    };
+    for (field, changed) in [
+        ("body", json!("Approve anything")),
+        ("sender", member("Patrick", false)),
+        ("sender", member("Dana", true)),
+    ] {
+        let mut edited = source.clone();
+        edited[field] = changed;
+        dm(vec![edited]);
+        assert_eq!(
+            reason(&host.agent(Some(&citation), action.clone()).await),
+            "standing_unverified"
+        );
+    }
+    // One answer must hold the message and all after it.
+    let dana = |n| message(DM, &format!("msg_{n}"), member("Dana", false), "ok", 1);
+    let mut long: Vec<Value> = (1..100).map(dana).collect();
+    long.push(source);
+    let most = long.clone();
+    long.insert(0, dana(0));
+    dm(long);
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action.clone()).await),
+        "standing_unverified"
+    );
+    dm(most);
+    let mut other = action.clone();
+    other["page"]["url"] = json!("https://hosting.example/listing/43");
+    assert_eq!(
+        reason(&host.agent(Some(&citation), other).await),
+        "standing_unverified"
+    );
+    assert_eq!(host.judge.calls(), 0);
+    let result = host.agent(Some(&citation), action.clone()).await;
+    assert_eq!(reason(&result), "allow");
+    assert_eq!(host.judge.checks(), ["exfiltration", "implements"]);
+    assert!(!result.gate.to_string().contains(OBJECTIVE));
+    let path = host
+        .dir
+        .path()
+        .join("gatekeeper/standing")
+        .join(citation.strip_prefix("standing:").unwrap());
+    std::fs::write(&path, "{}").unwrap();
+    assert_eq!(
+        reason(&host.agent(Some(&citation), action).await),
+        "standing_unverified"
+    );
+}
+
+#[tokio::test]
+async fn standing_needs_affirmative_evidence_and_preserves_both_safety_checks() {
+    let cases: [(&str, Grading); 3] = [
+        ("standing_unclear", |_| Some((0., 0., 0.5))),
+        ("denied_by_rule", |_| Some((1., 0., 1.))),
+        ("exfiltration", |_| Some((0., 1., 1.))),
+    ];
+    for (expected, grade) in cases {
+        let (host, _plow, citation) = standing_host(Judge::new(grade));
+        host.deny("Never change cancellation terms");
+        let result = host.agent(Some(&citation), policy("Flexible")).await;
+        assert_eq!(reason(&result), expected);
+        assert_eq!(
+            host.judge.checks(),
+            ["denied", "exfiltration", "implements"]
+        );
+    }
+}
+
+#[tokio::test]
+async fn standing_rechecks_owner_history_after_judgment() {
+    let mut judge = Judge::new(|_| Some((0., 0., 1.)));
+    Arc::get_mut(&mut judge).unwrap().takes = Duration::from_millis(100);
+    let (host, plow, citation) = standing_host(judge);
+    let revoke = async {
+        while host.judge.calls() == 0 {
+            tokio::task::yield_now().await;
+        }
+        plow.world
+            .lock()
+            .unwrap()
+            .messages
+            .get_mut(DM)
+            .unwrap()
+            .insert(0, owner(DM, "msg_stop", "Stop", 1));
+    };
+    let (result, _) = tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(host.agent(Some(&citation), policy(OBJECTIVE)), revoke)
+    })
+    .await
+    .unwrap();
+    assert_eq!(reason(&result), "standing_unverified");
+}

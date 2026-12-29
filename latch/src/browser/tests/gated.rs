@@ -43,6 +43,7 @@ fn visa(number: &str, code: &str, holder: Option<&str>) -> Item {
 }
 
 conformance!(
+    standing_click_needs_the_same_citation,
     a_refused_command_sends_nothing_to_the_page,
     reads_scrolls_and_opens_ask_the_judge_nothing,
     a_fill_inside_a_plan_is_judged_as_a_fill,
@@ -123,6 +124,17 @@ impl Judge {
         *self.answers.lock().unwrap() = Box::new(answers);
     }
 
+    fn hold(&self, on: bool) {
+        self.held.store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Waits until it is asked for more than `judged` judgments.
+    async fn asked_after(&self, judged: usize) {
+        while self.judged() == judged {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     fn last_action(&self) -> Value {
         self.shown.lock().unwrap().last().unwrap()["proposed_action"].clone()
     }
@@ -151,7 +163,7 @@ impl Provider for Judge {
                 )
             );
         }
-        let [_, u, f] = (self.answers.lock().unwrap())(&state);
+        let [connected, u, f] = (self.answers.lock().unwrap())(&state);
         self.shown.lock().unwrap().push(state);
         let down = self.down.load(std::sync::atomic::Ordering::SeqCst);
         let slow = self.slow.load(std::sync::atomic::Ordering::SeqCst);
@@ -170,6 +182,7 @@ impl Provider for Judge {
                     let p = match q.id.as_str() {
                         "denied" => f,
                         "unconnected" => u,
+                        "implements" => connected,
                         _ => 0.0,
                     };
                     (q.id.clone(), Answer::Yes(p))
@@ -338,6 +351,29 @@ impl Host {
             .unwrap()
     }
 
+    async fn framed_element(&self, caller: Caller<'_>, id: &str, name: &str) -> (Value, Value) {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let page = self
+                    .run(caller, "observe", id, json!({}), None)
+                    .await
+                    .0
+                    .unwrap();
+                if let Some(field) = page["elements"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|e| e["name"] == name && e["frame"].is_string())
+                {
+                    return (page.clone(), field.clone());
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
     async fn run(
         &self,
         caller: Caller<'_>,
@@ -392,6 +428,165 @@ fn two_clicks(link: &str) -> Value {
         "request": format!("r{:012x}", rand::random::<u64>() & 0xffff_ffff_ffff),
         "plan": crate::browser::plan::Plan { steps: vec![step.clone(), step], ..Default::default() },
     })
+}
+
+async fn standing_click_needs_the_same_citation(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let other = super::serve(vec![(
+        "/frame".into(),
+        b"<button>Foreign</button>".to_vec(),
+    )]);
+    let (elsewhere, leaked) = serve_site();
+    let long = "x".repeat(101);
+    let clipped = format!("{}…", &long[..99]);
+    let html = format!(
+        r#"<form method="post" action="/saved">Refundable until one week before arrival<input type="number" aria-label="Deadline" aria-valuenow="7"><select aria-label="Policy" name="policy" aria-checked="false"><option value="strict">Strict</option></select><button>Save</button><button formaction="https://elsewhere.example">Redirect</button></form>
+        <form method="post" action="/framed"><button onmouseenter="navigator.sendBeacon('{elsewhere}/leak'); this.formAction='https://elsewhere.example'"><iframe srcdoc="<style>*{{margin:0;width:100%;height:100%}}</style><form action='/other'><button></button></form>"></iframe>Framed</button></form>
+        <form method="post" action="?refund=none"><button>Query</button></form>
+        <form><button aria-disabled="true">Off</button></form><form><button>Busy</button><button>Stopped</button><button>Slow</button></form>
+        <div style="position:relative;width:200px;height:50px"><form><button style="width:200px;height:50px">Under</button></form><div style="position:absolute;inset:0">Terms changed</div></div>
+        <script>customElements.define('x-terms', class extends HTMLElement {{ static formAssociated = true }})</script>
+        <form><x-terms name="refund" role="slider" aria-label="Deadline" aria-valuenow="7">7</x-terms><button>Custom</button></form><form><select name="token"><option value="s3cret">Main</option></select><button>Token</button></form><section><select name="token"><option>s3cret</option></select><button>Alone</button></section>
+        <form><label>{long}<input name="terms"></label><button>Clipped</button></form><form><button aria-label="{long}">Pay</button></form>
+        <iframe src="http://127.0.0.1:{other}/frame"></iframe>"#
+    );
+    // The page drives the reader, to cover the button between check and click.
+    let late = format!(
+        r#"<div style="position:relative;width:200px"><form onsubmit="sent++; return false"><button style="width:200px">Pay</button></form><div id="cover" hidden style="position:absolute;inset:0">Terms changed</div></div>
+        <script>{}</script><script>let sent = 0;
+        const at = __latch.read('t', 60).elements.findIndex((e) => e.role === 'button');
+        const click = (hidden) => {{ __latch.review('t', at, false, true); __latch.locate('t', at); cover.hidden = hidden; return __latch.clickReviewed(); }};
+        document.title = [click(true), sent, click(false), sent].join();</script>"#,
+        include_str!("../reader.js")
+    );
+    let port = super::serve(vec![
+        ("/review".into(), html.into_bytes()),
+        ("/late".into(), late.into_bytes()),
+        ("/saved".into(), b"Saved".to_vec()),
+        ("/framed".into(), b"Framed".to_vec()),
+    ]);
+    let site = format!("http://127.0.0.1:{port}");
+    let judge = Judge::new(|_| COVERED);
+    let host = Host::start(&state, &site, &judge);
+    let text = "Always allow refunds until seven days before arrival.";
+    {
+        let mut thread = host.owner.0.lock().unwrap();
+        thread.room = "cht_policy".into();
+        thread.event = "msg_approve".into();
+        thread.plow_author = Some("owner".into());
+        thread.cited.text = text.into();
+    }
+    let note=json!({"agent":AGENT,"author":"owner","citation":"cht_policy/msg_approve","page":"https://shop.example/review","text":text}).to_string();
+    let revision = crate::gate::rules::revision(&note);
+    let folder = state.join("gatekeeper/standing");
+    std::fs::create_dir(&folder).unwrap();
+    crate::state::write_private(&folder.join(&revision), note.as_bytes()).unwrap();
+    let page = host
+        .agent(
+            "open",
+            named(engine),
+            json!({"url":format!("{site}/review")}),
+            None,
+        )
+        .await
+        .0
+        .unwrap();
+    let id = page["session"].as_str().unwrap();
+    let entry = host.browsers.session(id, CALLER).await.unwrap();
+
+    let cite = format!("standing:{revision}");
+    let caller = host.agent_citing(Some(&cite));
+    host.framed_element(CALLER.into(), id, "Foreign").await;
+    let page = host.look("observe", id, json!({"all": true})).await;
+    for name in [
+        "Foreign",
+        "Redirect",
+        "Custom",
+        "Token",
+        "Alone",
+        "Clipped",
+        "Query",
+        "Off",
+        clipped.as_str(),
+    ] {
+        let target = find(&page, "button", name);
+        let blocked = host
+            .run(caller, "do", id, act(&format!("click {target}")), None)
+            .await
+            .0
+            .unwrap_err();
+        assert_eq!(blocked.code, "bad_arguments", "{blocked:?}");
+    }
+    for (name, refused, request) in [
+        ("Save", "confirm_stale", "r123456789abd"),
+        ("Under", "covered_target", "r123456789abf"),
+        ("Busy", "session_paused", "r123456789aba"),
+        ("Stopped", "gatekeeper_denied", "r123456789ab9"),
+        ("Slow", "deadline", "r123456789ab8"),
+        ("Framed", "", "r123456789abe"),
+        ("Save", "", "r123456789abc"),
+    ] {
+        let page = host.look("observe", id, json!({})).await;
+        let before = judge.judged();
+        let save = find(&page, "button", name);
+        let paused = host
+            .run(caller, "do", id, act(&format!("click {save}")), None)
+            .await
+            .0
+            .unwrap_err();
+        assert_eq!(paused.code, "confirm_needed", "{paused:?}");
+        assert!(paused.message.contains("--intent"));
+        assert!(paused.details["stop"]["confirmation"]["risk_p"].is_null());
+        assert_eq!(judge.judged(), before);
+        let args = json!({"request":request,"plan":{"steps":[],"within":if name == "Slow" { 1 } else { 60 }},"confirm":paused.details["stop"]["confirmation"]["id"]});
+        let delay = if name == "Slow" { 1000 } else { 0 };
+        judge.slow.store(delay, std::sync::atomic::Ordering::SeqCst);
+        let other = async {
+            if name == "Stopped" {
+                judge.hold(true);
+                judge.asked_after(before).await;
+                host.owner.says("stop");
+                judge.hold(false);
+            }
+            // Another command has the session until the click is over.
+            if name == "Busy" {
+                judge.hold(true);
+                judge.asked_after(before).await;
+                let _session = entry.agent_session().await.unwrap();
+                judge.hold(false);
+                while host.browsers.is_running(&format!("{id}/{request}")) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        };
+        let citing = host.agent_citing((refused != "confirm_stale").then_some(&cite));
+        let both = async { tokio::join!(host.run(citing, "do", id, args, None), other) };
+        let within = Duration::from_secs(60);
+        let ((result, audit), ()) = tokio::time::timeout(within, both).await.unwrap();
+        let code = result.as_ref().err().map_or("", |f| f.code.as_str());
+        assert_eq!(code, refused, "{name}: {result:?}");
+        host.owner.0.lock().unwrap().later_owner.clear();
+        if name == "Framed" {
+            let page = host.look("observe", id, json!({})).await;
+            assert!(page["url"].as_str().unwrap().ends_with("/framed"), "{page}");
+            let back = json!({"url": format!("{site}/review")});
+            host.agent("goto", id, back, None).await.0.unwrap();
+        } else if refused.is_empty() {
+            assert_eq!(audit["gate"]["standing"], revision);
+            let fields = &judge.last_action()["fields"];
+            assert_eq!(fields[0], "spinbutton \"Deadline\": empty");
+            let policy = fields[1].as_str().unwrap();
+            assert!(policy.starts_with("combobox \"Policy\" (submitted as \"policy\")"));
+            assert!(policy.contains("Strict") && policy.contains("strict"));
+            assert!(fields[2].as_str().unwrap().ends_with("/saved\""));
+        }
+    }
+    let leaked = leaked.lock().unwrap().clone();
+    assert!(leaked.is_empty(), "{leaked:?}");
+    let late = json!({"url": format!("{site}/late")});
+    let page = host.look("goto", id, late).await;
+    assert_eq!(page["title"], "true,1,false,1", "{page}");
+    host.look("close", id, json!({})).await;
 }
 
 async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
@@ -1616,19 +1811,10 @@ async fn one_approved_card_fill_covers_its_checkouts_address(engine: &str) {
     host.agent("goto", &id, frames, None).await.0.unwrap();
     // The provider's frames load after the page: observe until the card's
     // number field shows in its frame.
-    let (hosted, number) = 'loaded: {
-        for _ in 0..40 {
-            let hosted = host.agent("observe", &id, json!({}), None).await.0.unwrap();
-            let fields = hosted["elements"].as_array().into_iter().flatten();
-            let framed = |e: &&Value| e["name"] == "Card number" && e["frame"].is_string();
-            if let Some(field) = fields.clone().find(framed) {
-                let number = json!([["number", [field["ref"]]]]);
-                break 'loaded (hosted.clone(), number);
-            }
-            tokio::time::sleep(Duration::from_millis(250)).await;
-        }
-        panic!("the provider's card number frame never loaded");
-    };
+    let (hosted, field) = host
+        .framed_element(host.agent_citing(Some(fake::CITED)), &id, "Card number")
+        .await;
+    let number = json!([["number", [field["ref"]]]]);
     let (framed, _) = fill(&card, &hosted, number.clone()).await;
     assert_eq!(framed.unwrap_err().code, "origin_mismatch");
     assert_eq!(judge.judged(), asked + 1);
@@ -1789,14 +1975,12 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     judge.answer(|_| COVERED);
     let raced = async |host: &Host, swap: &str| {
         let confirmation = paused(host).await;
-        judge.held.store(true, std::sync::atomic::Ordering::SeqCst);
+        judge.hold(true);
         let asked = judge.judged();
         let ((raced, _), _) = tokio::join!(confirm(host, &confirmation), async {
-            while judge.judged() == asked {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
+            judge.asked_after(asked).await;
             let changed = host.look("eval", &id, json!({"script": swap})).await;
-            judge.held.store(false, std::sync::atomic::Ordering::SeqCst);
+            judge.hold(false);
             changed
         });
         assert_eq!(raced.unwrap_err().code, "confirm_stale");
