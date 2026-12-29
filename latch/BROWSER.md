@@ -274,7 +274,7 @@ latch browser --host my-mac fill --item v1 --field username=e4 --field password=
 latch browser --host my-mac fill --field username=e4 --field password=e5 --press e6   # the login saved for this page's site
 latch browser --host my-mac fill --item v1 --field otp=e7 --press e8   # the current authenticator code
 latch browser --host my-mac fill --item v2 --field number=e4 --field expiry=e5 --field cvv=e6   # a card: no --press; then click Pay yourself
-latch browser --host my-mac handoff --reason captcha      # the owner takes over; waits until handed back
+latch browser --host my-mac handoff --reason signin       # the owner takes over; waits until handed back
 latch browser handoff done [HASH]                          # on the host: hand the session back
 latch browser --host my-mac sessions | close
 latch browser --host my-mac open --engine camoufox --task basket https://shop.example/
@@ -579,9 +579,10 @@ the one already chosen marked. A typed check decides completion
 line (`model_assessed`). Before its first action a step whose result is
 already a field's value, the address or the title ends `already_held`;
 page text alone, such as a message an earlier step left, never counts. A
-pass stops, in this order, at a CAPTCHA shown on screen (`needs_owner`; a
-hidden one, such as a payment form's invisible check, is not a stop), a code stage
-or a passkey stage (`needs_fields`, before the model is asked; a code
+pass stops, in this order, at a CAPTCHA shown on screen (a hidden one,
+such as a payment form's invisible check, is not a stop), a code stage
+or a passkey stage (`needs_fields`, before the model is asked; a CAPTCHA
+is the agent's to do with literal steps, as "For agents" says; a code
 stage's stop points to SKILL.md's "Signing in" for the code; a passkey
 stage goes on when a named item that fits holds a password, so the model
 can take the page's password path, and otherwise says to use a password
@@ -761,7 +762,11 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
   block ("You have been blocked", "Access denied", a check that never
   finishes) has nothing. A block alone doesn't imply an account task. Follow
   [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
-  Never forward a challenge URL, retry a policy denial, bypass a CAPTCHA or repeat a submission.
+  Never forward a challenge URL, retry a policy denial or repeat a submission.
+- **Do a challenge yourself.** Look with `observe` and `screenshot`, act with
+  literal steps (`do 'click eN'`), press the button that continues the same
+  way, then go on with a new plan: a step in words stops while a CAPTCHA
+  shows. `handoff` only one you can't get past.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
@@ -779,7 +784,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 ## Handoff and screenless hosts
 
 `handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
-session to the owner, for what only a person can do there. The call waits
+session to the owner, for what the agent can't do there. The call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still
 works), other sessions go on, and its window is the one
@@ -798,7 +803,7 @@ started with `--headless-browsers`) answers `handoff` with `needs_owner`
 and `"reason": "no_screen"` at once, and its message says what to do
 instead: for a code, ask the owner for it and type it; for anything else,
 stop and tell the owner what the page needs. The stops that name the owner
-as the way on (a CAPTCHA, a code stage, a fill the page would
+as the way on (a CAPTCHA the agent can't pass, a code stage, a fill the page would
 not keep) say the same on such a host, never to hand off. On Linux, each headed session
 runtime's worker starts a private Xvfb display (`-displayfd`)
 for its engine, up for as long as the runtime. It listens on its socket

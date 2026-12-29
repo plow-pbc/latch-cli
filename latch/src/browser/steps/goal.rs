@@ -2,9 +2,9 @@
 //! reads the page (`view`), asks the decision model once (`Model::decide`)
 //! and then applies the stop conditions in this order:
 //!
-//! 1. a CAPTCHA page: `needs_owner`; a code stage, or a passkey stage
-//!    unless an item the plan names fits and holds a password:
-//!    `needs_fields` (latch can't tell a texted code from an
+//! 1. a CAPTCHA page, for the agent to do with literal steps; a code
+//!    stage, or a passkey stage unless an item the plan names fits and
+//!    holds a password: `needs_fields` (latch can't tell a texted code from an
 //!    authenticator code, and its browsers offer no passkeys);
 //! 2. completion: a typed check that holds (`checked`, or `already_held`
 //!    before the first action; once the step has acted and is about to
@@ -276,9 +276,9 @@ impl Run<'_> {
             // 1. A CAPTCHA.
             if view["wall"] == "captcha" {
                 let mut failure = stopped(
-                    code::needs_owner,
+                    code::needs_fields,
                     format!(
-                        "step {n} reached a CAPTCHA; {}",
+                        "step {n} reached a CAPTCHA. Do it yourself: look with `observe` and `screenshot`, act with literal steps such as `do 'click eN'`, press the button that continues the same way, then go on with a new plan. Only if you can't get past it, {}",
                         handoff::to_owner(self.browsers.screen(), "captcha")
                     ),
                 );

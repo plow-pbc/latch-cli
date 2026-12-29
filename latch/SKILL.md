@@ -390,9 +390,11 @@ fixes it.
   `how-to-get-past-a-site-that-blocks-the-browser` if installed.
   Otherwise, see the [browser guide](https://github.com/plow-pbc/latch-cli/blob/main/latch/BROWSER.md#for-agents).
   A block alone doesn't imply an account task (§ Signing in). Never forward a challenge URL,
-  retry a policy denial, bypass a CAPTCHA or repeat a submitted action.
-  A challenge you can't do yourself is `handoff`'s; on a host with no
-  screen (`no_screen`), stop and tell the owner what the page needs.
+  retry a policy denial or repeat a submitted action.
+- Do a CAPTCHA or other challenge yourself: look with `observe` and `screenshot`,
+  act with literal steps (`do 'click eN'`), press the button that continues the
+  same way, then go on with a new plan. One you can't get past is `handoff`'s;
+  on a host with no screen (`no_screen`), stop and tell the owner what the page needs.
 - Never drive a tab, window or page the owner may be using. When the owner
   is working on a site or you ask them to take a step there, pause all
   activity on that site in every tab, browser and engine until they say
