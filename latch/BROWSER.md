@@ -579,8 +579,8 @@ the one already chosen marked. A typed check decides completion
 line (`model_assessed`). Before its first action a step whose result is
 already a field's value, the address or the title ends `already_held`;
 page text alone, such as a message an earlier step left, never counts. A
-pass stops, in this order, at a CAPTCHA shown on screen (a hidden one,
-such as a payment form's invisible check, is not a stop), a code stage
+pass stops, in this order, at a CAPTCHA latch recognizes on screen, by its
+frame's address (any other challenge goes to the model like any page), a code stage
 or a passkey stage (`needs_fields`, before the model is asked; a CAPTCHA
 is the agent's to do with literal steps, as "For agents" says; a code
 stage's stop points to SKILL.md's "Signing in" for the code; a passkey
@@ -725,7 +725,8 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values; never cookies, vault values, seeds or screenshots. The host holds
+values; never cookies, seeds or screenshots. A filled vault value the page
+prints as text goes with that text. The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
 its own Plow login, and Plow asks its decision model on OpenRouter,
 with zero data retention, and bills the call to the host's Plow account, as
@@ -766,9 +767,10 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 - **Do a challenge yourself.** Look with `observe` and, outside Safari,
   `screenshot`, act with literal steps (`do 'click eN'`), press the button that
   continues the same way, then go on with a new plan, each with the task's own
-  `--intent`: a step in words stops while a CAPTCHA shows. Do this only for the owner, on the owner's accounts and errands or
-  research the owner asked for, at a human pace, and never through a solving
-  service. One you have really tried and can't solve goes to the owner by `handoff`.
+  `--intent`: a step in words stops while a CAPTCHA latch recognizes shows. Do
+  this only for the owner, on the owner's accounts and errands or research the
+  owner asked for, at a human pace, and never through a solving service. One you
+  have really tried and can't solve goes to the owner by `handoff`.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
