@@ -767,12 +767,13 @@ mod tests {
     fn cited_browser_masking_preserves_the_host_action_kind() {
         let action = Action::RunScript {
             site: Some("https://script.example".into()),
-            script: "click script".into(),
+            script: "click script; i%20===0".into(),
         };
         let value = shown(&action, &[Filled::Secret("script".into())]);
         assert_eq!(value["kind"], "run_script");
         assert_eq!(value["site"], "https://••••.example");
-        assert_eq!(value["script"], "click ••••");
+        assert_eq!(value["script"], "click ••••; i%20===0");
+        assert_eq!(shown(&action, &[])["script"], "click script; i%20===0");
     }
 
     #[test]

@@ -162,15 +162,14 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
 
 /// `text` with each value in `filled` it shows put out of sight: a secret
 /// as `••••` wherever it is written as it was filled; and a card number,
-/// or a secret of digits, wherever its digits are (whole, or in groups set
-/// apart by single spaces or dashes, as a site prints one), a card's as
-/// `•••• 4242`, a secret's as `••••`. The digits around it stay.
+/// or a secret of digits, wherever its digits are, [`separator`]s among
+/// them or not, a card's as `•••• 4242`. The digits around it stay.
 pub fn masked(text: &str, raw: &[Filled]) -> String {
-    // Each secret as it was filled, and as a quoted label escapes it, spaced as `text` is below.
+    // Each secret as it was filled, and as a quoted label escapes it.
     let mut filled = raw.to_vec();
     for value in raw {
         if let Filled::Secret(secret) = value {
-            let quoted = json!(secret).to_string().replace("%20", " ");
+            let quoted = json!(secret).to_string();
             filled.push(Filled::Secret(quoted[1..quoted.len() - 1].into()));
         }
     }
@@ -179,8 +178,7 @@ pub fn masked(text: &str, raw: &[Filled]) -> String {
     filled.sort_by_key(|value| match value {
         Filled::Card(text) | Filled::Secret(text) => std::cmp::Reverse(text.len()),
     });
-    // An address writes a space as `%20`.
-    filled.iter().fold(text.replace("%20", " "), |text, value| {
+    filled.iter().fold(text.to_string(), |text, value| {
         let text = without(text, value);
         text.split_inclusive('…')
             .map(|part| without_start(part, value))
@@ -188,17 +186,20 @@ pub fn masked(text: &str, raw: &[Filled]) -> String {
     })
 }
 
-/// `part` with a value's start, four characters or more besides spaces and
-/// dashes, put out of sight where the `…` that ends `part` cuts it short.
+fn separator(c: char) -> bool {
+    c == '–' || super::cdp::SEPARATORS.contains(&c)
+}
+
+/// `part` with a value's start, four characters or more besides
+/// [`separator`]s, put out of sight where the `…` ending `part` cuts it short.
 fn without_start(part: &str, value: &Filled) -> String {
     let (Filled::Card(value) | Filled::Secret(value)) = value;
-    let bare = |text: &str| text.replace([' ', '-', '–', '+'], "");
+    let bare = |text: &str| text.replace(separator, "");
     let mut ends = part.char_indices().filter(|_| part.ends_with('…'));
     let cut = ends.find(|&(at, first)| {
         let rest = bare(&part[at..]);
         let start = rest.strip_suffix('…').filter(|start| start.len() > 3);
-        !matches!(first, ' ' | '-' | '–' | '+')
-            && start.is_some_and(|start| bare(value).starts_with(start))
+        !separator(first) && start.is_some_and(|start| bare(value).starts_with(start))
     });
     cut.map_or(part.into(), |(at, _)| format!("{}••••…", &part[..at]))
 }
@@ -226,9 +227,7 @@ fn without(mut text: String, value: &Filled) -> String {
             if chars[end].is_ascii_digit() {
                 digits.push(chars[end]);
                 places.push(end);
-            } else if !matches!(chars[end], ' ' | '-' | '–' | '+')
-                || !chars.get(end + 1).is_some_and(char::is_ascii_digit)
-            {
+            } else if !separator(chars[end]) {
                 break;
             }
             end += 1;
@@ -259,7 +258,7 @@ mod tests {
         let mut answer = json!({
             "lines": ["Paid with 4242 4242 4242 4242.", "Card 4242-4242-4242-4242 or 4242424242424242",
                       "Card 424242424242424… or 4242 4242 …", "Order 1234… or 424…",
-                      "4242–4242–4242–4242", "?n=4242+4242+4242+4242", "?n=4242%204242%204242%204242"],
+                      "4242–4242–4242–4242", "4242.4242.4242.4242", "4242\u{a0}4242\u{a0}4242\u{a0}4242", "4242  4242  4242  4242"],
             "elements": [{"value": "4242424242424242 04/31"}],
             "order": "Order 1234567890123, total $10.00",
             "total": "Total $10.00\n\n4242 4242 4242 4242",
@@ -270,7 +269,7 @@ mod tests {
             json!({
                 "lines": ["Paid with •••• 4242.", "Card •••• 4242 or •••• 4242",
                           "Card ••••… or ••••…", "Order 1234… or 424…",
-                      "•••• 4242", "?n=•••• 4242", "?n=•••• 4242"],
+                      "•••• 4242", "•••• 4242", "•••• 4242", "•••• 4242"],
                 "elements": [{"value": "•••• 4242 04/31"}],
                 "order": "Order 1234567890123, total $10.00",
                 "total": "Total $10.00\n\n•••• 4242",
