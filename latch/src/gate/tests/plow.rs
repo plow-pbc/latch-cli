@@ -598,6 +598,7 @@ async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
         assert_eq!(refusal.message.contains("latch hid a message"), hidden);
         let rules = host.judge.state()["rules_of_judgment"].to_string();
         assert_eq!(rules.contains("may be a limit or a stop"), hidden);
+        assert_eq!(rules.contains("is no evidence for a step"), hidden);
         assert!(rules.contains("does not settle it: the script is unconnected"));
         assert!(rules.contains("can explain a step, never permit it"));
         let create = json!({"operation": "vault.create", "kind": "login"});
