@@ -119,15 +119,15 @@ then read each account's `status` too.
 
 ## Signing in
 
-Safari is paused. For Chrome, replace `--needs` and its value with
-`--engine chrome` and keep `--intent CHAT/MESSAGE`.
+Safari is paused. Replace `--needs` and its value with
+`--engine camoufox` or `--engine chrome` and keep `--intent CHAT/MESSAGE`.
 Don’t ask the owner to turn Safari on.
 Describe the goal of the work in your plan. When going straight to a
 login, describe its purpose with `open --task`. Keep private details out
 of the label. The login judge sees the goal or label as context.
 The host chooses signed-in Safari when
 running some older versions with saved access. On those hosts, specify
-`--engine chrome` explicitly. In this release, `--needs sign-in` selects a
+`--engine camoufox` or `--engine chrome` explicitly. In this release, `--needs sign-in` selects a
 managed browser. Include `upload`, `downloads` or `fill` as needed.
 Visit only covered sites, verify the account and destination before writing
 and close managed sessions promptly. Use a matching saved login if available.

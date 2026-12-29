@@ -421,7 +421,7 @@ pub enum BrowserCommand {
     Open {
         /// The browser engine the session runs on: chrome, camoufox,
         /// terminal-browser (the owner's own browser and logins, if the host
-        /// has it running). Safari is paused. Use --engine chrome instead.
+        /// has it running). Safari is paused. Use --engine camoufox or --engine chrome instead.
         /// [default: the host's `browser_engine` in host.json,
         /// else camoufox if the host has it, else chrome]
         #[arg(long, value_enum)]

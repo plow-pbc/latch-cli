@@ -20,13 +20,13 @@ use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
 pub(super) const SAFARI_PAUSED: bool = true;
-const PAUSE: &str = "Safari is paused in this release while we fix how latch stays in its own tab.";
+const PAUSE: &str = "Safari is paused in this release.";
 
 pub(super) fn paused() -> Failure {
     Failure::new(
         code::not_enabled,
         format!(
-            "{PAUSE} Your settings are saved. Use latch’s own browser with --engine chrome. Don’t ask the owner to turn Safari on."
+            "{PAUSE} Your settings are saved. Use latch’s own browser with --engine camoufox or --engine chrome. Don’t ask the owner to turn Safari on."
         ),
     )
 }
@@ -88,7 +88,7 @@ pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result
     }
     if matches!(engine, EngineArg::Safari) {
         let setup = if SAFARI_PAUSED {
-            format!("{PAUSE} Your settings are unchanged. Use --engine chrome.")
+            format!("{PAUSE} Settings are unchanged. Use --engine camoufox or --engine chrome.")
         } else {
             format!(
                 "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."

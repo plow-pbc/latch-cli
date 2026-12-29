@@ -143,9 +143,9 @@ tab can be closed in the pane.
 
 ## Safari (macOS)
 
-Safari is paused in this release while latch improves how it stays in its
-own tab. Saved choices and access from earlier versions are preserved.
-Use `--engine chrome` instead of `--needs` and keep the original `--intent`.
+Safari is paused in this release.
+Saved choices and access from earlier versions are preserved.
+Use `--engine camoufox` or `--engine chrome` instead of `--needs` and keep the original `--intent`.
 Automatic sign-in requests use a managed browser. Before updating, move
 your own tabs out of any window latch opened in Safari.
 
