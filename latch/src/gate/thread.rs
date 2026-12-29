@@ -118,6 +118,8 @@ pub struct Thread {
     /// Whether someone redacted another's message or reaction after the
     /// cited message (or the root it replies in).
     pub redacted: bool,
+    /// Whether latch hid a message that may hold a code.
+    pub hidden: bool,
     /// Whether every owner message after the cited one was read.
     pub complete: bool,
 }

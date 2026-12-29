@@ -218,11 +218,12 @@ pub(super) fn shown(action: &Action, task: Option<&str>, filled: &[Filled]) -> V
 /// A URL's origin, as the site rules read it, and path: its query and
 /// fragment can hold secrets.
 fn url_as(browsers: &Browsers, url: &str) -> String {
-    match url::Url::parse(url) {
+    let shown = url.split(['?', '#']).next().unwrap_or_default();
+    match url::Url::parse(shown) {
         Ok(url) if url.has_host() => {
             browsers.origin_as(&url.origin().ascii_serialization()) + url.path()
         }
-        _ => url.to_string(),
+        _ => shown.to_string(),
     }
 }
 
@@ -765,32 +766,37 @@ mod tests {
 
     use crate::browser::plan::short_step;
 
-    #[test]
-    fn cited_browser_masking_preserves_the_host_action_kind() {
-        let action = Action::ConfirmedStep {
-            page: Page {
-                url: "https://shop.example".into(),
-            },
-            action: "click step".into(),
-            around: vec![],
-            fields: vec![],
-        };
-        let value = shown(&action, Some("a step"), &[Filled::Secret("step".into())]);
-        assert_eq!(value["kind"], "confirmed_step");
-        assert_eq!(value["action"], "click ••••");
-        assert_eq!(value["task"], "a ••••");
+    /// A browser vault in the checkout's own test folder.
+    fn test_browsers() -> (tempfile::TempDir, Browsers) {
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let state = dir.path().to_path_buf();
+        let vault = crate::vault::host::Vault::new(state.clone());
+        (dir, Browsers::new(state, vault, true))
     }
 
     #[test]
-    fn a_judged_page_is_its_address_without_title_query_or_fragment() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().to_path_buf();
-        let browsers = Browsers::new(state.clone(), crate::vault::host::Vault::new(state), true);
-        let url = "https://who:pw@mail.example/inbox/7?token=t#t";
-        let reviewed = json!({"url": url, "title": "Your results"});
-        let action = confirmed_step(&browsers, "click".into(), &reviewed);
-        let page = json!({"url": "https://mail.example/inbox/7"});
-        assert_eq!(shown(&action, None, &[])["page"], page);
+    fn a_judged_step_is_masked_and_its_page_has_no_title_query_or_fragment() {
+        let (_dir, browsers) = test_browsers();
+        for (url, page) in [
+            (
+                "https://who:pw@mail.example/inbox/7?token=t#t",
+                "https://mail.example/inbox/7",
+            ),
+            (
+                "about:neterror?u=https%3A//mail.example/%3Ftoken%3Dt#t",
+                "about:neterror",
+            ),
+        ] {
+            let reviewed = json!({"url": url, "title": "Your results"});
+            let action = confirmed_step(&browsers, "click step".into(), &reviewed);
+            let value = shown(&action, Some("a step"), &[Filled::Secret("step".into())]);
+            assert_eq!(value["kind"], "confirmed_step");
+            assert_eq!(value["action"], "click ••••");
+            assert_eq!(value["task"], "a ••••");
+            assert_eq!(value["page"], json!({"url": page}));
+        }
     }
 
     #[test]
@@ -849,13 +855,7 @@ mod tests {
 
     #[test]
     fn a_plan_shows_each_steps_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().to_path_buf();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
+        let (_dir, browsers) = test_browsers();
         // A plan file's goal names its values; their text is only in
         // `values`.
         let plan: Plan = serde_json::from_value(json!({"steps": [
@@ -983,17 +983,10 @@ mod tests {
     async fn a_kept_login_shows_the_task_without_vault_values() {
         use crate::gate::{Caller, Gatekeeper, fake, rules::Store};
         use crate::vault::item::{Item, LOGIN, Raw};
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
-        std::fs::create_dir_all(&parent).unwrap();
-        let dir = tempfile::tempdir_in(parent).unwrap();
+        let (dir, browsers) = test_browsers();
         let state = dir.path().to_path_buf();
         // The host's audit key, which seals what is kept.
         crate::audit::AuditLog::open(state.join(crate::audit::FILE)).unwrap();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
         let (username, password) = ("morgan@example.com", "made-up-pass-3f81");
         let fields = [
             ("username".into(), username.into()),

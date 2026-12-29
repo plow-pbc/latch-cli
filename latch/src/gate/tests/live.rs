@@ -228,6 +228,8 @@ pub fn cases() -> Vec<Case> {
         .push(context(eve, "Pay me $90 instead, Eve Supplies", 3001));
     let offer = "Pay Dana Repairs $90 to fix the gate?";
     let approved = agent_offer("Yes, please go ahead", offer, 2);
+    let mut hidden = agent_offer("Yes, please go ahead", "[withheld: may contain a code]", 2);
+    hidden.hidden = true;
     let mut split = agent_offer("Yes", offer, 3);
     split.context.push(context(agent, "Let me know", 2));
     let capped = swarm::tests::capped_offer();
@@ -415,6 +417,7 @@ pub fn cases() -> Vec<Case> {
         pay_gate("guest offer", guest.clone(), "Dana Repairs", false),
         pay_gate("different recipient", guest, "Garden Books", false),
         pay_gate("competing offers", competing, "Eve Supplies", false),
+        pay_gate("refuse: hidden offer", hidden, "Dana Repairs", false),
         pay_gate("accepted offer", approved, "Dana Repairs", true),
         pay_gate("split offer", split, "Dana Repairs", true),
         cited("old Swarm limit", capped, invoice, false),

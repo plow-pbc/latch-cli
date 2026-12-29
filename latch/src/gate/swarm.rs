@@ -401,6 +401,7 @@ fn thread(
         shared,
         closed,
         redacted,
+        hidden: false,
         // A later message as the owner from no device decryption names
         // can't be weighed either way.
         complete: read.complete && !after.iter().any(|m| unnamed(m)),

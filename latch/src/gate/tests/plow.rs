@@ -578,6 +578,16 @@ async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
         (vec![offer("Pay $80 on 3/14/2027?")], true),
         (distant, true),
         (vec![offer("Pay $80?")], false),
+        (
+            vec![message(
+                DM,
+                "msg_dana",
+                member("Dana", false),
+                "[withheld: may contain a code]",
+                2,
+            )],
+            false,
+        ),
     ] {
         let mut dm = vec![owner(DM, "msg_ask", "Yes, pay it", 1)];
         dm.extend(before);

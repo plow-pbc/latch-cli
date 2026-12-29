@@ -597,17 +597,6 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         )
         .await;
     assert_eq!(values["value"], json!(["", ""]));
-    let everything = judge
-        .shown
-        .lock()
-        .unwrap()
-        .iter()
-        .map(Value::to_string)
-        .collect::<String>();
-    assert!(
-        !everything.contains(PASSWORD),
-        "the judge saw a vault value"
-    );
 
     // A card fill is judged once, as any fill: the item, the fields and
     // the page's site, never the number. Refused, nothing is filled.
@@ -655,7 +644,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         .iter()
         .map(Value::to_string)
         .collect::<String>();
-    for kept in [NUMBER, "s3cret", "latch files test"] {
+    for kept in [PASSWORD, NUMBER, "s3cret", "latch files test"] {
         assert!(!everything.contains(kept), "the judge saw {kept}");
     }
     let values = host

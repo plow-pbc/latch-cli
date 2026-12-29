@@ -491,8 +491,8 @@ each before anything of it reaches the page:
 
 With each, the judge sees the page's address, without its title, query or
 fragment (for Safari's start, only the origin), and the agent's task: the
-plan's next goal, else the last goal reached in the session, else the
-`open --task` label. They can explain a step, never permit it.
+plan's next goal (for a `--confirm`, the last one reached), else the last
+goal reached in the session, else the `open --task` label. They can explain a step, never permit it.
 
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the

@@ -232,7 +232,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         }
         m.text = crate::redact::history_text(&m.text).unwrap_or_else(|| {
             withheld = true;
-            super::HIDDEN.into()
+            "[withheld: may contain a code]".into()
         });
         true
     });
@@ -275,6 +275,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         // Plow chat has no thread to close and no unsend.
         closed: false,
         redacted: false,
+        hidden: withheld,
         complete: true,
     }
 }
