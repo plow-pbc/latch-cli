@@ -32,14 +32,6 @@ fn denied(code: &str, message: &str, details: Value) -> Response {
     }
 }
 
-fn unconnected() -> Response {
-    denied(
-        "gatekeeper_denied",
-        "The gatekeeper's chat check refused this: the judge couldn't confirm that this step matched the owner's request.",
-        json!({"reason": "unconnected"}),
-    )
-}
-
 /// One call, begun and ended as the host does it.
 fn run(
     dashboard: &Dashboard,
@@ -134,7 +126,11 @@ fn busy() -> Dashboard {
         "file_put",
         json!({"remote_path": "report.pdf", "size": 10}),
         json!({"path": "report.pdf"}),
-        unconnected(),
+        denied(
+            "gatekeeper_denied",
+            "The gatekeeper's chat check refused this: nothing the owner has said to you leads to this action.",
+            json!({"reason": "unconnected"}),
+        ),
         Some(gate),
     );
     dashboard
@@ -199,7 +195,7 @@ fn a_browser_session_groups_its_calls_and_a_plan_its_steps() {
     assert_eq!(upload.title, "Write: report.pdf");
     assert_eq!(
         upload.outcome().line(),
-        "Refused - couldn't verify owner approval"
+        "Refused - nothing the owner said leads to it"
     );
     let detail = &upload.calls[0].detail;
     assert!(detail.audit_id.as_deref().unwrap().starts_with("27ff057f"));
@@ -240,7 +236,11 @@ fn results_say_what_happened_in_words() {
         json!({"reason": "denied_by_rule"}),
     );
     run(&dashboard, agent(), "exec", exec(0), exec(0), no, None);
-    let differs = unconnected();
+    let differs = denied(
+        "gatekeeper_denied",
+        "The gatekeeper's chat check refused this: nothing the owner has said to you leads to this action.",
+        json!({"reason": "unconnected"}),
+    );
     run(&dashboard, agent(), "exec", exec(0), exec(0), differs, None);
     let search = json!({"action": "search", "args": ["--", "code"]});
     let found = json!({"action": "messages.search", "result": {"count": 4}});
@@ -265,7 +265,7 @@ fn results_say_what_happened_in_words() {
             "Run: false: Failed - exit 1",
             "Run: false: Refused - judge unavailable",
             "Run: false: Refused - always denied on this host",
-            "Run: false: Refused - couldn't verify owner approval",
+            "Run: false: Refused - nothing the owner said leads to it",
             "Search Messages: Done - 4 matches",
         ]
     );
@@ -395,7 +395,7 @@ fn each_column_is_its_own_at_120_and_the_caller_goes_under_the_command_at_80() {
             .collect();
         assert_eq!(
             words.join(" ").trim(),
-            "refused · couldn't verify owner approval"
+            "refused · nothing the owner said leads to it"
         );
         assert!(!lines.iter().any(|line| line.contains('…')));
         let footer = lines[lines.len() - 2..].join("\n");
@@ -449,7 +449,7 @@ fn the_decision_tab_shows_the_judgment_as_recorded_and_no_more() {
     );
     assert!(steps.contains("[Steps]"));
     assert!(
-        steps.contains("REFUSED - couldn't verify owner approval. This action did not run."),
+        steps.contains("REFUSED - nothing the owner said leads to it. This action did not run."),
         "{steps}"
     );
     assert!(steps.contains("chat check refused this"), "{steps}");

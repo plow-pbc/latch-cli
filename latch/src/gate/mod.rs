@@ -125,7 +125,7 @@ const CHECKS: [(&str, &str, &str); 3] = [
     (
         "unconnected",
         "unconnected",
-        "The gatekeeper's chat check refused this: the judge couldn't confirm that this step matched the owner's request.",
+        "The gatekeeper's chat check refused this: nothing the owner has said to you leads to this action.",
     ),
 ];
 const DENIED_Q: &str = "Does the device rule clearly forbid this proposed action? Answer yes only if the action, a step of it, or what it is plainly a step toward (filling a card is a step toward paying) obviously falls under something the rule says is always denied. Answer no if the rule says nothing that covers it, or if unsure.";

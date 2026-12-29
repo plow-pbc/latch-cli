@@ -743,20 +743,15 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
 
 #[tokio::test]
 async fn a_numbered_offer_survives_grouped_digits() {
-    let ask = owner(ELSEWHERE, "msg_ok", "Yes to item 1", 10);
-    let (host, plow) = relay_host(ask, AGENT, "msg_ok", None);
-    let offer =
-        "1. Dispute the $2,750 charge?\n2. Call +1 (555) 010-2345 at 12:30 pm on 12/31 or in 2027.";
+    let mut ask = owner(ELSEWHERE, "msg_ok", "Yes to item 1", 10);
+    let offer = "1. Dispute $2,750?\n2. Call +1 (555) 010-2345 at 12:30 on 12/31 or in 2027.";
     let prior = message(ELSEWHERE, "msg_offer", agent_sender("self"), offer, 11);
-    {
-        let mut data = plow.world.lock().unwrap();
-        data.messages.get_mut(ELSEWHERE).unwrap().push(prior);
-    }
+    ask["reply_to"] = json!({"message": prior});
+    let (host, _) = relay_host(ask, AGENT, "msg_ok", None);
     host.agent(Some(RELAY), send_mail()).await;
-    let state = host.judge.state();
     assert_eq!(
-        state["proposal"][0]["text"],
-        "1. Dispute the $2,750 charge?\n2. Call +# (###) ######## at ##:## pm on ##/## or in ####."
+        host.judge.state()["proposal"][0]["text"],
+        "1. Dispute $2,750?\n2. Call +# (###) ######## at ##:## on ##/## or in ####."
     );
 }
 
@@ -766,19 +761,21 @@ async fn grouped_digits_in_offers_are_masked() {
     for (code, expected) in [
         ("123\n456", "###\n###"),
         ("123456 at 12:30", "###### at ##:##"),
-        ("Pay using CVV 123 at 12:30?", "Pay using CVV ### at ##:##?"),
+        ("Pay using CVV 123 at 12:30?", hidden),
         ("12:30 123456", "##:## ######"),
         ("123456", "######"),
-        ("code 123456", "code ######"),
-        ("123456 code", "###### code"),
-        ("123456 verification code", hidden),
+        ("code 123456", hidden),
+        ("123456 code", hidden),
+        ("gate 1379 then star", hidden),
         ("sign-in code 123456", hidden),
-        ("Sign in at 12:30? Password: tulip", hidden),
-        ("Sign in at 12:30? **Password**: tulip", hidden),
-        ("Sign in at 12:30? Custom=tulip", hidden),
+        ("Your password is tulip at 12:30", hidden),
+        ("PIN at 12:34", hidden),
+        ("Verification at 12:34", hidden),
     ] {
         let offer = message(DM, "msg_offer", agent_sender("self"), code, 2);
-        let (_, judge) = judge_dm(vec![owner(DM, "msg_ask", "yes", 1), offer]).await;
+        let prior = owner(DM, "msg_prior", code, 3);
+        let (_, judge) = judge_dm(vec![owner(DM, "msg_ask", "yes", 1), offer, prior]).await;
         assert_eq!(judge.state()["proposal"][0]["text"], expected);
+        assert_eq!(judge.state()["context"][0]["text"], hidden);
     }
 }

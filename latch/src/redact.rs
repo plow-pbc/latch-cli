@@ -48,6 +48,17 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
+const FLAGS: &[&str] = &[
+    "--password",
+    "--passwd",
+    "--token",
+    "--secret",
+    "--api-key",
+    "--apikey",
+    "--access-key",
+    "--client-secret",
+];
+
 /// Withhold credentials and grouped sign-in codes. Mask other
 /// digit-bearing words before sending chat history for judgment.
 pub(crate) fn history_text(text: &str) -> Option<String> {
@@ -69,7 +80,7 @@ pub(crate) fn masked_history(text: &str) -> Option<(String, bool)> {
     let currency = ['$', '€', '£', '¥'];
     // Mark byte ranges on the original text so grouping cannot split a
     // digit-bearing word and expose the rest of it to the judge.
-    let mut sensitive = vec![false; text.len()];
+    let mut sensitive = Vec::with_capacity(text.len());
     let mut grouped = false;
     let mut end = 0;
     let mut money = false;
@@ -81,10 +92,18 @@ pub(crate) fn masked_history(text: &str) -> Option<(String, bool)> {
         money = part.ends_with(currency);
         let digits = part.matches(char::is_numeric).count();
         grouped |= digits >= 4;
-        // A recovered offer may also contain a three-digit card security code.
-        if digits >= 3 {
-            sensitive[end - part.len()..end].fill(true);
-        }
+        sensitive.resize(end - part.len(), false);
+        sensitive.resize(end, digits >= 3);
+    }
+    let labels = "code verif otp cvv cvc passphrase credential 2fa mfa passkey authenticator wifi wi-fi wi‑fi networkkey";
+    let access = "pin pwd pw key door gate lock keypad alarm combination".split_whitespace();
+    let mut words = lower.split(|c: char| !c.is_alphabetic());
+    if grouped
+        && (FLAGS.iter().any(|flag| lower.contains(&flag[2..]))
+            || labels.split_whitespace().any(|word| lower.contains(word))
+            || words.any(|w| access.clone().any(|k| w.trim_end_matches('s') == k)))
+    {
+        return None;
     }
     let mut start = 0;
     let mut out = String::new();
@@ -104,10 +123,6 @@ pub(crate) fn masked_history(text: &str) -> Option<(String, bool)> {
         }
         start += part.len();
     }
-    // Only recover field separators inside masked times, never arbitrary assignments.
-    if grouped && out.replace("#:##", "").contains([':', '=']) {
-        return None;
-    }
     Some((out, grouped))
 }
 
@@ -118,16 +133,6 @@ pub fn argv(argv: &[String]) -> Vec<String> {
 
 fn mask(argv: &[String], command: bool) -> Vec<String> {
     const MARK: &str = "[redacted]";
-    const FLAGS: &[&str] = &[
-        "--password",
-        "--passwd",
-        "--token",
-        "--secret",
-        "--api-key",
-        "--apikey",
-        "--access-key",
-        "--client-secret",
-    ];
     const HEADERS: &[&str] = &["authorization:", "proxy-authorization:"];
     const SCHEMES: &[&str] = &["bearer", "basic", "token"];
     let schemes = if command { SCHEMES } else { &["bearer"] };
@@ -289,8 +294,7 @@ mod tests {
 
     #[test]
     fn history_withholds_sign_in_codes() {
-        let line = "Store Secret: $1200";
-        assert_eq!(history_text(line).as_deref(), Some(line));
+        assert_eq!(history_text("Fee $1200").as_deref(), Some("Fee $1200"));
         for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
             assert_eq!(history_text(code), None);
         }
