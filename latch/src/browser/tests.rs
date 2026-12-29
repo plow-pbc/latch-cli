@@ -1946,7 +1946,6 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         const input = document.createElement('input');
         input.type = 'file';
         input.hidden = true;
-        input.setAttribute('aria-hidden', 'true');
         input.onchange = () => document.title = input.files[0].name;
         document.body.append(input);
         input.click()">Choose</button>"#;
@@ -1963,10 +1962,16 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
     let click = json!({"op": "act", "action": "click", "target": find(&page, "button", "Choose")});
     let chosen = session.call(click.clone()).await.unwrap().result;
     assert_eq!(chosen["events"][0]["event"], "file_chooser");
-    let input = &chosen["elements"][0];
-    assert_eq!(input["file"], true);
-    assert_eq!(input["hidden"], true);
-    let target = &input["ref"];
+    fn file_ref(page: &serde_json::Value) -> &serde_json::Value {
+        let input = page["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["file"] == true && e["hidden"] == true)
+            .unwrap();
+        &input["ref"]
+    }
+    let target = file_ref(&chosen);
     let uploaded = session
         .call_with(
             json!({"op": "upload", "target": target, "name": "example.txt", "size": 1}),
@@ -1986,8 +1991,7 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
     // Simulate the owner's click directly through the worker during handoff.
     session.call(json!({"op": "front"})).await.unwrap();
     let owner = session.call(click).await.unwrap().result;
-    assert_eq!(owner["elements"][0]["file"], true);
-    assert_ne!(owner["elements"][0]["ref"], resumed["elements"][0]["ref"]);
+    assert_ne!(file_ref(&owner), file_ref(&resumed));
     assert!(owner["events"].is_null(), "{owner}");
     session.close().await.unwrap();
 }

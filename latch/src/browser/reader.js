@@ -208,11 +208,10 @@
       if (!scoped || !scoped.isConnected) return { stale: true };
       root = scoped;
     }
-    // Upload needs no click. Keep a file input even behind a styled label
-    // and ahead of the snapshot limit when a page appends it at the end.
+    // A file input is often hidden behind a styled label; it is listed
+    // anyway, since `upload` needs no click on it.
     const all = [...root.querySelectorAll(INTERACTIVE)]
-      .filter((el) => fileInput(el) ? !el.closest('[inert]') : visible(el))
-      .sort((a, b) => fileInput(b) - fileInput(a));
+      .filter((el) => (rendered(el) || fileInput(el)) && !unread(el));
     if (root !== document && root.matches && root.matches(INTERACTIVE)) all.unshift(root);
     const kept = all.slice(0, limit);
     snaps.set(snap, kept);

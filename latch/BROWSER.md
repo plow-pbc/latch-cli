@@ -399,9 +399,9 @@ An engine without a command's optional feature (`eval`, `upload`,
 before anything is dispatched.
 
 In Camoufox and Chrome, a click that opens a file chooser reports a
-`file_chooser` event. Use the file input's ref (marked `"file": true` in
-`elements`, even when hidden) with `upload`. During a handoff, the owner
-gets the native file picker instead.
+`file_chooser` event. Use the ref marked `"file": true` in `elements` with
+`upload`, even if the input is hidden. If the answer omitted it, check
+`observe --all`. During a handoff, the owner gets the native picker.
 
 The host audits each call: command, session, engine, tab, origin
 (never the path or query), snapshot, target ref and role, the outcome,
