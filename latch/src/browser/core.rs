@@ -2135,7 +2135,7 @@ mod tests {
                 return Err(Failure::new(code::stale_snapshot, "replaced".into()));
             }
             Ok(
-                json!({"origin": "https://shop.example", "url": "https://shop.example/", "elements": [], "text": "a page"}),
+                json!({"origin": "https://shop.example", "url": "https://shop.example/", "elements": [], "text": "a page\nPassword greenleaf-made, card 4111 2222 3333", "truncated": true}),
             )
         }
         fn settle(&mut self) -> Result<Vec<Event>, Failure> {
@@ -2268,6 +2268,8 @@ mod tests {
             .result;
         assert_eq!(observed["truncated"], true);
         assert_eq!(observed["frames"].as_array().unwrap().len(), MAX_FRAMES);
+        // A line the page's text was cut in may hold part of a filled value.
+        assert_eq!(core.first_lines(9).unwrap(), ["a page"]);
     }
 
     #[test]

@@ -269,15 +269,18 @@ impl<D: Driver> Core<D> {
         Ok(Value::Object(result))
     }
 
-    /// The page's first `count` lines.
+    /// The page's first `count` lines, each whole.
     pub(super) fn first_lines(&mut self, count: usize) -> Result<Vec<String>, Failure> {
         let main = self.main_frame()?;
         let text = self
             .driver
             .run(&main, &format!("__latch.text({TEXT_CHARS})"))?;
-        Ok(text["text"]
-            .as_str()
-            .unwrap_or_default()
+        let mut read = text["text"].as_str().unwrap_or_default();
+        if text["truncated"] == true {
+            // The cut may be inside a filled value, which would not be masked.
+            read = read.rsplit_once('\n').map_or("", |(whole, _)| whole);
+        }
+        Ok(read
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())

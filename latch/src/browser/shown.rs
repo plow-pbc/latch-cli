@@ -165,10 +165,10 @@ pub fn mask_filled(value: &mut Value, filled: &[Filled]) {
 /// or a secret of digits, wherever its digits are (whole, or in groups set
 /// apart by single spaces or dashes, as a site prints one), a card's as
 /// `•••• 4242`, a secret's as `••••`. The digits around it stay.
-pub fn masked(text: &str, filled: &[Filled]) -> String {
+pub fn masked(text: &str, raw: &[Filled]) -> String {
     // Each secret as it was filled, and as a quoted label escapes it.
-    let mut filled = filled.to_vec();
-    for value in filled.clone() {
+    let mut filled = raw.to_vec();
+    for value in raw {
         if let Filled::Secret(secret) = value {
             let quoted = json!(secret).to_string();
             filled.push(Filled::Secret(quoted[1..quoted.len() - 1].into()));
