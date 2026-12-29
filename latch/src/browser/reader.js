@@ -926,17 +926,21 @@
       rewritten = false;
     };
     const root = document.body || document.documentElement;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
     for (let node = walker.nextNode(); node && lines.length < max; node = walker.nextNode()) {
+      if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.tagName === 'BR' && rendered(node)) push();
+        continue;
+      }
       const parent = node.parentElement;
-      if (!parent || SKIP_TEXT.has(parent.tagName) || !node.textContent.trim() || !rendered(parent)) continue;
+      if (!parent || SKIP_TEXT.has(parent.tagName) || !rendered(parent)) continue;
       const range = document.createRange();
       range.selectNodeContents(node);
       const rect = range.getBoundingClientRect();
       if ((rect.width === 0 && rect.height === 0) || rect.bottom < 0 || rect.top > innerHeight) continue;
       const at = blockOf(parent);
       if (at !== block) { push(); block = at; }
-      line += ' ' + node.textContent;
+      line += node.textContent;
       if (step != null && !other && written.size && [...written].some((el) => el.contains(node))) rewritten = true;
     }
     push();
@@ -960,6 +964,7 @@
     const form = el.form || el.closest('form');
     if (form) item.form = [...document.forms].indexOf(form);
     if (covered(el)) item.covered = true;
+    if (el.localName === 'textarea' || el.isContentEditable) item.multiline = true;
     return item;
   };
 
@@ -968,27 +973,12 @@
     max: Math.max(0, Math.round(document.documentElement.scrollHeight - innerHeight)),
   });
 
-  // Whether this frame shows a password field: a two-page login's second page.
-  const passwordShown = () => [...document.querySelectorAll('input[type=password]')].some(rendered);
-
-  // What an instruction step stops at, or offers to sign in on: a CAPTCHA's
-  // frame with a size, as the middle of its viewport (whether the pages
-  // around it let it show is the caller's to check: a payment form loads
-  // invisible ones that never show a challenge), and a password field.
-  const CAPTCHA = /\/recaptcha\/|hcaptcha\.com|challenges\.cloudflare\.com/;
-  const wall = () => ({
-    password: passwordShown(),
-    captcha: CAPTCHA.test(location.href) && innerWidth > 0 && innerHeight > 0
-      ? { x: innerWidth / 2, y: innerHeight / 2 } : null,
-  });
-
   globalThis.__latch = {
     fields,
     screenView,
     viewOf,
     scroll,
     review,
-    wall,
     read,
     locate,
     elementAt: (snap, index) => element(snap, index),

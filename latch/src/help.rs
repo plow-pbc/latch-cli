@@ -745,7 +745,7 @@ const ENTRIES: &[Entry] = &[
         connector: None,
         examples: &[
             ex(
-                "Ask the owner to solve a CAPTCHA",
+                "Ask the owner to solve a CAPTCHA you can't get past",
                 &["browser", "--host", "mac", "handoff", "--reason", "captcha"],
             ),
             ex(

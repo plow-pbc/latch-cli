@@ -25,6 +25,8 @@ const PAGE_LINES: usize = 40;
 const VIEW_LINES: usize = 100;
 /// The most field lines a frame gives a judgement, and a decision gets.
 const FIELD_LINES: usize = 40;
+/// The most lines a frame embedded in the page gives a decision.
+const FRAME_LINES: usize = 8;
 /// The longest page line a decision gets.
 const LINE_CHARS: usize = 160;
 /// How often a wait looks again.
@@ -290,18 +292,7 @@ impl<D: Driver> Core<D> {
     pub(super) fn lines(&mut self, audit: &mut Map<String, Value>) -> Result<Value, Failure> {
         self.no_dialog()?;
         let page = self.page(audit)?;
-        let main = self.main_frame()?;
-        let text = self
-            .driver
-            .run(&main, &format!("__latch.text({TEXT_CHARS})"))?;
-        let lines: Vec<&str> = text["text"]
-            .as_str()
-            .unwrap_or_default()
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .take(MAX_LINES)
-            .collect();
+        let lines = self.first_lines(MAX_LINES)?;
         let fields = self.field_lines()?;
         let (origin, path) = super::origin_and_path(page["url"].as_str().unwrap_or_default());
         Ok(json!({
@@ -319,13 +310,7 @@ impl<D: Driver> Core<D> {
                 .driver
                 .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
             {
-                fields.extend(
-                    listed
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|line| line.as_str().map(str::to_string)),
-                );
+                fields.extend(strings(&listed));
             }
         }
         Ok(fields)
@@ -335,8 +320,8 @@ impl<D: Driver> Core<D> {
     /// of latch's own: its elements, each with the kind of input it takes,
     /// a dropdown's options, its form and whether something covers it; the
     /// lines on screen (with `step`, whether each was written since that
-    /// step began: `fresh`), then the page's other lines; its fields as lines;
-    /// the scroll position; a CAPTCHA or password field on it; every
+    /// step began: `fresh`) and those of the frames it shows, then the page's
+    /// other lines; its fields as lines; the scroll position; every
     /// element as a fill sees it (`controls`, for the page's offers and
     /// latch's suggestions); and `state`,
     /// which changes whenever the document, a field, the lines on screen or
@@ -349,7 +334,6 @@ impl<D: Driver> Core<D> {
     ) -> Result<Value, Failure> {
         self.no_dialog()?;
         let mut result = self.page(audit)?;
-        let wall = self.wall()?;
         let reading = self.read(None)?;
         let refs: Vec<(Frame, usize)> = self
             .snapshot(&reading.snapshot)?
@@ -357,15 +341,20 @@ impl<D: Driver> Core<D> {
             .iter()
             .map(|r| (r.frame.clone(), r.index))
             .collect();
+        let main = self.main_frame()?;
+        let (frame_lines, away) = self.embedded()?;
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
-                let found = self
+                let mut found = self
                     .driver
                     .run(frame, &format!("__latch.viewOf({:?})", reading.snapshot))
                     .ok()
                     .and_then(|found| found.as_array().cloned())
                     .unwrap_or_default();
+                if away.contains(&frame.id) {
+                    found.iter_mut().for_each(|e| e["hidden"] = json!(true));
+                }
                 extras.insert(frame.id.clone(), found);
             }
         }
@@ -378,12 +367,13 @@ impl<D: Driver> Core<D> {
                 element[key] = value.clone();
             }
         }
-        let main = self.main_frame()?;
         let screen = self.driver.run(
             &main,
             &format!("__latch.screenView({PAGE_LINES}, {}, {begin})", json!(step)),
         )?;
-        let on_screen = strings(&screen["lines"]);
+        let mut on_screen = strings(&screen["lines"]);
+        on_screen.extend(frame_lines);
+        on_screen.truncate(VIEW_LINES);
         let mut seen: HashSet<String> = on_screen.iter().cloned().collect();
         let mut lines = Vec::new();
         for line in self.first_lines(usize::MAX)? {
@@ -413,34 +403,49 @@ impl<D: Driver> Core<D> {
         result.insert("lines".into(), json!(lines));
         result.insert("fields".into(), json!(fields));
         result.insert("scroll".into(), scroll);
-        result.insert("wall".into(), json!(wall));
         let controls = self.inventory(&reading.snapshot)?;
         result.insert("controls".into(), controls["controls"].clone());
         result.insert("state".into(), json!(state));
         Ok(Value::Object(result))
     }
 
-    /// A CAPTCHA's frame shown on the page now, or else a password field:
-    /// what an instruction step stops at, or may sign in on. A CAPTCHA's
-    /// frame shows where the middle of its viewport is on screen and the
-    /// pages around it draw nothing over it there.
-    fn wall(&mut self) -> Result<Option<&'static str>, Failure> {
-        let mut login = false;
-        for frame in self.driver.frames()? {
-            let Ok(found) = self.driver.run(&frame, "__latch.wall()") else {
+    /// The page's embedded frames: the title and lines on screen of each that
+    /// shows (the middle of its viewport is on screen, and the pages around
+    /// it draw nothing over it), and the ids of those no scroll brings up,
+    /// with no size or ending above or left of where the page starts (also
+    /// one that a container's or a right-to-left page's scroll would bring
+    /// up). A page's invisible CAPTCHAs are such, and their controls read the
+    /// same as those of the one that shows.
+    fn embedded(&mut self) -> Result<(Vec<String>, HashSet<String>), Failure> {
+        // Camoufox gives a frame the window's `innerWidth`.
+        let read = format!(
+            "[visualViewport.width, visualViewport.height, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
+        );
+        let main = self.main_frame()?;
+        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
+        let (mut lines, mut away) = (Vec::new(), HashSet::new());
+        for frame in self.driver.frames()?.iter().skip(1) {
+            let (Ok(found), Ok((x, y))) = (
+                self.driver.run(frame, &read),
+                self.driver.frame_offset(frame),
+            ) else {
+                away.insert(frame.id.clone());
                 continue;
             };
-            if let (Some(x), Some(y)) = (
-                found["captcha"]["x"].as_f64(),
-                found["captcha"]["y"].as_f64(),
-            ) && let Ok((dx, dy)) = self.driver.frame_offset(&frame)
-                && let Ok(true) = self.driver.reaches(&frame, x + dx, y + dy)
+            let number = |of: &Value, axis: usize| of[axis].as_f64().unwrap_or(0.0);
+            let (wide, high) = (number(&found, 0), number(&found, 1));
+            if wide <= 0.0
+                || high <= 0.0
+                || x + wide + number(&scrolled, 0) <= 0.0
+                || y + high + number(&scrolled, 1) <= 0.0
             {
-                return Ok(Some("captcha"));
+                away.insert(frame.id.clone());
+            } else if let Ok(true) = self.driver.reaches(frame, x + wide / 2.0, y + high / 2.0) {
+                lines.extend(strings(&found[2]).iter().map(|line| clip(line, LINE_CHARS)));
             }
-            login |= found["password"] == true;
         }
-        Ok(login.then_some("login"))
+        lines.retain(|line| !line.is_empty());
+        Ok((lines, away))
     }
 
     pub(super) fn wait(

@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::Mutex;
 
 use super::core::{self, Call};
+use super::shown::Filled;
 use super::terminal_browser::{self, Tab};
 use crate::failure::{Failure, code};
 use crate::wire::Response;
@@ -48,6 +50,9 @@ pub struct Runtime {
     /// How many fill pauses have begun: a decision made before one began
     /// is not acted on.
     pub pauses: AtomicU32,
+    /// The card numbers and secrets filled in this session: what the
+    /// gatekeeper and the decision model are shown masked.
+    pub masks: Arc<std::sync::Mutex<Vec<Filled>>>,
     /// How long a call (its line, upload, answer and bytes) may take.
     within: fn(&Value) -> Duration,
     /// How long the session may go without a call before its worker ends it.
@@ -212,6 +217,7 @@ impl Runtime {
             ready,
             filling: AtomicBool::new(false),
             pauses: AtomicU32::new(0),
+            masks: Arc::default(),
             within,
             idle,
             tab: tab.take(),

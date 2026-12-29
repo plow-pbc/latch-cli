@@ -373,7 +373,6 @@ async fn the_view_shows_what_a_decision_needs() {
         product["fields"]
     );
     assert_eq!(product["scroll"]["y"], 0);
-    assert!(product["wall"].is_null());
     // The view is latch's own: a ref without a snapshot is still read in
     // the page the agent was shown.
     let pinned = call(json!({"op": "pin", "target": "e1"})).await;

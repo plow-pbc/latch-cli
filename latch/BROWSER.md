@@ -561,7 +561,8 @@ latest); each is pinned to its snapshot before anything runs.
 **Instruction steps.** Any other step is a goal in words, such as
 `add the Greek Salad to the cart -> text: Added`; its quoted texts, and
 the plan's facts (`--fact NAME=TEXT`) it names as `{NAME}` outside quotes,
-are the only texts it may type (a `{NAME}` the plan has no fact for is
+are the only texts it may type, a line break in one going into a field of
+one line as a space (a `{NAME}` the plan has no fact for is
 refused before anything runs), and a quoted URL is the only place it may
 `navigate` to. `--item vN` names a
 vault item the plan may fill from, by its id (`latch vault list`): the model may then choose one of
@@ -579,12 +580,11 @@ the one already chosen marked. A typed check decides completion
 line (`model_assessed`). Before its first action a step whose result is
 already a field's value, the address or the title ends `already_held`;
 page text alone, such as a message an earlier step left, never counts. A
-pass stops, in this order, at a CAPTCHA shown on screen (`needs_owner`; a
-hidden one, such as a payment form's invisible check, is not a stop), a code stage
-or a passkey stage (`needs_fields`, before the model is asked; a code
-stage's stop points to SKILL.md's "Signing in" for the code; a passkey
-stage goes on when a named item that fits holds a password, so the model
-can take the page's password path, and otherwise says to use a password
+pass stops, in this order, at a code stage or a passkey stage
+(`needs_fields`, before the model is asked; a code stage's stop points to
+SKILL.md's "Signing in" for the code; a passkey stage goes on when a named
+item that fits holds a password, so the model can take the page's
+password path, and otherwise says to use a password
 or code the page offers, else stop and tell the owner: latch's browsers
 offer no passkey, to the agent or to the owner in a handoff), `blocked`,
 `unconfirmed`, `stuck` or `already_true`, a budget (8 actions a step, 30 a
@@ -724,7 +724,9 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values; never cookies, vault values, seeds or screenshots. The host holds
+values. Calls omit cookies, direct vault reads, seeds and screenshots.
+For values a page repeats, see the [session masking limits](VAULT.md).
+The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
 its own Plow login, and Plow asks its decision model on OpenRouter,
 with zero data retention, and bills the call to the host's Plow account, as
@@ -757,11 +759,12 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
   screen) only where you are not signed in already, and open tabs in the
   session you have rather than another.
 - **A hard block is not a challenge.** A challenge has something to click
-  or type (a CAPTCHA, "confirm you are human", a code prompt); a hard
+  or type (a CAPTCHA, "confirm you are human", a code prompt): do it like
+  any other control, and `handoff` one you can't get past. A hard
   block ("You have been blocked", "Access denied", a check that never
   finishes) has nothing. A block alone doesn't imply an account task. Follow
   [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
-  Never forward a challenge URL, retry a policy denial, bypass a CAPTCHA or repeat a submission.
+  Never forward a challenge URL, retry a policy denial or repeat a submission.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
@@ -798,7 +801,7 @@ started with `--headless-browsers`) answers `handoff` with `needs_owner`
 and `"reason": "no_screen"` at once, and its message says what to do
 instead: for a code, ask the owner for it and type it; for anything else,
 stop and tell the owner what the page needs. The stops that name the owner
-as the way on (a CAPTCHA, a code stage, a fill the page would
+as the way on (a code stage, a fill the page would
 not keep) say the same on such a host, never to hand off. On Linux, each headed session
 runtime's worker starts a private Xvfb display (`-displayfd`)
 for its engine, up for as long as the runtime. It listens on its socket

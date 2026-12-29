@@ -2,10 +2,9 @@
 //! reads the page (`view`), asks the decision model once (`Model::decide`)
 //! and then applies the stop conditions in this order:
 //!
-//! 1. a CAPTCHA page: `needs_owner`; a code stage, or a passkey stage
-//!    unless an item the plan names fits and holds a password:
-//!    `needs_fields` (latch can't tell a texted code from an
-//!    authenticator code, and its browsers offer no passkeys);
+//! 1. a code stage, or a passkey stage unless an item the plan names fits
+//!    and holds a password: `needs_fields` (latch can't tell a texted code
+//!    from an authenticator code, and its browsers offer no passkeys);
 //! 2. completion: a typed check that holds (`checked`, or `already_held`
 //!    before the first action; once the step has acted and is about to
 //!    stop, the check gets up to 10 s, and where the model judged the step
@@ -273,18 +272,6 @@ impl Run<'_> {
                 unchanged = if was == state { unchanged + 1 } else { 0 };
             }
 
-            // 1. A CAPTCHA.
-            if view["wall"] == "captcha" {
-                let mut failure = stopped(
-                    code::needs_owner,
-                    format!(
-                        "step {n} reached a CAPTCHA; {}",
-                        handoff::to_owner(self.browsers.screen(), "captcha")
-                    ),
-                );
-                failure.details = json!({"reason": "captcha"});
-                return Err(failure);
-            }
             // 1. A code or passkey stage: the agent chooses between a fill
             // of `otp` and a handoff. A passkey-first page goes on when a
             // named item can take its password path.
@@ -679,16 +666,14 @@ impl Run<'_> {
                 ),
                 ("type", Some(t)) => {
                     let text = t.text.clone().unwrap_or_default();
-                    (
-                        Literal {
-                            op: Op::Type,
-                            text: Some(text.clone()),
-                            snapshot: snapshot.clone(),
-                            ..Literal::click(&t.at)
-                        },
-                        format!("typed {text:?} into {}", t.label),
-                        format!("type|{}|{text}", identity(view, &t.at)),
-                    )
+                    let literal = Literal {
+                        op: Op::Type,
+                        text: Some(text.clone()),
+                        snapshot: snapshot.clone(),
+                        ..Literal::click(&t.at)
+                    };
+                    let key = format!("type|{}|{text}", identity(view, &t.at));
+                    (literal, format!("typed {text:?} into {}", t.label), key)
                 }
                 ("select", Some(t)) => {
                     let option = t.text.clone().unwrap_or_default();
@@ -813,14 +798,13 @@ impl Run<'_> {
 
             // 11. The action, judged for risk where it clicks or presses Enter.
             self.choice = Some(choice_record(&decision, pick.as_ref()));
-            let sent = match op.as_str() {
-                "click" => self.risky(n, &literal, false).await,
-                "press_enter" => self.risky(n, &literal, true).await,
-                "navigate" => {
-                    let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
-                    self.navigate(n, &url).await
-                }
-                _ => self.dispatch(n, &literal, None, None, None).await,
+            let sent = if op == "navigate" {
+                let url = chosen.map(|t| t.at.clone()).unwrap_or_default();
+                self.navigate(n, &url).await
+            } else {
+                self.literal(n, &literal, None, Some(&goal))
+                    .await
+                    .map(|_| ())
             };
             self.choice = None;
             *acted += 1;
@@ -917,13 +901,19 @@ impl Run<'_> {
                 Some("file") => {}
                 Some("text") if e["secret"] != true && e["filled"] != true => {
                     for (k, (name, text)) in values.iter().enumerate() {
+                        // A line break would press Enter in a field of one
+                        // line, which is an operation of its own.
+                        let text = match e["multiline"] == true {
+                            true => text.clone(),
+                            false => text.lines().collect::<Vec<_>>().join(" "),
+                        };
                         types.push(Target {
                             offer: Offer {
                                 id: format!("{at}#{k}"),
                                 text: format!("{label}  ←  {text:?} ({name})"),
                             },
                             at: at.clone(),
-                            text: Some(text.clone()),
+                            text: Some(text),
                             label: label.clone(),
                             role: e["role"].clone(),
                             name: e["name"].clone(),
