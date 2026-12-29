@@ -1527,6 +1527,19 @@ cat "{state}/app-update/download.part" "{state}/app-update/download.headers" > "
         self.assertEqual(seen.read_text(), "halfcontent-length: 4\n")
         self.assertEqual(list((state / "app-update").iterdir()), [])
 
+    def test_a_download_succeeds_when_its_progress_cannot_be_written(self):
+        state = self.root / "state"
+        (state / "app-update/download.headers").mkdir(parents=True)
+        # As curl does when it cannot write the headers it was asked for.
+        tool(self.tools, "curl", """while [ $# -gt 0 ]; do case "$1" in -D) headers=$2; shift 2;; *) shift;; esac; done
+true > "$headers" || exit 23
+""")
+        result = subprocess.run(
+            ["sh", "-c", '. "$1"; download "$2" https://example.invalid/a "$3"', "sh",
+             str(ROOT / "latch/install-packages.sh"), str(state), str(self.root / "file")],
+            env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_linux_x86_64_chrome_installs_its_pinned_build(self):
         setup, _, fetched = self.chrome_fixture(self.tools, "x86_64", "linux_x64", "chrome-linux64")
         tool(self.tools, "Xvfb", "exit 0\n")

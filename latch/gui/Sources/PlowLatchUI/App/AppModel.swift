@@ -739,6 +739,10 @@ final class AppModel {
         guard let tag = status?.unfinishedInstall?.tag, !installingUpdate else { return }
         installingUpdate = true
         defer { installingUpdate = false }
+        // A run killed mid-download leaves these, which would show as this one's.
+        for name in ["download.part", "download.headers"] {
+            try? FileManager.default.removeItem(at: URL(filePath: client.stateDir).appending(path: "app-update/\(name)"))
+        }
         let watching = Task {
             while !Task.isCancelled {
                 setup?.download = Download.current(in: client.stateDir)

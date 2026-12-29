@@ -28,6 +28,9 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
     var calls: [String] { counted.withLock { $0 } }
     private let finished = Mutex(false)
     var installs: Result<UpdateResult, LatchError> = .success(UpdateResult(updated: true))
+    var stateDir = "/s"
+    /// What there was to show as `update` began, before it downloads.
+    private(set) var shownAtUpdate: Download?
 
     var statusError: LatchError?
     func localStatus() async throws -> LocalStatus {
@@ -36,6 +39,7 @@ final class FinishingClient: LatchClient, @unchecked Sendable {
     }
     func update(tag: String?) async throws -> UpdateResult {
         counted.withLock { $0.append("update \(tag ?? "")") }
+        shownAtUpdate = Download.current(in: stateDir)
         let result = try installs.get()
         finished.withLock { $0 = true }
         return result
@@ -141,6 +145,23 @@ struct UpdateTests {
         client.statusError = nil
         await app.setUp()
         #expect(app.setup == nil && client.calls == ["update v0.1.0-1342", "kitchen", "plow", "tmux", "claude"])
+    }
+
+    /// A run killed mid-download leaves its files behind; they aren't shown
+    /// as the next one's.
+    @Test func aDownloadLeftBehindIsNotShown() async throws {
+        let state = ContractTests.latchDir.appending(path: "../.dev/tests/left-\(UUID().uuidString.prefix(8))").standardized
+        let folder = state.appending(path: "app-update")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: state) }
+        try "content-length: 2000000\n".write(to: folder.appending(path: "download.headers"), atomically: true, encoding: .utf8)
+        try Data(count: 10).write(to: folder.appending(path: "download.part"))
+        #expect(Download.current(in: state.path) != nil)
+        let client = FinishingClient()
+        client.stateDir = state.path
+        let app = AppModel(client: client, store: ProgressStore(memory: .init(), stateDir: state.path), preferences: nil)
+        await app.setUp()
+        #expect(client.calls.first == "update v0.1.0-1342" && client.shownAtUpdate == nil)
     }
 
     /// The line changes with each phase and names no internal tool.

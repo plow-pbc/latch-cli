@@ -13,6 +13,7 @@ download() {
     rm -f "$shown/download.part" "$shown/download.headers"
     ln -s "$3" "$shown/download.part" 2>/dev/null || :
     headers="$shown/download.headers"
+    true 2>/dev/null >"$headers" || headers=/dev/null
   else
     headers=/dev/null
   fi
