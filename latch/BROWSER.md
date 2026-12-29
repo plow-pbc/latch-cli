@@ -490,7 +490,8 @@ each before anything of it reaches the page:
   field is bound only as hidden, so its value may change.
 
 With each, the judge sees the page's address, without its title, query or
-fragment (for Safari's start, only the origin), and the agent's task: the
+fragment, and the agent's task (for Safari's start and each new origin,
+only the origin and the `open --task` label). The task is the
 plan's next goal (for a `--confirm`, the last one reached), else the last
 goal reached in the session, else the `open --task` label. They can explain a step, never permit it.
 
