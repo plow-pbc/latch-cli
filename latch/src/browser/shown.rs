@@ -179,7 +179,8 @@ pub fn masked(text: &str, raw: &[Filled]) -> String {
     filled.sort_by_key(|value| match value {
         Filled::Card(text) | Filled::Secret(text) => std::cmp::Reverse(text.len()),
     });
-    filled.iter().fold(text.to_string(), |text, value| {
+    // An address writes a space as `%20`.
+    filled.iter().fold(text.replace("%20", " "), |text, value| {
         let text = without(text, value);
         text.split_inclusive('…')
             .map(|part| without_start(part, value))
@@ -191,12 +192,13 @@ pub fn masked(text: &str, raw: &[Filled]) -> String {
 /// dashes, put out of sight where the `…` that ends `part` cuts it short.
 fn without_start(part: &str, value: &Filled) -> String {
     let (Filled::Card(value) | Filled::Secret(value)) = value;
-    let bare = |text: &str| text.replace([' ', '-'], "");
+    let bare = |text: &str| text.replace([' ', '-', '–', '+'], "");
     let mut ends = part.char_indices().filter(|_| part.ends_with('…'));
     let cut = ends.find(|&(at, first)| {
         let rest = bare(&part[at..]);
         let start = rest.strip_suffix('…').filter(|start| start.len() > 3);
-        !matches!(first, ' ' | '-') && start.is_some_and(|start| bare(value).starts_with(start))
+        !matches!(first, ' ' | '-' | '–' | '+')
+            && start.is_some_and(|start| bare(value).starts_with(start))
     });
     cut.map_or(part.into(), |(at, _)| format!("{}••••…", &part[..at]))
 }
@@ -224,7 +226,7 @@ fn without(mut text: String, value: &Filled) -> String {
             if chars[end].is_ascii_digit() {
                 digits.push(chars[end]);
                 places.push(end);
-            } else if !matches!(chars[end], ' ' | '-')
+            } else if !matches!(chars[end], ' ' | '-' | '–' | '+')
                 || !chars.get(end + 1).is_some_and(char::is_ascii_digit)
             {
                 break;
@@ -256,7 +258,8 @@ mod tests {
         let cards = [Filled::Card("4242424242424242".into())];
         let mut answer = json!({
             "lines": ["Paid with 4242 4242 4242 4242.", "Card 4242-4242-4242-4242 or 4242424242424242",
-                      "Card 424242424242424… or 4242 4242 …", "Order 1234… or 424…"],
+                      "Card 424242424242424… or 4242 4242 …", "Order 1234… or 424…",
+                      "4242–4242–4242–4242", "?n=4242+4242+4242+4242", "?n=4242%204242%204242%204242"],
             "elements": [{"value": "4242424242424242 04/31"}],
             "order": "Order 1234567890123, total $10.00",
             "total": "Total $10.00\n\n4242 4242 4242 4242",
@@ -266,7 +269,8 @@ mod tests {
             answer,
             json!({
                 "lines": ["Paid with •••• 4242.", "Card •••• 4242 or •••• 4242",
-                          "Card ••••… or ••••…", "Order 1234… or 424…"],
+                          "Card ••••… or ••••…", "Order 1234… or 424…",
+                      "•••• 4242", "?n=•••• 4242", "?n=•••• 4242"],
                 "elements": [{"value": "•••• 4242 04/31"}],
                 "order": "Order 1234567890123, total $10.00",
                 "total": "Total $10.00\n\n•••• 4242",
