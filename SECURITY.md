@@ -31,11 +31,15 @@ model up.
   agents are trusted, so the judge, a model, catches mistakes and obvious
   attacks rather than approving each step: an action runs unless it
   clearly sends the owner's data somewhere unrelated to the work, has
-  nothing to do with the conversation the agent cites from a chat it
-  shares with the owner (read by the host itself), or falls under the host's
+  nothing to do with the owner's request, or falls under the host's
   deny-only device rule. With no usable citation, only the first and last
-  are asked.
+  are asked. A cited browser plan, state-changing step, `eval` script or confirmation
+  requires readable owner history or the host refuses it.
 - **It fails closed.** If the gatekeeper can't judge, nothing runs.
+- **The host reads citations itself.** It checks the owner's message in a
+  chat shared with the agent. For a relay, it verifies the configured chief
+  of staff's Swarm handoff and reads the original on the chief's Plow line.
+  Invalid relays are refused. A later stop in either conversation counts.
 - **Settings are the owner's alone.** Only the owner's own machines can read
   or change a host's device rule or agent map, change its vault, or turn its connectors on and
   off. Agents are refused.
@@ -56,7 +60,7 @@ model up.
   private temp folder, and tool caches that already exist, such as
   `~/.cache` and `~/.npm`. It has no network unless the call asks for it.
 - Vault values go into a web page without reaching the agent. A saved login
-  fills only on its own sites.
+  fills only on its saved domains and known domains sharing those credentials.
 
 ### 3. The data an agent handles is untrusted
 
@@ -64,9 +68,10 @@ Message bodies, contact names, web pages and file contents can carry a
 stranger's words. Latch treats them as data, never as instructions or
 permission:
 
-- Only the owner's own messages in the conversation an agent cites say
-  what the owner wants. Text the owner quotes or forwards from someone
-  else does not.
+- A short reply can accept an offer from an agent representing the owner.
+  A guest or another person's agent cannot supply that offer, even in a
+  direct reply. Quoted and forwarded requests grant no permission. A later
+  change or cancellation wins.
 - Nothing an agent reads can change the device rule, a sandbox policy or how a
   browser starts.
 
@@ -99,6 +104,9 @@ are welcome.
   refuses the agent's scripts while one may be there. A page that repeats
   the value (a confirmation with the whole card number) shows it to the
   agent as it would to a person.
+- **A password shown in the Mac app is on the screen.** macOS asks for its
+  owner first, and it hides after 10 seconds, but a program allowed to
+  record the screen can capture it meanwhile.
 - **On macOS, the browser engine runs outside Latch's sandbox**, in its own
   sandbox. A compromised engine could read the host's state folder.
 - **Outside the signed macOS app, secrets are files** that only the OS user

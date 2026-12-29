@@ -24,8 +24,12 @@ use crate::wire::Request;
 
 pub async fn run(state: &StateDir, args: BrowserArgs) -> Result<Value, Failure> {
     // An engine is installed on the host itself, by its owner.
-    if let BrowserCommand::Setup { engine } = &args.command {
-        return super::setup::run(state, *engine);
+    if let BrowserCommand::Setup {
+        engine,
+        agent_sign_ins,
+    } = &args.command
+    {
+        return super::setup::run(state, *engine, *agent_sign_ins);
     }
     // `handoff done` runs on the host, on its own state directory: no call.
     if let BrowserCommand::Handoff {
@@ -285,13 +289,22 @@ fn fill(request: &mut Value, command: BrowserCommand) -> Result<(), Failure> {
         }
     };
     let name = match command {
-        BrowserCommand::Open { engine, task, url } => {
+        BrowserCommand::Open {
+            engine,
+            needs,
+            task,
+            url,
+        } => {
             // A new session: it has no id yet.
             if let Some(request) = request.as_object_mut() {
                 request.remove("session");
             }
-            let engine = engine.map(|engine| engine.name());
-            set(request, "engine", json!(engine));
+            if needs.is_empty() {
+                set(request, "engine", json!(engine.map(|e| e.name())));
+            } else {
+                request["engine"] = json!("auto");
+                request["needs"] = json!(needs);
+            }
             set(request, "task", json!(task));
             set(request, "url", json!(url));
             "open"
@@ -496,7 +509,7 @@ fn with_request(mut failure: Failure, id: &Value) -> Failure {
     details.entry("request").or_insert_with(|| id.clone());
     if failure.exit == Exit::Unknown {
         failure.message = format!(
-            "{}: read `latch browser do --history {}` first, and never resend the request",
+            "{}: read `latch browser --session ID do --history {}` first, with the same session and host, and never resend the request",
             failure.message,
             id.as_str().unwrap_or_default()
         );
@@ -707,7 +720,7 @@ mod tests {
     }
 
     #[test]
-    fn only_act_says_its_plan_is_one_action() {
+    fn browser_requests_encode_needs_and_single_actions() {
         use crate::cli::{Cli, Command};
         use clap::Parser;
         let sent = |argv: &[&str]| {
@@ -719,6 +732,11 @@ mod tests {
             fill(&mut request, args.command).unwrap();
             request
         };
+        assert_eq!(sent(&["open"]), json!({"command":"open"}));
+        assert_eq!(
+            sent(&["open", "--needs", "sign-in,fill"]),
+            json!({"command":"open","engine":"auto","needs":["sign-in","fill"]})
+        );
         let act = sent(&["act", "click", "e1"]);
         assert_eq!((&act["command"], &act["act"]), (&json!("do"), &json!(true)));
         let one_step = sent(&["do", "click e1"]);
@@ -731,7 +749,10 @@ mod tests {
         use crate::cli::{Cli, Command};
         use clap::Parser;
         for argv in [
-            &["act", "click", "--at", "10,20"][..],
+            &["open", "--needs", ""][..],
+            &["open", "--needs", "unknown"],
+            &["open", "--needs", "fill", "--engine", "chrome"],
+            &["act", "click", "--at", "10,20"],
             &["act", "click", "e1", "--expect", "the order is placed"],
             &["act", "--steps", "steps.txt"],
             &["act", "--history", "r1"],

@@ -661,8 +661,8 @@ mod tests {
 
     #[test]
     fn checks_parse_by_component() {
-        assert!(Check::parse("origin: https://www.doordash.com").is_ok());
-        assert!(Check::parse("origin: https://www.doordash.com/cart").is_err());
+        assert!(Check::parse("origin: https://www.shop.example").is_ok());
+        assert!(Check::parse("origin: https://www.shop.example/cart").is_err());
         assert!(Check::parse("query: salad").is_err());
         assert!(Check::parse("download: started").is_err());
         assert_eq!(

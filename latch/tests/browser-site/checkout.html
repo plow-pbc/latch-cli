@@ -13,6 +13,7 @@
 </form>
 <script>
   const given = new URLSearchParams(location.search);
+  if (given.has('masked')) document.querySelector('[name=cc-number]').type = 'password';
   if (given.has('bare')) {
     document.querySelector('[name=cc-csc]').type = 'password';
     document.querySelector('form').insertAdjacentHTML('beforeend', '<input type="hidden" name="elements">');

@@ -227,10 +227,17 @@ pub fn refused(op: &str, code: &str, message: &str) -> Finished {
     )
 }
 
+/// For a vault record with `read`, which no request can put there.
+const PASSWORD_READ: &str = "You unlocked a password in Plow";
+
 /// The command a call ran, as people read it: `latch KIND COMMAND`, on one
 /// line. The board's detail shows it, and `latch audit` gives it as each
-/// record's `command`, from this one place.
+/// record's `command`, from this one place. A password the Mac app's
+/// window read ran no command, so it is said in words.
 pub fn command_line(kind: &str, command: &str) -> String {
+    if (kind, command) == ("app", PASSWORD_READ) {
+        return PASSWORD_READ.into();
+    }
     let line = format!(
         "latch {} {}",
         crate::term::one_line(kind),
@@ -342,6 +349,12 @@ fn command(op: &str, request: &Value, audit: &Value) -> Option<(String, String)>
             let command = command.as_str().unwrap_or_default();
             line.push(command.to_string());
             match command {
+                "setup" => {
+                    if let Some(on) = audit["agent_sign_ins"].as_bool() {
+                        let choice = if on { "on" } else { "off" };
+                        line.push(format!("--engine safari --agent-sign-ins {choice}"));
+                    }
+                }
                 "open" | "goto" => {
                     let url = pick("url");
                     let place = match url.as_str().and_then(|url| url::Url::parse(url).ok()) {
@@ -372,6 +385,7 @@ fn command(op: &str, request: &Value, audit: &Value) -> Option<(String, String)>
             }
             "browser"
         }
+        "vault" if audit["read"] == true => return Some(("app".into(), PASSWORD_READ.into())),
         "vault" | "rules" | "plugins" => {
             for key in ["command", "name"] {
                 if let Some(word) = pick(key).as_str() {
@@ -439,6 +453,7 @@ fn title(op: &str, request: &Value, audit: &Value) -> String {
         }
         "browser" => browser_title(request, audit),
         "vault_link" => format!("Phone link: {}", pick("op")),
+        "vault" if audit["read"] == true => PASSWORD_READ.into(),
         "vault" | "rules" | "plugins" => {
             let command = pick("command");
             let name = request["name"]
@@ -504,7 +519,14 @@ fn plan_steps(request: &Value, audit: &Value) -> Vec<Step> {
         .enumerate()
         .map(|(n, title)| Step {
             title,
-            outcome: outcomes.get(n).and_then(|outcome| step_outcome(outcome)),
+            outcome: outcomes.get(n).and_then(|outcome| {
+                if outcome["outcome"] == "stopped"
+                    && let Some(warning) = dispatch_warning(audit, outcome["step"].as_u64())
+                {
+                    return Some(Outcome::new(State::Stopped, Some(warning)));
+                }
+                step_outcome(outcome)
+            }),
         })
         .collect()
 }
@@ -579,6 +601,34 @@ fn done(op: &str, audit: &Value, steps: &[Step]) -> Outcome {
     }
 }
 
+/// A stopped step may have sent an action even though it never finished.
+fn dispatch_warning(audit: &Value, step: Option<u64>) -> Option<String> {
+    let mut warning = None;
+    let mut last = None;
+    for record in audit["step_records"].as_array()? {
+        if step.is_some() && record["step"].as_u64() != step {
+            continue;
+        }
+        last = record["dispatch"].as_str();
+        match last {
+            Some("unknown") => warning = Some("action outcome unknown"),
+            Some("sent") if warning.is_none() => warning = Some("action sent"),
+            _ => {}
+        }
+    }
+    let warning = warning?;
+    // A goal can fill a form and then pause before submitting it.
+    match audit["stop"]["code"].as_str() {
+        Some(code) if last == Some("refused") => {
+            Some(format!("{}, earlier {warning}", stop_words(code)))
+        }
+        Some(code) if STOPS.iter().any(|(stop, _)| *stop == code) => {
+            Some(format!("{}, {warning}", stop_words(code)))
+        }
+        _ => Some(warning.into()),
+    }
+}
+
 /// How a call that was not answered went: refused, stopped or failed.
 fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
     // A plan that stopped part way, a refused fill too: where, and how much
@@ -593,7 +643,16 @@ fn failed(op: &str, code: &str, details: &Value, audit: &Value) -> Outcome {
             .filter_map(step_outcome)
             .filter(|outcome| outcome.state == State::Done)
             .count();
-        return Outcome::new(State::Stopped, Some(format!("step {at}; {ran} ran")));
+        let summary = match dispatch_warning(audit, Some(at)) {
+            Some(warning) => format!("step {at} {warning}, {ran} completed"),
+            None => format!("step {at}; {ran} ran"),
+        };
+        return Outcome::new(State::Stopped, Some(summary));
+    }
+    if op == "browser"
+        && let Some(warning) = dispatch_warning(audit, None)
+    {
+        return Outcome::new(State::Stopped, Some(warning));
     }
     if let Some(refused) = refusal(code, details) {
         return refused;

@@ -538,12 +538,34 @@ pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// A state folder logged in as the owner's `studio`, for tests.
+#[cfg(test)]
+pub(crate) fn logged_in_device() -> (tempfile::TempDir, StateDir) {
+    let dir = tests::test_dir();
+    let state = StateDir {
+        path: dir.path().to_path_buf(),
+    };
+    let (key, _) = state.load_or_create_key().unwrap();
+    let peer = crate::plow::Peer {
+        key: key.to_string(),
+        kind: "device".into(),
+        name: "studio".into(),
+        relay_url: None,
+        last_seen_at: None,
+        online: None,
+        this_machine: false,
+    };
+    let api_url = "http://127.0.0.1:9".to_string();
+    state.save_config(&Config { api_url, peer }).unwrap();
+    (dir, state)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Test state lives under the repo's gitignored `.dev/`, like every dev run.
-    fn test_dir() -> tempfile::TempDir {
+    pub(super) fn test_dir() -> tempfile::TempDir {
         let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
         fs::create_dir_all(&parent).unwrap();
         tempfile::tempdir_in(parent).unwrap()
@@ -551,22 +573,7 @@ mod tests {
 
     #[test]
     fn a_host_takes_the_key_alone_once_the_commands_dialing_with_it_let_go() {
-        let dir = test_dir();
-        let state = StateDir {
-            path: dir.path().to_path_buf(),
-        };
-        let (key, _) = state.load_or_create_key().unwrap();
-        let peer = crate::plow::Peer {
-            key: key.to_string(),
-            kind: "device".into(),
-            name: "studio".into(),
-            relay_url: None,
-            last_seen_at: None,
-            online: None,
-            this_machine: false,
-        };
-        let api_url = "http://127.0.0.1:9".to_string();
-        state.save_config(&Config { api_url, peer }).unwrap();
+        let (_dir, state) = logged_in_device();
         let direct = |state: &StateDir| match state.use_key().unwrap() {
             KeyUse::Direct(key) => key,
             KeyUse::Host => panic!("no host holds the key"),

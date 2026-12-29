@@ -15,8 +15,8 @@
 //!   text or email field before it; a lone `username` field; a password
 //!   field alone), a card across the page, an identity per form. None on a
 //!   registration-like form, none for `otp`, none where the map would be
-//!   ambiguous or incomplete. The press button is the form's single
-//!   submit button, or none; a card's and an identity's have none, the
+//!   ambiguous or incomplete. A login uses its form's single
+//!   submit button or a unique sign-in name; a card's and an identity's have none, the
 //!   page's button being the agent's own click.
 //! - **Checks:** what the page's own markup contradicts is refused; a weak
 //!   mismatch is let through and flagged.
@@ -121,10 +121,10 @@ const IDENTITY_TOKENS: [(&str, &str); 17] = [
 pub fn card_asks(controls: &[Control]) -> Vec<&'static str> {
     let mut asked = Vec::new();
     for control in controls.iter().filter(|c| c.eligible()) {
-        asked.extend_from_slice(match control.token() {
+        let token = control.token().or_else(|| control.masked_card_secret());
+        asked.extend_from_slice(match token {
             Some("cc-number") => &["number"],
             Some("cc-csc") => &["code"],
-            None if control.masked_card_code() => &["code"],
             Some("cc-exp") => &["expiry month", "expiry year"],
             Some("cc-exp-month") => &["expiry month"],
             Some("cc-exp-year") => &["expiry year"],
@@ -194,6 +194,10 @@ fn follows_number(found: &Value) -> bool {
     for field in found["before_code"].as_array().into_iter().flatten() {
         match autofill(field).field.as_deref() {
             Some("cc-exp" | "cc-exp-month" | "cc-exp-year") => continue,
+            Some("cc-number") if field["type"] == "password" => {
+                let raw = field["autocomplete"].as_str().unwrap_or_default();
+                return hint(raw).field.as_deref() == Some("cc-number");
+            }
             Some("cc-number") => return card_input(field["type"].as_str().unwrap_or_default()),
             _ => return false,
         }
@@ -218,7 +222,7 @@ pub struct Control {
     missing_password: bool,
     /// Its form, within its frame; none outside a form.
     pub form: Option<String>,
-    /// A button that submits its form.
+    /// A submit control, including a button outside a form.
     pub submit: bool,
     /// A button or link, for the page's alternatives.
     pub clickable: bool,
@@ -291,8 +295,15 @@ impl Control {
         self.tag == "input" && self.kind == "password"
     }
 
-    fn masked_card_code(&self) -> bool {
-        self.password() && self.token().map_or(self.beside_number, |t| t == "cc-csc")
+    fn masked_card_secret(&self) -> Option<&str> {
+        if !self.password() {
+            return None;
+        }
+        match self.token() {
+            Some(token @ ("cc-number" | "cc-csc")) => Some(token),
+            None if self.beside_number => Some("cc-csc"),
+            _ => None,
+        }
     }
 
     fn token(&self) -> Option<&str> {
@@ -428,7 +439,7 @@ pub fn suggest(item: &Meta, snapshot: &str, controls: &[Control]) -> Vec<Suggest
                         controls,
                         fields,
                         evidence,
-                        press_of(controls, &[group]),
+                        press_of(controls, &group),
                     ));
                 }
             }
@@ -472,10 +483,12 @@ fn groups(controls: &[Control]) -> Vec<String> {
 }
 
 /// Both automatic login paths need the whole password stage. A disabled
-/// or read-only masked code still identifies a checkout.
+/// or read-only masked card field still identifies a checkout.
 pub(super) fn login_form(controls: &[Control], group: &str) -> bool {
     !controls.iter().any(|c| {
-        (c.missing_password || c.masked_card_code() || c.token() == Some("new-password"))
+        (c.missing_password
+            || c.masked_card_secret().is_some()
+            || c.token() == Some("new-password"))
             && c.group() == group
     })
 }
@@ -583,16 +596,24 @@ fn token_map(
     (!map.is_empty()).then_some((map, evidence))
 }
 
-/// The single submit button of the one form the fields are in; none for
-/// several forms, a formless page, or a form with none or several.
-fn press_of(controls: &[Control], forms: &[String]) -> Option<String> {
-    let [form] = forms else {
-        return None;
-    };
-    let submits: Vec<&Control> = controls
+/// Outside a form even an unrelated button defaults to type=submit.
+/// Require a unique sign-in name there and when a form has several submits.
+fn press_of(controls: &[Control], group: &str) -> Option<String> {
+    let mut submits: Vec<_> = controls
         .iter()
-        .filter(|c| c.submit && c.unusable.is_none() && c.form.as_deref() == Some(form))
+        .filter(|c| c.submit && c.unusable.is_none() && c.group() == group)
         .collect();
+    if let [one] = submits.as_slice()
+        && one.form.is_some()
+    {
+        return Some(one.reference.clone());
+    }
+    submits.retain(|c| {
+        matches!(
+            c.name.trim().to_ascii_lowercase().as_str(),
+            "log in" | "login" | "sign in"
+        )
+    });
     match submits.as_slice() {
         [one] => Some(one.reference.clone()),
         _ => None,
@@ -691,8 +712,14 @@ enum Role {
     Other(&'static [&'static str]),
 }
 
-fn role(kind: &str, label: &str) -> Role {
-    match (kind, label) {
+fn role(item: &Meta, label: &str, control: &Control) -> Role {
+    let named = || {
+        item.fields
+            .iter()
+            .any(|f| f.label == label && f.custom && f.hidden)
+    };
+    match (item.kind, label) {
+        ("login", _) if control.password() && named() => Role::Password,
         ("login", "password") => Role::Password,
         ("login", "username" | "email" | "login" | "user") => Role::Username,
         ("login", "otp") => Role::Otp,
@@ -729,7 +756,7 @@ fn role(kind: &str, label: &str) -> Role {
 /// Whether item field `label` of an item of `kind` may go into `control`:
 /// `Err` with the reason when the page's own markup contradicts it, else
 /// the token it carries when that is a weak mismatch (`hint_mismatch`).
-pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String>, String> {
+pub fn check(item: &Meta, label: &str, control: &Control) -> Result<Option<String>, String> {
     if !control.takes_value() {
         return Err(format!(
             "{} is not a field a value goes into",
@@ -739,15 +766,17 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
     if let Some(why) = &control.unusable {
         return Err(format!("{}: {why}", control.reference));
     }
+    if control.tag == "select" && item.kind == "login" && secret_field(item, label) {
+        return Err(format!("{} is a dropdown", control.reference));
+    }
     let token = control.token();
     let marked = |t: &str| format!("{} is marked autocomplete={t}", control.reference);
     let card_token = token.is_some_and(|t| t.starts_with("cc-"));
     let search = control.kind == "search";
-    match role(kind, label) {
-        Role::Password | Role::Otp if control.masked_card_code() => Err(format!(
-            "{} is a card security code field",
-            control.reference
-        )),
+    match role(item, label, control) {
+        Role::Password | Role::Otp if control.masked_card_secret().is_some() => {
+            Err(format!("{} is a masked card field", control.reference))
+        }
         Role::Password => {
             if let Some(t) = token.filter(|t| *t == "one-time-code" || t.starts_with("cc-")) {
                 return Err(marked(t));
@@ -797,7 +826,7 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
         }
         Role::CardSecret(wanted) => {
             let standard = control.tag == "input" && card_input(&control.kind);
-            if !(standard || wanted == "cc-csc" && control.masked_card_code()) {
+            if !(standard || control.masked_card_secret() == Some(wanted)) {
                 let kind = match control.tag.as_str() {
                     "input" => &control.kind,
                     _ => &control.tag,
@@ -814,7 +843,7 @@ pub fn check(kind: &str, label: &str, control: &Control) -> Result<Option<String
             if control.password() {
                 return Err(format!("{} is a password field", control.reference));
             }
-            if card_token && kind != "card" {
+            if card_token && item.kind != "card" {
                 return Err(marked(token.unwrap_or_default()));
             }
             Ok(token
@@ -852,6 +881,10 @@ mod tests {
         }
     }
 
+    fn check(kind: &'static str, label: &str, control: &Control) -> Result<Option<String>, String> {
+        super::check(&meta(kind, &[], false), label, control)
+    }
+
     fn login() -> Meta {
         meta("login", &[("username", false), ("password", true)], true)
     }
@@ -883,6 +916,28 @@ mod tests {
             role: "button".into(),
             ..Control::default()
         }
+    }
+
+    #[test]
+    fn formless_login_requires_one_exact_submit_name() {
+        let mut controls = [input("e1", "password", ""), submit("e2"), submit("e3")];
+        for c in &mut controls {
+            c.form = None;
+        }
+        for name in ["Continue", "Next"] {
+            controls[1].name = name.into();
+            assert_eq!(suggest(&login(), "o1", &controls[..2])[0].press, None);
+        }
+        controls[1].name = "Log in with verification code".into();
+        for name in [" Log In ", "LOGIN", "Sign in"] {
+            controls[2].name = name.into();
+            assert_eq!(
+                suggest(&login(), "o1", &controls)[0].press.as_deref(),
+                Some("e3")
+            );
+        }
+        controls[1].name = "Sign in".into();
+        assert_eq!(suggest(&login(), "o1", &controls)[0].press, None);
     }
 
     fn in_form(mut control: Control, form: &str) -> Control {
@@ -1046,6 +1101,44 @@ mod tests {
     }
 
     #[test]
+    fn masked_card_fields_take_only_the_matching_secret() {
+        for (token, accepted, rejected) in [
+            ("billing cc-number", "number", "code"),
+            ("billing cc-csc", "code", "number"),
+        ] {
+            let masked = input("e1", "password", token);
+            assert_eq!(check("card", accepted, &masked), Ok(None));
+            assert!(check("card", rejected, &masked).is_err());
+            assert!(check("login", "password", &masked).is_err());
+            assert!(!offers(&[masked]).contains(&"password"));
+            for other in ["", "current-password", "new-password", "one-time-code"] {
+                assert!(check("card", accepted, &input("e1", "password", other)).is_err());
+            }
+        }
+    }
+
+    #[test]
+    fn a_masked_number_needs_an_explicit_hint_to_identify_the_code_after_it() {
+        for (hint, allowed) in [
+            ("cc-number", true),
+            ("off", false),
+            ("current-password", false),
+        ] {
+            let code = Control::of(&json!({
+                "tag": "input", "type": "password",
+                "before_code": [
+                    {"type": "password", "named": "cc-exp"},
+                    {"type": "password", "autocomplete": hint, "named": "cc-number"}
+                ]
+            }));
+            assert_eq!(check("card", "code", &code).is_ok(), allowed);
+            if allowed {
+                assert!(check("login", "password", &code).is_err());
+            }
+        }
+    }
+
+    #[test]
     fn only_the_card_code_can_go_into_a_masked_csc() {
         let masked = input("e1", "password", "billing cc-csc");
         let user = input("e2", "text", "username");
@@ -1060,17 +1153,21 @@ mod tests {
         for label in ["code", "cvv", "security code"] {
             assert_eq!(check("card", label, &masked), Ok(None));
         }
-        assert!(check("card", "number", &masked).is_err());
-        assert!(check("login", "password", &masked).is_err());
-        for token in ["", "current-password", "one-time-code", "cc-number"] {
-            assert!(check("card", "code", &input("e1", "password", token)).is_err());
-        }
     }
 
     #[test]
     fn the_checks_refuse_what_the_markup_contradicts() {
-        let refused =
-            |kind: &str, label: &str, control: Control| check(kind, label, &control).unwrap_err();
+        let mut item = meta("login", &[("PIN", true), ("username", false)], true);
+        item.fields[0].custom = true;
+        let mut list = input("e1", "select-one", "");
+        list.tag = "select".into();
+        for label in ["PIN", "password", "otp"] {
+            assert!(super::check(&item, label, &list).is_err(), "{label}");
+        }
+        assert!(super::check(&item, "username", &list).is_ok());
+        let refused = |kind: &'static str, label: &str, control: Control| {
+            check(kind, label, &control).unwrap_err()
+        };
         refused("login", "password", input("e1", "text", ""));
         // A sign-up's password box takes the login's password.
         assert!(

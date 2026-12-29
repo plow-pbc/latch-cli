@@ -666,7 +666,7 @@ class BinaryInstall(unittest.TestCase):
 
 def fake_latch(version, log, managed=True, stop_ok=True, start_ok=True, running=True,
                attached=False, other_version=False, stop=None, prune="echo '{\"removed\":[]}'",
-               login_item="not_registered", may_update=True):
+               login_item="not_registered", may_update=True, migrate_ok=True):
     """A latch that says `version`, reports a host (managed or not, attached
     or not, another version's or not) on `status --local` and its app's
     login item as `login_item`, and writes each stop, start and login item
@@ -688,6 +688,7 @@ case "$*" in
   *"status --local") echo '{serve}' ;;
   *" stop") {stop} ;;
   *" prune-helpers") {prune} ;;
+  *" migrate-safari") echo migrate >> "{log}"; exit {0 if migrate_ok else 1} ;;
   *" may-update") {allowed} ;;
   *"serve -d --again") echo "{version} serve -d --again" >> "{log}"; {start} ;;
   "login-item --again") echo "{version} login-item --again" >> "{log}"; echo '{{"login_item":"enabled"}}' ;;
@@ -875,7 +876,7 @@ class MacAppFolder(unittest.TestCase):
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
                 arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
-                may_update=True):
+                may_update=True, previous=None, interrupted=False, migrate_ok=True):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -906,17 +907,22 @@ class MacAppFolder(unittest.TestCase):
         seed_camoufox(setup, state)
         new = fake_latch("0.1.0 (2)", log, running=host != "none", managed=host == "managed",
                          other_version=host == "other_version", login_item=login_item,
-                         may_update=may_update)
+                         may_update=may_update, migrate_ok=migrate_ok)
 
-        def write_app(app, latch, bundle_id="co.plow.latch.cli"):
+        def write_app(app, latch, bundle_id="co.plow.latch.cli", version=None):
             (app / "Contents/MacOS").mkdir(parents=True)
             (app / "Contents/MacOS/latch").write_text(latch)
             (app / "Contents/MacOS/latch").chmod(0o755)
-            (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": bundle_id}))
+            info = {"CFBundleIdentifier": bundle_id}
+            if version:
+                info["CFBundleVersion"] = version
+            (app / "Contents/Info.plist").write_bytes(plistlib.dumps(info))
 
         write_app(setup / "Plow.app", new)
         if own:
-            write_app(home / "Applications/Plow.app", new if own == "0.1.0 (2)" else fake_latch(own, log))
+            write_app(home / "Applications/Plow.app", new if own == "0.1.0 (2)" else fake_latch(own, log), version=previous)
+        if previous:
+            (state / "host.json").write_text('{"allow_local_browsing":true}')
         (setup / "latch").symlink_to("Plow.app/Contents/MacOS/latch")
         if cut_short:
             (home / "Applications/Plow.app").rename(home / "Applications/Plow.app.old")
@@ -933,6 +939,8 @@ class MacAppFolder(unittest.TestCase):
             # A copy this user doesn't own: the root folder stands in for it.
             applications.mkdir()
             (applications / "Plow.app").symlink_to("/")
+        if interrupted:
+            write_app(applications / "Plow.app.old", fake_latch("0.1.0 (226)", log), version=226)
         window_app = home / "Applications/Plow.app"
         if another_app:
             window_app = applications / "Plow.app" if another_app == "shared" else window_app
@@ -978,6 +986,19 @@ class MacAppFolder(unittest.TestCase):
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
+
+    def test_only_pre_switch_apps_migrate_safari(self):
+        for build, interrupted in [(223, False), (225, False), (226, False), (232, False), (225, True)]:
+            result, calls, *_ = self.install(own="0.1.0 (1)", previous=build, interrupted=interrupted)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual("migrate" in calls, build < 226 and not interrupted)
+
+    def test_failed_safari_migration_still_installs_and_restarts_the_host(self):
+        result, calls, home, applications = self.install(
+            own="0.1.0 (223)", previous=223, host="managed", migrate_ok=False)
+        self.assert_installed_in(applications, home, result)
+        self.assertEqual(calls, ["0.1.0 (2) stop", "migrate", "0.1.0 (2) serve -d --again"])
+        self.assertIn("could not confirm whether agents’ Safari access carried over", result.stdout)
 
     def assert_installed_in(self, folder, home, result):
         self.assertEqual(result.returncode, 0, result.stderr)

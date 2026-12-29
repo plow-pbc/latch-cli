@@ -597,7 +597,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Host,
         output: "The new session's id (shown only now: keep it), its engine, and the elements on screen.",
         effect: Once(
-            "starts a browser session and loads the page. Chrome and Camoufox use your profile on the host. Optional terminal-browser opens one tab on the owner's own profile",
+            "starts a browser session and loads the page. Chrome and Camoufox use your profile on the host. Use --needs sign-in with --intent for account access. Include fill, upload or downloads for managed sessions. Optional terminal-browser opens one tab on the owner's own profile",
         ),
         owner_only: false,
         connector: None,
@@ -994,7 +994,7 @@ const ENTRIES: &[Entry] = &[
         runs_on: |_| RunsOn::Local,
         output: "For Chrome or Camoufox, the installed engine's name, version and folder. For optional terminal-browser, where to install it separately and how to start it. It uses the owner's own browser profile and logins.",
         effect: Repeatable(
-            "downloads and verifies Chrome or Camoufox, or prints terminal-browser setup instructions",
+            "downloads and verifies Chrome or Camoufox, prints terminal-browser instructions or shows Safari setup (--agent-sign-ins on|off changes access)",
         ),
         owner_only: true,
         connector: None,
@@ -1027,14 +1027,7 @@ const ENTRIES: &[Entry] = &[
         examples: &[
             ex(
                 "The items saved for a site",
-                &[
-                    "vault",
-                    "--host",
-                    "mac",
-                    "list",
-                    "--site",
-                    "crateandbarrel.com",
-                ],
+                &["vault", "--host", "mac", "list", "--site", "shop.example"],
             ),
             ex(
                 "The cards",
@@ -1042,7 +1035,7 @@ const ENTRIES: &[Entry] = &[
             ),
             ex(
                 "Items whose title or site has a word",
-                &["vault", "--host", "mac", "list", "--search", "costco"],
+                &["vault", "--host", "mac", "list", "--search", "shop"],
             ),
         ],
     },
@@ -1477,7 +1470,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "audit",
         runs_on: |_| RunsOn::Either,
-        output: "JSON lines: `hello`; a `snapshot` (`cursor`, the id before the first record shown, and `has_older`); a `record` line each (`cursor`, its id, and `record`: id, time, caller, caller_name, agent, op, command (the command it ran, as `latch KIND …`, as the dashboard shows it, secrets masked; null for a connection), decision, outcome, and `details` with started, args and gate, credential-looking values hidden, best effort); then `caught_up` (the last `cursor`, `has_older`). With --follow, then each new record. The newest 50 unless --last N or --all; --before ID reads the page before. With --host, another host's, the same lines.",
+        output: "JSON lines: `hello`; a `snapshot` (`cursor`, the id before the first record shown, and `has_older`); a `record` line each (`cursor`, its id, and `record`: id, time, caller, caller_name, agent, op, command (the command it ran, as `latch KIND …`, as the dashboard shows it, secrets masked; words for a password the Mac app read; null for a connection), decision, outcome, and `details` with started, args and gate, credential-looking values hidden, best effort); then `caught_up` (the last `cursor`, `has_older`). With --follow, then each new record. The newest 50 unless --last N or --all; --before ID reads the page before. With --host, another host's, the same lines.",
         effect: ReadOnly,
         owner_only: true,
         connector: None,

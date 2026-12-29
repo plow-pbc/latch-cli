@@ -154,6 +154,16 @@ impl Store {
         Snapshot::of(path.clone(), held).map_err(|err| failure(&path, err))
     }
 
+    /// Only the host owner can designate a chief in the private state folder.
+    pub fn chief(&self) -> Option<String> {
+        let path = self.dir().join("chief-agent");
+        if path.is_symlink() {
+            return None;
+        }
+        let uid = fs::read_to_string(path).ok()?.trim().to_owned();
+        is_agent_uid(&uid).then_some(uid)
+    }
+
     /// Every agent's Swarm account, by Plow agent uid.
     pub fn agents(&self) -> Result<BTreeMap<String, String>, String> {
         let path = self.dir().join(AGENTS_FILE);

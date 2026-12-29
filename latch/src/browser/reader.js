@@ -236,11 +236,33 @@
     return cover;
   };
 
+  // A layer may cover the centre but leave part of the control exposed.
+  // Require a direct hit: a descendant can activate a different control.
+  const exposedPoint = (el) => {
+    if (role(el) === 'slider') return null;
+    const control = el.closest('label')?.control;
+    if (control && control !== el) return null;
+    for (const line of el.getClientRects()) {
+      const left = Math.max(0, line.left), right = Math.min(innerWidth, line.right);
+      const top = Math.max(0, line.top), bottom = Math.min(innerHeight, line.bottom);
+      if (left >= right || top >= bottom) continue;
+      const dx = Math.min(4, (right - left) / 2), dy = Math.min(4, (bottom - top) / 2);
+      for (const px of [left + dx, right - dx, (left + right) / 2]) {
+        for (const py of [top + dy, bottom - dy, (top + bottom) / 2]) {
+          if (document.elementFromPoint(px, py) === el) {
+            return { x: px, y: py };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
   // Where a click on `el` lands, in this frame's viewport, and whether it
   // reaches it there: its centre, or for a link that wraps onto several
   // lines (whose box's centre may fall between them) the middle of the
   // first line that does.
-  const aim = (el) => {
+  const aim = (el, edges) => {
     const rect = el.getBoundingClientRect();
     const reachesAt = (px, py) => {
       const hit = document.elementFromPoint(px, py);
@@ -254,6 +276,8 @@
         return { rect, x: lx, y: ly, reaches: true };
       }
     }
+    const edge = edges && exposedPoint(el);
+    if (edge) return { rect, ...edge, reaches: true };
     return { rect, x, y, reaches: false };
   };
 
@@ -271,10 +295,10 @@
     const before = el.getBoundingClientRect();
     const scroll = (to) => el.scrollIntoView({ block: to, inline: to, behavior: 'instant' });
     scroll(centre ? 'center' : 'nearest');
-    let at = aim(el);
+    let at = aim(el, centre);
     if (!at.reaches && !centre) {
       scroll('center');
-      at = aim(el);
+      at = aim(el, true);
     }
     const { rect, x, y, reaches } = at;
     const top = reaches ? null : document.elementFromPoint(x, y);
@@ -329,6 +353,7 @@
   const cover = (el, value = false) => {
     if (!rendered(el) || offscreen(el.getBoundingClientRect())) return null;
     const field = value && textLike(el);
+    if (!field && aim(el, true).reaches) return null;
     let top = null;
     const reachesAt = (rect) => {
       const x = Math.min(Math.max(rect.left + rect.width / 2, 0), innerWidth - 1);
@@ -345,19 +370,28 @@
 
   const inputType = (el) => el.localName === 'input' ? (el.getAttribute('type') || 'text').toLowerCase() : '';
 
+  const cardHint = (field) => {
+    if (field.name.startsWith('cc-')) return field.name;
+    if (/^card[ _-]?number$/i.test(field.name)) return 'cc-number';
+    if (/^(?:card[ _-]?)?expir(?:y|ation)(?:[ _-]?date)?$/i.test(field.name)) return 'cc-exp';
+    return '';
+  };
+
   // For a named, masked code, report the preceding number and up to
   // two expiry controls. The host interprets their hints, never values.
   const beforeCode = (el) => {
-    if (el.type !== 'password' || !el.form) return;
+    if (el.type !== 'password') return;
     const code = /^(?:card[ _-]?)?(?:cvv2?|cvc2?|security[ _-]?code)$/i;
-    if (!code.test(el.name) && !code.test(name(el))) return;
-    const fields = owned(el.form);
+    if (/password/i.test(name(el)) || (!code.test(el.name) && !code.test(name(el)))) return;
+    const dialog = 'dialog, [role=dialog]';
+    const scope = el.form || el.closest(dialog);
+    if (!scope) return;
+    const fields = el.form ? owned(el.form) : [...scope.querySelectorAll(NATIVE)];
     return fields.slice(0, fields.indexOf(el)).filter((f) => f.localName !== 'button' && visible(f))
-      .slice(-3).reverse().map((f) => ({
-        autocomplete: f.getAttribute('autocomplete') || '',
-        named: f.name.startsWith('cc-') ? f.name : '',
-        type: inputType(f),
-      }));
+      .slice(-3).reverse().map((f) => {
+        if (!el.form && (f.form || f.closest(dialog) !== scope)) return {};
+        return { autocomplete: f.getAttribute('autocomplete') || '', named: cardHint(f), type: inputType(f) };
+      });
   };
 
   // What a fill needs to know of one element, from the page's own markup:
@@ -377,7 +411,7 @@
       autocomplete: el.getAttribute('autocomplete') || '',
       before_code: beforeCode(el),
       form: form ? [...document.forms].indexOf(form) : -1,
-      submit: !!form && isSubmit(el),
+      submit: isSubmit(el),
       clickable: r === 'button' || r === 'link',
       role: r,
       name: name(el),
@@ -966,7 +1000,11 @@
       const el = element(snap, index);
       if (!el) return null;
       el.focus();
-      return el.getRootNode().activeElement === el;
+      return focused(el);
+    },
+    hasFocus: (snap, index) => {
+      const el = element(snap, index);
+      return el && focused(el);
     },
     // Sets a text field's value as input from the page's own scripts
     // would, without the focus, and answers what it then holds.

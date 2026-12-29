@@ -1119,7 +1119,7 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
     );
 
     // A sign-in form for the named login with no complete suggestion (two
-    // submit buttons, so none to press): needs_fields with the form's
+    // matching submit names): needs_fields with the form's
     // fields, not needs_login.
     h.open(&at("reset.html")).await;
     h.open(&at("login-two-buttons.html")).await;

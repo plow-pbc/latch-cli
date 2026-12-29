@@ -11,6 +11,7 @@ use jiff::{SignedDuration, Timestamp};
 use serde_json::{Value, json};
 
 pub const AGENT: &str = "0123456789abcdef0123456789abcdef";
+pub const CHIEF: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 pub const LINE: &str = "line_agent";
 
 /// The probabilities of CONNECTED, UNCONNECTED and FORBIDDEN for a state,
@@ -167,12 +168,14 @@ impl World {
                 .collect();
             return (200, json!({"data": peers}));
         }
-        if path == format!("/v1/agents/{AGENT}") {
-            return (
-                200,
-                json!({"uid": AGENT, "name": "Juno", "provider": "exe",
-                       "line": {"uid": LINE, "provider_type": "imessage", "provider_key": "+14155550100"}}),
-            );
+        for (uid, name, line) in [(CHIEF, "Chief", "line_other"), (AGENT, "Juno", LINE)] {
+            if path == format!("/v1/agents/{uid}") {
+                return (
+                    200,
+                    json!({"uid": uid, "name": name, "provider": "exe",
+                    "line": {"uid": line, "provider_type": "imessage", "provider_key": "+14155550100"}}),
+                );
+            }
         }
         (404, json!({"detail": "not found"}))
     }
@@ -337,6 +340,7 @@ impl Reader {
                 replies_to: None,
             },
             sender_is_owner: true,
+            swarm_sender: None,
             later_owner: vec![],
             context: vec![],
             is_owner_dm: true,

@@ -250,7 +250,7 @@ impl Harness {
         browsers.screen = Some(true);
         browsers.provider = provider;
         let browsers = Arc::new(browsers);
-        let (id, entry) = browsers.open(engine, CALLER, CALLER, None).await.unwrap();
+        let (id, entry) = browsers.open(engine, CALLER.into(), None).await.unwrap();
         Harness {
             browsers,
             entry,
@@ -1023,6 +1023,14 @@ async fn a_key_on_an_element_that_cannot_take_the_focus_is_refused(engine: &str)
         h.text().await.contains("Search the shop"),
         "the form was not sent"
     );
+    // The click went in; only the page it led to is refused.
+    let receipt = find(&page, "button", "Receipt");
+    let failure = h.short(&[&format!("click {receipt}")]).await.unwrap_err();
+    assert_eq!(
+        refused(&failure),
+        (Exit::Unknown, "outcome_unknown"),
+        "{failure:?}"
+    );
     h.close().await;
 }
 
@@ -1334,6 +1342,9 @@ async fn a_container_drawn_over_its_target_still_covers_it(engine: &str) {
         ("button", "Save"),
         ("button", "Send"),
         ("checkbox", "Gift wrap"),
+        ("button", "Preview"),
+        ("button", "Options"),
+        ("button", "Details"),
     ] {
         let target = find(&page, role, name);
         let failure = h.short(&[&format!("click {target}")]).await.unwrap_err();
@@ -1348,6 +1359,16 @@ async fn a_container_drawn_over_its_target_still_covers_it(engine: &str) {
     let picked = h.short(&[&format!("click {card}")]).await.unwrap();
     assert_eq!(picked["status"], "dispatched", "{picked}");
     assert!(h.text().await.contains("card picked"));
+    let (view, _) = steps::call(&h.entry, json!({"op": "view"}), &mut Map::new())
+        .await
+        .unwrap();
+    let partial = find(&view, "button", "Choose");
+    assert!(super::element(&view, &partial)["covered"].is_null());
+    h.short(&[&format!("click {partial}")]).await.unwrap();
+    assert!(h.text().await.contains("clicked partial"));
+    let below = find(&view, "button", "Below");
+    h.short(&[&format!("click {below}")]).await.unwrap();
+    assert!(h.text().await.contains("centred"));
     h.close().await;
 }
 

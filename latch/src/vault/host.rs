@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -115,19 +115,19 @@ pub async fn run(
     done(result, audit)
 }
 
-/// Whether the vault in `dir`, holding `state`, syncs with the owner's
+/// Whether a vault holding `state` syncs with the owner's
 /// other hosts: as the owner switched this host (`own` is its key), and
 /// otherwise only on a macOS latch that keeps its vault key in the
 /// Keychain. A host that does not neither sends nor takes the owner's items.
 /// The gate's test build (`fake-gog`, which a release refuses) lets a test
 /// treat a host that has no Keychain as such a Mac.
-pub fn syncs(dir: &Path, state: &State, own: &str) -> bool {
+pub fn syncs(state: &State, own: &str) -> bool {
     state.switch(own).unwrap_or_else(|| {
         #[cfg(feature = "fake-gog")]
         if std::env::var_os("LATCH_TEST_SYNC").is_some() {
             return true;
         }
-        crate::secrets::Secrets::open(dir).is_ok_and(|secrets| secrets.in_keychain())
+        crate::secrets::uses_keychain()
     })
 }
 
@@ -135,9 +135,9 @@ impl Vault {
     /// Whether this vault syncs now (see `syncs`); never creates a vault.
     pub fn syncing(&self, own: &str) -> Result<bool, Failure> {
         if !self.dir.join("vault.json").exists() {
-            return Ok(syncs(&self.dir, &State::default(), own));
+            return Ok(syncs(&State::default(), own));
         }
-        self.with(|store| Ok(syncs(&self.dir, store.state(), own)))
+        self.with(|store| Ok(syncs(store.state(), own)))
     }
 
     /// Before any item moves between this host (`own`) and the owner's host
@@ -160,7 +160,7 @@ impl Vault {
         if store.state().switch(peer) == Some(false) {
             return off("the owner turned vault sync off for that host");
         }
-        if !syncs(&self.dir, store.state(), own) {
+        if !syncs(store.state(), own) {
             return off(
                 "this host's vault does not sync: a Mac that keeps its vault key in the Keychain does, and any other host once the owner runs `latch vault sync HOST --on`",
             );
@@ -338,7 +338,8 @@ const SYMBOLS: &str = "!#$%*+-.:=?@^_~";
 
 /// Saves a new login whose password the host makes: the answer and the
 /// audit name the item, never the password, which leaves the vault only
-/// by a fill. The caller gives its title, sites and username alone.
+/// by a fill or the Mac app's Show. The caller gives its title, sites and
+/// username alone.
 pub(super) fn create(
     vault: &Vault,
     args: &Value,
@@ -498,7 +499,13 @@ fn show(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<V
             Some((field.label.clone(), json!(value)))
         })
         .collect();
-    Ok(json!({"item": meta, "values": values}))
+    let editable: Vec<_> = meta
+        .fields
+        .iter()
+        .filter(|f| f.custom && f.hidden && matches!(item.raw.custom_index(&f.label), Ok(Some(_))))
+        .map(|f| &f.label)
+        .collect();
+    Ok(json!({"item": meta, "values": values, "editable_secrets": editable}))
 }
 
 fn remove(vault: &Vault, args: &Value, audit: &mut Map<String, Value>) -> Result<Value, Failure> {
@@ -632,6 +639,48 @@ async fn import(
 mod tests {
     use super::*;
     use crate::failure::Exit;
+
+    #[test]
+    fn a_named_login_secret_is_hidden_and_replaced_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault::new(dir.path().to_path_buf());
+        let mut audit = Map::new();
+        let login = json!({"kind":"login","title":"Shop","sites":["shop.example"]});
+        add(&vault, &login, &mut audit).unwrap();
+        for (revision, value) in [(1, "0123"), (2, "4567"), (3, "")] {
+            let args = json!({"item":"v1","revision":revision,"values":{"custom:PIN":value}});
+            let edited = edit(&vault, &args, &mut audit).unwrap();
+            assert_eq!(edited["changed"], json!(["custom:PIN"]));
+            let shown = show(&vault, &json!({"item":"v1"}), &mut audit).unwrap();
+            assert_eq!(shown["values"], json!({}));
+            if value.is_empty() {
+                assert_eq!(shown["item"]["fields"], json!([]));
+            } else {
+                assert_eq!(shown["editable_secrets"], json!(["PIN"]));
+                assert_eq!(shown["item"]["fields"][0]["hidden"], true);
+                assert_eq!(vault.with(|s| s.release("v1", "PIN")).unwrap(), value);
+                assert!(!json!([edited, shown, audit]).to_string().contains(value));
+            }
+        }
+        // A null imported text field is absent from metadata but still owns its name.
+        let mut imported = item_from(&login).unwrap();
+        imported.raw.set("custom:PIN", "1234").unwrap();
+        imported.raw.fields.push(super::super::item::Custom {
+            name: Some("PIN".into()),
+            ..Default::default()
+        });
+        vault.with(|s| s.add(imported)).unwrap();
+        let shown = show(&vault, &json!({"item":"v2"}), &mut audit).unwrap();
+        assert_eq!(shown["editable_secrets"], json!([]));
+        for name in ["", "otp", "username", "user", "notes", "custom:PIN"] {
+            let label = format!("custom:{name}");
+            let args = json!({"item":"v1","revision":4,"values":{label:"1234"}});
+            assert_eq!(
+                edit(&vault, &args, &mut audit).unwrap_err().code,
+                "bad_item"
+            );
+        }
+    }
 
     #[test]
     fn an_edit_changes_what_it_names_at_its_revision_and_audits_only_names() {

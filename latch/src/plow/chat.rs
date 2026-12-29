@@ -23,7 +23,7 @@ pub const PAGE: usize = 100;
 /// The most pages a read asks for before it gives up on finding a message.
 pub const PAGES: usize = 10;
 /// The most messages just before the found one a read keeps.
-pub const EARLIER: usize = 3;
+pub const EARLIER: usize = 50;
 
 /// A line, by its uid.
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -59,6 +59,7 @@ pub enum Participant {
         relationship: Relationship,
     },
     Member {
+        uid: String,
         role: Role,
         display_name: String,
     },
@@ -88,9 +89,11 @@ pub enum Role {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Sender {
     Agent {
+        represents_participant_uid: Option<String>,
         relationship: Relationship,
     },
     Member {
+        uid: String,
         role: Role,
         display_name: String,
     },

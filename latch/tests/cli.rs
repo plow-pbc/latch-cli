@@ -143,7 +143,6 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
     command
         .env("HOME", state.parent().unwrap())
         .env_remove("PLOW_API_URL")
-        .env_remove("PLOW_TOKEN_FILE")
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
@@ -1942,7 +1941,6 @@ fn exec_stdin_that_is_not_judgeable_or_never_ends_runs_nothing() {
     let run = |timeout: &str| {
         let mut command = latch_process();
         command
-            .env_remove("PLOW_TOKEN_FILE")
             .arg("--state-dir")
             .arg(&state)
             .args([
@@ -2245,14 +2243,60 @@ fn an_agent_gets_owner_only_for_browser_setup_and_nothing_is_downloaded() {
     let (dir, token, server) = logged_in_agent(vec![]);
     server.join().unwrap();
     let state = dir.path().join("state");
-    for engine in ["chrome", "camoufox"] {
-        let args = ["browser", "setup", "--engine", engine];
+    for engine in ["chrome", "camoufox", "safari"] {
+        let mut args = vec!["browser", "setup", "--engine", engine];
+        if engine == "safari" {
+            args.extend(["--agent-sign-ins", "on"]);
+        }
         let output = latch(&state, &args, &[("PLOW_TOKEN_FILE", token.as_path())]);
         assert_eq!(output.status.code(), Some(4), "{engine}: {output:?}");
         let error: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(error["error"]["code"], "owner_only");
     }
     assert!(!state.join("plugins").exists());
+}
+
+#[test]
+fn only_a_mac_owner_can_enable_agent_safari() {
+    let dir = test_dir();
+    let args = ["browser", "setup", "--engine", "safari"];
+    let setup = |state: &Path, choice| {
+        latch(
+            state,
+            &[&args[..], &["--agent-sign-ins", choice]].concat(),
+            &[],
+        )
+    };
+    assert!(!setup(dir.path(), "on").status.success());
+    let state = owner_host_on(&LivePlow::start(), dir.path());
+    let path = state.join("host.json");
+    assert!(latch(&state, &args, &[]).status.success());
+    assert!(!path.exists());
+    if !cfg!(target_os = "macos") {
+        assert!(!setup(&state, "on").status.success());
+        return;
+    }
+    for (lan, expected) in [
+        (json!(true), json!(true)),
+        (json!(["chrome"]), json!(["chrome", "safari"])),
+    ] {
+        let mut settings = json!({"browser_engine":"unknown","other":1,"allow_local_browsing":lan});
+        fs::write(&path, settings.to_string()).unwrap();
+        settings["allow_local_browsing"] = expected;
+        for choice in ["on", "on", "off"] {
+            let (status, out) = answered(&setup(&state, choice));
+            assert_eq!(status, Some(0), "{out}");
+            if choice == "off" {
+                let message = out.to_string();
+                assert!(message.contains("Open sessions continue until closed"));
+            }
+            settings["agent_safari"] = json!(choice == "on");
+            let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved, settings);
+        }
+    }
+    fs::write(&path, r#"{"allow_local_browsing":1}"#).unwrap();
+    assert!(!setup(&state, "on").status.success());
 }
 
 /// An agent's login updates only its own computer, where latch is installed
@@ -4063,8 +4107,8 @@ fn an_agents_vault_list_shows_kinds_and_narrows() {
         json!([{"item": "v120", "kind": "card", "title": "Plow card", "sites": []}])
     );
     assert_eq!(
-        list(&["--site", "crateandbarrel.com"])["items"],
-        json!([{"item": "v119", "kind": "login", "title": "Crate & Barrel", "username": "ada", "sites": ["crateandbarrel.com"]}])
+        list(&["--site", "furniture.example"])["items"],
+        json!([{"item": "v119", "kind": "login", "title": "Oak & Barrel", "username": "ada", "sites": ["furniture.example"]}])
     );
 }
 
@@ -8160,12 +8204,12 @@ fn two_thousand_rows_import_at_once_and_again_as_duplicates() {
 }
 
 /// A vault of 120 made-up items, imported into `host`'s state: logins
-/// for shop0000.com…, one for crateandbarrel.com and one card.
+/// for shop0000.com…, one for furniture.example and one card.
 fn big_vault(host: &Path, dir: &Path) {
     let mut items: Vec<Value> = (0..118)
         .map(|i| json!({"type": 1, "name": format!("Shop {i:04}"), "login": {"username": "ada", "password": "made-up", "uris": [{"uri": format!("https://www.shop{i:04}.com/login")}]}}))
         .collect();
-    items.push(json!({"type": 1, "name": "Crate & Barrel", "login": {"username": "ada", "password": "made-up", "uris": [{"uri": "https://www.crateandbarrel.com/account"}]}}));
+    items.push(json!({"type": 1, "name": "Oak & Barrel", "login": {"username": "ada", "password": "made-up", "uris": [{"uri": "https://www.furniture.example/account"}]}}));
     items.push(json!({"type": 3, "name": "Plow card", "card": {"number": "4111111111111111", "code": "737"}}));
     let file = dir.join("big.json");
     fs::write(
@@ -8217,13 +8261,13 @@ fn a_big_vault_lists_a_page_and_narrows_by_site_search_and_kind() {
     assert_eq!(all["items"].as_array().unwrap().len(), 120);
     assert!(all.get("more").is_none());
 
-    let site = list(&["--site", "https://www.crateandbarrel.com/checkout"]);
-    assert_eq!(titles(&site), ["Crate & Barrel"]);
+    let site = list(&["--site", "https://www.furniture.example/checkout"]);
+    assert_eq!(titles(&site), ["Oak & Barrel"]);
     assert_eq!(site["total"], 1);
     assert_eq!(titles(&list(&["--site", "shop0042.com"])), ["Shop 0042"]);
     assert_eq!(list(&["--site", "nothere.com"])["total"], 0);
     assert_eq!(titles(&list(&["--kind", "card"])), ["Plow card"]);
-    assert_eq!(titles(&list(&["--search", "BARREL"])), ["Crate & Barrel"]);
+    assert_eq!(titles(&list(&["--search", "BARREL"])), ["Oak & Barrel"]);
     let limited = list(&["--search", "shop 011", "--limit", "3"]);
     assert_eq!(titles(&limited), ["Shop 0110", "Shop 0111", "Shop 0112"]);
     assert_eq!(limited["total"], 8);
@@ -9340,6 +9384,25 @@ fn a_program_stops_soon_after_its_time_limit_even_while_its_host_is_frozen() {
     let records = bench.exec_records();
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["outcome"], "timed_out", "{records:?}");
+}
+
+#[test]
+fn exec_distinguishes_a_signal_from_its_shell_exit_code() {
+    let bench = Bench::new();
+    let _serve = bench.serve();
+    for (script, code, signal) in [
+        ("kill -KILL $$", Value::Null, json!("SIGKILL")),
+        ("exit 137", json!(137), Value::Null),
+    ] {
+        let output = bench
+            .exec(&bench.owner, "10", script)
+            .wait_with_output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["exit_code"], code, "{result}");
+        assert_eq!(result["signal"], signal, "{result}");
+    }
 }
 
 #[test]

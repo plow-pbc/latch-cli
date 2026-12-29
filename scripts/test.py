@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import time
+from test_env import isolated
 
 ROOT = Path(__file__).resolve().parents[1]
 LATCH = ROOT / "latch"
@@ -254,7 +255,7 @@ def plan(args):
 
 
 def cargo_env(where):
-    env = dict(os.environ)
+    env = isolated()
     if where == "container":
         env["LATCH_CFT_STATE"] = str(DEV / "linux-cft-state")
         env["CARGO_TARGET_DIR"] = str(target_dir(where))
@@ -320,7 +321,8 @@ def steps(where, suites, gate, shard, archive=None, ci=False, only=None):
         out.append(("rust", rust, ["cargo", "nextest", "run", *source, *profile, "--no-fail-fast",
                                    *partition, "-E", union], LATCH))
     if "messages" in suites and first_shard:
-        out.append(("swift reader", ["messages"], ["env", "LATCH_FUZZ_ITERATIONS=50000", "swift", "test"],
+        out.append(("swift reader", ["messages"], ["env", "TZ=America/Los_Angeles", "LATCH_FUZZ_ITERATIONS=50000",
+                                                   "swift", "test"],
                     LATCH / "messages-reader"))
     if "core" in suites and first_shard:
         out.append(("test.py", ["core"], ["python3", "scripts/test_test.py"], ROOT))

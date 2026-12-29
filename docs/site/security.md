@@ -44,6 +44,9 @@ The Plow desktop app lets an agent work on your computer without handing it the 
 - **The desktop app masks only the fields it fills.** What a site displays elsewhere,
   such as a preview as you type or a confirmation that repeats your card
   number, is the site's, and your agent reads it as you would.
+- **A password you show is on your screen.** The Mac app asks for Touch ID or
+  your Mac password first and hides it after 10 seconds, but a program allowed
+  to record your screen can capture it meanwhile.
 - **Your own login is you.** A host judges it as you, even where an agent
   runs. Give each agent its own login.
 
