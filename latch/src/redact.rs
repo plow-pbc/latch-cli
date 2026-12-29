@@ -98,14 +98,15 @@ pub(crate) fn masked_history(text: &str) -> Option<(String, bool)> {
             out.push_str(&part[word.len()..]);
         } else {
             out.extend(part.char_indices().map(|(i, c)| {
-                if grouped && sensitive[start + i] && c.is_numeric() {
-                    '#'
-                } else {
-                    c
-                }
+                let hide = grouped && sensitive[start + i] && c.is_numeric();
+                if hide { '#' } else { c }
             }));
         }
         start += part.len();
+    }
+    // Only recover field separators inside masked times, never arbitrary assignments.
+    if grouped && out.replace("#:##", "").contains([':', '=']) {
+        return None;
     }
     Some((out, grouped))
 }
@@ -182,14 +183,12 @@ fn mask(argv: &[String], command: bool) -> Vec<String> {
                     }
                 }
             }
-            for (equals, _) in lower.match_indices(|c| c == '=' || !command && c == ':') {
-                let field = lower[..equals].trim_end_matches([' ', '\t', '"', '\'']);
+            for (equals, _) in lower.match_indices('=') {
                 let name = lower[..equals].rsplit(boundary).next().unwrap();
-                if !command && FLAGS.iter().any(|flag| field.ends_with(&flag[2..]))
-                    || name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
-                        && ["_token", "_key", "_secret", "password"]
-                            .iter()
-                            .any(|suffix| name.ends_with(suffix))
+                if name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                    && ["_token", "_key", "_secret", "password"]
+                        .iter()
+                        .any(|suffix| name.ends_with(suffix))
                 {
                     spans.push((equals + 1, arg.len()));
                 }
@@ -290,7 +289,8 @@ mod tests {
 
     #[test]
     fn history_withholds_sign_in_codes() {
-        assert_eq!(history_text("Fee $1200").as_deref(), Some("Fee $1200"));
+        let line = "Store Secret: $1200";
+        assert_eq!(history_text(line).as_deref(), Some(line));
         for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
             assert_eq!(history_text(code), None);
         }

@@ -774,12 +774,11 @@ async fn grouped_digits_in_offers_are_masked() {
         ("123456 verification code", hidden),
         ("sign-in code 123456", hidden),
         ("Sign in at 12:30? Password: tulip", hidden),
+        ("Sign in at 12:30? **Password**: tulip", hidden),
+        ("Sign in at 12:30? Custom=tulip", hidden),
     ] {
-        let (_, judge) = judge_dm(vec![
-            owner(DM, "msg_ask", "yes", 1),
-            message(DM, "msg_offer", agent_sender("self"), code, 2),
-        ])
-        .await;
+        let offer = message(DM, "msg_offer", agent_sender("self"), code, 2);
+        let (_, judge) = judge_dm(vec![owner(DM, "msg_ask", "yes", 1), offer]).await;
         assert_eq!(judge.state()["proposal"][0]["text"], expected);
     }
 }
