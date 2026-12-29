@@ -4,8 +4,9 @@
 //!
 //! Calls run here, in the host, never in a browser worker. What a call may
 //! send: element names with their row text, page lines, the page's title
-//! and origin, and the values of non-secret fields. Never cookies, vault
-//! values, seeds or screenshots.
+//! and full address, and the values of non-secret fields. A filled vault
+//! value the page prints goes with its text. Never cookies, seeds or
+//! screenshots.
 //!
 //! With no provider, or one that fails, whatever needs a new decision stops
 //! with `model_unavailable`: a click or Enter's risk decision before it is

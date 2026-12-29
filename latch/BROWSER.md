@@ -725,7 +725,8 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values; never cookies, seeds or screenshots. A filled vault value the page
+values, and for a step in words the page's full address, query and fragment
+included; never cookies, seeds or screenshots. A filled vault value the page
 prints as text goes with that text. The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
 its own Plow login. On each call to its decision model through OpenRouter,
@@ -765,7 +766,8 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
   [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
   Never forward a challenge URL, retry a policy denial or repeat a submission.
 - **Do a challenge yourself**, as [SKILL.md](SKILL.md#browsing) says: a step in
-  words stops while a CAPTCHA latch recognizes shows.
+  words stops while a CAPTCHA latch recognizes shows. Never use a solving
+  service, a script (`eval` included) or another tool outside latch.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
