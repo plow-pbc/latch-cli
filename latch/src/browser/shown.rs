@@ -15,8 +15,8 @@
 
 use serde_json::{Map, Value, json};
 
-/// The most elements one answer shows. A heavy page (redfin.com's home)
-/// reads the 200 a snapshot holds, about 18 KB of JSON, of which 24 are on
+/// The most elements one answer shows. A heavy page reads
+/// the 200 a snapshot holds, about 18 KB of JSON, of which 24 are on
 /// screen; 60 leaves room for a denser screen at about 6 KB.
 pub const SHOWN: usize = 60;
 /// The longest frame address shown, in characters.

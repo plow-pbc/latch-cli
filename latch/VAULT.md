@@ -222,16 +222,20 @@ carries it as a query parameter (as its field formats it too, "123 456"),
 as a form sent by GET would, or carries a part of it typed so far that is
 at least four characters long (a shorter one, like `v=1`, is in many an
 ordinary address); the press, or the agent's own click, then fails
-`get_form`, and nothing was sent. The failure and its audit record name the
-stopped request's host and parameter (`blocked_get`), never the value; a
-host or name that holds a filled value itself is left out (null). A
-username is no secret: an email-first sign-in may carry it to the password
-page in the address.
+`get_form` (exit 5): that request was stopped, but the page may have sent
+others, so check what happened before retrying. The failure and its audit
+record name the stopped request's host and parameter (`blocked_get`), never
+the value; a host or name that holds a filled value itself is left out
+(null). A username is no secret: an email-first sign-in may carry it to the
+password page in the address.
 
 - **login:** both must match a saved registrable domain (public-suffix list,
   private suffixes included): `shop.example` fills on `login.shop.example`,
-  never on `shop.example.evil.net`. A login also matches domains in the same
-  shared credential group (pinned in `src/vault/shared-credentials.txt`).
+  never on `shop.example.evil.net`. A login also matches the domains Apple's
+  shared-credentials list (pinned by `scripts/shared-credentials-pin.py`) or
+  `src/vault/shared-credentials-extra.json` lets it sign in on. Some of
+  Apple's entries go one way: `discordapp.com` logins fill on `discord.com`,
+  never the reverse.
   For example, a login saved for `gmail.com` fills on `accounts.google.com`.
   Shared groups apply only when the page and field have the same registrable
   domain. Cross-site frames require an explicitly saved field domain.
@@ -291,7 +295,7 @@ only if exactly one usable submit in the same group has the accessible
 name “Log in”, “Login” or “Sign in”, ignoring case
 and surrounding whitespace. Otherwise the agent supplies `--press`.
 Cards and identities have no suggested button.
-A form with a masked card security code gets no login suggestion, even
+A form with a masked card number or security code gets no login suggestion, even
 when it also asks for a username.
 None is made on a registration form (`new-password`, or two password
 fields), for a code field (`one-time-code` can't tell an authenticator
@@ -307,8 +311,9 @@ site), or a field marked `current-password`, never a code field; a
 username never into a password or
 search field; a code never into the sign-in's password field; a card's
 number and code only into a text, tel or number input whose token, if any,
-is theirs. A card code also goes into a password input marked `cc-csc`.
-For an explicit mapping without an autofill hint, the masked input must
+is theirs. A password input marked `cc-number` takes the card number,
+and one marked `cc-csc` takes the card code.
+For an explicit mapping without an autofill hint, the masked code must
 be named or labelled CVV, CVC or security code and follow a `cc-number`
 field in the same form, with only expiry fields between. Formless fields
 must share a dialog. Names like `cardNumber` and `expiration` also identify

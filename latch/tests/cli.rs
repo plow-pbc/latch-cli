@@ -143,7 +143,6 @@ fn latch_command(state: &Path, args: &[&str], env: &[(&str, &Path)]) -> Command 
     command
         .env("HOME", state.parent().unwrap())
         .env_remove("PLOW_API_URL")
-        .env_remove("PLOW_TOKEN_FILE")
         .env_remove("PLOW_API_BASE")
         .env_remove("PLOW_AGENT_TOKEN")
         .env_remove("LATCH_HOST")
@@ -1942,7 +1941,6 @@ fn exec_stdin_that_is_not_judgeable_or_never_ends_runs_nothing() {
     let run = |timeout: &str| {
         let mut command = latch_process();
         command
-            .env_remove("PLOW_TOKEN_FILE")
             .arg("--state-dir")
             .arg(&state)
             .args([
@@ -4109,8 +4107,8 @@ fn an_agents_vault_list_shows_kinds_and_narrows() {
         json!([{"item": "v120", "kind": "card", "title": "Plow card", "sites": []}])
     );
     assert_eq!(
-        list(&["--site", "crateandbarrel.com"])["items"],
-        json!([{"item": "v119", "kind": "login", "title": "Crate & Barrel", "username": "ada", "sites": ["crateandbarrel.com"]}])
+        list(&["--site", "furniture.example"])["items"],
+        json!([{"item": "v119", "kind": "login", "title": "Oak & Barrel", "username": "ada", "sites": ["furniture.example"]}])
     );
 }
 
@@ -8206,12 +8204,12 @@ fn two_thousand_rows_import_at_once_and_again_as_duplicates() {
 }
 
 /// A vault of 120 made-up items, imported into `host`'s state: logins
-/// for shop0000.com…, one for crateandbarrel.com and one card.
+/// for shop0000.com…, one for furniture.example and one card.
 fn big_vault(host: &Path, dir: &Path) {
     let mut items: Vec<Value> = (0..118)
         .map(|i| json!({"type": 1, "name": format!("Shop {i:04}"), "login": {"username": "ada", "password": "made-up", "uris": [{"uri": format!("https://www.shop{i:04}.com/login")}]}}))
         .collect();
-    items.push(json!({"type": 1, "name": "Crate & Barrel", "login": {"username": "ada", "password": "made-up", "uris": [{"uri": "https://www.crateandbarrel.com/account"}]}}));
+    items.push(json!({"type": 1, "name": "Oak & Barrel", "login": {"username": "ada", "password": "made-up", "uris": [{"uri": "https://www.furniture.example/account"}]}}));
     items.push(json!({"type": 3, "name": "Plow card", "card": {"number": "4111111111111111", "code": "737"}}));
     let file = dir.join("big.json");
     fs::write(
@@ -8263,13 +8261,13 @@ fn a_big_vault_lists_a_page_and_narrows_by_site_search_and_kind() {
     assert_eq!(all["items"].as_array().unwrap().len(), 120);
     assert!(all.get("more").is_none());
 
-    let site = list(&["--site", "https://www.crateandbarrel.com/checkout"]);
-    assert_eq!(titles(&site), ["Crate & Barrel"]);
+    let site = list(&["--site", "https://www.furniture.example/checkout"]);
+    assert_eq!(titles(&site), ["Oak & Barrel"]);
     assert_eq!(site["total"], 1);
     assert_eq!(titles(&list(&["--site", "shop0042.com"])), ["Shop 0042"]);
     assert_eq!(list(&["--site", "nothere.com"])["total"], 0);
     assert_eq!(titles(&list(&["--kind", "card"])), ["Plow card"]);
-    assert_eq!(titles(&list(&["--search", "BARREL"])), ["Crate & Barrel"]);
+    assert_eq!(titles(&list(&["--search", "BARREL"])), ["Oak & Barrel"]);
     let limited = list(&["--search", "shop 011", "--limit", "3"]);
     assert_eq!(titles(&limited), ["Shop 0110", "Shop 0111", "Shop 0112"]);
     assert_eq!(limited["total"], 8);

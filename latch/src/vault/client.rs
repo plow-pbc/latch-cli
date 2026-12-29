@@ -929,7 +929,7 @@ mod tests {
         let mut items: Vec<Value> = (0..1998)
             .map(|i| json!({"item": format!("v{}", i + 1), "kind": "login", "title": format!("Shop {i:04}"), "sites": [format!("shop{i:04}.com")]}))
             .collect();
-        items.push(json!({"item": "v1999", "kind": "login", "title": "Crate & Barrel", "sites": ["crateandbarrel.com", "gmail.com"]}));
+        items.push(json!({"item": "v1999", "kind": "login", "title": "Oak & Barrel", "sites": ["furniture.example", "gmail.com"]}));
         items.push(
             json!({"item": "v2000", "kind": "card", "title": "Plow card", "sites": ["gmail.com"]}),
         );
@@ -969,7 +969,7 @@ mod tests {
         assert_eq!((ids(&all).len(), all.get("more")), (2000, None));
 
         let at = |site| ids(&narrow(Some(site), None, None, Some(50))).join(",");
-        assert_eq!(at("https://www.crateandbarrel.com/cart"), "v1999");
+        assert_eq!(at("https://www.furniture.example/cart"), "v1999");
         assert_eq!(at("shop0420.com"), "v421");
         assert_eq!(at("crate.example"), "");
         assert_eq!(at("accounts.google.com"), "v1999");

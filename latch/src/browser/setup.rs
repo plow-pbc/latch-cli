@@ -19,7 +19,7 @@ use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
-const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including Google or PayPal to sign in or pay. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
+const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including services you use to sign in or pay on other sites. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
 
 /// What `browser-engines.sh` reads, at the paths it reads them from.
 const FILES: [(&str, &[u8]); 8] = [

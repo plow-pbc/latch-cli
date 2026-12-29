@@ -635,13 +635,14 @@ impl<D: Driver> Core<D> {
         Ok(total)
     }
 
-    /// Refused when the page just tried to send a filled secret in a GET
-    /// request's address: the browser stopped it, and nothing was sent.
+    /// Fails when the page just tried to send a filled secret in a GET
+    /// request's address. The browser stopped that request; the click or key
+    /// before it may have sent others.
     pub(super) fn no_secret_sent(&mut self) -> Result<(), Failure> {
         if let Some(request) = self.driver.guard_stopped() {
             let mut failure = Failure::new(
                 code::get_form,
-                "the page tried to send a value latch filled from the vault in an address (a GET request); latch stopped it, and nothing was sent".into(),
+                "the page tried to send a value latch filled from the vault in an address (a GET request); latch stopped that request, but the page may have sent others".into(),
             );
             failure.details = json!({"blocked_get": request});
             return Err(failure);
@@ -941,8 +942,8 @@ mod tests {
         }
         let stops = |url: &str| crate::browser::cdp::carries(url, &core.driver.guarded);
         for url in [
-            "https://www.google-analytics.com/collect?v=1&tid=UA-1&t=pageview",
-            "https://www.facebook.com/tr?id=99&ev=PageView&noscript=1",
+            "https://analytics.example/collect?v=1&tid=UA-1&t=pageview",
+            "https://social.example/tr?id=99&ev=PageView&noscript=1",
             "https://cdn.example.com/app.js?v=4",
             "https://api.example.com/x?page=12",
         ] {

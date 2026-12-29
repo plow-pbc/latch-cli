@@ -509,7 +509,7 @@ fn with_request(mut failure: Failure, id: &Value) -> Failure {
     details.entry("request").or_insert_with(|| id.clone());
     if failure.exit == Exit::Unknown {
         failure.message = format!(
-            "{}: read `latch browser do --history {}` first, and never resend the request",
+            "{}: read `latch browser --session ID do --history {}` first, with the same session and host, and never resend the request",
             failure.message,
             id.as_str().unwrap_or_default()
         );

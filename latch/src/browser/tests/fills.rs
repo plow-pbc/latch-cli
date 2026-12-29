@@ -952,7 +952,7 @@ async fn phone_login(engine: &str, website: &str, destination: &str) {
     // The active tab changed after judgment, but the new snapshot is valid.
     use crate::browser::{fill, judged};
     let args = h.suggested(item).await;
-    let action = judged::fill(&h.browsers, &args, Some(website.into()));
+    let action = judged::fill(&h.browsers, &args, Some(website.into()), None);
     let checking = judged::Checking::for_fill(item, &action);
     let mut audit = Map::new();
     let changed = fill::run(&h.browsers, &h.entry, &args, checking.as_ref(), &mut audit).await;
@@ -1374,6 +1374,16 @@ async fn a_login_pressed_on_a_button_that_only_typing_shows_fills_and_submits(en
     h.call("close", json!({})).await.ok();
 }
 
+fn assert_alternatives(fill: &Value, expected: &[&str]) {
+    let choices = fill["alternatives"].as_array().unwrap();
+    for name in expected {
+        assert!(
+            choices.iter().any(|choice| choice["name"] == *name),
+            "missing {name} in {choices:?}"
+        );
+    }
+}
+
 async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
     let (_dir, state, _area) = test_state_alone(engine);
     let vault = Vault::new(state.clone());
@@ -1553,15 +1563,9 @@ async fn a_login_goes_on_to_its_password_stage_in_one_pause(engine: &str) {
         assert_eq!(ended.details["fill"]["page_offers"], offers);
         assert!(ended.details["page"]["snapshot"].is_string());
         if url.contains("chooser") {
-            let names: Vec<&str> = ended.details["fill"]["alternatives"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(|a| a["name"].as_str())
-                .collect();
-            assert!(
-                names.contains(&"Text me a code") && names.contains(&"Use your password"),
-                "{names:?}"
+            assert_alternatives(
+                &ended.details["fill"],
+                &["Text me a code", "Use your password"],
             );
         } else {
             assert!(!ended.details["candidates"].as_array().unwrap().is_empty());
@@ -1719,29 +1723,11 @@ async fn observe_suggests_from_hints_and_the_checks_refuse_contradictions(engine
     }
     // A passkey-only page: what it asks for, and its other buttons.
     let observed = open(&mut h, "passkey-only.html").await;
-    let names: Vec<&str> = observed["fill"]["alternatives"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|a| a["name"].as_str())
-        .collect();
-    println!(
-        "passkey-only: offers {}, alternatives {names:?}",
-        observed["fill"]["page_offers"]
-    );
     assert_eq!(observed["fill"]["page_offers"], json!(["passkey"]));
-    assert!(names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Google"));
+    let alternatives = ["Sign in with a passkey", "Continue with Acme"];
+    assert_alternatives(&observed["fill"], &alternatives);
     let observed = open(&mut h, "idf.html").await;
-    let names: Vec<&str> = observed["fill"]["alternatives"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|a| a["name"].as_str())
-        .collect();
-    assert!(
-        names.contains(&"Sign in with a passkey") && names.contains(&"Continue with Google"),
-        "{names:?}"
-    );
+    assert_alternatives(&observed["fill"], &alternatives);
 
     // Hidden copies of the card fields are never listed, so never suggested.
     let observed = open(&mut h, "dupes-checkout.html").await;
@@ -2299,9 +2285,9 @@ async fn no_secret_goes_into_a_form_sent_by_get(engine: &str) {
         println!("{button}: {} ({})", refused.code, refused.message);
         assert_eq!(
             (refused.exit, refused.code.as_str()),
-            (crate::failure::Exit::Denied, "get_form")
+            (crate::failure::Exit::Unknown, "get_form")
         );
-        // Nothing was sent: every tab is still on the page, none on the
+        // That GET was stopped: every tab is still on the page, none on the
         // address that would carry a secret, and the agent is back.
         let seen = h.call("observe", json!({})).await.unwrap();
         for tab in seen["tabs"].as_array().unwrap() {
@@ -2662,7 +2648,7 @@ async fn only_a_layer_of_its_own_covers_a_field_and_the_refusal_names_it(engine:
 
     // A floating label and a page's fixed banner over the password field
     // keep no one from it: latch suggests the whole login, and it fills.
-    for over in ["label", "footer"] {
+    for over in ["label", "footer", "submit"] {
         h.call(
             "open",
             json!({"url": format!("{local}/covered-login.html?{over}")}),

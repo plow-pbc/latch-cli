@@ -147,9 +147,12 @@ On the Mac, run `latch browser setup --engine safari` for prerequisites.
 Opt in once with `latch browser setup --engine safari --agent-sign-ins on`.
 All trusted agents can use your signed-in sites, including via explicit or default Safari.
 Safari reaches the LAN directly and cannot safely fill from the vault. LAN permission alone
-does not grant access. Upgrades from before 226 preserve an agent’s explicit
+does not grant access. Upgrades from before 226 try to preserve an agent’s explicit
 or default Safari access if its successful audited open and current LAN settings
-predate the switch. Owner choices override this. Automatic routing requires opt-in. With `--agent-sign-ins off` the result is
+predate the switch. If the installer cannot confirm whether access carried over,
+it warns and continues. Owner choices override imported access. Automatic routing
+requires opt-in. To block new agent sessions, run
+`latch browser setup --engine safari --agent-sign-ins off`. The result is
 “New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged.”
 An owner can close an existing session by hash.
 
@@ -356,7 +359,9 @@ scroll can move the page under it (a header that sticks once the page
 scrolls): one already in view is clicked where it is, one a click would not
 reach at the nearest edge (in a frame, also under the page around the frame)
 is centred, and one a scroll brought into view is found again once the page
-has moved. A target that is hidden, disabled, covered or still moving is
+has moved. If the centre is still covered after centring, latch also checks for exposed points
+near the edges that hit the same control. A target that is hidden, disabled,
+covered or still moving is
 refused with `covered_target`; a covered one's `covered_by` names what a
 click would land on instead (its role and name, or a frame's site), and
 one under a layer of the page around its frame says so. A click that lands
@@ -459,11 +464,15 @@ each before anything of it reaches the page:
 - every vault fill: a `fill`, each fill a plan makes (a literal fill step
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
-  fields and the page's site, never a value. The judge is told that the
-  agent never receives the values and that a login fills only on its own
-  sites, and that signing in is a step of any task on that site; a login
-  fill on any other site is refused by code (`login_site_mismatch`). A refused
-  fill in a plan stops the plan at that step, the reason in its `stop`.
+  fields and the page's site, never a value. For logins, the judge also
+  sees the goal being pursued. A literal fill uses the next goal in the
+  plan, and a direct fill uses the last goal reached in the session.
+  Without a goal, latch uses the session's `open --task` label if supplied.
+  With neither, the judge still sees the cited request when available.
+  The agent receives no vault values. Logins fill on saved sites and known
+  sites sharing credentials. See [vault rules](VAULT.md#filling) for
+  embedded forms. Code rejects mismatches (`login_site_mismatch`).
+  A refused fill stops the plan at that step with the reason in `stop`.
   One exception: a card fill that was allowed and filled opens its
   checkout for 10 minutes, and the judge is told so when it judges the
   card. In that session, on that site and into the frames the card went

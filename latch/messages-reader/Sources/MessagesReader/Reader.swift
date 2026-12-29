@@ -519,10 +519,6 @@ func json(_ object: [String: Any]) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
-/// ISO-8601 with the host's UTC offset.
 func iso(_ seconds: Double) -> String {
-    let format = ISO8601DateFormatter()
-    format.formatOptions = [.withInternetDateTime]
-    format.timeZone = TimeZone.current
-    return format.string(from: Date(timeIntervalSince1970: seconds))
+    Date(timeIntervalSince1970: seconds).ISO8601Format()
 }

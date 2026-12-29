@@ -1242,8 +1242,8 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     for (kind, title, sites, values) in [
         (
             LOGIN,
-            "Parentsquare",
-            vec!["parentsquare.com".into()],
+            "School portal",
+            vec!["school.example".into()],
             &login[..],
         ),
         (CARD, "Visa", vec![], &card[..]),
@@ -1283,7 +1283,7 @@ async fn an_agents_vault_list_is_unjudged_and_shows_ids_titles_usernames_and_sit
     assert_eq!(
         listed["items"],
         json!([
-            {"item": "v1", "kind": "login", "title": "Parentsquare", "username": "morgan@example.com", "sites": ["parentsquare.com"]},
+            {"item": "v1", "kind": "login", "title": "School portal", "username": "morgan@example.com", "sites": ["school.example"]},
             {"item": "v2", "kind": "card", "title": "Visa", "sites": []},
         ])
     );

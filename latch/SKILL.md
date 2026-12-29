@@ -106,6 +106,7 @@ then read each account's `status` too.
   Keep the session and use its refs (`latch browser --host H --session ID observe`).
 - `latch messages …` and `latch contacts …` read the owner's texts and
   address book on a Mac host: search, a thread, chats; a person's handles.
+  Messages timestamps are ISO 8601 in UTC with a trailing `Z`.
   `--from` takes a handle, never a name: `latch contacts search --host M
   Ada` gives Ada's, for `latch messages search --host M --from HANDLE`.
   A message with `attachments` above 0 has files: `latch messages
@@ -120,7 +121,10 @@ then read each account's `status` too.
 
 Only the Mac owner can let all trusted agents use their Safari sign-ins.
 They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
-Describe the whole task at open. The host chooses signed-in Safari when
+Describe the goal of the work in your plan. When going straight to a
+login, describe its purpose with `open --task`. Keep private details out
+of the label. The login judge sees the goal or label as context.
+The host chooses signed-in Safari when
 eligible for `--needs sign-in` with the original citation. Include `upload`,
 `downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
 Keep a working session. Safari has one visible tab, keeps the display awake

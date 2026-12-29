@@ -136,21 +136,22 @@ async fn a_card_with_no_sites_pays_on_any_shop(engine: &str) {
 
     // The shop's own form, with its hints: latch lists the card and
     // suggests its mapping; the agent presses Pay itself.
-    h.call("open", json!({"url": format!("{local}/checkout.html")}))
-        .await
-        .unwrap();
-    let observed = h.call("observe", json!({})).await.unwrap();
-    println!("shop's own form: fill {}", observed["fill"]);
-    let listed = &observed["fill"]["items"][0];
-    assert_eq!(
-        (listed["item"].as_str(), listed["kind"].as_str()),
-        (Some(card.as_str()), Some("card"))
-    );
-    let args = h.paying(&card, "Pay").await;
-    let paid = h.pay(args).await.unwrap();
-    println!("paid: {paid}");
-    let page = h.text().await;
-    assert!(page.contains(PAID), "{page}");
+    for query in ["", "?masked"] {
+        let url = format!("{local}/checkout.html{query}");
+        h.call("open", json!({"url": url})).await.unwrap();
+        let observed = h.call("observe", json!({})).await.unwrap();
+        println!("shop's own form: fill {}", observed["fill"]);
+        let listed = &observed["fill"]["items"][0];
+        assert_eq!(
+            (listed["item"].as_str(), listed["kind"].as_str()),
+            (Some(card.as_str()), Some("card"))
+        );
+        let args = h.paying(&card, "Pay").await;
+        let paid = h.pay(args).await.unwrap();
+        println!("paid: {paid}");
+        let page = h.text().await;
+        assert!(page.contains(PAID), "{query}: {page}");
+    }
 
     // The same form with no hints: nothing is suggested, and the agent's
     // own mapping pays.
