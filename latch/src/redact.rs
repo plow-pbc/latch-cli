@@ -51,10 +51,11 @@ pub fn hide_in(value: &mut Value) {
 /// Withhold credentials and grouped sign-in codes. Mask other
 /// digit-bearing words before sending chat history for judgment.
 pub(crate) fn history_text(text: &str) -> Option<String> {
-    masked_history(text, false)
+    masked_history(text).and_then(|(text, grouped)| (!grouped).then_some(text))
 }
 
-pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> {
+/// The masked text and whether grouped digits require withholding it outside proposals.
+pub(crate) fn masked_history(text: &str) -> Option<(String, bool)> {
     let lower = text.to_ascii_lowercase();
     if lower.contains("sign-in code")
         || lower.contains("sign in code")
@@ -68,7 +69,8 @@ pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> 
     let currency = ['$', '€', '£', '¥'];
     // Mark byte ranges on the original text so grouping cannot split a
     // digit-bearing word and expose the rest of it to the judge.
-    let mut grouped = vec![false; text.len()];
+    let mut sensitive = vec![false; text.len()];
+    let mut grouped = false;
     let mut end = 0;
     let mut money = false;
     for mut part in text.split_inclusive(|c: char| c.is_alphabetic() || currency.contains(&c)) {
@@ -77,11 +79,11 @@ pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> 
             part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
         }
         money = part.ends_with(currency);
-        if part.matches(char::is_numeric).count() >= 4 {
-            if !keep_proposal {
-                return None;
-            }
-            grouped[end - part.len()..end].fill(true);
+        let digits = part.matches(char::is_numeric).count();
+        grouped |= digits >= 4;
+        // A recovered offer may also contain a three-digit card security code.
+        if digits >= 3 {
+            sensitive[end - part.len()..end].fill(true);
         }
     }
     let mut start = 0;
@@ -96,7 +98,7 @@ pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> 
             out.push_str(&part[word.len()..]);
         } else {
             out.extend(part.char_indices().map(|(i, c)| {
-                if grouped[start + i] && c.is_numeric() {
+                if grouped && sensitive[start + i] && c.is_numeric() {
                     '#'
                 } else {
                     c
@@ -105,7 +107,7 @@ pub(crate) fn masked_history(text: &str, keep_proposal: bool) -> Option<String> 
         }
         start += part.len();
     }
-    Some(out)
+    Some((out, grouped))
 }
 
 /// Credential-looking argv for display only; never use this to run or judge a command.

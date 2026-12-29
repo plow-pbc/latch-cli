@@ -766,6 +766,7 @@ async fn grouped_digits_in_offers_are_masked() {
     for (code, expected) in [
         ("123\n456", "###\n###"),
         ("123456 at 12:30", "###### at ##:##"),
+        ("Pay using CVV 123 at 12:30?", "Pay using CVV ### at ##:##?"),
         ("12:30 123456", "##:## ######"),
         ("123456", "######"),
         ("code 123456", "code ######"),

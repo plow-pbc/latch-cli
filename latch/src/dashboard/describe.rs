@@ -671,7 +671,7 @@ fn refusal(code: &str, details: &Value) -> Option<Outcome> {
         "gatekeeper_denied" => match details["reason"].as_str() {
             Some("denied_by_rule") => "always denied on this host",
             Some("exfiltration") => "looked like it sent the owner's data away",
-            Some("unconnected") => "step outside the judged scope",
+            Some("unconnected") => "couldn't verify owner approval",
             _ => "gatekeeper said no",
         },
         "gatekeeper_unavailable" => "judge unavailable",
