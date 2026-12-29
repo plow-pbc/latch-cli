@@ -403,14 +403,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
 
     // Opening a site is a read: it runs with no judge, even one that is down.
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (page, audit) = host
-        .agent(
-            "open",
-            named(engine),
-            json!({"url": files, "task": "Browse files"}),
-            None,
-        )
-        .await;
+    let args = json!({"url": files, "task": "Browse files"});
+    let (page, audit) = host.agent("open", named(engine), args, None).await;
     let page = page.unwrap();
     assert_eq!(audit["gate"]["class"], "free");
     assert_eq!(judge.judged(), 0);
@@ -439,10 +433,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     let step = format!("click {link} (link \"Download the report\")");
     assert_eq!(shown["steps"], json!([{"step": step}, {"step": step}]));
     let page = json!({"url": "https://shop.example/files.html"});
-    assert_eq!(
-        (&shown["page"], &shown["task"]),
-        (&page, &json!("Browse files"))
-    );
+    assert_eq!(shown["page"], page);
+    assert_eq!(shown["task"], "Browse files");
     // The audit does not keep the refused plan's steps.
     assert_eq!(plan.1["judged"]["kind"], "browser_plan");
     assert_eq!(plan.1["judged"]["steps"], Value::Null);
@@ -482,7 +474,6 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         judge.last_action()["file"],
         json!({"name": "notes.txt", "size": bytes.len()})
     );
-
     assert_eq!(judge.last_action()["page"], page);
     assert_eq!(judge.last_action()["task"], "Browse files");
 

@@ -204,15 +204,10 @@ impl Drop for InUse {
 }
 
 impl Entry {
-    pub(super) async fn fill_action(
-        &self,
-        browsers: &Browsers,
-        args: &Value,
-        goal: Option<&str>,
-    ) -> Result<judged::Action, Failure> {
-        let site = judged::site(browsers, self).await?;
-        let task = goal.or(self.task.as_deref()).map(str::to_owned);
-        Ok(judged::fill(browsers, args, site, task))
+    /// What the agent says it is doing: `goal`, the one it is on, else the
+    /// session's task label.
+    pub(super) fn purpose<'a>(&'a self, goal: Option<&'a str>) -> Option<&'a str> {
+        goal.or(self.task.as_deref())
     }
 
     fn judgment_key(&self, url: &str) -> Option<String> {
@@ -254,7 +249,8 @@ impl Entry {
                 *intent = self.safari_intent.as_deref();
             }
             let action = judged::safari(browsers, Some(url), false);
-            judged::judge(Some(gate), action, &self.filled(), audit).await?;
+            let task = self.task.as_deref();
+            judged::judge(Some(gate), action, task, &self.filled(), audit).await?;
             sites().insert(origin);
         }
         Ok(())
@@ -844,7 +840,7 @@ pub(super) async fn fill(
     let mut checking = None;
     if caller.gate.is_some() {
         let goal = entry.serial.lock().await.clone();
-        let action = entry.fill_action(browsers, &args, goal.as_deref()).await?;
+        let action = judged::fill(browsers, &args, judged::page(browsers, entry).await?);
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) = judged::Checkout::covering(browsers, entry, item, &action)
         {
@@ -852,7 +848,8 @@ pub(super) async fn fill(
             checking = Some(covered);
         } else {
             checking = judged::Checking::for_fill(item, &action);
-            judged::judge(caller.gate, action, &entry.filled(), audit).await?;
+            let task = entry.purpose(goal.as_deref());
+            judged::judge(caller.gate, action, task, &entry.filled(), audit).await?;
         }
     }
 
@@ -980,7 +977,13 @@ async fn answer(
                 .await
                 .map_err(before_execution)?;
         }
-        judged::judge(Some(gate), action, &entry.filled(), audit)
+        // `try_lock`: a plan still running holds the last goal.
+        let mut steps = args["plan"]["steps"].as_array().into_iter().flatten();
+        let goal = steps
+            .find_map(|step| step["goal"].as_str().map(str::to_string))
+            .or_else(|| entry.serial.try_lock().ok()?.clone());
+        let task = entry.purpose(goal.as_deref());
+        judged::judge(Some(gate), action, task, &entry.filled(), audit)
             .await
             .map_err(before_execution)?;
     }
@@ -1075,11 +1078,8 @@ async fn judged_action(
                 _ => return Ok(None),
             }
         }
-        "eval" => judged::Action::RunScript {
-            site: judged::site(browsers, entry).await?,
-            script: args["script"].as_str().unwrap_or_default().into(),
-        },
-        "upload" => judged::upload(args, judged::site(browsers, entry).await?),
+        "eval" => judged::script(args, judged::page(browsers, entry).await?),
+        "upload" => judged::upload(args, judged::page(browsers, entry).await?),
         "download_get" => {
             judged::download(
                 browsers,
@@ -1182,7 +1182,7 @@ async fn open(
         if let Ok("safari") = engine {
             safari_access(&settings, caller, auto)?;
             let action = judged::safari(browsers, url, true);
-            judged::judge(caller.gate, action, &[], check).await?;
+            judged::judge(caller.gate, action, args["task"].as_str(), &[], check).await?;
             if !caller.device {
                 let state = browsers.state_dir.clone();
                 let (lock, current) = tokio::task::spawn_blocking(move || {
@@ -1194,7 +1194,8 @@ async fn open(
                 safari_access(&current, caller, auto)?;
             }
         } else if let Some(url) = url {
-            judged::judge(caller.gate, judged::open_site(browsers, url), &[], check).await?;
+            let action = judged::open_site(browsers, url);
+            judged::judge(caller.gate, action, None, &[], check).await?;
         }
         let engine = engine?;
         match browsers.open(engine, caller, args["task"].as_str()).await {

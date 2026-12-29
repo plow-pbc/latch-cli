@@ -532,8 +532,8 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     let state = judge_dm(dm).await.1.state();
     assert!(!state.to_string().contains("A1B2C3"));
     assert_eq!(state["cited_message"]["text"], "yes");
-    let offer_id = state["context"][0]["id"].as_str().unwrap();
-    assert_eq!(state["context"][1]["replies_to"], offer_id);
+    let offer_id = state["context"][1]["id"].as_str().unwrap();
+    assert_eq!(state["context"][2]["replies_to"], offer_id);
     assert_eq!(state["proposal"][0]["text"], proposal);
     assert_eq!(state["proposal"][1]["text"], "Let me know");
     let agent = "THIS AGENT, BEFORE THE CITED MESSAGE";
@@ -541,6 +541,7 @@ async fn a_plain_yes_keeps_the_messages_just_before_it() {
     assert_eq!(
         context_lines(&state),
         [
+            (owner, "[withheld: may contain a code]"),
             (agent, "Which bill?"),
             (owner, "Send basic $1,250.00 bill."),
             (owner, "Token expired. Stop. (######) ##########"),
@@ -569,9 +570,17 @@ async fn a_later_yes_does_not_reopen_an_answered_offer() {
 /// there was one. An approval written as the guide asks is not hidden.
 #[tokio::test]
 async fn a_hidden_message_is_explained_to_the_judge_and_named_in_the_refusal() {
-    for (offer, hidden) in [("Pay $80 on 3/14/2027?", true), ("Pay $80?", false)] {
-        let offer = message(DM, "msg_offer", agent_sender("self"), offer, 2);
-        let dm = vec![owner(DM, "msg_ask", "Yes, pay it", 1), offer];
+    let offer = |text| message(DM, "msg_offer", agent_sender("self"), text, 2);
+    let chatter = |i| message(DM, &format!("msg_{i}"), agent_sender("self"), "Hi", i);
+    let mut distant: Vec<Value> = (2..6).map(chatter).collect();
+    distant.push(owner(DM, "msg_dated", "Pay it on 3/14/2027", 9));
+    for (before, hidden) in [
+        (vec![offer("Pay $80 on 3/14/2027?")], true),
+        (distant, true),
+        (vec![offer("Pay $80?")], false),
+    ] {
+        let mut dm = vec![owner(DM, "msg_ask", "Yes, pay it", 1)];
+        dm.extend(before);
         let judge = Judge::new(|_| Some((0.0, 0.0, 1.0)));
         let (host, _plow) = plow_host(judge, world(dm), Err("never read".into()), true, None);
         let action = json!({"kind": "run_script", "script": "1", "task": "the owner approved"});
