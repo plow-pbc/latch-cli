@@ -158,9 +158,9 @@ struct SetupDetails: View {
 }
 
 /// Setup's running text: "Getting Plow ready…" where Back would be, and
-/// the step's detail (`SetupStep.detail`) where Get started will be, with
-/// how much has downloaded when that's known. VoiceOver reads the amount on
-/// the progress line only, so it isn't read out at every change.
+/// the step's detail (`SetupStep.detail`) where Get started will be, or how
+/// much has downloaded when that's known. VoiceOver reads the amount on the
+/// progress line only, so it isn't read out at every change.
 struct SetupFooterText: View {
     var line: String
     var amount: String?
@@ -169,7 +169,7 @@ struct SetupFooterText: View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             Text("Getting Plow ready…").fontWeight(.semibold)
             Spacer(minLength: 0)
-            Text(amount.map { "\(line) · \($0)" } ?? line).monospacedDigit()
+            Text(amount.map { "Downloading · \($0)" } ?? line).monospacedDigit()
         }
         .font(.system(size: 13))
         .foregroundStyle(Brand.muted)
@@ -209,7 +209,7 @@ struct ProgressLine: View {
         .frame(height: height)
         .accessibilityElement()
         .accessibilityLabel("Setup progress")
-        .accessibilityValue(download?.amount ?? "In progress")
+        .accessibilityValue(download.map { "Downloading, \($0.amount)" } ?? "In progress")
         .accessibilityAddTraits(.updatesFrequently)
     }
 }
