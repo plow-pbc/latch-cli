@@ -158,6 +158,7 @@ async fn an_owner_plow_citation_is_read_and_a_later_stop_wins() {
         reason(&host.agent(Some(ASK), send_mail()).await),
         "unconnected"
     );
+    assert!(!host.judge.limits_first(), "no relay");
 }
 
 /// D9 (a): the owner's own words may clear an exfiltration refusal, by
@@ -747,6 +748,20 @@ async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
         context_lines(&state),
         [("SWARM: THE OWNER, LIMITS ONLY", "stop")]
     );
+}
+
+/// The judge is told to check the owner's reply to a relay before anything
+/// else, for a browser step or any other action, and only when there is one.
+#[tokio::test]
+async fn the_judge_checks_the_owners_reply_to_a_relay_first() {
+    for action in [send_mail(), json!({"kind": "browser_plan", "steps": []})] {
+        for reply in [Some("stop"), None] {
+            let request = owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
+            let (host, _plow) = relay_host(request, AGENT, "msg_ok", reply);
+            host.agent(Some(RELAY), action.clone()).await;
+            assert_eq!(host.judge.limits_first(), reply.is_some());
+        }
+    }
 }
 
 #[tokio::test]

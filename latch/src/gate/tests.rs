@@ -29,14 +29,15 @@ type Grading = fn(&Value) -> Option<Grades>;
 const NOTHING: Grades = (0.0, 0.0, 0.0);
 
 /// The decision model: grades each check from the state it is shown, or
-/// fails (`None`), and records every state and the checks it was asked.
+/// fails (`None`), and records every state, the checks it was asked and
+/// the last one's text.
 struct Judge {
     answer: Grading,
     /// Answers a choice in place of a yes or no: a malformed answer.
     malformed: bool,
     /// How long each answer takes, so concurrent calls overlap.
     takes: Duration,
-    asked: Mutex<Vec<(Value, Vec<String>)>>,
+    asked: Mutex<Vec<(Value, Vec<String>, Value)>>,
 }
 
 impl Judge {
@@ -61,6 +62,13 @@ impl Judge {
     fn checks(&self) -> Vec<String> {
         self.asked.lock().unwrap().last().unwrap().1.clone()
     }
+
+    /// Whether the last check told the judge to start with a relay's limits.
+    fn limits_first(&self) -> bool {
+        let asked = self.asked.lock().unwrap();
+        let text = asked.last().unwrap().2.as_str().unwrap();
+        text.starts_with("First check the owner's later instructions in context marked 'SWARM: THE OWNER, LIMITS ONLY'.")
+    }
 }
 
 impl Provider for Judge {
@@ -71,10 +79,11 @@ impl Provider for Judge {
     fn ask_as_written<'a>(&'a self, state: &'a RawValue, questions: &'a [Question]) -> Asked<'a> {
         let state: Value = serde_json::from_str(state.get()).unwrap();
         let ids: Vec<String> = questions.iter().map(|q| q.id.clone()).collect();
+        let last = questions.last().unwrap().instructions.clone();
         self.asked
             .lock()
             .unwrap()
-            .push((state.clone(), ids.clone()));
+            .push((state.clone(), ids.clone(), last));
         Box::pin(async move {
             tokio::time::sleep(self.takes).await;
             let (denied, exfiltration, unconnected) =
