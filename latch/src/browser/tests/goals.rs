@@ -757,12 +757,12 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
     let (code, _) = stop(h.send(plan(&["add it to the cart"], &site, &[], &[])).await);
     assert_eq!(code, "blocked");
 
-    // The model is shown the page and the frames it shows, never one it
-    // hides, and offered no control in a frame no scroll could bring up.
+    // The model is shown the page's own text, never a frame's, and offered no
+    // control in a frame no scroll could bring up.
     told.tell(|_| choose("stuck", None));
     for (page, shown, boxes) in [
         ("human-check.html", true, 1),
-        ("human-check-frames.html?shown", true, 1),
+        ("human-check-frames.html?shown", false, 1),
         ("human-check-frames.html?below", false, 1),
         ("human-check-frames.html", false, 0),
     ] {

@@ -25,8 +25,6 @@ const PAGE_LINES: usize = 40;
 const VIEW_LINES: usize = 100;
 /// The most field lines a frame gives a judgement, and a decision gets.
 const FIELD_LINES: usize = 40;
-/// The most lines a frame embedded in the page gives a decision.
-const FRAME_LINES: usize = 8;
 /// The longest page line a decision gets.
 const LINE_CHARS: usize = 160;
 /// How often a wait looks again.
@@ -320,8 +318,8 @@ impl<D: Driver> Core<D> {
     /// of latch's own: its elements, each with the kind of input it takes,
     /// a dropdown's options, its form and whether something covers it; the
     /// lines on screen (with `step`, whether each was written since that
-    /// step began: `fresh`) and those of the frames it shows, then the page's
-    /// other lines; its fields as lines; the scroll position; every
+    /// step began: `fresh`), then the page's other lines; its fields as lines;
+    /// the scroll position; every
     /// element as a fill sees it (`controls`, for the page's offers and
     /// latch's suggestions); and `state`,
     /// which changes whenever the document, a field, the lines on screen or
@@ -342,7 +340,7 @@ impl<D: Driver> Core<D> {
             .map(|r| (r.frame.clone(), r.index))
             .collect();
         let main = self.main_frame()?;
-        let (frame_lines, away) = self.embedded()?;
+        let away = self.away()?;
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
@@ -371,9 +369,7 @@ impl<D: Driver> Core<D> {
             &main,
             &format!("__latch.screenView({PAGE_LINES}, {}, {begin})", json!(step)),
         )?;
-        let mut on_screen = strings(&screen["lines"]);
-        on_screen.extend(frame_lines);
-        on_screen.truncate(VIEW_LINES);
+        let on_screen = strings(&screen["lines"]);
         let mut seen: HashSet<String> = on_screen.iter().cloned().collect();
         let mut lines = Vec::new();
         for line in self.first_lines(usize::MAX)? {
@@ -409,43 +405,33 @@ impl<D: Driver> Core<D> {
         Ok(Value::Object(result))
     }
 
-    /// The page's embedded frames: the title and lines on screen of each that
-    /// shows (the middle of its viewport is on screen, and the pages around
-    /// it draw nothing over it), and the ids of those no scroll brings up,
-    /// with no size or ending above or left of where the page starts (also
-    /// one that a container's or a right-to-left page's scroll would bring
-    /// up). A page's invisible CAPTCHAs are such, and their controls read the
-    /// same as those of the one that shows.
-    fn embedded(&mut self) -> Result<(Vec<String>, HashSet<String>), Failure> {
-        // Camoufox gives a frame the window's `innerWidth`.
-        let read = format!(
-            "[visualViewport.width, visualViewport.height, [document.title, ...__latch.screenView({FRAME_LINES}).lines]]"
-        );
+    /// The ids of the page's embedded frames no scroll brings up: with no
+    /// size, or ending above or left of where the page starts (also one that
+    /// a container's or a right-to-left page's scroll would bring up). A
+    /// page's invisible CAPTCHAs are such, and their controls read the same
+    /// as those of the one that shows.
+    fn away(&mut self) -> Result<HashSet<String>, Failure> {
         let main = self.main_frame()?;
         let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
-        let (mut lines, mut away) = (Vec::new(), HashSet::new());
+        let mut away = HashSet::new();
         for frame in self.driver.frames()?.iter().skip(1) {
-            let (Ok(found), Ok((x, y))) = (
-                self.driver.run(frame, &read),
+            // Camoufox gives a frame the window's `innerWidth`.
+            let size = "[visualViewport.width, visualViewport.height]";
+            let shows = match (
+                self.driver.run(frame, size),
                 self.driver.frame_offset(frame),
-            ) else {
-                away.insert(frame.id.clone());
-                continue;
+            ) {
+                (Ok(size), Ok(at)) => [at.0, at.1].iter().enumerate().all(|(axis, at)| {
+                    let number = |of: &Value| of[axis].as_f64().unwrap_or(0.0);
+                    number(&size) > 0.0 && at + number(&size) + number(&scrolled) > 0.0
+                }),
+                _ => false,
             };
-            let number = |of: &Value, axis: usize| of[axis].as_f64().unwrap_or(0.0);
-            let (wide, high) = (number(&found, 0), number(&found, 1));
-            if wide <= 0.0
-                || high <= 0.0
-                || x + wide + number(&scrolled, 0) <= 0.0
-                || y + high + number(&scrolled, 1) <= 0.0
-            {
+            if !shows {
                 away.insert(frame.id.clone());
-            } else if let Ok(true) = self.driver.reaches(frame, x + wide / 2.0, y + high / 2.0) {
-                lines.extend(strings(&found[2]).iter().map(|line| clip(line, LINE_CHARS)));
             }
         }
-        lines.retain(|line| !line.is_empty());
-        Ok((lines, away))
+        Ok(away)
     }
 
     pub(super) fn wait(
