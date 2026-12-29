@@ -35,7 +35,6 @@ async fn forms(engine: &str) -> (Harness, String, String, impl Sized) {
                     ("first name", "Ada"),
                     ("ssn", SSN),
                     ("phone", "+1 (23) 4-56"),
-                    ("postal code", "00000"),
                 ],
             ))
         })
@@ -120,6 +119,7 @@ async fn an_identity_secret_fills_like_a_card(engine: &str) {
 async fn identity_phone_formatting(engine: &str) {
     let (mut h, identity, local, _keep) = forms(engine).await;
     for (query, expected) in [
+        ("?interrupt", "fill_refused"),
         ("", "ok"),
         ("?clear", "needs_owner"),
         ("?country", "needs_owner"),
@@ -130,10 +130,7 @@ async fn identity_phone_formatting(engine: &str) {
             .call("open", json!({"url": format!("{local}/phone.html{query}")}))
             .await
             .unwrap();
-        let fields = json!([
-            ["phone", [find(&page, "textbox", "Phone")]],
-            ["postal code", [find(&page, "textbox", "Postal code")]],
-        ]);
+        let fields = json!([["phone", [find(&page, "textbox", "Phone")]],]);
         let (result, _) = h
             .gated_fill(json!({"item": identity, "fields": fields}))
             .await;

@@ -432,13 +432,14 @@ impl<D: Driver> Core<D> {
         } else {
             self.driver.call(
                 frame,
-                "function (s, i, h, o, t) { return __latch.typeStart(s, i, h, o, t); }",
+                "function (s, i, h, o, t, f) { return __latch.typeStart(s, i, h, o, t, f); }",
                 vec![
                     json!(snapshot),
                     json!(index),
                     json!(head),
                     json!(origin),
                     json!(token),
+                    json!(formatted),
                 ],
             )?
         };
@@ -479,14 +480,8 @@ impl<D: Driver> Core<D> {
         }
         self.driver.call(
             frame,
-            "function (s, i, v, t, f) { return __latch.typeEnd(s, i, v, t, f); }",
-            vec![
-                json!(snapshot),
-                json!(index),
-                json!(value),
-                json!(token),
-                json!(formatted),
-            ],
+            "function (s, i, v, t) { return __latch.typeEnd(s, i, v, t); }",
+            vec![json!(snapshot), json!(index), json!(value), json!(token)],
         )
     }
 

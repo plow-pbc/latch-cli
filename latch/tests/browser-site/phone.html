@@ -1,11 +1,11 @@
 <!doctype html><title>Contact</title>
 <label>Phone <input type="tel" autocomplete="tel"></label>
-<label>Postal code <input autocomplete="postal-code"></label>
 <script>
 const phone = document.querySelector('input');
 phone.oninput = () => {
   const digits = phone.value.replace(/\D/g, '');
   switch (location.search) {
+    case '?interrupt': phone.disabled = true; phone.value = digits || '() -'; break;
     case '?clear': phone.value = ''; break;
     case '?country': phone.value = digits.replace(/^1/, '2'); break;
     // Both truncate the number. Clearing leaves a mask or a digit.

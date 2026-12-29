@@ -1202,7 +1202,7 @@ async fn release_and_set(
             let set = json!({"op": "set_value", "target": target["ref"], "value": piece,
                              "whole": (meta.kind == "login" && boxes.len() > 1 && !whole_in_each(&meta, label)).then_some(&value),
                              "secret": suggest::secret_field(&meta, label),
-                             "formatted": formatted(meta.kind, label)});
+                             "formatted": formatted(meta.kind, label, &piece)});
             let answer = step(session, set, audit).await?;
             // A value split across boxes must land whole in each one.
             let dropped = answer["dropped_breaks"] == true;
@@ -1271,9 +1271,11 @@ fn not_kept(
 
 /// A login must keep every saved character: dropping punctuation can
 /// identify another account. Only these fields tolerate reformatting.
-fn formatted(kind: &str, label: &str) -> Option<FieldFormat> {
+fn formatted(kind: &str, label: &str, piece: &str) -> Option<FieldFormat> {
     match kind {
-        "identity" if label == "phone" => Some(FieldFormat::Phone),
+        "identity" if label == "phone" && piece.bytes().any(|b| b.is_ascii_digit()) => {
+            Some(FieldFormat::Phone)
+        }
         "card" if label == "number" || label.starts_with("expiry") => Some(FieldFormat::Card),
         _ => None,
     }

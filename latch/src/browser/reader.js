@@ -325,8 +325,7 @@
   // names this one. `filled` holds the elements a vault value went into,
   // so latch can tell whether one is still on the page, and clear them.
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  const filled = new Set();
-  const phones = new WeakSet();
+  const filled = new Map();
   // What a field held when a fill's keys were to type over it.
   const typedOver = new WeakMap();
 
@@ -615,8 +614,8 @@
     const { el, refused } = fillable(snap, index, origin, expected);
     if (refused) return { refused };
     if (!setValue(el, value)) return { refused: 'no option matches' };
-    if (value) filled.add(el); else filled.delete(el);
-    return held(el, value, formatted);
+    if (value) filled.set(el, formatted); else filled.delete(el);
+    return held(el, value);
   };
 
   // A text field takes a value as a person types it: `typeStart` checks
@@ -625,14 +624,13 @@
   // `typeKey`; `typeEnd` answers whether the field holds the value. Any
   // other field (`assign`) is filled in one step.
   const TYPED = ['text', 'email', 'password', 'search', 'tel', 'url', 'number'];
-  const typeStart = (snap, index, head, origin, expected) => {
+  const typeStart = (snap, index, head, origin, expected, formatted) => {
     const { el, refused } = fillable(snap, index, origin, expected);
     if (refused) return { refused };
     if (el.localName !== 'textarea' && !(el.localName === 'input' && TYPED.includes(el.type))) return { assign: true };
     el.focus();
     if (!focused(el)) return { assign: true };
-    filled.add(el);
-    phones.delete(el);
+    filled.set(el, formatted);
     typedOver.delete(el);
     // A field the page shows something for while it holds text (X's Log in
     // button) is never emptied on the way: the keys type over what it holds.
@@ -656,7 +654,7 @@
   // A field that took none of the keys, or only the first ones, gets the
   // value in one step, unless the page moved the focus away: the keys it
   // lacks went into another field.
-  const typeEnd = (snap, index, value, expected, formatted) => {
+  const typeEnd = (snap, index, value, expected) => {
     const el = element(snap, index);
     if (!el || expected !== token) return { refused: 'the field is gone' };
     const now = current(el);
@@ -664,7 +662,7 @@
       if (!focused(el)) return { refused: 'the keys went into another field' };
       setValue(el, value);
     }
-    return held(el, value, formatted);
+    return held(el, value);
   };
   // Whether `el` is its document's active element. Keys go to it only
   // while its frame holds the page's focus too, which latch asks the
@@ -683,12 +681,9 @@
     }
   };
 
-  // Whether the field holds `value` (`formatted`: a value sites format as
-  // they like), never the value.
-  const held = (el, value, formatted) => {
-    if (formatted === 'phone' && /[0-9]/.test(value)) phones.add(el);
-    else phones.delete(el);
-    const same = formatted ? keepsFormatted : keeps;
+  // Whether the field holds `value`, never the value.
+  const held = (el, value) => {
+    const same = filled.get(el) ? keepsFormatted : keeps;
     if (el.localName === 'select' || same(current(el), value)) return { held: true };
     // A single-line field drops line breaks, as it does from a paste: it
     // holds the value less them, which is what a person would have got.
@@ -704,12 +699,12 @@
   };
 
   // An empty phone mask can leave separators behind. Even one digit counts.
-  const holding = () => [...filled].filter((el) =>
-    el.isConnected && (phones.has(el) ? bare(current(el)) : current(el))).length;
+  const holding = () => [...filled].filter(([el, format]) =>
+    el.isConnected && (format === 'phone' ? bare(current(el)) : current(el))).length;
   // Empties every filled field. They stay watched: a page that puts a
   // value back still counts as holding it.
   const clearFilled = () => {
-    for (const el of [...filled]) {
+    for (const el of [...filled.keys()]) {
       if (!el.isConnected) { filled.delete(el); continue; }
       if (el.localName === 'select') { filled.delete(el); continue; }
       setValue(el, '');
@@ -723,7 +718,7 @@
   // that was sent has gone whole. Values are set bare: no event reaches a
   // page that is leaving.
   addEventListener('pagehide', () => {
-    for (const el of filled) {
+    for (const el of filled.keys()) {
       if (el.isContentEditable) el.textContent = '';
       else if (el.localName !== 'select') el.value = '';
     }
@@ -737,7 +732,7 @@
   const blanked = new Map();
   const blankFilled = (on) => {
     if (on) {
-      for (const el of filled) {
+      for (const el of filled.keys()) {
         if (!el.isConnected || blanked.has(el)) continue;
         const kept = Object.keys(BLANKED).map((p) => [p, el.style.getPropertyValue(p), el.style.getPropertyPriority(p)]);
         for (const [p, v] of Object.entries(BLANKED)) el.style.setProperty(p, v, 'important');
