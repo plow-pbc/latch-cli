@@ -197,7 +197,10 @@ fn without_start(part: &str, value: &Filled) -> String {
 /// `text` with one value put out of sight.
 fn without(mut text: String, value: &Filled) -> String {
     if let Filled::Secret(secret) = value {
+        // As it was filled, then as a quoted label escapes it.
+        let quoted = json!(secret).to_string();
         text = text.replace(secret.as_str(), "••••");
+        text = text.replace(&quoted[1..quoted.len() - 1], "••••");
     }
     let Some((number, shown)) = value.digits().filter(|(n, _)| !n.is_empty()) else {
         return text;
@@ -291,17 +294,17 @@ mod tests {
     fn an_identity_secret_shows_not_at_all_however_a_site_prints_it() {
         let filled = [
             Filled::Secret("078-05-1120".into()),
-            Filled::Secret("X1234567".into()),
+            Filled::Secret("X1\"3\\567".into()),
         ];
         let mut answer = json!({
-            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1234567, X12345…"],
+            "lines": ["SSN 078-05-1120, or 078 05 1120, or 078051120", "Passport X1\"3\\567, X1\"3…", r#"link "X1\"3\\567""#],
             "order": "Order 1234567890123",
         });
         mask_filled(&mut answer, &filled);
         assert_eq!(
             answer,
             json!({
-                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••, ••••…"],
+                "lines": ["SSN ••••, or ••••, or ••••", "Passport ••••, ••••…", "link \"••••\""],
                 "order": "Order 1234567890123",
             })
         );
