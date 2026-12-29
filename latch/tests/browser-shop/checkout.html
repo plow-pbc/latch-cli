@@ -5,7 +5,7 @@ const main = document.querySelector('main');
 
 // The CAPTCHA stand-in: with `captcha` set, checkout sends you to a
 // challenge page first.
-if (store.get("captcha", false)) location.replace("human-check.html");
+if (store.get("captcha", false)) location.replace("recaptcha/check.html");
 else if (requireUser("checkout.html")) {
 const items = cart(); const total = items.reduce((t, i) => t + byId(i.id).price * i.qty, 0);
 main.innerHTML = `<h1>Checkout</h1><p>${items.length} item(s), total <span id="total">${money(total + 3.99)}</span> including $3.99 delivery.</p>

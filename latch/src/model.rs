@@ -17,10 +17,13 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::value::RawValue;
 use serde_json::{Map, Value, json};
+
+use crate::browser::shown::{Filled, mask_filled, masked};
 
 /// One question in a call. Several go in one call; each is answered on
 /// its own, so each states everything it assumes.
@@ -154,6 +157,8 @@ pub struct Model {
     pub calls: Vec<Value>,
     /// Each call's exchange, when its provider gave one.
     pub exchanges: Vec<Exchange>,
+    /// The session's filled card numbers and secrets, masked in what is asked.
+    pub filled: Arc<Mutex<Vec<Filled>>>,
 }
 
 impl Model {
@@ -164,6 +169,7 @@ impl Model {
             reason: None,
             calls: Vec::new(),
             exchanges: Vec::new(),
+            filled: Arc::default(),
         }
     }
 
@@ -174,6 +180,7 @@ impl Model {
             reason: Some("no_model".to_string()),
             calls: Vec::new(),
             exchanges: Vec::new(),
+            filled: Arc::default(),
         }
     }
 
@@ -207,9 +214,19 @@ impl Model {
         &mut self,
         purpose: &str,
         sent: &[&str],
-        state: Value,
-        questions: Vec<Question>,
+        mut state: Value,
+        mut questions: Vec<Question>,
     ) -> Result<HashMap<String, Answer>, String> {
+        let filled = self.filled.lock().expect("masks lock").clone();
+        mask_filled(&mut state, &filled);
+        for question in &mut questions {
+            mask_filled(&mut question.instructions, &filled);
+            if let Kind::Choose(options) = &mut question.kind {
+                for (_, text) in options {
+                    *text = masked(text, &filled);
+                }
+            }
+        }
         let state = serde_json::value::to_raw_value(&state).expect("a JSON value serializes");
         self.ask_as_written(purpose, sent, state, questions).await
     }

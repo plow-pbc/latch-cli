@@ -758,13 +758,13 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
     assert_eq!(code, "blocked");
 
     // The model is shown the page's own text, never a frame's, and offered no
-    // control in a frame no scroll could bring up.
+    // control or field in a frame no scroll could bring up.
     told.tell(|_| choose("stuck", None));
     for (page, shown, boxes) in [
-        ("human-check.html", true, 1),
-        ("human-check-frames.html?shown", false, 1),
-        ("human-check-frames.html?below", false, 1),
-        ("human-check-frames.html", false, 0),
+        ("recaptcha/check.html", true, 1),
+        ("captcha-frames.html?shown", false, 1),
+        ("captcha-frames.html?below", false, 1),
+        ("captcha-frames.html", false, 0),
     ] {
         h.open(&at(page)).await;
         let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
@@ -778,9 +778,11 @@ async fn instruction_steps_offer_only_what_is_possible_and_stop_in_order(engine:
         let offered = told.offered(told.passes() - 1, "click");
         let found = offered.iter().filter(|o| o.contains("not a robot")).count();
         assert_eq!(found, boxes, "{page}: {offered:?}");
+        let fields = seen["fields"].to_string();
+        assert_eq!(fields.matches("not a robot").count(), boxes, "{fields}");
     }
     // A CAPTCHA is a page like any other, on its own or in a frame.
-    for page in ["human-check.html", "human-check-frames.html?shown"] {
+    for page in ["recaptcha/check.html", "captcha-frames.html?shown"] {
         h.open(&at(page)).await;
         told.tell(
             |s| match s["actions_in_this_step"].as_array().unwrap().len() {
@@ -1332,6 +1334,17 @@ async fn fills_inside_plans_take_latchs_suggestions_or_stop() {
             "a value reached the model or the audit"
         );
     }
+    // Nor on a CAPTCHA's page that shows them back.
+    h.open(&at(&format!("recaptcha/check.html#{PASSWORD},{NUMBER}")))
+        .await;
+    told.tell(|_| choose("stuck", None));
+    let _ = stop(h.send(plan(&["pay"], &site, &[], &[])).await);
+    let asked = format!("{:?} {:?}", told.states, told.asked);
+    assert!(asked.contains("••••,•••• 4242"), "{asked}");
+    assert!(
+        !asked.contains(PASSWORD) && !asked.contains(NUMBER),
+        "{asked}"
+    );
     h.close().await;
 }
 

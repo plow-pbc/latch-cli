@@ -7,11 +7,11 @@
 //! and an `observe`) shows it; the audit, the gatekeeper and reservations
 //! read full addresses from the page, never from this.
 //!
-//! A card number a session filled is shown to the gatekeeper by its last
-//! four digits only, and an identity's secret not at all (`mask_filled`),
-//! wherever the page put it. The agent's answers are not masked: latch
-//! keeps a filled value out of its reads of the field it went into, and
-//! what the site shows of it elsewhere is the site's.
+//! A card number a session filled is shown to the gatekeeper and the decision
+//! model by its last four digits only, and another secret not at all
+//! (`mask_filled`), wherever the page put it. The agent's answers are not
+//! masked: latch keeps a filled value out of its reads of the field it went
+//! into, and what the site shows of it elsewhere is the site's.
 
 use serde_json::{Map, Value, json};
 
@@ -123,12 +123,12 @@ fn short(url: &str) -> String {
     shown
 }
 
-/// A value a session filled that the gatekeeper is never shown whole.
+/// A value a session filled that no model is ever shown whole.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Filled {
     /// A card's number, digits only: shown by its last four digits.
     Card(String),
-    /// An identity's secret (an SSN, a passport number): not shown at all.
+    /// Another secret (a password, a code, an SSN): not shown at all.
     Secret(String),
 }
 
@@ -151,7 +151,6 @@ impl Filled {
                         .filter(char::is_ascii_digit)
                         .collect::<String>()
                 })
-                .filter(|digits| !digits.is_empty())
                 .map(|digits| (digits, "••••".to_string())),
         }
     }
@@ -181,7 +180,11 @@ pub fn masked(text: &str, filled: &[Filled]) -> String {
             text = text.replace(secret.as_str(), "••••");
         }
     }
-    let numbers: Vec<(String, String)> = filled.iter().filter_map(Filled::digits).collect();
+    let numbers: Vec<(String, String)> = filled
+        .iter()
+        .filter_map(Filled::digits)
+        .filter(|(digits, _)| !digits.is_empty())
+        .collect();
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::new();
     let mut at = 0;

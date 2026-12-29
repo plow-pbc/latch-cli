@@ -291,7 +291,7 @@ impl<D: Driver> Core<D> {
         self.no_dialog()?;
         let page = self.page(audit)?;
         let lines = self.first_lines(MAX_LINES)?;
-        let fields = self.field_lines()?;
+        let fields = self.field_lines(&HashSet::new())?;
         let (origin, path) = super::origin_and_path(page["url"].as_str().unwrap_or_default());
         Ok(json!({
             "page": {"origin": origin, "path": path, "title": page["title"]},
@@ -300,13 +300,15 @@ impl<D: Driver> Core<D> {
         }))
     }
 
-    /// Every frame's non-secret fields as lines (`combobox "Size": "Large"`).
-    fn field_lines(&mut self) -> Result<Vec<String>, Failure> {
+    /// Every frame's non-secret fields as lines (`combobox "Size": "Large"`),
+    /// but for the frames `without`.
+    fn field_lines(&mut self, without: &HashSet<String>) -> Result<Vec<String>, Failure> {
         let mut fields = Vec::new();
         for frame in self.driver.frames()? {
-            if let Ok(listed) = self
-                .driver
-                .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
+            if !without.contains(&frame.id)
+                && let Ok(listed) = self
+                    .driver
+                    .run(&frame, &format!("__latch.fields({FIELD_LINES})"))
             {
                 fields.extend(strings(&listed));
             }
@@ -340,7 +342,8 @@ impl<D: Driver> Core<D> {
             .map(|r| (r.frame.clone(), r.index))
             .collect();
         let main = self.main_frame()?;
-        let away = self.away()?;
+        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
+        let mut away = HashSet::new();
         let mut extras: HashMap<String, Vec<Value>> = HashMap::new();
         for (frame, _) in &refs {
             if !extras.contains_key(&frame.id) {
@@ -350,7 +353,8 @@ impl<D: Driver> Core<D> {
                     .ok()
                     .and_then(|found| found.as_array().cloned())
                     .unwrap_or_default();
-                if away.contains(&frame.id) {
+                if frame.id != main.id && !self.reachable(frame, &scrolled) {
+                    away.insert(frame.id.clone());
                     found.iter_mut().for_each(|e| e["hidden"] = json!(true));
                 }
                 extras.insert(frame.id.clone(), found);
@@ -381,7 +385,7 @@ impl<D: Driver> Core<D> {
                 lines.push(line);
             }
         }
-        let mut fields = self.field_lines()?;
+        let mut fields = self.field_lines(&away)?;
         fields.truncate(FIELD_LINES);
         let scroll = self.driver.run(&main, "__latch.scroll()")?;
         let document = document_key(&main);
@@ -399,39 +403,33 @@ impl<D: Driver> Core<D> {
         result.insert("lines".into(), json!(lines));
         result.insert("fields".into(), json!(fields));
         result.insert("scroll".into(), scroll);
-        let controls = self.inventory(&reading.snapshot)?;
-        result.insert("controls".into(), controls["controls"].clone());
+        let mut controls = self.inventory(&reading.snapshot)?["controls"].take();
+        if let Some(controls) = controls.as_array_mut() {
+            controls.retain(|c| !away.contains(c["frame"].as_str().unwrap_or_default()));
+        }
+        result.insert("controls".into(), controls);
         result.insert("state".into(), json!(state));
         Ok(Value::Object(result))
     }
 
-    /// The ids of the page's embedded frames no scroll brings up: with no
-    /// size, or ending above or left of where the page starts (also one that
-    /// a container's or a right-to-left page's scroll would bring up). A
+    /// Whether a scroll could bring `frame` up, on a page at `scrolled`: not
+    /// one with no size, or ending above or left of where the page starts
+    /// (even if a container's or a right-to-left page's scroll would). A
     /// page's invisible CAPTCHAs are such, and their controls read the same
     /// as those of the one that shows.
-    fn away(&mut self) -> Result<HashSet<String>, Failure> {
-        let main = self.main_frame()?;
-        let scrolled = self.driver.run(&main, "[scrollX, scrollY]")?;
-        let mut away = HashSet::new();
-        for frame in self.driver.frames()?.iter().skip(1) {
-            // Camoufox gives a frame the window's `innerWidth`.
-            let size = "[visualViewport.width, visualViewport.height]";
-            let shows = match (
-                self.driver.run(frame, size),
-                self.driver.frame_offset(frame),
-            ) {
-                (Ok(size), Ok(at)) => [at.0, at.1].iter().enumerate().all(|(axis, at)| {
-                    let number = |of: &Value| of[axis].as_f64().unwrap_or(0.0);
-                    number(&size) > 0.0 && at + number(&size) + number(&scrolled) > 0.0
-                }),
-                _ => false,
-            };
-            if !shows {
-                away.insert(frame.id.clone());
-            }
-        }
-        Ok(away)
+    fn reachable(&mut self, frame: &Frame, scrolled: &Value) -> bool {
+        // Camoufox gives a frame the window's `innerWidth`.
+        let size = "[visualViewport.width, visualViewport.height]";
+        let (Ok(size), Ok(at)) = (
+            self.driver.run(frame, size),
+            self.driver.frame_offset(frame),
+        ) else {
+            return false;
+        };
+        [at.0, at.1].iter().enumerate().all(|(axis, at)| {
+            let number = |of: &Value| of[axis].as_f64().unwrap_or(0.0);
+            number(&size) > 0.0 && at + number(&size) + number(scrolled) > 0.0
+        })
     }
 
     pub(super) fn wait(

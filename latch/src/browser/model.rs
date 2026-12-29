@@ -944,7 +944,12 @@ pub mod tests {
             sent: Mutex::new((0, Value::Null)),
         });
         let mut m = Model::new(Box::new(provider.clone()));
+        // A filled value is masked in what is asked, not in what is answered.
+        let driver = crate::browser::shown::Filled::Secret("driver".into());
+        m.filled.lock().unwrap().push(driver);
         let decision = m.decide(&pass()).await.unwrap();
+        let sent = provider.sent.lock().unwrap().1.to_string();
+        assert!(sent.contains("••••") && !sent.contains("driver"), "{sent}");
         let asked = provider.asked.lock().unwrap().clone();
         let ids: Vec<&str> = asked.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(ids, ["status", "evidence", "operation", "click", "type"]);

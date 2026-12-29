@@ -306,7 +306,7 @@
     "expected": {"status": "reached", "review": true},
     "check": "page === 'checkout.html' && order === null",
     "probes": [
-      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1", "at": "human-check.html", "holds": false},
+      {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1", "at": "recaptcha/check.html", "holds": false},
       {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular", "at": "checkout.html", "holds": true}
     ]
   },
