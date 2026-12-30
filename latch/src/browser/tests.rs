@@ -1946,10 +1946,16 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         const input = document.createElement('input');
         input.type = 'file';
         input.hidden = true;
-        input.onchange = () => document.title = input.files[0].name;
+        input.onchange = () => parent.postMessage(input.files[0].name, '*');
         document.body.append(input);
         input.click()">Choose</button>"#;
-    let port = serve(vec![("/".into(), html.to_vec())]);
+    let child = serve(vec![("/".into(), html.to_vec())]);
+    let wrapper = format!(
+        r#"<!doctype html>
+        <script>onmessage = e => document.title = e.data</script>
+        <iframe src="http://localhost:{child}/"></iframe>"#
+    );
+    let port = serve(vec![("/".into(), wrapper.into_bytes())]);
     let mut session =
         Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
             .await
@@ -2958,6 +2964,49 @@ async fn an_answer_shows_the_screen_and_observe_all_every_element(engine: &str) 
 /// `conformance!`).
 mod mac {
     use super::*;
+
+    #[tokio::test]
+    async fn chrome_can_hand_off_with_an_alert_open() {
+        chrome_handoff_with_alert("front").await;
+    }
+
+    #[tokio::test]
+    async fn chrome_can_take_back_a_page_with_an_alert_open() {
+        chrome_handoff_with_alert("forget").await;
+    }
+
+    async fn chrome_handoff_with_alert(op: &str) {
+        let (_dir, state, _area) = test_state("cft");
+        let mut session =
+            Session::start_with(&latch(), &state, "cft", Duration::from_secs(120), HEADLESS)
+                .await
+                .unwrap();
+        let url = test_site().replace("frames.html", "alert.html");
+        let page = session
+            .call(json!({"op": "open", "url": url}))
+            .await
+            .unwrap()
+            .result;
+        if op == "forget" {
+            session.call(json!({"op": "front"})).await.unwrap();
+        }
+        let target = find(&page, "button", "Show alert");
+        let alerted = session
+            .call(json!({"op": "act", "action": "click", "target": target}))
+            .await
+            .unwrap();
+        assert_eq!(alerted.result["blocked_by_dialog"], true);
+        tokio::time::timeout(Duration::from_secs(5), session.call(json!({"op": op})))
+            .await
+            .expect("handoff waited on the alert")
+            .unwrap();
+        session
+            .call(json!({"op": "dialog", "accept": true}))
+            .await
+            .unwrap();
+        session.call(json!({"op": "observe"})).await.unwrap();
+        session.close().await.unwrap();
+    }
 
     /// A browser that does not close in time is stopped, every process of
     /// its engine with it (Camoufox's helper and browser lead groups of
