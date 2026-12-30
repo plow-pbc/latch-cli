@@ -565,6 +565,17 @@ async fn run(
             Ok(Printed(String::new()))
         }
         Command::PruneHelpers => json(pretty, plugins::prune_alone(&state.path)?),
+        #[cfg(target_os = "macos")]
+        Command::SafariNotice => {
+            if state
+                .load_config()?
+                .is_some_and(|c| c.peer.kind == "device")
+                && let Some(text) = browser::setup::take_safari_notice(&state.path)?
+            {
+                gui::alert("Plow agents in Safari", text, 120.0);
+            }
+            Ok(Printed(String::new()))
+        }
         Command::MigrateSafari => {
             let login = state.load_config()?;
             if cfg!(target_os = "macos") && login.is_some_and(|c| c.peer.kind == "device") {

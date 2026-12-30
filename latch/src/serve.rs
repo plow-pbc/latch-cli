@@ -522,17 +522,6 @@ async fn run_host(
     lifetime: Lifetime,
 ) -> Result<(), Failure> {
     let config = state.require_login()?;
-    #[cfg(target_os = "macos")]
-    if config.peer.kind == "device" {
-        let path = state.path.clone();
-        std::thread::spawn(
-            move || match crate::browser::setup::take_safari_notice(&path) {
-                Ok(Some(text)) => crate::gui::alert("Safari", text, 120.0),
-                Ok(None) => {}
-                Err(err) => log(&err.message),
-            },
-        );
-    }
     let binary = Binary::at(&workers.program)?;
     let plow = Plow::new(&config.api_url, &credential::token(state)?)?;
     let audit = AuditLog::open(state.path.join(crate::audit::FILE))?;

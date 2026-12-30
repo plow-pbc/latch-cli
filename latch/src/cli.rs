@@ -304,6 +304,9 @@ pub enum Command {
     /// Internal: preserve Safari use when replacing a pre-opt-in app
     #[command(hide = true)]
     MigrateSafari,
+    #[cfg(target_os = "macos")]
+    #[command(hide = true)]
+    SafariNotice,
     /// Internal: prints the state folder's path alone, reading and making
     /// nothing in it; the installer asks it where to install
     #[command(hide = true)]

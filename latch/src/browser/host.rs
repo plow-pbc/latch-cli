@@ -1109,12 +1109,10 @@ fn safari_access(settings: &Value, caller: Caller<'_>, auto: bool) -> Result<(),
         return Ok(());
     }
     if !auto
-        && settings.get("agent_safari").is_none()
         && let Some(crate::gate::Caller::Agent { uid, .. }) = caller.gate.map(|gate| gate.caller)
-        && super::egress::local(settings, Some("safari"))?
-        && settings["prior_safari_agents"]
-            .as_array()
-            .is_some_and(|ids| ids.iter().any(|id| id == uid))
+        && super::egress::prior_safari_agents(settings)?
+            .iter()
+            .any(|id| id == uid)
     {
         return Ok(());
     }

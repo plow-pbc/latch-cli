@@ -74,6 +74,15 @@ pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     Ok(settings)
 }
 
+pub(super) fn prior_safari_agents(settings: &Value) -> Result<&[Value], Failure> {
+    if settings.get("agent_safari").is_some() || !local(settings, Some("safari"))? {
+        return Ok(&[]);
+    }
+    Ok(settings["prior_safari_agents"]
+        .as_array()
+        .map_or(&[], Vec::as_slice))
+}
+
 /// Whether the owner lets `engine` (`cft`, `camoufox`, `safari`; `None`:
 /// any engine) reach local addresses: `allow_local_browsing` is true,
 /// false, or the engines it holds for, as the commands name them.
