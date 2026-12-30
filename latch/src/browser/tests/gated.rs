@@ -2083,6 +2083,28 @@ async fn safari_reports_the_click_when_the_destination_check_fails() {
 }
 
 #[tokio::test]
+async fn safari_keeps_citation_guidance_after_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let judge = Judge::new(|_| COVERED);
+    let host = safari_host(dir.path(), &judge);
+    let id = safari_session(&host).await;
+    let owner = host.owner.clone();
+    judge.answer(move |_| {
+        owner.0.lock().unwrap().complete = false;
+        COVERED
+    });
+    let err = host
+        .agent("do", &id, act("click e2"), None)
+        .await
+        .0
+        .unwrap_err();
+    assert_eq!(err.details["trail"][0]["result"], "dispatched");
+    assert!(err.message.contains("sent"));
+    assert!(err.next.unwrap().contains("same citation"));
+    host.look("close", &id, json!({})).await;
+}
+
+#[tokio::test]
 async fn safari_checks_the_page_after_a_click() {
     let dir = tempfile::tempdir().unwrap();
     let judge = Judge::new(|_| COVERED);

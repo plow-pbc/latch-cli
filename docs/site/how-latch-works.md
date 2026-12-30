@@ -42,11 +42,11 @@ run.
   Swarm thread, that thread; for any other Swarm message, the room's later
   unthreaded messages and the replies to it. Only when it reads them all
   does the judge check the action against that conversation, a later “stop”
-  there included. A missing citation, someone else's message, a thread you
-  closed with ✅ or ❌, or a history the host can't read in full gives no
-  conversation: only the exfiltration check runs, and your device rule's if
-  you set one. A judged browser plan, state-changing step, `eval` script or confirmation
-  with an unusable citation is refused outright. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
+  there included. If the host can't read the cited conversation, the
+  step stops before judgment and the agent can retry with the same citation.
+  Without a citation, or with someone else's message or a closed thread,
+  normally only exfiltration and your device rule apply. A judged browser
+  plan, state-changing step, `eval` script or confirmation rejects an invalid citation. `latch vault create` is refused outright without a conversation. For Swarm citations, each host maps the
   agent to its Swarm account: `latch agents map my-agent @my-agent:plow.co`. An agent quoting
   you, other people's messages and web pages are context, never you.
 - **A saved login fills on its saved domains and known domains sharing

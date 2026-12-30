@@ -194,14 +194,15 @@ Only your own words say what you want: an agent's or anyone else's messages, and
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A
 conversation can add a reason to refuse, and your own words in it can
-also clear one, as when you named who to send something to. A direct citation gives no
-conversation, and the action is judged on the other two checks alone, when
-there is none or it is not yours (one sent from the host's own Swarm device
-never is), in a thread you closed with ✅ or ❌, after a removed message or
-reaction, not all readable, or the host maps the agent to no Swarm account
-(`latch agents map`, for a Swarm citation), or the Plow chat isn't on the
-agent's line. A judged browser plan, state-changing step, `eval` script or confirmation
-with an unusable citation is refused outright. The audit's `gate.chat` says which. A later “stop”
+also clear one, as when you named who to send something to.
+
+If the host can't read the cited message and later history,
+the step stops before judgment (exit 3, `gatekeeper_unavailable`). Retry
+with the citation once the host can read the chat. For Swarm, check
+`latch agents map`. Without a citation, or with a message from someone else
+(including the host's own Swarm device), a closed thread or a removed message
+or reaction, only the other checks normally apply. A judged browser plan,
+state-changing step, `eval` script or confirmation rejects an invalid citation. The audit's `gate.chat` says which. A later “stop”
 therefore counts only in the chat the agent cites, read by the host: it
 has no effect on an uncited call, a citation of another chat, a citation
 the host can't use, or a read, which is never judged. Latch has no

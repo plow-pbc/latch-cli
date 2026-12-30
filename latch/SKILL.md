@@ -302,12 +302,17 @@ messages around it. A later "stop" or change wins. A short acceptance can
 approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
-With no citation, or one the host can't use
-(not the owner's, a chat that isn't yours, a closed thread), the action is
-judged without the conversation, except that a judged `do` plan, state-changing
-`act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
-the judge runs. Check the citation and host access. Never drop the citation
-to get past a refusal.
+Exit 3 `gatekeeper_unavailable` with reason `conversation_unavailable`
+means the host couldn't read the chat. For browser actions, check what ran
+first (`steps` and `trail` if present). Stop if unsure. If you used a confirmation,
+review again for a fresh one. Retry once with the same citation, sending only
+what remains. If it fails again, stop and report `error.chat` or
+`error.stop.chat` to the owner or host operator.
+For `agent_unmapped`, the owner runs `latch agents map` on the host.
+Never drop the citation. Cite another message only if the owner asked for this exact step in it.
+With no citation, someone else's message or a closed thread, actions are
+normally judged without the conversation. Judged browser plans, scripts
+and confirmations reject invalid citations.
 
 When the owner has configured a chief of staff, the chief can relay the
 owner's Plow request in a Swarm room shared with the owner and the receiving
@@ -346,8 +351,7 @@ the one thing to do:
   owner in chat, saying in your own words what you will do, and cite their
   answer. Refused again, stop and tell them. Its `error.chat`, when
   present, says why your citation gave no conversation (`none`,
-  `thread_closed`, `agent_unmapped`: the owner runs `latch agents map` on
-  the host, …).
+  `thread_closed`, …).
 - `confirm_needed`: a browser step that can't be undone, nothing sent. If
   it is what the task needs, carry it out with `latch browser --session ID
   do --confirm C`, as its message says.
@@ -358,8 +362,7 @@ the one thing to do:
   retry with the corrected Swarm event. The owner need not repeat the request.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat whether you should create the account, naming the
-  site (if `error.chat` says `agent_unmapped`, they map you first, as
-  above), then retry citing their reply.
+  site, then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use a saved site or
   a known site sharing the login. Other permitted pages can only embed
   the form. A redirect to another allowed domain needs a fresh fill.

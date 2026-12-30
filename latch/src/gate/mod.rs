@@ -21,12 +21,10 @@
 //! both joined, may be cited, a group's included.
 //! A relay:ROOM/EVENT citation requires a verified handoff in Swarm
 //! and a valid owner request on the designated chief's Plow line.
-//! A citation that is missing, unreadable, not the owner's, in a room they
-//! don't share, in a closed thread, or whose later history could not all be
-//! read gives no conversation: the action is then judged on `exfiltration`
-//! and `denied` alone, and `unconnected` is not asked. Creating a login and opening
-//! Safari or a new site in it require the owner's request. Browser plans
-//! and confirmations with a citation require its readable history.
+//! A judged step with an unreadable citation waits for a retry. Without
+//! a citation, only exfiltration and the device rule apply. Creating a login
+//! and opening Safari or a new site in it require the owner's request.
+//! Browser plans and confirmations also require a valid request when cited.
 //!
 //! The owner, at one of their own machines, cites nothing: their call is
 //! judged against the device rule alone. Anything that keeps a judgment
@@ -412,38 +410,42 @@ impl Gatekeeper {
             .or(cited)
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
+        let direct_plow = relay.is_none() && intent.as_ref().is_ok_and(IntentRef::is_plow);
         let chat = match intent {
             Ok(intent) => self.conversation(uid, &intent, relay.is_some(), gate).await,
             Err(why) => Err(why),
         };
-        if let (Some(_), Err(reason)) = (relay, &chat) {
-            gate["chat"] = json!(reason);
-            let mut failure = denied(
-                "intent_required",
-                "The relay needs a verified owner request.".into(),
-            );
-            failure.next = Some("Check the chief's original Swarm relay and cite it with --intent relay:ROOM/EVENT.".into());
-            failure.details["chat"] = json!(match *reason {
-                "not_shared" | "thread_unreadable" => "intent_not_found",
-                other => other,
-            });
-            return Err(failure);
-        }
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
         // Do not tell a caller outside a room whether a message exists.
-        let plow = || {
-            cited
-                .and_then(IntentRef::parse)
-                .is_some_and(|i| i.is_plow())
-        };
         let told = unread.map(|reason| match reason {
             "not_shared" => "intent_not_found",
-            "thread_unreadable" if !plow() => "intent_not_found",
+            "thread_unreadable" if !direct_plow => "intent_not_found",
             _ => reason,
         });
-        if unread.is_some() {
+        if let Some(reason) = told {
+            if matches!(
+                reason,
+                "thread_unreadable"
+                    | "history_incomplete"
+                    | "intent_not_found"
+                    | "agent_map_unreadable"
+                    | "agent_unmapped"
+            ) {
+                let mut failure = unavailable(
+                    "conversation_unavailable",
+                    "the cited conversation could not be read",
+                );
+                failure.details["chat"] = json!(reason);
+                return Err(failure);
+            }
             let required = match shown["kind"].as_str() {
+                _ if relay.is_some() => Some((
+                    "The relay needs a verified owner request.",
+                    Some(
+                        "Check the chief's original Swarm relay and cite it with --intent relay:ROOM/EVENT.",
+                    ),
+                )),
                 Some("open_safari") => Some((
                     "Safari needs the owner's request.",
                     Some("Open Safari with --intent CHAT/MESSAGE citing the owner's request."),
@@ -755,6 +757,7 @@ fn next_step(reason: &str) -> String {
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
         "login_site_mismatch" => format!("Use a saved site or a known site sharing this login. Other permitted pages can only embed the login form. {OWN_SAFARI}."),
         "intent_required" => format!("Ask the owner in chat whether you should create this account, naming the site, then {HOW_TO_CITE}."),
+        "conversation_unavailable" => "For browser actions, check what ran first. Read steps and trail if present. If unsure, stop. Review again for a fresh confirmation if one was used. Retry once with the same citation, sending only what remains. If it fails again, stop and report error.chat or error.stop.chat to the owner or host operator. Cite another message only if the owner asked for this exact step in it. Never drop the citation.".into(),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
         "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
         "device_rule_unreadable" | "audit_unwritable" => "Tell the owner the host's gatekeeper files can't be read or written; nothing judged runs there until they fix it.".into(),
