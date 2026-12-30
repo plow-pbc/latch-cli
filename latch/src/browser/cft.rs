@@ -478,10 +478,16 @@ impl Cft {
         Ok(id)
     }
 
-    fn chooser(&mut self, session: &str) -> Result<Reply, Failure> {
+    fn chooser(&mut self, session: &str, deadline: Option<Instant>) -> Result<(), Failure> {
         let method = "Page.setInterceptFileChooserDialog";
         let params = json!({"enabled": self.intercept_files});
-        self.session_call(method, params, session, self.by(COMMAND), |_| false)
+        if let Some(deadline) = deadline {
+            self.session_call(method, params, session, deadline, |_| false)?;
+        } else {
+            // A page with an open alert replies only after dismissal. Handoff cannot wait.
+            self.cdp.send(method, params, Some(session))?;
+        }
+        Ok(())
     }
 
     /// Has Chrome attach the frames that `session`'s page runs in other
@@ -490,7 +496,7 @@ impl Cft {
         // Out-of-process frames need their own Page domain and interception.
         let deadline = self.by(COMMAND);
         self.session_call("Page.enable", json!({}), session, deadline, |_| false)?;
-        self.chooser(session)?;
+        self.chooser(session, Some(deadline))?;
         let params = if self.cdp.scoped {
             cdp::scoped_auto_attach()
         } else {
@@ -1214,7 +1220,7 @@ impl Driver for Cft {
         let mut sessions = self.tab_sessions();
         sessions.extend(self.remotes.keys().cloned());
         for session in sessions {
-            self.chooser(&session)?;
+            self.chooser(&session, None)?;
         }
         if !owner {
             return Ok(());

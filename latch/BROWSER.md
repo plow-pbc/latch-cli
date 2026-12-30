@@ -401,7 +401,8 @@ before anything is dispatched.
 In Camoufox and Chrome, a click that opens a file chooser reports a
 `file_chooser` event. Use the ref marked `"file": true` in `elements` with
 `upload`, even if the input is hidden. If the answer omitted it, check
-`observe --all`. During a handoff, the owner gets the native picker.
+`observe --all`. The event identifies only the tab. If no listed
+field clearly matches, hand the page to the owner to use the native picker.
 
 The host audits each call: command, session, engine, tab, origin
 (never the path or query), snapshot, target ref and role, the outcome,
