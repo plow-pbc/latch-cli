@@ -761,7 +761,7 @@ fn next_step(reason: &str) -> String {
         "denied_by_rule" => "Don't retry: the owner's device rule always denies this on this host, whatever a message says. Tell the owner; only they can change the rule.".into(),
         "login_site_mismatch" => format!("Use a saved site or a known site sharing this login. Other permitted pages can only embed the login form. {OWN_SAFARI}."),
         "intent_required" => format!("Ask the owner in chat whether you should create this account, naming the site, then {HOW_TO_CITE}."),
-        "conversation_unavailable" => "Try again. If this continues, check the citation and the host's sign-in and chat access.".into(),
+        "conversation_unavailable" => "For a browser plan, read `steps` first and send only the remaining steps. Retry once with the same citation. If it fails again, stop and report error.chat to the owner or host operator. Cite another message only if the owner asked for this exact step in it. Never drop the citation.".into(),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
         "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
         "device_rule_unreadable" | "audit_unwritable" => "Tell the owner the host's gatekeeper files can't be read or written; nothing judged runs there until they fix it.".into(),

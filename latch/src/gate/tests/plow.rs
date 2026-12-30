@@ -475,7 +475,12 @@ async fn cited_steps_wait_for_a_readable_conversation_and_can_retry() {
         assert!(error.message.contains("This step did not run"));
         assert_eq!(error.code, "gatekeeper_unavailable");
         assert_eq!(error.exit, crate::failure::Exit::Unreachable);
-        assert!(error.next.unwrap().contains("Try again"));
+        let next = error.next.unwrap();
+        assert!(next.contains("Retry once with the same citation"));
+        assert!(next.contains("send only the remaining steps"));
+        assert!(next.contains("stop and report error.chat"));
+        assert!(next.contains("only if the owner asked for this exact step in it"));
+        assert!(next.contains("Never drop the citation"));
         assert_eq!(host.judge.calls(), 0);
         *plow.world.lock().unwrap() = working;
         assert_eq!(reason(&host.agent(Some(ASK), action).await), "allow");
