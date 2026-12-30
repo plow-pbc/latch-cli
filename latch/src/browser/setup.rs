@@ -19,6 +19,7 @@ use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
+const SAFARI_NOTICE: &str = "An agent working in Safari can end up in a tab you're using, and could read or change it. Until we fix this, keep private work in another browser.";
 const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including services you use to sign in or pay on other sites. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
 
 /// What `browser-engines.sh` reads, at the paths it reads them from.
@@ -152,6 +153,9 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
     let fields = settings.as_object_mut().unwrap();
     fields.remove("prior_safari_agents");
     settings["agent_safari"] = json!(on);
+    if on {
+        settings["safari_notice_shown"] = json!(true);
+    }
     let path = state.path.join("host.json");
     if settings != before {
         let mut log = AuditLog::open(state.path.join(audit::FILE))?;
@@ -165,11 +169,50 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
         }
     }
     let setup = if on {
-        SAFARI_ACCESS
+        &format!("{SAFARI_NOTICE} {SAFARI_ACCESS}")
     } else {
         "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
     };
     Ok(json!({"engine":"safari","setup":setup}))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn take_safari_notice(state: &std::path::Path) -> Result<Option<&'static str>, Failure> {
+    let (_lock, mut settings) = super::egress::locked_host_settings(state)?;
+    let enabled = settings["agent_safari"] == true
+        || (settings.get("agent_safari").is_none()
+            && settings["prior_safari_agents"]
+                .as_array()
+                .is_some_and(|ids| !ids.is_empty())
+            && super::egress::local(&settings, Some("safari"))?);
+    if !enabled || settings["safari_notice_shown"] == true {
+        return Ok(None);
+    }
+    settings["safari_notice_shown"] = json!(true);
+    crate::state::write_private(&state.join("host.json"), settings.to_string().as_bytes())
+        .map_err(|err| Failure::new(code::state_io, err.to_string()))?;
+    Ok(Some(SAFARI_NOTICE))
+}
+
+#[test]
+fn safari_notice_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    assert_eq!(take_safari_notice(state).unwrap(), None);
+    for settings in [
+        json!({"agent_safari":true}),
+        json!({"allow_local_browsing":true,"prior_safari_agents":["a"]}),
+    ] {
+        std::fs::write(state.join("host.json"), settings.to_string()).unwrap();
+        assert_eq!(take_safari_notice(state).unwrap(), Some(SAFARI_NOTICE));
+        assert_eq!(take_safari_notice(state).unwrap(), None);
+        let saved = super::egress::host_settings(state).unwrap();
+        assert_eq!(saved["agent_safari"], settings["agent_safari"]);
+        assert_eq!(
+            saved["prior_safari_agents"],
+            settings["prior_safari_agents"]
+        );
+    }
 }
 
 /// Only the installer replacing a pre-switch app imports prior use.
@@ -217,7 +260,9 @@ fn safari_changes_appear_in_activity() {
         path: dir.path().into(),
     };
     for on in [true, true, false] {
-        safari(&state, on, "device-key", "studio").unwrap();
+        let out = safari(&state, on, "device-key", "studio").unwrap();
+        assert_eq!(take_safari_notice(&state.path).unwrap(), None);
+        assert_eq!(out["setup"].as_str().unwrap().contains("An agent working in Safari can end up in a tab you're using, and could read or change it. Until we fix this, keep private work in another browser."), on);
     }
     let path = state.path.join(audit::FILE);
     let records = audit::read_all(&path).unwrap();

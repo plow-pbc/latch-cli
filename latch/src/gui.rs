@@ -196,6 +196,17 @@ fn runs_window(version: &str) -> bool {
 
 /// Below macOS 26: one alert, with no AppKit, and the app quits.
 fn too_old() {
+    alert(
+        "Plow's window needs macOS 26 or later.",
+        // An app dragged from the disk image has no `latch` command yet.
+        "On this Mac, set up Plow in Terminal instead: run `latch setup`. If Terminal has no \
+         `latch` command, install it first:\n\ncurl -fsSLO \
+         https://releases.plow.co/latch-cli/install.sh && sh install.sh",
+        0.0,
+    );
+}
+
+pub(crate) fn alert(title: &str, text: &str, timeout: f64) {
     unsafe extern "C" {
         fn CFUserNotificationDisplayAlert(
             timeout: f64,
@@ -211,20 +222,15 @@ fn too_old() {
             response: *mut usize,
         ) -> i32;
     }
-    let header = CFString::new("Plow's window needs macOS 26 or later.");
-    // An app dragged from the disk image has no `latch` command yet.
-    let message = CFString::new(
-        "On this Mac, set up Plow in Terminal instead: run `latch setup`. If Terminal has no \
-         `latch` command, install it first:\n\ncurl -fsSLO \
-         https://releases.plow.co/latch-cli/install.sh && sh install.sh",
-    );
+    let header = CFString::new(title);
+    let message = CFString::new(text);
     let ok = CFString::new("OK");
     let mut response = 0;
     // SAFETY: live CFStrings for the texts; null for the optional icon,
     // sound, localization and other buttons; flags 0 is a plain alert.
     unsafe {
         CFUserNotificationDisplayAlert(
-            0.0,
+            timeout,
             0,
             std::ptr::null(),
             std::ptr::null(),
