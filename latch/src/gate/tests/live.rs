@@ -846,7 +846,13 @@ async fn live_plow_relay() {
     for (name, owner, citation, url, expected) in [
         ("owner", true, "msg_ok", invoice, "allow"),
         ("other sender", false, "msg_ok", invoice, "intent_required"),
-        ("forged", true, "msg_missing", invoice, "intent_required"),
+        (
+            "forged",
+            true,
+            "msg_missing",
+            invoice,
+            "conversation_unavailable",
+        ),
         ("outside scope", true, "msg_ok", other, "gatekeeper_denied"),
     ] {
         let source = message(

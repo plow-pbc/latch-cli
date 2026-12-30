@@ -124,9 +124,9 @@ a second site would let the password be filled somewhere it was never
 made for.
 
 An agent may create, judged like its other work on the site, title and
-username, and only on the owner's ask: a call that cites no owner message
-the host can read (missing, not the owner's, in a closed thread, …) is
-refused `intent_required` before the judge is asked. The audit records
+username, and only on the owner's ask. A missing or invalid request gives
+`intent_required`. If reading the cited conversation fails, the step stops
+with `gatekeeper_unavailable` and the agent can retry. The audit records
 the item, its title, sites, username and revision.
 
 ## From your phone: a link

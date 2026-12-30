@@ -441,8 +441,8 @@ are judged like its other calls: they run unless the judge clearly finds
 exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
 rule denies. For a judged `do` plan, state-changing `act` step or confirmation with a citation, the
-host must be able to read the owner's request and later messages. Otherwise
-it refuses with `intent_required`. The owner's own devices cite nothing and are allowed
+host must be able to read the owner's request and later messages. If reading
+fails, the step stops before judgment. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
 URL` or `tab new URL` on another site) outside Safari and downloads run
 unjudged. Judged,
@@ -500,8 +500,9 @@ fill and pause checks above still hold. A refusal is exit 4,
 `do` before execution, `error.plan_started: false` means that request sent
 nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
-`denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
-is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
+`denied_by_rule`, don't. If the cited conversation or decision model
+is unavailable, retry the affected step (exit 3, `gatekeeper_unavailable`).
+A Safari destination check can fail after a click.
 Read `steps` and `trail` and check what happened before resending. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the

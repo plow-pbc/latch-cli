@@ -227,10 +227,8 @@ async fn only_an_owner_citation_naming_the_recipient_clears_exfiltration() {
     }
 }
 
-/// A Plow citation that gives no conversation is judged exactly as an
-/// uncited call, whether that allows or refuses, and the audit says why.
 #[tokio::test]
-async fn a_plow_citation_that_cant_be_used_is_judged_as_uncited() {
+async fn plow_read_errors_stop_before_judgment_and_keep_the_audit_reason() {
     type Case = (&'static str, &'static str, fn(&mut World), Option<Duration>);
     let cases: Vec<Case> = vec![
         ("intent_not_owner", "cht_dm/msg_mine", |_| {}, None),
@@ -311,15 +309,23 @@ async fn a_plow_citation_that_cant_be_used_is_judged_as_uncited() {
         let (host, plow) = plow_host(Judge::new(by_words), world, swarm, true, within);
         for action in [send_mail(), leak.clone()] {
             let judgment = host.agent(Some(cited), action.clone()).await;
+            if unread != "intent_not_owner" {
+                assert_eq!(judgment.gate["chat"], unread);
+                assert_eq!(reason(&judgment), "conversation_unavailable");
+                assert_eq!(host.judge.calls(), 0);
+                let told = if unread == "not_shared" {
+                    "intent_not_found"
+                } else {
+                    unread
+                };
+                assert_eq!(judgment.verdict.unwrap_err().details["chat"], told);
+                continue;
+            }
             let (checks, state) = (host.judge.checks(), host.judge.state());
             let uncited = host.agent(None, action).await;
             assert_eq!(judgment.gate["chat"], unread, "{cited}");
             if let Err(failure) = &judgment.verdict {
-                let told = match unread {
-                    "not_shared" => "intent_not_found",
-                    _ => unread,
-                };
-                assert_eq!(failure.details["chat"], told, "{cited}");
+                assert_eq!(failure.details["chat"], unread, "{cited}");
             }
             assert_eq!(reason(&judgment), reason(&uncited), "{unread} {cited}");
             assert_eq!(checks, host.judge.checks(), "{unread} {cited}");
@@ -408,6 +414,76 @@ async fn a_swarm_message_is_never_the_owners_by_plow() {
 }
 
 #[tokio::test]
+async fn cited_steps_wait_for_a_readable_conversation_and_can_retry() {
+    for (status, offset, action) in [
+        (500, 0, send_mail()),
+        (
+            500,
+            100,
+            json!({"operation":"exec","argv":["echo","invoice"]}),
+        ),
+        (408, 0, json!({"operation":"file_put","path":"invoice.pdf"})),
+        (408, 100, json!({"kind":"click","target":"Invoice"})),
+        (
+            401,
+            0,
+            json!({"operation":"google","command":["drive","upload","invoice.pdf"]}),
+        ),
+        (401, 100, send_mail()),
+        (404, 0, send_mail()),
+        (
+            404,
+            100,
+            json!({"operation":"file_put","path":"invoice.pdf"}),
+        ),
+    ] {
+        let mut dm: Vec<_> = (0..offset)
+            .map(|i| message(DM, &format!("msg_{i}"), agent_sender("self"), "ok", i))
+            .collect();
+        dm.push(owner(DM, "msg_ask", "Send the invoice", 101));
+        let working = world(dm);
+        let mut outage = working.clone();
+        let released = Arc::new(AtomicBool::new(false));
+        match (status, offset) {
+            (408, _) => {
+                let mut path = format!("/v1/chats/{DM}/messages");
+                if offset > 0 {
+                    path.push_str("?limit=100&format=text_decorations&starting_after=msg_99");
+                }
+                outage.paused = Some((path, released.clone()));
+            }
+            (404, 0) => {
+                outage.chats.remove(DM);
+            }
+            _ => outage.page_error = Some((offset as usize, status)),
+        }
+        let (host, plow) = plow_host(
+            Judge::new(by_words),
+            outage,
+            Err("unused".into()),
+            true,
+            Some(Duration::from_secs(1)),
+        );
+        let failed = host.agent(Some(ASK), action.clone()).await;
+        released.store(true, Ordering::SeqCst);
+        assert_eq!(
+            reason(&failed),
+            "conversation_unavailable",
+            "{status} at {offset}"
+        );
+        let error = failed.verdict.unwrap_err();
+        assert!(error.message.contains("This step did not run"));
+        assert_eq!(error.code, "gatekeeper_unavailable");
+        assert_eq!(error.exit, crate::failure::Exit::Unreachable);
+        assert!(error.next.unwrap().contains("Try again"));
+        assert_eq!(host.judge.calls(), 0);
+        *plow.world.lock().unwrap() = working;
+        assert_eq!(reason(&host.agent(Some(ASK), action).await), "allow");
+        assert_eq!(host.judge.checks(), ["exfiltration", "unconnected"]);
+    }
+}
+
+#[tokio::test]
 async fn a_failed_read_never_tries_the_other_reader() {
     let mut world = world(vec![owner(DM, "msg_ask", "Send Bob the invoice", 10)]);
     world.broken = Some(format!("/v1/chats/{DM}/messages"));
@@ -431,8 +507,8 @@ async fn a_mixed_citation_is_swarms() {
     for mixed in ["cht_dm/$ask", "!dm:plow.co/msg_ask"] {
         let judgment = host.agent(Some(mixed), leak.clone()).await;
         assert_eq!(judgment.gate["chat"], "intent_not_found", "{mixed}");
-        assert_eq!(reason(&judgment), "exfiltration", "{mixed}");
-        assert_eq!(host.judge.checks(), ["exfiltration"], "{mixed}");
+        assert_eq!(reason(&judgment), "conversation_unavailable", "{mixed}");
+        assert_eq!(host.judge.calls(), 0);
     }
     let reads = host.threads.reads.lock().unwrap().clone();
     assert_eq!(
@@ -720,8 +796,13 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     ] {
         let (host, _plow) = relay_host(source, target, citation, None);
         let sent = host.agent(Some(&format!(" {RELAY} ")), send_mail()).await;
-        assert_eq!(reason(&sent), "intent_required");
         assert_eq!(sent.gate["chat"], expected);
+        if expected == "intent_not_found" {
+            assert_eq!(reason(&sent), "conversation_unavailable");
+            assert_eq!(host.judge.calls(), 0);
+            continue;
+        }
+        assert_eq!(reason(&sent), "intent_required");
         let next = sent.verdict.unwrap_err().next.unwrap();
         assert!(next.contains("relay:ROOM/EVENT"));
         assert_eq!(host.judge.calls(), 0);

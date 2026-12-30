@@ -302,11 +302,12 @@ messages around it. A later "stop" or change wins. A short acceptance can
 approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
-With no citation, or one the host can't use
-(not the owner's, a chat that isn't yours, a closed thread), the action is
-judged without the conversation, except that a judged `do` plan, state-changing
-`act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
-the judge runs. Check the citation and host access. Never drop the citation
+If the host can't read the cited conversation, that step hasn't run.
+Retry with the citation (exit 3, `gatekeeper_unavailable`). Check the host's
+sign-in and chat access if this continues. With no citation, someone else's
+message or a closed thread, actions are normally judged without the conversation.
+Judged browser plans, scripts and confirmations reject invalid citations.
+Never drop the citation
 to get past a refusal.
 
 When the owner has configured a chief of staff, the chief can relay the

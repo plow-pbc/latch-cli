@@ -44,6 +44,8 @@ pub struct World {
     pub google_paused: bool,
     /// `GET /v1/chats/{uid}`'s answer, by chat uid.
     pub chats: HashMap<String, Value>,
+    /// An error status for the messages page starting at this offset.
+    pub page_error: Option<(usize, u16)>,
     /// Each chat's messages, newest first, served in pages as Plow does.
     pub messages: HashMap<String, Vec<Value>>,
 }
@@ -56,7 +58,7 @@ impl World {
     fn answer(&mut self, method: &str, target: &str, body: &[u8]) -> (u16, Value) {
         let path = target.split_once('?').map_or(target, |(path, _)| path);
         if let Some((paused, released)) = &self.paused
-            && paused == path
+            && (paused == path || paused == target)
         {
             while !released.load(std::sync::atomic::Ordering::SeqCst) {
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -208,6 +210,11 @@ impl World {
             },
             None => 0,
         };
+        if let Some((offset, status)) = self.page_error
+            && offset == start
+        {
+            return (status, json!({"detail": PLOW_BODY}));
+        }
         let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
         let has_more = start + page.len() < all.len();
         (
