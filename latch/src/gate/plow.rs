@@ -234,7 +234,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
             withheld = true;
             "[withheld: may contain a code]".into()
         });
-        m.pinned || !withheld
+        true
     });
     before.reverse();
     let others: Vec<&Message> = later.iter().filter(|m| !is_owner(&m.sender)).collect();
@@ -275,6 +275,7 @@ fn thread(chat: &Chat, earlier: &[Message], messages: &[Message], now: Timestamp
         // Plow chat has no thread to close and no unsend.
         closed: false,
         redacted: false,
+        hidden: withheld,
         complete: true,
     }
 }

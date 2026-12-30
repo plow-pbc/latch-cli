@@ -56,23 +56,23 @@ pub(super) enum Action {
     },
     /// Vault values put into a page's fields.
     VaultFill {
+        page: Page,
         site: Option<String>,
         item: ItemShown,
         fields: Vec<String>,
-        /// Login context, separate from the owner's citation.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        task: Option<String>,
         /// What allowing it opens besides: a card's checkout.
         #[serde(skip_serializing_if = "Option::is_none")]
         opens: Option<&'static str>,
     },
     /// The agent's own JavaScript, run in the page.
     RunScript {
+        page: Page,
         site: Option<String>,
         script: String,
     },
     /// A file from the agent's machine put into the page.
     UploadFile {
+        page: Page,
         site: Option<String>,
         file: FileShown,
     },
@@ -105,10 +105,10 @@ pub(super) struct StepShown {
     values: BTreeMap<String, String>,
 }
 
+/// A page by its address (`url_as`), without its title.
 #[derive(Serialize, Clone, Debug)]
 pub(super) struct Page {
     pub(super) url: String,
-    pub(super) title: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,21 +130,22 @@ pub(super) struct FileShown {
     size: u64,
 }
 
-/// Judges `action` for the caller's gate: no gate (a caller in the
-/// browser's own tests) is never judged. The audit keeps what was judged
+/// Judges `action`, a step of the agent's `task`: with no gate (a caller in
+/// the browser's own tests) it is never judged. The audit keeps what was judged
 /// as `judged`, without titles, URL paths or a plan's steps and facts, and
 /// the judgment as `gate`. Keep each pair in order as well as the latest
 /// pair used by the command summary.
 pub(super) async fn judge(
     gate: Option<Gate<'_>>,
     action: Action,
+    task: Option<&str>,
     filled: &[Filled],
     audit: &mut Map<String, Value>,
 ) -> Result<(), Failure> {
     let Some(gate) = gate else {
         return Ok(());
     };
-    let action = shown(&action, filled);
+    let action = shown(&action, task, filled);
     let judging = std::time::Instant::now();
     let judgment = gate.judge(&action).await;
     super::host::add_time(|phases| &mut phases.gate_ms, judging.elapsed());
@@ -183,7 +184,7 @@ fn audited(mut value: Value) -> Value {
     }
     for (key, shown) in action.iter_mut() {
         let titled = match key.as_str() {
-            "page" | "item" => std::slice::from_mut(shown),
+            "item" => std::slice::from_mut(shown),
             "may_fill" => shown.as_array_mut().map_or(&mut [][..], Vec::as_mut_slice),
             _ => continue,
         };
@@ -199,11 +200,14 @@ fn audited(mut value: Value) -> Value {
     value
 }
 
-/// `action` as the judge is shown it: the card numbers filled in the
-/// session (`filled`), wherever a page put one, by their last four digits,
-/// and its identity secrets not at all.
-pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
+/// `action` as the judge is shown it, with the agent's `task`: the card
+/// numbers filled in the session (`filled`), wherever a page put one, by
+/// their last four digits, and its identity secrets not at all.
+pub(super) fn shown(action: &Action, task: Option<&str>, filled: &[Filled]) -> Value {
     let mut shown = serde_json::to_value(action).expect("an action serializes");
+    if let Some(task) = task {
+        shown["task"] = json!(task);
+    }
     // The gate checks this host-generated discriminator even if a secret overlaps it.
     let kind = shown["kind"].take();
     super::shown::mask_filled(&mut shown, filled);
@@ -211,15 +215,15 @@ pub(super) fn shown(action: &Action, filled: &[Filled]) -> Value {
     shown
 }
 
-/// A URL as the site rules read it: outside tests, itself.
+/// A URL's origin, as the site rules read it, and path: its query and
+/// fragment can hold secrets.
 fn url_as(browsers: &Browsers, url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return url.to_string();
-    };
-    let origin = parsed.origin().ascii_serialization();
-    match url.strip_prefix(&origin) {
-        Some(rest) => browsers.origin_as(&origin) + rest,
-        None => url.to_string(),
+    let shown = url.split(['?', '#']).next().unwrap_or_default();
+    match url::Url::parse(shown) {
+        Ok(url) if url.has_host() => {
+            browsers.origin_as(&url.origin().ascii_serialization()) + url.path()
+        }
+        _ => shown.to_string(),
     }
 }
 
@@ -245,7 +249,6 @@ pub(super) async fn page(browsers: &Browsers, entry: &Entry) -> Result<Page, Fai
     let (page, _) = super::steps::call(entry, json!({"op": "page"}), &mut audit).await?;
     Ok(Page {
         url: url_as(browsers, page["url"].as_str().unwrap_or_default()),
-        title: page["title"].as_str().unwrap_or_default().to_string(),
     })
 }
 
@@ -263,17 +266,11 @@ pub(super) fn confirmed_step(browsers: &Browsers, action: String, reviewed: &Val
     Action::ConfirmedStep {
         page: Page {
             url: url_as(browsers, reviewed["url"].as_str().unwrap_or_default()),
-            title: reviewed["title"].as_str().unwrap_or_default().to_string(),
         },
         action,
         around: strings("lines"),
         fields: strings("values"),
     }
-}
-
-/// The site of the session's active tab.
-pub(super) async fn site(browsers: &Browsers, entry: &Entry) -> Result<Option<String>, Failure> {
-    Ok(sites::site_of(&page(browsers, entry).await?.url))
 }
 
 /// A vault item's kind, title and sites; an item the vault lacks is shown
@@ -437,13 +434,9 @@ fn in_slots(raw: &crate::vault::item::Raw, fields: &[String]) -> bool {
     fields.iter().all(|f| classify::slot(raw, f).is_some())
 }
 
-/// A fill of `args` (its mapping resolved) on `site`.
-pub(super) fn fill(
-    browsers: &Browsers,
-    args: &Value,
-    site: Option<String>,
-    task: Option<String>,
-) -> Action {
+/// A fill of `args` (its mapping resolved) on `page`.
+pub(super) fn fill(browsers: &Browsers, args: &Value, page: Page) -> Action {
+    let site = sites::site_of(&page.url);
     let item = item(browsers, args["item"].as_str().unwrap_or_default());
     let fields = args["fields"]
         .as_array()
@@ -455,7 +448,7 @@ pub(super) fn fill(
     // deny the address it lets through.
     let opens = (item.kind == "card" && site.is_some()).then_some(CHECKOUT_OPENS);
     Action::VaultFill {
-        task: task.filter(|_| item.kind == "login"),
+        page,
         site,
         item,
         fields,
@@ -659,10 +652,20 @@ fn literal_words(literal: &Literal, names: &Names) -> String {
     words.join(" ")
 }
 
-/// The file of an upload's arguments.
-pub(super) fn upload(args: &Value, site: Option<String>) -> Action {
+/// The script of an `eval`'s arguments, run on `page`.
+pub(super) fn script(args: &Value, page: Page) -> Action {
+    Action::RunScript {
+        site: sites::site_of(&page.url),
+        page,
+        script: args["script"].as_str().unwrap_or_default().into(),
+    }
+}
+
+/// The file of an upload's arguments, put into `page`.
+pub(super) fn upload(args: &Value, page: Page) -> Action {
     Action::UploadFile {
-        site,
+        site: sites::site_of(&page.url),
+        page,
         file: FileShown {
             name: args["name"].as_str().unwrap_or_default().to_string(),
             size: args["size"].as_u64().unwrap_or_default(),
@@ -763,27 +766,43 @@ mod tests {
 
     use crate::browser::plan::short_step;
 
+    /// A browser vault in the checkout's own test folder.
+    fn test_browsers() -> (tempfile::TempDir, Browsers) {
+        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
+        std::fs::create_dir_all(&parent).unwrap();
+        let dir = tempfile::tempdir_in(parent).unwrap();
+        let state = dir.path().to_path_buf();
+        let vault = crate::vault::host::Vault::new(state.clone());
+        (dir, Browsers::new(state, vault, true))
+    }
+
     #[test]
-    fn cited_browser_masking_preserves_the_host_action_kind() {
-        let action = Action::ConfirmedStep {
-            page: Page {
-                url: "https://shop.example".into(),
-                title: "step".into(),
-            },
-            action: "click step".into(),
-            around: vec![],
-            fields: vec![],
-        };
-        let value = shown(&action, &[Filled::Secret("step".into())]);
-        assert_eq!(value["kind"], "confirmed_step");
-        assert_eq!(value["action"], "click ••••");
-        assert_eq!(value["page"]["title"], "••••");
+    fn a_judged_step_is_masked_and_its_page_has_no_title_query_or_fragment() {
+        let (_dir, browsers) = test_browsers();
+        for (url, page) in [
+            (
+                "https://who:pw@mail.example/inbox/7?token=t#t",
+                "https://mail.example/inbox/7",
+            ),
+            (
+                "about:neterror?u=https%3A//mail.example/%3Ftoken%3Dt#t",
+                "about:neterror",
+            ),
+        ] {
+            let reviewed = json!({"url": url, "title": "Your results"});
+            let action = confirmed_step(&browsers, "click step".into(), &reviewed);
+            let value = shown(&action, Some("a step"), &[Filled::Secret("step".into())]);
+            assert_eq!(value["kind"], "confirmed_step");
+            assert_eq!(value["action"], "click ••••");
+            assert_eq!(value["task"], "a ••••");
+            assert_eq!(value["page"], json!({"url": page}));
+        }
     }
 
     #[test]
     fn the_audit_copy_keeps_no_titles_plan_words_or_url_paths() {
         let judged = json!({"kind": "browser_plan",
-            "page": {"url": "https://who:pw@shop.example/reset/s3cret?t=1", "title": "Reset"},
+            "page": {"url": "https://who:pw@shop.example/reset/s3cret?t=1"}, "task": "Reset it",
             "steps": [{"step": "type e4 \"hunter2\""}], "facts": {"title": "Draft 2"},
             "sites": ["shop.example"], "may_fill": [{"kind": "card", "title": "Visa Gold"}]});
         assert_eq!(
@@ -792,7 +811,7 @@ mod tests {
                 "sites": ["shop.example"], "may_fill": [{"kind": "card"}]})
         );
         let confirmed = json!({"kind": "confirmed_step",
-            "page": {"url": "https://mail.example/inbox/7", "title": "Ada"},
+            "page": {"url": "https://mail.example/inbox/7"},
             "action": "click \"Send\", typing \"wire it\"", "around": ["Hi Ada"],
             "fields": ["wire the deposit today"]});
         assert_eq!(
@@ -836,13 +855,7 @@ mod tests {
 
     #[test]
     fn a_plan_shows_each_steps_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = dir.path().to_path_buf();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
+        let (_dir, browsers) = test_browsers();
         // A plan file's goal names its values; their text is only in
         // `values`.
         let plan: Plan = serde_json::from_value(json!({"steps": [
@@ -852,7 +865,6 @@ mod tests {
         .unwrap();
         let page = Page {
             url: "https://shop.example/".into(),
-            title: "Shop".into(),
         };
         let shown = serde_json::to_string(&plan_action(&browsers, &plan, page)).unwrap();
         for value in ["oat milk", "my card number", "attacker@example.com"] {
@@ -971,17 +983,10 @@ mod tests {
     async fn a_kept_login_shows_the_task_without_vault_values() {
         use crate::gate::{Caller, Gatekeeper, fake, rules::Store};
         use crate::vault::item::{Item, LOGIN, Raw};
-        let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
-        std::fs::create_dir_all(&parent).unwrap();
-        let dir = tempfile::tempdir_in(parent).unwrap();
+        let (dir, browsers) = test_browsers();
         let state = dir.path().to_path_buf();
         // The host's audit key, which seals what is kept.
         crate::audit::AuditLog::open(state.join(crate::audit::FILE)).unwrap();
-        let browsers = Browsers::new(
-            state.clone(),
-            crate::vault::host::Vault::new(state.clone()),
-            true,
-        );
         let (username, password) = ("morgan@example.com", "made-up-pass-3f81");
         let fields = [
             ("username".into(), username.into()),
@@ -1020,13 +1025,9 @@ mod tests {
             Some("Offer the furniture for free on a local marketplace"),
             None,
         ] {
-            let action = fill(
-                &browsers,
-                &args,
-                Some("shop.example".into()),
-                task.map(str::to_owned),
-            );
-            let action = serde_json::value::to_raw_value(&shown(&action, &[])).unwrap();
+            let url = "https://shop.example/".into();
+            let action = fill(&browsers, &args, Page { url });
+            let action = serde_json::value::to_raw_value(&shown(&action, task, &[])).unwrap();
             let judgment = keeper.judge(caller, &action).await;
             let id = judgment.gate["kept_request"].as_str().unwrap();
             let kept = crate::gate::requests::read(&state, id, true).unwrap();

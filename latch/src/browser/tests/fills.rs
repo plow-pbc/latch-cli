@@ -952,7 +952,8 @@ async fn phone_login(engine: &str, website: &str, destination: &str) {
     // The active tab changed after judgment, but the new snapshot is valid.
     use crate::browser::{fill, judged};
     let args = h.suggested(item).await;
-    let action = judged::fill(&h.browsers, &args, Some(website.into()), None);
+    let url = format!("https://{website}/login.html");
+    let action = judged::fill(&h.browsers, &args, judged::Page { url });
     let checking = judged::Checking::for_fill(item, &action);
     let mut audit = Map::new();
     let changed = fill::run(&h.browsers, &h.entry, &args, checking.as_ref(), &mut audit).await;

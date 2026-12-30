@@ -124,7 +124,7 @@ Only the Mac owner can let all trusted agents use their Safari sign-ins.
 They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
 Describe the goal of the work in your plan. When going straight to a
 login, describe its purpose with `open --task`. Keep private details out
-of the label. The login judge sees the goal or label as context.
+of the label. The judge sees the goal or label as context.
 The host chooses signed-in Safari when
 eligible for `--needs sign-in` with the original citation. Include `upload`,
 `downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
@@ -302,6 +302,7 @@ messages around it. A later "stop" or change wins. A short acceptance can
 approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
+A message asking for approval holds only the ask, with no number but the amount, written like "$80".
 With no citation, or one the host can't use
 (not the owner's, a chat that isn't yours, a closed thread), the action is
 judged without the conversation, except that a judged `do` plan, state-changing

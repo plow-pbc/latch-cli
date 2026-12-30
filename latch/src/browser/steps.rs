@@ -431,7 +431,7 @@ pub async fn run(
         let outcome = match step {
             Work::Confirm(id) => {
                 shown["confirm"] = json!(id);
-                run.confirmed(step_no, &id).await
+                run.confirmed(step_no, &id, last_goal.as_deref()).await
             }
             Work::Literal(literal, check) => {
                 shown["op"] = json!(literal.op);
@@ -723,7 +723,8 @@ impl<'a> Run<'a> {
         let Some(gate) = self.gate else {
             return Ok(());
         };
-        let fill = self.entry.fill_action(self.browsers, args, goal).await?;
+        let page = judged::page(self.browsers, self.entry).await?;
+        let fill = judged::fill(self.browsers, args, page);
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) =
             judged::Checkout::covering(self.browsers, self.entry, item, &fill)
@@ -733,7 +734,7 @@ impl<'a> Run<'a> {
             return Ok(());
         }
         let checking = judged::Checking::for_fill(item, &fill);
-        let action = judged::shown(&fill, &self.entry.filled());
+        let action = judged::shown(&fill, self.entry.purpose(goal), &self.entry.filled());
         let judging = Instant::now();
         let judgment = gate.judge(&action).await;
         super::host::add_time(|phases| &mut phases.gate_ms, judging.elapsed());
@@ -910,7 +911,7 @@ impl Run<'_> {
     /// Carries out confirmation `id`: once, on the element and context it
     /// was issued for, with no new risk decision, once an agent's has been
     /// judged.
-    async fn confirmed(&mut self, n: usize, id: &str) -> Result<Done, Failure> {
+    async fn confirmed(&mut self, n: usize, id: &str, goal: Option<&str>) -> Result<Done, Failure> {
         let taken = {
             let mut all = self.entry.confirmations.lock().expect("confirmations lock");
             all.iter_mut().find(|c| c.id == id).map(|c| {
@@ -975,7 +976,8 @@ impl Run<'_> {
             .gate
             .filter(|gate| matches!(gate.caller, Caller::Agent { .. }))
         {
-            self.judge_confirmed(gate, n, id, &literal, &issued).await?;
+            self.judge_confirmed(gate, n, id, &literal, &issued, goal)
+                .await?;
         }
         // What was confirmed is what is sent: a change since sends nothing.
         let guard = Guard {
@@ -1005,6 +1007,7 @@ impl Run<'_> {
         id: &str,
         literal: &Literal,
         reviewed: &Value,
+        goal: Option<&str>,
     ) -> Result<(), Failure> {
         let enter = presses_enter(literal);
         let typing = literal.op == Op::Type;
@@ -1016,7 +1019,8 @@ impl Run<'_> {
         }
         let action = judged::confirmed_step(self.browsers, what, reviewed);
         let filled = self.entry.filled();
-        let judged = judged::judge(Some(gate), action, &filled, self.audit).await;
+        let task = self.entry.purpose(goal);
+        let judged = judged::judge(Some(gate), action, task, &filled, self.audit).await;
         if judged.is_err() {
             self.records
                 .push(json!({"step": n, "op": literal.op, "ref": literal.target,

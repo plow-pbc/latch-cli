@@ -170,6 +170,7 @@ fn asked(text: &str) -> Thread {
         shared: true,
         closed: false,
         redacted: false,
+        hidden: false,
         complete: true,
     }
 }

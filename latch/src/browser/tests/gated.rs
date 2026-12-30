@@ -399,13 +399,12 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     let (site, hits) = serve_site();
     let judge = Judge::new(|_| NOT_COVERED);
     let host = Host::start(&state, &site, &judge);
-    let files = format!("{site}/files.html");
+    let files = format!("{site}/files.html?reset=s3cret#s3cret");
 
     // Opening a site is a read: it runs with no judge, even one that is down.
     judge.down.store(true, std::sync::atomic::Ordering::SeqCst);
-    let (page, audit) = host
-        .agent("open", named(engine), json!({"url": files}), None)
-        .await;
+    let args = json!({"url": files, "task": "Browse files"});
+    let (page, audit) = host.agent("open", named(engine), args, None).await;
     let page = page.unwrap();
     assert_eq!(audit["gate"]["class"], "free");
     assert_eq!(judge.judged(), 0);
@@ -433,11 +432,12 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     // Each ref with the role and name the session's reading gave it.
     let step = format!("click {link} (link \"Download the report\")");
     assert_eq!(shown["steps"], json!([{"step": step}, {"step": step}]));
-    assert_eq!(shown["page"]["title"], "latch files test");
-    // The audit keeps neither the refused plan's steps nor the page's title.
+    let page = json!({"url": "https://shop.example/files.html"});
+    assert_eq!(shown["page"], page);
+    assert_eq!(shown["task"], "Browse files");
+    // The audit does not keep the refused plan's steps.
     assert_eq!(plan.1["judged"]["kind"], "browser_plan");
     assert_eq!(plan.1["judged"]["steps"], Value::Null);
-    assert_eq!(plan.1["judged"]["page"]["title"], Value::Null);
 
     // A refused eval runs nothing in the page.
     let eval = host
@@ -456,6 +456,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         "the judge sees the whole script"
     );
     assert_eq!(judge.last_action()["site"], "shop.example");
+    assert_eq!(judge.last_action()["page"], page);
+    assert_eq!(judge.last_action()["task"], "Browse files");
 
     // A refused upload puts no file into the page.
     let bytes = b"made-up notes\n".repeat(10);
@@ -472,6 +474,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         judge.last_action()["file"],
         json!({"name": "notes.txt", "size": bytes.len()})
     );
+    assert_eq!(judge.last_action()["page"], page);
+    assert_eq!(judge.last_action()["task"], "Browse files");
 
     // A download is a read: sent with no judge. The download itself is the
     // test's.
@@ -509,7 +513,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         "only the test's own download"
     );
 
-    // A direct login after a goal retains its purpose without an open label.
+    // A direct login after a goal has that goal as its task.
     let goal = crate::browser::plan::short_step("Read a report -> path: /files.html").unwrap();
     judge.answer(|_| COVERED);
     let plan = json!({"request": "r-report", "plan": {"steps": [goal]}});
@@ -551,6 +555,7 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         assert_eq!(
             judge.last_action(),
             json!({"kind": "vault_fill", "site": "shop.example", "task": "Read a report",
+                   "page": {"url": "https://shop.example/login.html"},
                    "item": {"kind": "login", "title": "Test site", "sites": ["shop.example"]},
                    "fields": ["username", "password"]}),
             "{item:?}"
@@ -592,17 +597,6 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         )
         .await;
     assert_eq!(values["value"], json!(["", ""]));
-    let everything = judge
-        .shown
-        .lock()
-        .unwrap()
-        .iter()
-        .map(Value::to_string)
-        .collect::<String>();
-    assert!(
-        !everything.contains(PASSWORD),
-        "the judge saw a vault value"
-    );
 
     // A card fill is judged once, as any fill: the item, the fields and
     // the page's site, never the number. Refused, nothing is filled.
@@ -637,7 +631,8 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
     refused(&filled, "unconnected");
     assert_eq!(
         judge.last_action(),
-        json!({"kind": "vault_fill", "site": "shop.example",
+        json!({"kind": "vault_fill", "site": "shop.example", "task": "Read a report",
+               "page": {"url": "https://shop.example/checkout.html"},
                "item": {"kind": "card", "title": "Test Visa"},
                "fields": ["number", "expiry", "cvv"],
                "opens": crate::browser::judged::CHECKOUT_OPENS})
@@ -649,7 +644,9 @@ async fn a_refused_command_sends_nothing_to_the_page(engine: &str) {
         .iter()
         .map(Value::to_string)
         .collect::<String>();
-    assert!(!everything.contains(NUMBER), "the judge saw a card number");
+    for kept in [PASSWORD, NUMBER, "s3cret", "latch files test"] {
+        assert!(!everything.contains(kept), "the judge saw {kept}");
+    }
     let values = host
         .look(
             "eval",
@@ -1473,7 +1470,7 @@ async fn composed(host: &Host, site: &str, engine: &str, message: &str) -> (Stri
         .agent(
             "open",
             named(engine),
-            json!({"url": format!("{site}/compose.html")}),
+            json!({"url": format!("{site}/compose.html"), "task": "Answer Dana"}),
             None,
         )
         .await;
@@ -1703,6 +1700,7 @@ async fn an_agents_confirmation_of_a_paused_send_is_judged_before_it_runs(engine
     assert_eq!(judge.judged(), asked + 1);
     let judged = judge.last_action();
     assert_eq!(judged["kind"], "confirmed_step", "{judged:#}");
+    assert_eq!(judged["task"], "Answer Dana", "{judged:#}");
     assert!(!judged.to_string().contains("319"), "{judged:#}");
     assert!(
         judged["action"].as_str().unwrap().contains("\"Send\""),
@@ -1912,13 +1910,14 @@ async fn safari_launch_is_judged_before_it_can_hold_the_display() {
     let judge = Judge::new(|_| NOT_COVERED);
     let host = safari_host(dir.path(), &judge);
     let auto = json!({"needs":["sign-in"],"url":"https://shop.example"});
-    let link = json!({"url":"http://127.0.0.1/reset/link?code=test#fragment"});
+    let link = json!({"url":"http://127.0.0.1/reset/link?code=test#fragment","task":"Reset it"});
     for (name, args) in [("auto", auto), ("safari", json!({})), ("", link)] {
         let result = host.agent("open", name, args, None).await;
         refused(&result, "unconnected");
         assert_eq!(result.1["judged"]["kind"], "open_safari");
     }
     assert_eq!(judge.last_action()["url"], "https://shop.example");
+    assert_eq!(judge.last_action()["task"], "Reset it");
     assert!(!dir.path().join("safari-worker.starts").exists());
 }
 

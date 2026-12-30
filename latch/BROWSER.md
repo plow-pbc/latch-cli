@@ -453,7 +453,7 @@ each before anything of it reaches the page:
   with `--intent CHAT/MESSAGE` on open. The host reads that request again
   for each new origin (scheme, host and port) named by `goto` or `tab new`;
 - each plan (`do`) and each `act`: its steps as written with each
-  step's values, the page it starts on (URL and title), up to 12 nearby control names
+  step's values, the page it starts on, up to 12 nearby control names
   and, for the last button, up to eight lines from its section and four
   fields on a form it submits (no fields from Safari, secret and vault values
   hidden), each masked and limited
@@ -464,11 +464,7 @@ each before anything of it reaches the page:
 - every vault fill: a `fill`, each fill a plan makes (a literal fill step
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
-  fields and the page's site, never a value. For logins, the judge also
-  sees the goal being pursued. A literal fill uses the next goal in the
-  plan, and a direct fill uses the last goal reached in the session.
-  Without a goal, latch uses the session's `open --task` label if supplied.
-  With neither, the judge still sees the cited request when available.
+  fields and the page's site, never a value.
   The agent receives no vault values. Logins fill on saved sites and known
   sites sharing credentials. See [vault rules](VAULT.md#filling) for
   embedded forms. Code rejects mismatches (`login_site_mismatch`).
@@ -492,6 +488,12 @@ each before anything of it reaches the page:
   is judged with the click that sends it. A field that changes after it
   is judged sends nothing (`confirm_stale`); a secret or vault-filled
   field is bound only as hidden, so its value may change.
+
+With each, the judge sees the page's address, without its title, query or
+fragment, and the agent's task (for Safari's start and each new origin,
+only the origin and the `open --task` label). The task is the
+plan's next goal (for a `--confirm`, the last one reached), else the last
+goal reached in the session, else the `open --task` label. They can explain a step, never permit it.
 
 Scrolling, going back, page reads and screenshots are not judged:
 the risk decision, confirmations and the
