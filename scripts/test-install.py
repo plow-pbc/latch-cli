@@ -15,6 +15,7 @@ import tempfile
 import tarfile
 import termios
 import threading
+import time
 import unittest
 import zipfile
 
@@ -688,6 +689,11 @@ case "$*" in
   *"status --local") echo '{serve}' ;;
   *" stop") {stop} ;;
   *" prune-helpers") {prune} ;;
+  *" safari-notice")
+    [ -n "$WAIT_FOR_NOTICE" ] && for i in 1 2 3 4 5 6 7 8 9 10; do
+      [ -f "{log}.dismiss" ] && {{ touch "{log}.done"; exit 0; }}
+      sleep 0.1
+    done ;;
   *" migrate-safari") echo migrate >> "{log}"; exit {0 if migrate_ok else 1} ;;
   *" may-update") {allowed} ;;
   *"serve -d --again") echo "{version} serve -d --again" >> "{log}"; {start} ;;
@@ -876,7 +882,7 @@ class MacAppFolder(unittest.TestCase):
     def install(self, shared="writable", own=None, host="none", cut_short=False,
                 login_item="not_registered", window=None, another_app=None, engines_fail_first=False,
                 arrives=None, legacy=None, legacy_id="co.plow.latch.cli", client_only=False,
-                may_update=True, previous=None, interrupted=False, migrate_ok=True):
+                may_update=True, previous=None, interrupted=False, migrate_ok=True, wait_for_notice=False):
         """Installs an app whose latch says 0.1.0 (2), with `own` the version
         of a copy in ~/Applications already, if any (`cut_short`: moved aside
         by a run cut short), and `host` a host on the state folder ("none",
@@ -973,6 +979,8 @@ class MacAppFolder(unittest.TestCase):
         env = {**os.environ, "HOME": str(home), "LATCH_APPLICATIONS": str(applications),
                "PATH": f"{tools}:{os.environ['PATH']}"}
         args = ["sh", str(setup / "install-binary.sh"), "--state-dir", str(state), str(setup / "latch")]
+        if wait_for_notice:
+            env["WAIT_FOR_NOTICE"] = "1"
         if client_only:
             args.insert(2, "--client-only")
         if engines_fail_first:
@@ -986,6 +994,16 @@ class MacAppFolder(unittest.TestCase):
         result = subprocess.run(args, cwd=root, env=env, capture_output=True, text=True)
         calls = log.read_text().splitlines() if log.exists() else []
         return result, calls, home, applications
+
+    def test_install_finishes_before_safari_notice_is_dismissed(self):
+        result, _, home, _ = self.install(own="0.1.0 (226)", previous=226, wait_for_notice=True)
+        result.check_returncode()
+        (home.parent / "calls.dismiss").touch()
+        for _ in range(100):
+            if (home.parent / "calls.done").exists():
+                return
+            time.sleep(0.02)
+        self.fail("Safari notice did not finish after installation")
 
     def test_only_pre_switch_apps_migrate_safari(self):
         for build, interrupted in [(223, False), (225, False), (226, False), (232, False), (225, True)]:

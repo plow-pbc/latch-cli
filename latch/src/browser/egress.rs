@@ -42,6 +42,11 @@ pub(super) fn locked_host_settings(state: &Path) -> Result<(std::fs::File, Value
     Ok((lock, host_settings(state)?))
 }
 
+pub(super) fn write_host_settings(state: &Path, settings: &Value) -> Result<(), Failure> {
+    crate::state::write_private(&state.join(SETTINGS), settings.to_string().as_bytes())
+        .map_err(|err| Failure::new(code::state_io, err.to_string()))
+}
+
 /// Reads the owner's browser settings, or an empty value for a new host.
 pub(super) fn host_settings(state_dir: &Path) -> Result<Value, Failure> {
     let path = state_dir.join(SETTINGS);

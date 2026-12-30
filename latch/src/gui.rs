@@ -16,7 +16,10 @@ use std::process::ExitCode;
 
 use core_foundation::base::TCFType;
 use core_foundation::bundle::CFBundle;
-use core_foundation::string::{CFString, CFStringRef};
+use core_foundation::string::CFString;
+use core_foundation_sys::user_notification::{
+    CFUserNotificationDisplayAlert, kCFUserNotificationDefaultResponse,
+};
 
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
@@ -206,29 +209,14 @@ fn too_old() {
     );
 }
 
-pub(crate) fn alert(title: &str, text: &str, timeout: f64) {
-    unsafe extern "C" {
-        fn CFUserNotificationDisplayAlert(
-            timeout: f64,
-            flags: usize,
-            icon: *const std::ffi::c_void,
-            sound: *const std::ffi::c_void,
-            localization: *const std::ffi::c_void,
-            header: CFStringRef,
-            message: CFStringRef,
-            default_button: CFStringRef,
-            alternate_button: CFStringRef,
-            other_button: CFStringRef,
-            response: *mut usize,
-        ) -> i32;
-    }
+pub(crate) fn alert(title: &str, text: &str, timeout: f64) -> bool {
     let header = CFString::new(title);
     let message = CFString::new(text);
     let ok = CFString::new("OK");
-    let mut response = 0;
+    let mut response = usize::MAX;
     // SAFETY: live CFStrings for the texts; null for the optional icon,
     // sound, localization and other buttons; flags 0 is a plain alert.
-    unsafe {
+    let status = unsafe {
         CFUserNotificationDisplayAlert(
             timeout,
             0,
@@ -241,8 +229,9 @@ pub(crate) fn alert(title: &str, text: &str, timeout: f64) {
             std::ptr::null(),
             std::ptr::null(),
             &mut response,
-        );
-    }
+        )
+    };
+    status == 0 && response == kCFUserNotificationDefaultResponse
 }
 
 #[cfg(test)]
