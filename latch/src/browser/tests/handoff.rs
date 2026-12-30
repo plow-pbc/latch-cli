@@ -75,7 +75,7 @@ async fn a_handoff_pauses_the_session_until_the_owner_hands_it_back(engine: &str
                 OWNER_AGENT.into(),
                 "handoff",
                 &id,
-                json!({"reason": "captcha", "within": 60}),
+                json!({"reason": "upload", "within": 60}),
             )
             .await
         })
@@ -90,7 +90,7 @@ async fn a_handoff_pauses_the_session_until_the_owner_hands_it_back(engine: &str
     };
     println!("pending: {}", handoff::line(&pending[0]));
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0]["reason"], "captcha");
+    assert_eq!(pending[0]["reason"], "upload");
     let line = handoff::line(&pending[0]);
     assert!(
         line.contains(pending[0]["session"].as_str().unwrap()) && line.contains("handoff-call"),
@@ -123,7 +123,7 @@ async fn a_handoff_pauses_the_session_until_the_owner_hands_it_back(engine: &str
     println!("handed back: {handed}");
     assert_eq!(handed["handed_back"], true);
     assert!(handed["page"]["snapshot"].is_string());
-    assert_eq!(audit["reason"], "captcha");
+    assert_eq!(audit["reason"], "upload");
     assert!(handoff::pending(&state).is_empty());
 
     // Every ref from before the handoff is refused; fresh ones work.

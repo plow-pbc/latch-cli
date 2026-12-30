@@ -1214,8 +1214,6 @@ impl Driver for Cft {
 
     /// The session's active tab to the front: the owner is to act in it.
     fn handoff(&mut self, owner: bool) -> Result<(), Failure> {
-        self.cdp.pump(Duration::from_millis(1))?;
-        self.absorb()?;
         self.intercept_files = !owner;
         let mut sessions = self.tab_sessions();
         sessions.extend(self.remotes.keys().cloned());

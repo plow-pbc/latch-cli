@@ -1960,11 +1960,8 @@ async fn file_choosers_follow_the_handoff(engine: &str) {
         Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
             .await
             .unwrap();
-    let page = session
-        .call(json!({"op": "open", "url": format!("http://127.0.0.1:{port}/")}))
-        .await
-        .unwrap()
-        .result;
+    let open = json!({"op": "open", "url": format!("http://127.0.0.1:{port}/")});
+    let page = session.call(open).await.unwrap().result;
     let click = json!({"op": "act", "action": "click", "target": find(&page, "button", "Choose")});
     let chosen = session.call(click.clone()).await.unwrap().result;
     assert_eq!(chosen["events"][0]["event"], "file_chooser");
@@ -2966,44 +2963,27 @@ mod mac {
     use super::*;
 
     #[tokio::test]
-    async fn chrome_can_hand_off_with_an_alert_open() {
-        chrome_handoff_with_alert("front").await;
-    }
-
-    #[tokio::test]
-    async fn chrome_can_take_back_a_page_with_an_alert_open() {
-        chrome_handoff_with_alert("forget").await;
-    }
-
-    async fn chrome_handoff_with_alert(op: &str) {
+    async fn chrome_can_hand_off_and_resume_with_alerts_open() {
         let (_dir, state, _area) = test_state("cft");
         let mut session =
             Session::start_with(&latch(), &state, "cft", Duration::from_secs(120), HEADLESS)
                 .await
                 .unwrap();
         let url = test_site().replace("frames.html", "alert.html");
-        let page = session
-            .call(json!({"op": "open", "url": url}))
-            .await
-            .unwrap()
-            .result;
-        if op == "forget" {
-            session.call(json!({"op": "front"})).await.unwrap();
+        let open = json!({"op": "open", "url": url});
+        let mut page = session.call(open).await.unwrap().result;
+        for op in ["front", "forget"] {
+            let target = find(&page, "button", "Show alert");
+            let click = json!({"op": "act", "action": "click", "target": target});
+            let alerted = session.call(click).await.unwrap();
+            assert_eq!(alerted.result["blocked_by_dialog"], true);
+            tokio::time::timeout(Duration::from_secs(5), session.call(json!({"op": op})))
+                .await
+                .expect("handoff waited on the alert")
+                .unwrap();
+            let dismiss = json!({"op": "dialog", "accept": true});
+            page = session.call(dismiss).await.unwrap().result;
         }
-        let target = find(&page, "button", "Show alert");
-        let alerted = session
-            .call(json!({"op": "act", "action": "click", "target": target}))
-            .await
-            .unwrap();
-        assert_eq!(alerted.result["blocked_by_dialog"], true);
-        tokio::time::timeout(Duration::from_secs(5), session.call(json!({"op": op})))
-            .await
-            .expect("handoff waited on the alert")
-            .unwrap();
-        session
-            .call(json!({"op": "dialog", "accept": true}))
-            .await
-            .unwrap();
         session.call(json!({"op": "observe"})).await.unwrap();
         session.close().await.unwrap();
     }
