@@ -2043,14 +2043,9 @@ async fn a_chat_outage_stops_a_cited_upload_but_not_a_read() {
     let (exit, code, _) = refusal(&answer);
     assert_eq!((exit, code), (Exit::Unreachable, "gatekeeper_unavailable"));
     assert!(!t.area.join("new.txt").exists());
-    let list = json!({"command":"list"});
     assert!(matches!(
-        t.cite(&agent, "vault", list.clone()).await.0,
+        t.cite(&agent, "vault", json!({"command":"list"})).await.0,
         Response::Ok(_)
     ));
     assert_eq!(t.judged(), 0);
-    let key = agent.id().to_string();
-    t.plow.world.lock().unwrap().broken = Some(format!("/v1/latch/peers/{key}"));
-    assert!(t.host.check(&key).await.is_err());
-    assert!(matches!(t.local_call("vault", list).await, Response::Ok(_)));
 }

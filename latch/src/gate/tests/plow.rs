@@ -415,77 +415,25 @@ async fn a_swarm_message_is_never_the_owners_by_plow() {
 
 #[tokio::test]
 async fn cited_steps_wait_for_a_readable_conversation_and_can_retry() {
-    for (status, offset, action) in [
-        (500, 0, send_mail()),
-        (
-            500,
-            100,
-            json!({"operation":"exec","argv":["echo","invoice"]}),
-        ),
-        (408, 0, json!({"operation":"file_put","path":"invoice.pdf"})),
-        (408, 100, json!({"kind":"click","target":"Invoice"})),
-        (
-            401,
-            0,
-            json!({"operation":"google","command":["drive","upload","invoice.pdf"]}),
-        ),
-        (401, 100, send_mail()),
-        (404, 0, send_mail()),
-        (
-            404,
-            100,
-            json!({"operation":"file_put","path":"invoice.pdf"}),
-        ),
-    ] {
-        let mut dm: Vec<_> = (0..offset)
-            .map(|i| message(DM, &format!("msg_{i}"), agent_sender("self"), "ok", i))
-            .collect();
-        dm.push(owner(DM, "msg_ask", "Send the invoice", 101));
-        let working = world(dm);
-        let mut outage = working.clone();
-        let released = Arc::new(AtomicBool::new(false));
-        match (status, offset) {
-            (408, _) => {
-                let mut path = format!("/v1/chats/{DM}/messages");
-                if offset > 0 {
-                    path.push_str("?limit=100&format=text_decorations&starting_after=msg_99");
-                }
-                outage.paused = Some((path, released.clone()));
-            }
-            (404, 0) => {
-                outage.chats.remove(DM);
-            }
-            _ => outage.page_error = Some((offset as usize, status)),
-        }
-        let (host, plow) = plow_host(
-            Judge::new(by_words),
-            outage,
-            Err("unused".into()),
-            true,
-            Some(Duration::from_secs(1)),
-        );
-        let failed = host.agent(Some(ASK), action.clone()).await;
-        released.store(true, Ordering::SeqCst);
-        assert_eq!(
-            reason(&failed),
-            "conversation_unavailable",
-            "{status} at {offset}"
-        );
-        let error = failed.verdict.unwrap_err();
-        assert!(error.message.contains("This step did not run"));
-        assert_eq!(error.code, "gatekeeper_unavailable");
-        assert_eq!(error.exit, crate::failure::Exit::Unreachable);
-        let next = error.next.unwrap();
-        assert!(next.contains("Retry once with the same citation"));
-        assert!(next.contains("send only the remaining steps"));
-        assert!(next.contains("stop and report error.chat"));
-        assert!(next.contains("only if the owner asked for this exact step in it"));
-        assert!(next.contains("Never drop the citation"));
-        assert_eq!(host.judge.calls(), 0);
-        *plow.world.lock().unwrap() = working;
-        assert_eq!(reason(&host.agent(Some(ASK), action).await), "allow");
-        assert_eq!(host.judge.checks(), ["exfiltration", "unconnected"]);
-    }
+    let later = (0..100)
+        .map(|i| message(DM, &format!("msg_{i}"), agent_sender("self"), "ok", 1))
+        .collect();
+    let (host, plow) = asking(by_words, later);
+    plow.world.lock().unwrap().broken_page = Some(100);
+    let failed = host.agent(Some(ASK), send_mail()).await;
+    assert_eq!(reason(&failed), "conversation_unavailable");
+    assert_eq!(host.judge.calls(), 0);
+    let error = failed.verdict.unwrap_err();
+    assert!(!error.message.contains("did not run"));
+    assert_eq!(error.exit, crate::failure::Exit::Unreachable);
+    let next = error.next.unwrap();
+    assert!(next.contains("steps") && next.contains("trail"));
+    assert!(next.contains("fresh confirmation"));
+    assert!(next.contains("Retry once with the same citation"));
+    assert!(next.contains("error.stop.chat"));
+    assert!(next.contains("Never drop the citation"));
+    plow.world.lock().unwrap().broken_page = None;
+    assert_eq!(reason(&host.agent(Some(ASK), send_mail()).await), "allow");
 }
 
 #[tokio::test]

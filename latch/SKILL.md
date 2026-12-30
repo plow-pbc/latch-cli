@@ -303,9 +303,11 @@ approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
 Exit 3 `gatekeeper_unavailable` with reason `conversation_unavailable`
-means the host couldn't read the chat. This step didn't run. For browser plans,
-read `steps` and send only what's left. Retry once with the same citation.
-If it fails again, stop and report `error.chat` to the owner or host operator.
+means the host couldn't read the chat. For browser actions, check what ran
+first (`steps` and `trail` if present). Stop if unsure. If you used a confirmation,
+review again for a fresh one. Retry once with the same citation, sending only
+what remains. If it fails again, stop and report `error.chat` or
+`error.stop.chat` to the owner or host operator.
 For `agent_unmapped`, the owner runs `latch agents map` on the host.
 Never drop the citation. Cite another message only if the owner asked for this exact step in it.
 With no citation, someone else's message or a closed thread, actions are
