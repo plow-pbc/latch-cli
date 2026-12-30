@@ -623,8 +623,10 @@ pub(super) fn destination_error(
         "Actions {what} sent before the Safari destination check failed. {}",
         failure.message
     );
-    let guidance = match failure.exit {
-        Exit::Denied => failure.next.take().unwrap_or_default(),
+    let guidance = match (failure.exit, failure.details["reason"].as_str()) {
+        (Exit::Denied, _) | (_, Some("conversation_unavailable")) => {
+            failure.next.take().unwrap_or_default()
+        }
         _ => "Do not repeat completed actions.".into(),
     };
     failure.next = Some(format!("Check what happened before resending. {guidance}").into());

@@ -362,77 +362,42 @@ async fn unreadable_history_stops_before_judgment_but_no_citation_needs_no_read(
         edit(&mut thread);
         Ok(Some(thread))
     };
-    type Case = (
-        &'static str,
-        &'static str,
-        Option<&'static str>,
-        Result<Option<Thread>, Unread>,
-    );
-    let cases: Vec<Case> = vec![
-        ("none", AGENT, None, thread(|_| {})),
-        ("bad_intent", AGENT, Some("just-an-id"), thread(|_| {})),
-        (
-            "agent_unmapped",
-            "fedcba9876543210fedcba9876543210",
-            Some(CITED),
-            thread(|_| {}),
-        ),
-        ("intent_not_found", AGENT, Some(CITED), Ok(None)),
+    let unmapped = "fedcba9876543210fedcba9876543210";
+    for (unread, uid, read) in [
+        ("agent_unmapped", unmapped, thread(|_| {})),
+        ("intent_not_found", AGENT, Ok(None)),
+        ("not_shared", AGENT, thread(|t| t.shared = false)),
+        ("history_incomplete", AGENT, thread(|t| t.complete = false)),
+        ("thread_unreadable", AGENT, Err("swarm timed out".into())),
+    ] {
+        let host = host(Judge::new(by_words), read);
+        let action = serde_json::value::to_raw_value(&send_mail()).unwrap();
+        let caller = Caller::Agent {
+            uid,
+            intent: Some(CITED),
+        };
+        let judgment = host.keeper.judge(caller, &action).await;
+        assert_eq!(reason(&judgment), "conversation_unavailable", "{unread}");
+        assert_eq!(judgment.gate["chat"], unread);
+        assert_eq!(host.judge.calls(), 0);
+    }
+    for (unread, intent, read) in [
+        ("none", None, thread(|_| {})),
+        ("bad_intent", Some("just-an-id"), thread(|_| {})),
         (
             "intent_not_owner",
-            AGENT,
             Some(CITED),
             thread(|t| t.sender_is_owner = false),
         ),
-        (
-            "not_shared",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.shared = false),
-        ),
-        (
-            "thread_closed",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.closed = true),
-        ),
+        ("thread_closed", Some(CITED), thread(|t| t.closed = true)),
         (
             "thread_redacted",
-            AGENT,
             Some(CITED),
             thread(|t| t.redacted = true),
         ),
-        (
-            "history_incomplete",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.complete = false),
-        ),
-        (
-            "thread_unreadable",
-            AGENT,
-            Some(CITED),
-            Err("swarm timed out".into()),
-        ),
-    ];
-    for (unread, uid, intent, read) in cases {
+    ] {
         let host = host(Judge::new(by_words), read);
-        let action = serde_json::value::to_raw_value(&send_mail()).unwrap();
-        let caller = Caller::Agent { uid, intent };
-        let judgment = host.keeper.judge(caller, &action).await;
-        if matches!(
-            unread,
-            "agent_unmapped"
-                | "intent_not_found"
-                | "not_shared"
-                | "history_incomplete"
-                | "thread_unreadable"
-        ) {
-            assert_eq!(reason(&judgment), "conversation_unavailable", "{unread}");
-            assert_eq!(judgment.gate["chat"], unread);
-            assert_eq!(host.judge.calls(), 0);
-            continue;
-        }
+        let judgment = host.agent(intent, send_mail()).await;
         assert_eq!(reason(&judgment), "allow", "{unread}");
         assert_eq!(judgment.gate["chat"], unread);
         assert_eq!(host.judge.checks(), ["exfiltration"], "{unread}");

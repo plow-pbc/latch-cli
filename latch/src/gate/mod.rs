@@ -410,6 +410,7 @@ impl Gatekeeper {
             .or(cited)
             .ok_or("none")
             .and_then(|text| IntentRef::parse(text).ok_or("bad_intent"));
+        let direct_plow = relay.is_none() && intent.as_ref().is_ok_and(IntentRef::is_plow);
         let chat = match intent {
             Ok(intent) => self.conversation(uid, &intent, relay.is_some(), gate).await,
             Err(why) => Err(why),
@@ -417,14 +418,9 @@ impl Gatekeeper {
         let unread = chat.as_ref().err().copied();
         gate["chat"] = json!(unread.unwrap_or("read"));
         // Do not tell a caller outside a room whether a message exists.
-        let plow = || {
-            cited
-                .and_then(IntentRef::parse)
-                .is_some_and(|i| i.is_plow())
-        };
         let told = unread.map(|reason| match reason {
             "not_shared" => "intent_not_found",
-            "thread_unreadable" if !plow() => "intent_not_found",
+            "thread_unreadable" if !direct_plow => "intent_not_found",
             _ => reason,
         });
         if let Some(reason) = told {
