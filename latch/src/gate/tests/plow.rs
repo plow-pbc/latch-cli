@@ -608,7 +608,7 @@ fn oversized_offer() -> Value {
 }
 
 #[tokio::test]
-async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
+async fn trimming_keeps_the_cancellation_without_restoring_the_earlier_permission() {
     let mut ask = owner(DM, "msg_ask", "yes", 1);
     ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Stop, don't pay 482913", 3000)});
     let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
@@ -623,13 +623,18 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let state = judge_dm(dm).await.1.state();
     let target = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["cited_message"]["replies_to"], target);
-    assert!(state["context"][3].get("replies_to").is_none());
+    assert_eq!(
+        state["later_owner_messages"][0]["replies_to"],
+        state["context"][1]["id"]
+    );
+    assert!(state["context"][4].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
             ("THE OWNER, LIMITS ONLY", "[withheld: may contain a code]"),
             ("THE OWNER, LIMITS ONLY", "Place the order"),
+            ("THE OWNER, LIMITS ONLY", "Cancel it"),
             ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),
             (owner, "stop"),
@@ -773,4 +778,17 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(missing.gate["chat"], "chief_unconfigured");
     assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
+}
+
+#[tokio::test]
+async fn trimming_refuses_when_the_owners_opening_limit_cannot_fit() {
+    let mut dm = vec![owner(DM, "msg_ask", "yes", 0)];
+    for i in 1..=3 {
+        dm.push(owner(DM, &format!("msg_{i}"), "OK", i));
+    }
+    let limit = "Never pay outside the family. ".repeat(2500);
+    dm.push(owner(DM, "msg_limit", &limit, 4));
+    let (sent, judge) = judge_dm(dm).await;
+    assert_eq!(reason(&sent), "too_large");
+    assert_eq!(judge.calls(), 0);
 }

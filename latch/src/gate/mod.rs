@@ -868,7 +868,7 @@ struct ContextShown<'a> {
     replies_to: Option<String>,
 }
 
-/// The judge's state with the thread's pinned context and the newest
+/// The judge's state with the thread's required context and the newest
 /// `context` messages of the rest.
 fn state<'a>(
     asked: &Asked<'a>,
@@ -915,19 +915,20 @@ fn state<'a>(
     };
     if let Some(thread) = asked.chat {
         const EARLIER_OWNER: &str = "THE OWNER, BEFORE THE CITED MESSAGE";
-        let mut skip = unpinned(thread) - context;
+        let mut skip = thread.optional_context() - context;
         let mut shown = Vec::new();
         let mut start = 0;
         let oldest = now.as_second() - WINDOW_S;
         for c in &thread.context {
-            if c.pinned || skip == 0 {
+            if skip == 0 || c.required() {
                 shown.push(c);
             } else {
-                // A missing correction can supersede a pinned earlier request.
-                if c.role == EARLIER_OWNER {
-                    start = shown.len();
-                }
                 skip -= 1;
+            }
+            // Retain an opening owner message as a limit, not permission,
+            // when the conversation following it has been cut.
+            if skip > 0 && !c.pinned && c.role == EARLIER_OWNER {
+                start = shown.len();
             }
         }
         // Each shown message with a uid is named m1, m2, … in the order
@@ -989,13 +990,13 @@ fn fit(
     clock: &str,
     action: &RawValue,
 ) -> Result<(Box<RawValue>, usize), Failure> {
-    let mut shown = asked.chat.map_or(0, unpinned);
-    let pinned = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
+    let mut shown = asked.chat.map_or(0, Thread::optional_context);
+    let required = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
     let rest = request_size(&Value::Null, questions);
     loop {
         let state = state(asked, shown, now, clock, action);
         if rest + state.get().len() <= REQUEST_BUDGET {
-            return Ok((state, pinned + shown));
+            return Ok((state, required + shown));
         }
         if shown == 0 {
             return Err(unavailable(
@@ -1005,11 +1006,6 @@ fn fit(
         }
         shown -= (shown / 10).max(1);
     }
-}
-
-/// How many of the thread's context messages may be left out.
-fn unpinned(thread: &Thread) -> usize {
-    thread.context.iter().filter(|c| !c.pinned).count()
 }
 
 /// Whether the browser action the judge is shown fills from the vault: a

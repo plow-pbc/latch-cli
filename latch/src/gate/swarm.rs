@@ -739,6 +739,37 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
+    pub(in crate::gate) fn long_exchange(posts: i64, width: usize) -> Thread {
+        let mut replies: Vec<_> = (0..posts)
+            .map(|i| {
+                message(
+                    &format!("$post{i}"),
+                    AGENT,
+                    posts + 3 - i,
+                    &"x".repeat(width),
+                    Some("$ask"),
+                )
+            })
+            .collect();
+        let yes = message("$yes", OWNER, 1, "yes", Some("$ask"));
+        replies.extend([
+            message("$ok", OWNER, 3, "ok", Some("$ask")),
+            message("$offer", AGENT, 2, "Pay the bills?", Some("$ask")),
+            yes.clone(),
+        ]);
+        let mut root = read(&[OWNER, AGENT], replies);
+        root["event"] = message(
+            "$ask",
+            OWNER,
+            posts + 4,
+            "Handle the bills. Never pay outside the family",
+            None,
+        );
+        let mut cited = read(&[OWNER, AGENT], vec![]);
+        cited["event"] = yes;
+        thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()
+    }
+
     pub(in crate::gate) fn capped_offer() -> Thread {
         let root = read(
             &[OWNER, AGENT],

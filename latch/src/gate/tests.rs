@@ -1008,3 +1008,14 @@ fn every_refusal_teaches_its_next_step() {
         assert!(next_step(failing).starts_with("Retry"), "{failing}");
     }
 }
+
+#[tokio::test]
+async fn trimming_swarm_chatter_keeps_the_owners_opening_limit() {
+    let thread = swarm::tests::long_exchange(100, 600);
+    let limit = thread.context[0].text.clone();
+    let host = host(Judge::new(by_words), Ok(Some(thread)));
+    host.agent(Some("!dm/$yes"), send_mail()).await;
+    let state = host.judge.state();
+    assert_eq!(state["context"][0]["text"], limit);
+    assert_eq!(state["context"][0]["from"], "THE OWNER, LIMITS ONLY");
+}
