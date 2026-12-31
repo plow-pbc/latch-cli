@@ -54,6 +54,8 @@ pub mod profile;
 pub mod runtime;
 #[cfg(target_os = "macos")]
 pub mod safari;
+#[cfg(any(target_os = "macos", test))]
+mod safari_viewport;
 pub mod session;
 pub(crate) mod setup;
 mod shown;

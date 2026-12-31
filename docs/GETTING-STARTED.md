@@ -363,11 +363,10 @@ there. `--deny-exec=AGENT_UID` stops one agent.
   it will do, and cites your answer. Your ordinary reply is enough.
 - `denied_by_rule` or `exec_denied`: the answer is no.
 
-If the host can't use the agent's citation (it maps the agent to no Swarm
-account, say: run `latch agents map` on that host), the agent's actions
-are normally judged without your conversation. For a judged browser plan,
-state-changing step, `eval` script or confirmation with an explicit citation, the host
-instead refuses with `intent_required` when it cannot read the conversation.
+If the host can't read the cited conversation, the step stops before
+judgment (exit 3, `gatekeeper_unavailable`). The agent can retry with the
+same citation. If this persists, check the citation, the host's sign-in
+and chat access, and for Swarm the agent's mapping (`latch agents map`).
 
 ### Run your agent on your Mac
 

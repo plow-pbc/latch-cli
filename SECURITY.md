@@ -32,10 +32,11 @@ model up.
   attacks rather than approving each step: an action runs unless it
   clearly sends the owner's data somewhere unrelated to the work, has
   nothing to do with the owner's request, or falls under the host's
-  deny-only device rule. With no usable citation, only the first and last
-  are asked. A cited browser plan, state-changing step, `eval` script or confirmation
-  requires readable owner history or the host refuses it.
-- **It fails closed.** If the gatekeeper can't judge, nothing runs.
+  deny-only device rule. With no citation or a readable but invalid one,
+  only the first and last normally apply. A cited browser plan, state-changing
+  step, `eval` script or confirmation requires a valid owner request.
+- **It fails closed.** The gate stops if it can't judge or read the citation.
+  Safari can check a destination after a click. Verify what ran before retrying.
 - **The host reads citations itself.** It checks the owner's message in a
   chat shared with the agent. For a relay, it verifies the configured chief
   of staff's Swarm handoff and reads the original on the chief's Plow line.
