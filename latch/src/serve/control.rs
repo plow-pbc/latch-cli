@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 
 use super::{Host, Stopping, answer, failed};
 use crate::failure::code;
-use crate::lifecycle::{self, Phase};
+use crate::lifecycle;
 use crate::log::log;
 use crate::wire::{self, Request, Response};
 
@@ -51,6 +51,7 @@ const HOLD_WITHIN: Duration = Duration::from_secs(30);
 pub struct Lifetime {
     /// Held by the `latch serve` that started it, until that one detaches.
     pub attached: AtomicBool,
+    pub detached: Notify,
     /// Started by `latch serve -d`: nobody waits at a terminal, so it keeps
     /// trying to reach a relay instead of giving up.
     pub managed: bool,
@@ -63,6 +64,7 @@ impl Lifetime {
     pub fn new(attached: bool, managed: bool) -> Lifetime {
         Lifetime {
             attached: AtomicBool::new(attached),
+            detached: Notify::new(),
             managed,
             held: AtomicBool::new(false),
             stop: Notify::new(),
@@ -126,11 +128,7 @@ pub async fn serve(host: &Host, request: &Request, mut send: OwnedWriteHalf, rec
                 // From now on this host is as if started with -d, as
                 // other latch processes (an upgrade) see it too.
                 host.lifetime.attached.store(false, Ordering::SeqCst);
-                if let Err(failure) =
-                    lifecycle::record(&host.workers.state_dir, Phase::Serving, false, None)
-                {
-                    log(&format!("could not record the detach: {}", failure.message));
-                }
+                host.lifetime.detached.notify_one();
                 log("the `latch serve` that held this host detached; it runs until `latch stop`");
             }
             Watched::Gone => host

@@ -3529,8 +3529,27 @@ fn a_host_logs_its_relay_link_taken_over_or_lost_and_back() {
 
     runtime.block_on(server.shutdown()).unwrap();
     says(&format!("relay: lost {url}/"));
+    assert!(eventually(5, || {
+        let state: Value =
+            serde_json::from_slice(&fs::read(host.join("serve.json")).unwrap()).unwrap();
+        state["state"] == "starting"
+            && state["waiting"]
+                .as_str()
+                .is_some_and(|s| s.contains("relay"))
+    }));
+    // The directory expired the listing while the relay was down.
+    plow.state.lock().unwrap().peers.clear();
     let _server = relay(address.port());
     says(&format!("relay: connected again to {url}/ after "));
+    until_serving(&host, &serve);
+    assert!(eventually(10, || {
+        plow.state
+            .lock()
+            .unwrap()
+            .peers
+            .iter()
+            .any(|(peer, _)| peer["relay_url"] == format!("{url}/"))
+    }));
 }
 
 #[test]

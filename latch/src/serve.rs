@@ -632,24 +632,36 @@ async fn run_host(
     watch_binary(&host, BINARY_CHECK_EVERY);
     sweep_browsers(&host);
     sync::start(&host);
-    crate::relay_link::watch(&endpoint);
+    let mut relay = crate::relay_link::watch(&endpoint);
     crate::update::watch(&state.path, &host.dashboard);
     let local_socket = crate::transport::LocalSocket::bind(&state.path)?;
     // Held while this host serves; it lets go as `run_host` returns.
     let _awake = crate::keep_awake::start(&state.path);
-    lifecycle::record(
-        &state.path,
-        Phase::Serving,
-        host.lifetime.attached.load(Ordering::SeqCst),
-        None,
-    )?;
+    let record = |connected: bool| {
+        let attached = host.lifetime.attached.load(Ordering::SeqCst);
+        if connected {
+            lifecycle::record(&state.path, Phase::Serving, attached, None)
+        } else {
+            lifecycle::record_waiting(&state.path, attached, "reconnecting to the relay")
+        }
+    };
+    record(relay.borrow().is_some())?;
+    let refresh = |connected| {
+        if let Err(failure) = record(connected) {
+            log(&format!(
+                "could not record host status: {}",
+                failure.message
+            ));
+        }
+    };
     host.dashboard.socket(true);
     host.dashboard.connectors(host.plugins.enabled());
     host.dashboard.serving();
     control::await_holder(&host);
     let mut heartbeat = tokio::spawn(heartbeat::run(
         host.plow.clone(),
-        endpoint.clone(),
+        own,
+        relay.clone(),
         heartbeat_state,
         config,
         host.dashboard.clone(),
@@ -661,6 +673,8 @@ async fn run_host(
     let mut accept_failure = None;
     let moved = loop {
         tokio::select! {
+            Ok(()) = relay.changed() => refresh(relay.borrow_and_update().is_some()),
+            () = host.lifetime.detached.notified() => refresh(relay.borrow().is_some()),
             accepted = local_socket.listener.accept() => {
                 match accepted {
                     Ok((socket, _)) => { connections.spawn(serve_local(host.clone(), socket)); }

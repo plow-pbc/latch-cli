@@ -1,16 +1,15 @@
 //! The host's registration loop (§5.1): register with Plow, then again every
 //! 10 minutes ±20% so hosts never synchronise. That repeat is the heartbeat
 //! that keeps the host listed as reachable. After a successful registration,
-//! a changed relay address triggers an immediate re-registration.
+//! a relay reconnect triggers registration even at the same address.
 //!
 //! When Plow fails, the loop waits longer and longer (doubling, with jitter,
 //! capped at an hour, and never before Plow's `Retry-After`), and nothing
 //! cuts that wait short, so it never calls Plow in a tight loop.
 
-use std::future::Future;
 use std::time::Duration;
 
-use iroh::{Endpoint, Watcher};
+use tokio::sync::watch;
 
 use crate::dashboard::Dashboard;
 use crate::failure::{Failure, code};
@@ -28,28 +27,30 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60 * 60);
 /// record of this host back into it.
 pub async fn run(
     plow: Plow,
-    endpoint: Endpoint,
+    key: String,
+    mut relay: watch::Receiver<Option<String>>,
     state: StateDir,
     mut config: Config,
     dashboard: Dashboard,
 ) -> Failure {
-    let mut addresses = endpoint.watch_addr();
     let mut failures = 0;
     loop {
-        let relay_url = home_relay(&endpoint);
+        let Ok(Some(relay_url)) = relay.wait_for(Option::is_some).await.map(|url| url.clone())
+        else {
+            return Failure::new(code::heartbeat, "relay watcher stopped".into());
+        };
         let registration = Registration {
-            key: endpoint.id().to_string(),
+            key: key.clone(),
             name: Some(config.peer.name.clone()),
-            relay_url: relay_url.clone(),
+            relay_url: Some(relay_url.clone()),
         };
         let (registered, wait) = match plow.register(&registration).await {
             Ok(peer) => {
                 failures = 0;
                 dashboard.directory(true);
                 let wait = with_jitter(HEARTBEAT);
-                let relay = relay_url.as_deref().unwrap_or("none");
                 log(&format!(
-                    "heartbeat: registered (relay {relay}); next in {:.1}s",
+                    "heartbeat: registered (relay {relay_url}); next in {:.1}s",
                     wait.as_secs_f64()
                 ));
                 // Keep config.json current, so a later `latch login` re-sends
@@ -90,54 +91,22 @@ pub async fn run(
 
         // A relay change may cut the wait short only after a success; after a
         // failure, the backoff (and Plow's Retry-After) always runs out first.
-        let relay_changed = relay_changes(&mut addresses, &relay_url);
-        if pause(wait, registered, relay_changed).await {
-            log("heartbeat: relay changed; registering again now");
+        if pause(wait, registered, &mut relay).await {
+            log("heartbeat: relay changed; registering when connected");
         }
     }
 }
 
-/// Sleeps for `wait`. If `may_wake_early`, it returns as soon as
-/// `relay_changed` finishes instead. Returns whether it woke early.
+/// A disconnect and reconnect can share a URL. Watch the change even if
+/// both happened during registration and only the final value remains.
 async fn pause(
     wait: Duration,
-    may_wake_early: bool,
-    relay_changed: impl Future<Output = ()>,
+    registered: bool,
+    relay: &mut watch::Receiver<Option<String>>,
 ) -> bool {
-    if !may_wake_early {
-        tokio::time::sleep(wait).await;
-        return false;
-    }
-    // `select!` runs both and continues with whichever finishes first.
     tokio::select! {
         () = tokio::time::sleep(wait) => false,
-        () = relay_changed => true,
-    }
-}
-
-/// The relay this endpoint is reachable through, as a URL string.
-fn home_relay(endpoint: &Endpoint) -> Option<String> {
-    endpoint
-        .addr()
-        .relay_urls()
-        .next()
-        .map(|url| url.to_string())
-}
-
-/// Returns once the endpoint's relay differs from `current`.
-async fn relay_changes(
-    addresses: &mut impl Watcher<Value = iroh::EndpointAddr>,
-    current: &Option<String>,
-) {
-    loop {
-        let Ok(address) = addresses.updated().await else {
-            // The endpoint is shutting down; let the timer decide instead.
-            return std::future::pending().await;
-        };
-        let relay = address.relay_urls().next().map(|url| url.to_string());
-        if relay != *current {
-            return;
-        }
+        Ok(()) = relay.changed(), if registered => true,
     }
 }
 
@@ -180,13 +149,18 @@ mod tests {
 
     #[tokio::test]
     async fn a_relay_change_ends_the_wait_only_after_a_success() {
+        let url = Some("https://relay.example".to_string());
+        let (link, mut relay) = watch::channel(url.clone());
+        link.send_replace(None);
+        link.send_replace(url);
         let wait = Duration::from_millis(300);
         let started = std::time::Instant::now();
-        assert!(pause(wait, true, std::future::ready(())).await);
+        assert!(pause(wait, true, &mut relay).await);
         assert!(started.elapsed() < Duration::from_millis(100));
+        link.send_replace(None);
 
         let started = std::time::Instant::now();
-        assert!(!pause(wait, false, std::future::ready(())).await);
+        assert!(!pause(wait, false, &mut relay).await);
         assert!(started.elapsed() >= wait);
     }
 }
