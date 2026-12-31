@@ -56,18 +56,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.cache/latch/test-engines/*/cft
+          path: ~/.latch-test-engines/*/cft
           key: cft-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.cache/latch/test-engines/*/camoufox
-          key: camoufox-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json') }}
+          path: ~/.latch-test-engines/*/camoufox
+          key: camoufox-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json', 'latch/camoufox/sqlite/**') }}
       # One Camoufox start before the tests, so their first launches find
       # it already read from disk and checked by macOS.
       - name: Warm up Camoufox
         working-directory: .
         run: |
-          app=$(find ~/.cache/latch/test-engines/*/camoufox -path '*Camoufox.app/Contents/MacOS/camoufox' -type f 2>/dev/null | head -1)
+          app=$(find ~/.latch-test-engines/*/camoufox -path '*Camoufox.app/Contents/MacOS/camoufox' -type f 2>/dev/null | head -1)
           if [ -z "$app" ]; then echo "no Camoufox in the cache yet"; exit 0; fi
           start=$(date +%s)
           "$app" --headless --profile "$RUNNER_TEMP/warm-profile" --screenshot "$RUNNER_TEMP/warm.png" about:blank > /dev/null 2>&1 || true

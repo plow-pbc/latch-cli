@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 from test_env import isolated
-from test_engines import cache
+from test_engines import ENGINES, cache
 
 ROOT = Path(__file__).resolve().parents[1]
 LATCH = ROOT / "latch"
@@ -60,7 +60,6 @@ NOT_HERE = {
 }
 # Cargo features per OS: one build serves every suite.
 FEATURES = {"macos": "fake-gog", "linux": "fake-gog,linux-browser-tests,systemd-tests"}
-ENGINES = ("cft", "camoufox")
 
 
 # A missing tool exits as a missing command does, 127: the tests did not
@@ -258,7 +257,7 @@ def plan(args):
 def cargo_env(where):
     env = isolated()
     if where == "container":
-        env["LATCH_CFT_STATE"] = str(DEV / "linux-browser-state")
+        env["LATCH_CFT_STATE"] = str(engines_state(where))
         env["CARGO_TARGET_DIR"] = str(target_dir(where))
     return env
 
@@ -509,7 +508,7 @@ def in_container(args):
                "--security-opt=systempaths=unconfined",
                f"--security-opt=seccomp={docker / 'seccomp.json'}",
                "--shm-size=1g", "-v", f"{ROOT}:/repo", "-w", "/repo",
-               "-v", f"{cache()}:/tmp/.cache/latch/test-engines",
+               "-v", f"{cache()}:/tmp/.latch-test-engines",
                "--tmpfs", "/repo/.dev/tests:exec,mode=1777",
                "-e", "HOME=/tmp", "-e", "LATCH_TEST_CONTAINER=1", "-e", "RUSTUP_HOME=/usr/local/rustup",
                "-e", "CARGO_HOME=/repo/latch/target/cargo-home",

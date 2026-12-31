@@ -926,7 +926,7 @@ process, but latch's sandbox still confines them all, as above. The
 `src/browser/tests.rs` runs real sessions against the pinned CfT
 and Camoufox in `.dev/browser-state`, which `just test browser` (and the gate,
 `just test`) prepares first. Dev checkouts link just the engine plugins to
-`~/.cache/latch/test-engines`, keyed by platform and pin. Installs take a
+`~/.latch-test-engines`, keyed by platform and pin. Installs take a
 lock there. The verification receipt stays beside each build, while test
 profiles and logins stay in the checkout. The tests run headless, so a test run never puts
 a window on the screen. `just test-headed` (the `headed-tests` feature)

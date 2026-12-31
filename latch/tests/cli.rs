@@ -11398,10 +11398,7 @@ fn audit_follow_sleeps_while_the_log_is_quiet() {
 /// A host's state given the pinned browser engines the tests installed
 /// (`just test browser`, or `LATCH_CFT_STATE`) and local pages allowed; returns its
 /// plugins folder, for the connectors a test adds.
-#[cfg(any(
-    target_os = "macos",
-    all(feature = "linux-browser-tests", feature = "fake-gog")
-))]
+#[cfg(any(target_os = "macos", feature = "linux-browser-tests"))]
 fn browser_host(host: &Path) -> PathBuf {
     let installed = std::env::var_os("LATCH_CFT_STATE")
         .map(PathBuf::from)
@@ -11623,12 +11620,7 @@ mod pinned {
         let (_runtime, relay) = local_relay();
         let dir = test_dir();
         let host = owner_host_on(&plow, dir.path());
-        let installed = std::env::var_os("LATCH_CFT_STATE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
-        let plugins = installed.canonicalize().unwrap().join("plugins");
-        std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
-        fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+        browser_host(&host);
         let mut command = serve_command(&host, &relay);
         command.arg("--headless-browsers");
         let (_serve, mut log, _) = serving_with(command);
@@ -11721,12 +11713,7 @@ mod pinned {
         let (_runtime, relay) = local_relay();
         let dir = test_dir();
         let host = owner_host_on(&plow, dir.path());
-        let installed = std::env::var_os("LATCH_CFT_STATE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
-        let plugins = installed.canonicalize().unwrap().join("plugins");
-        std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
-        fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+        browser_host(&host);
         let mut command = serve_command(&host, &relay);
         command.arg("--headless-browsers");
         let (serve, log, _) = serving_with(command);
@@ -11798,12 +11785,7 @@ mod pinned {
         let (_runtime, relay) = local_relay();
         let dir = test_dir();
         let host = owner_host_on(&plow, dir.path());
-        let installed = std::env::var_os("LATCH_CFT_STATE")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
-        let plugins = installed.canonicalize().unwrap().join("plugins");
-        std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
-        fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
+        browser_host(&host);
         let serve = || {
             let mut command = serve_command(&host, &relay);
             command.arg("--headless-browsers");

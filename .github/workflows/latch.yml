@@ -175,12 +175,12 @@ jobs:
           name: linux-tests
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.cache/latch/test-engines/*/cft
+          path: ~/.latch-test-engines/*/cft
           key: cft-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.cache/latch/test-engines/*/camoufox
-          key: camoufox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json') }}
+          path: ~/.latch-test-engines/*/camoufox
+          key: camoufox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json', 'latch/camoufox/sqlite/**') }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: just,cargo-nextest@0.9.148
@@ -226,7 +226,7 @@ jobs:
           name: linux-tests
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: ~/.cache/latch/test-engines/*/cft
+          path: ~/.latch-test-engines/*/cft
           key: cft-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
@@ -273,11 +273,11 @@ jobs:
           sudo apt-get install -y -q apparmor
           sudo apparmor_parser -r latch/docker/latch-bwrap.apparmor
           docker build -q -t latch-linux-test:ci -f latch/docker/Dockerfile.test latch/docker
-          mkdir -p "$HOME/.cache/latch/test-engines"
+          mkdir -p "$HOME/.latch-test-engines"
           docker run --rm --init --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges=true --security-opt=systempaths=unconfined \
             --security-opt=apparmor=latch-bwrap --security-opt="seccomp=$PWD/latch/docker/seccomp.json" \
-            -v "$HOME/.cache/latch/test-engines:/tmp/.cache/latch/test-engines" \
+            -v "$HOME/.latch-test-engines:/tmp/.latch-test-engines" \
             --shm-size=1g -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp latch-linux-test:ci \
             sh -ec 'test "$(cat /proc/self/attr/current)" = "latch-bwrap (enforce)"
               cd latch

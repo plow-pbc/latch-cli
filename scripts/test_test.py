@@ -161,6 +161,25 @@ class Plans(unittest.TestCase):
                 self.assertTrue((a / file).samefile(b / file))
             self.assertFalse((a / "profiles").samefile(b / "profiles"))
 
+    def test_local_runtime_edits_cannot_supply_a_clean_checkouts_camoufox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "camoufox/sqlite").mkdir(parents=True)
+            for file in ("package.json", "package-lock.json", "sqlite/index.js"):
+                (root / "camoufox" / file).touch()
+            (root / "src/browser").mkdir(parents=True)
+            for engine in runner.ENGINES:
+                pin = Path("src/browser", engine + ".json")
+                (root / pin).touch()
+            command = ["python3", runner.ROOT / "scripts/test_engines.py", "true", "--state-dir", root]
+            subprocess.run(command, cwd=root, env=dict(os.environ, HOME=tmp), check=True)
+            chrome, fox = (root / "plugins" / engine for engine in runner.ENGINES)
+            before = chrome.resolve(), fox.resolve()
+            (root / "camoufox/sqlite/index.js").write_text("changed")
+            subprocess.run(command, cwd=root, env=dict(os.environ, HOME=tmp), check=True)
+            self.assertEqual(chrome.resolve(), before[0])
+            self.assertNotEqual(fox.resolve(), before[1])
+
     def test_gatekeeper_rejects_either_saved_remote_before_running_cargo(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)
