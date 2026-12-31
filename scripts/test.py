@@ -501,14 +501,16 @@ def in_container(args):
         threads = max(1, int(float(cpus)))
     except ValueError:
         raise SystemExit(f"test.py: LATCH_LINUX_CPUS is a number of CPUs, not {cpus!r}")
-    cache().mkdir(parents=True, exist_ok=True)
+    # The container must not be able to rewrite native builds or receipts.
+    container_cache = cache() / "docker"
+    container_cache.mkdir(parents=True, exist_ok=True)
     command = ["docker", "run", "--rm", "--init", "--platform", "linux/arm64", *apparmor, "--user", f"{os.getuid()}:{os.getgid()}",
                "--cpus", cpus, "--memory", memory, "-e", f"NEXTEST_TEST_THREADS={threads}",
                "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
                "--security-opt=systempaths=unconfined",
                f"--security-opt=seccomp={docker / 'seccomp.json'}",
                "--shm-size=1g", "-v", f"{ROOT}:/repo", "-w", "/repo",
-               "-v", f"{cache()}:/tmp/.latch-test-engines",
+               "-v", f"{container_cache}:/tmp/.latch-test-engines",
                "--tmpfs", "/repo/.dev/tests:exec,mode=1777",
                "-e", "HOME=/tmp", "-e", "LATCH_TEST_CONTAINER=1", "-e", "RUSTUP_HOME=/usr/local/rustup",
                "-e", "CARGO_HOME=/repo/latch/target/cargo-home",

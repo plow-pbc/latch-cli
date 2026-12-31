@@ -142,8 +142,12 @@ class Suites(unittest.TestCase):
 
 
 class Plans(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        (runner.DEV / "tests").mkdir(parents=True, exist_ok=True)
+
     def test_checkouts_share_only_the_pinned_engines(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=runner.DEV / "tests") as tmp:
             home = Path(tmp)
             a, b = home / "first", home / "second"
             for state in (a, b):
@@ -162,7 +166,7 @@ class Plans(unittest.TestCase):
             self.assertFalse((a / "profiles").samefile(b / "profiles"))
 
     def test_local_runtime_edits_cannot_supply_a_clean_checkouts_camoufox(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(dir=runner.DEV / "tests") as tmp:
             root = Path(tmp)
             (root / "camoufox/sqlite").mkdir(parents=True)
             for file in ("package.json", "package-lock.json", "sqlite/index.js"):
@@ -357,6 +361,8 @@ class Plans(unittest.TestCase):
         with mock.patch.object(runner.subprocess, "run", return_value=mock.Mock(returncode=0)) as ran:
             runner.in_container(args)
         inner = ran.call_args_list[-1].args[0]
+        self.assertIn(f"{runner.cache() / 'docker'}:/tmp/.latch-test-engines", inner)
+        self.assertNotIn(f"{runner.cache()}:/tmp/.latch-test-engines", inner)
         self.assertIn(f"--security-opt=seccomp={runner.LATCH / 'docker/seccomp.json'}", inner)
         self.assertEqual(inner[inner.index("scripts/test.py"):], ["scripts/test.py", "browser", "--only", "a_check"])
         with self.assertRaises(SystemExit) as refused:
