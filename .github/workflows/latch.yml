@@ -273,11 +273,9 @@ jobs:
           sudo apt-get install -y -q apparmor
           sudo apparmor_parser -r latch/docker/latch-bwrap.apparmor
           docker build -q -t latch-linux-test:ci -f latch/docker/Dockerfile.test latch/docker
-          mkdir -p "$HOME/.latch-test-engines"
           docker run --rm --init --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges=true --security-opt=systempaths=unconfined \
             --security-opt=apparmor=latch-bwrap --security-opt="seccomp=$PWD/latch/docker/seccomp.json" \
-            -v "$HOME/.latch-test-engines:/tmp/.latch-test-engines" \
             --shm-size=1g -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp latch-linux-test:ci \
             sh -ec 'test "$(cat /proc/self/attr/current)" = "latch-bwrap (enforce)"
               cd latch
