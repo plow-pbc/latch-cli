@@ -62,6 +62,8 @@ final class TeamActionsTests {
         let lead = Mutex("idle")
         /// Where kitchen and plow are.
         var at = ["kitchen": "/opt/kitchen", "plow": "/opt/plow"]
+        /// How many closes leave the team, its agents still exiting.
+        let unclosed = Mutex(0)
         /// Run before each stop.
         var stopping: (@Sendable () async -> Void)?
         /// Run as the check runs.
@@ -77,8 +79,10 @@ final class TeamActionsTests {
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
                 if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(self.lead.withLock { $0 })"}]}"#.utf8) }
                 if run.arguments.first == "suspend" { await self.stopping?() }
+                let left = run.arguments.first == "close" && self.unclosed.withLock { left in left -= 1; return left >= 0 }
                 return self.state.withLock { state in
                     state.runs.append(run)
+                    if left { return Data(#"{"closed":true,"stopped":false,"deleted":false,"warnings":["Still running."]}"#.utf8) }
                     if run.arguments.first == "close" { state.teams.removeAll { $0.contains(#""id":"\#(run.arguments.last!)""#) } }
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
                     return Data("{}".utf8)
@@ -619,6 +623,18 @@ final class TeamActionsTests {
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
         // Its credential stays linked only if the agent does.
         #expect(FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env") == refused)
+    }
+
+    // A team kitchen couldn't delete yet is closed again; one it never
+    // deletes keeps its agent.
+    @Test(arguments: [1, 99]) func closeTriesAgainWhileItsAgentsExit(unclosed: Int) async throws {
+        try await teamWithALine()
+        runner.unclosed.withLock { $0 = unclosed }
+        await app.closeTeam(try #require(app.teams?.first), agent: try #require(app.agents?.first))
+        let closed = unclosed == 1
+        #expect(runner.runs.filter { $0 == ToolRun(arguments: ["close", "--kitchen-id", "t9"]) }.count == (closed ? 2 : 3))
+        #expect(latch.said.contains("removed a9") == closed && app.teams?.isEmpty == closed)
+        #expect(app.teamFailure?.title == (closed ? nil : "Couldn't close research") && app.teamFailure?.error.details == (closed ? nil : "Still running."))
     }
 
     // Close confirmed while the team is stopping follows the stop; confirmed

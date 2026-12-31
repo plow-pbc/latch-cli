@@ -93,6 +93,9 @@ nonisolated struct Kitchen: Sendable {
         var agents: [Agent]
     }
 
+    /// What `close` did; an older kitchen doesn't say whether it deleted the team.
+    private struct Closed: Decodable { var deleted: Bool?; var warnings: [String]? }
+
     /// `kitchen ls`: every team on this Mac, running or not, each with
     /// the agent its lead speaks as, and whether that lead is live.
     func teams() async throws -> [Team] {
@@ -144,9 +147,18 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// Stops a team and deletes its teammates, tickets and notes; its folder
-    /// and wiki stay.
+    /// and wiki stay. Kitchen keeps a team whose agents take over 3 seconds to
+    /// exit, and still succeeds, so that is tried again.
     func close(_ team: Team) async throws {
-        _ = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
+        var warnings: [String]?
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
+            let reply = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
+            let said = try? LatchJSON.decoder.decode(Closed.self, from: reply)
+            guard said?.deleted == false else { return }
+            warnings = said?.warnings
+        }
+        throw LatchError.unreachable("", detail: warnings?.joined(separator: "\n"))
     }
 
     /// For the agent just made in `folder`, its credential in the folder's
