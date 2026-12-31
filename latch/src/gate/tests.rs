@@ -355,75 +355,49 @@ async fn others_words_are_context_never_the_owners() {
     assert!(rules.contains("never the owner's word"), "{rules}");
 }
 
-/// No citation, or one that gives no conversation, is never a refusal: the
-/// action is judged on the exfiltration and deny checks alone, shown none
-/// of the conversation, and the audit says why.
 #[tokio::test]
-async fn a_missing_or_bad_citation_is_judged_without_a_conversation() {
+async fn unreadable_history_stops_before_judgment_but_no_citation_needs_no_read() {
     let thread = |edit: fn(&mut Thread)| {
         let mut thread = asked("Book me a haircut");
         edit(&mut thread);
         Ok(Some(thread))
     };
-    type Case = (
-        &'static str,
-        &'static str,
-        Option<&'static str>,
-        Result<Option<Thread>, Unread>,
-    );
-    let cases: Vec<Case> = vec![
-        ("none", AGENT, None, thread(|_| {})),
-        ("bad_intent", AGENT, Some("just-an-id"), thread(|_| {})),
-        (
-            "agent_unmapped",
-            "fedcba9876543210fedcba9876543210",
-            Some(CITED),
-            thread(|_| {}),
-        ),
-        ("intent_not_found", AGENT, Some(CITED), Ok(None)),
+    let unmapped = "fedcba9876543210fedcba9876543210";
+    for (unread, uid, read) in [
+        ("agent_unmapped", unmapped, thread(|_| {})),
+        ("intent_not_found", AGENT, Ok(None)),
+        ("not_shared", AGENT, thread(|t| t.shared = false)),
+        ("history_incomplete", AGENT, thread(|t| t.complete = false)),
+        ("thread_unreadable", AGENT, Err("swarm timed out".into())),
+    ] {
+        let host = host(Judge::new(by_words), read);
+        let action = serde_json::value::to_raw_value(&send_mail()).unwrap();
+        let caller = Caller::Agent {
+            uid,
+            intent: Some(CITED),
+        };
+        let judgment = host.keeper.judge(caller, &action).await;
+        assert_eq!(reason(&judgment), "conversation_unavailable", "{unread}");
+        assert_eq!(judgment.gate["chat"], unread);
+        assert_eq!(host.judge.calls(), 0);
+    }
+    for (unread, intent, read) in [
+        ("none", None, thread(|_| {})),
+        ("bad_intent", Some("just-an-id"), thread(|_| {})),
         (
             "intent_not_owner",
-            AGENT,
             Some(CITED),
             thread(|t| t.sender_is_owner = false),
         ),
-        (
-            "not_shared",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.shared = false),
-        ),
-        (
-            "thread_closed",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.closed = true),
-        ),
+        ("thread_closed", Some(CITED), thread(|t| t.closed = true)),
         (
             "thread_redacted",
-            AGENT,
             Some(CITED),
             thread(|t| t.redacted = true),
         ),
-        (
-            "history_incomplete",
-            AGENT,
-            Some(CITED),
-            thread(|t| t.complete = false),
-        ),
-        (
-            "thread_unreadable",
-            AGENT,
-            Some(CITED),
-            Err("swarm timed out".into()),
-        ),
-    ];
-    for (unread, uid, intent, read) in cases {
+    ] {
         let host = host(Judge::new(by_words), read);
-        let action = serde_json::value::to_raw_value(&send_mail()).unwrap();
-        let caller = Caller::Agent { uid, intent };
-        let judgment = host.keeper.judge(caller, &action).await;
-        // Read with the haircut, the chat check would have refused it.
+        let judgment = host.agent(intent, send_mail()).await;
         assert_eq!(reason(&judgment), "allow", "{unread}");
         assert_eq!(judgment.gate["chat"], unread);
         assert_eq!(host.judge.checks(), ["exfiltration"], "{unread}");
@@ -461,7 +435,7 @@ async fn cited_browser_steps_need_readable_owner_history() {
         ] {
             let host = host(Judge::new(by_words), read);
             let result = host.agent(Some(CITED), action.clone()).await;
-            assert_eq!(reason(&result), "intent_required");
+            assert_eq!(reason(&result), "conversation_unavailable");
             assert_eq!(result.gate["chat"], why);
             let refusal = result.verdict.unwrap_err();
             assert_eq!(refusal.details["chat"], "intent_not_found");
@@ -494,7 +468,15 @@ async fn safari_destinations_use_the_owners_request() {
         for starts_session in [true, false] {
             let action = safari_action(Some("https://shop.example"), starts_session);
             let result = host.agent(intent, action).await;
-            assert_eq!(reason(&result), "intent_required", "{why}");
+            assert_eq!(
+                reason(&result),
+                if why == "thread_unreadable" {
+                    "conversation_unavailable"
+                } else {
+                    "intent_required"
+                },
+                "{why}"
+            );
             assert_eq!(result.gate["chat"], why);
             assert_eq!(host.judge.calls(), 0);
         }
@@ -600,6 +582,7 @@ async fn reads_run_with_no_citation_no_rule_and_no_model() {
         json!({"kind": "open_site", "url": "https://example.com"}),
         json!({"kind": "download_file", "site": "example.com", "file": {"name": "a.pdf", "size": 1}}),
     ] {
+        assert!(host.agent(Some(CITED), read.clone()).await.verdict.is_ok());
         let judgment = host.agent(None, read.clone()).await;
         assert_eq!(reason(&judgment), "allow", "{read}");
         assert_eq!(judgment.gate["class"], "free", "{read}");
@@ -870,11 +853,10 @@ async fn each_failure_to_judge_refuses_with_its_own_reason() {
         reason(&unreadable.owner(send_mail()).await),
         "device_rule_unreadable"
     );
-    // An unreadable agent map only leaves the citation unread.
     let no_map = host(Judge::new(by_words), fresh());
     std::fs::write(no_map.dir.path().join("gatekeeper/agents.json"), "not json").unwrap();
     let judged = no_map.agent(Some(CITED), send_mail()).await;
-    assert_eq!(reason(&judged), "allow");
+    assert_eq!(reason(&judged), "conversation_unavailable");
     assert_eq!(judged.gate["chat"], "agent_map_unreadable");
 }
 

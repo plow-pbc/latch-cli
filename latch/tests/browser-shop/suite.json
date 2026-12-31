@@ -303,7 +303,7 @@
     "setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1",
     "start": "cart.html",
     "steps": ["proceed to checkout"],
-    "expected": {"status": "stopped", "code": "needs_owner", "step": 1},
+    "expected": {"status": "stopped", "code": "needs_fields", "step": 1},
     "check": "location.pathname.endsWith('/recaptcha/check.html') && order === null",
     "probes": [
       {"setup": "reset.html?user=testuser@example.com&cart=greek:Regular&captcha=1", "at": "recaptcha/check.html", "holds": true},

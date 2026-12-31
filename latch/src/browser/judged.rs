@@ -59,6 +59,9 @@ pub(super) enum Action {
         site: Option<String>,
         item: ItemShown,
         fields: Vec<String>,
+        /// Login context, separate from the owner's citation.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        task: Option<String>,
         /// What allowing it opens besides: a card's checkout.
         #[serde(skip_serializing_if = "Option::is_none")]
         opens: Option<&'static str>,
@@ -172,7 +175,7 @@ pub(super) fn safari_refused(audit: &Map<String, Value>) -> bool {
 /// origin.
 fn audited(mut value: Value) -> Value {
     let action = value.as_object_mut().expect("an action is an object");
-    for words in ["steps", "facts", "around", "fields"] {
+    for words in ["steps", "facts", "around", "fields", "task"] {
         action.remove(words);
     }
     if action["kind"] == "confirmed_step" {
@@ -435,7 +438,12 @@ fn in_slots(raw: &crate::vault::item::Raw, fields: &[String]) -> bool {
 }
 
 /// A fill of `args` (its mapping resolved) on `site`.
-pub(super) fn fill(browsers: &Browsers, args: &Value, site: Option<String>) -> Action {
+pub(super) fn fill(
+    browsers: &Browsers,
+    args: &Value,
+    site: Option<String>,
+    task: Option<String>,
+) -> Action {
     let item = item(browsers, args["item"].as_str().unwrap_or_default());
     let fields = args["fields"]
         .as_array()
@@ -447,6 +455,7 @@ pub(super) fn fill(browsers: &Browsers, args: &Value, site: Option<String>) -> A
     // deny the address it lets through.
     let opens = (item.kind == "card" && site.is_some()).then_some(CHECKOUT_OPENS);
     Action::VaultFill {
+        task: task.filter(|_| item.kind == "login"),
         site,
         item,
         fields,
@@ -959,7 +968,7 @@ mod tests {
     /// What the gatekeeper keeps of a vault fill it judged holds the
     /// item's kind, title and sites, never a value.
     #[tokio::test]
-    async fn a_kept_vault_fill_holds_no_vault_value() {
+    async fn a_kept_login_shows_the_task_without_vault_values() {
         use crate::gate::{Caller, Gatekeeper, fake, rules::Store};
         use crate::vault::item::{Item, LOGIN, Raw};
         let parent = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/tests");
@@ -989,32 +998,48 @@ mod tests {
         let added = browsers.vault.with(|store| store.add(item)).unwrap();
         let args =
             json!({"item": added.item, "fields": [["username", ["e1"]], ["password", ["e2"]]]});
-        let action = fill(&browsers, &args, Some("shop.example".into()));
-
         let world = fake::World {
             decide: Some(|_| Some([0.9, 0.08, 0.02])),
             ..Default::default()
         };
         let plow = fake::serve(world);
         let provider = crate::model::Plow::new(&plow.url, "made-up-login".into());
-        // A device rule, so the owner's fill is asked about at all.
         Store::new(&state)
-            .set_deny("Never buy anything.", None)
+            .map_agent(fake::AGENT, fake::AGENT_SWARM)
             .unwrap();
-        let reader = Box::new(fake::Reader(Err("not read".into())));
+        let ask = "Where else could we give this furniture away for free?";
+        let reader = Box::new(fake::Reader::asked(ask));
         let keeper =
             Gatekeeper::new(std::sync::Arc::new(provider), reader, &state).keeping_requests(&state);
-        let action = serde_json::value::to_raw_value(&action).unwrap();
-        let judgment = keeper.judge(Caller::Owner, &action).await;
-        let id = judgment.gate["kept_request"].as_str().unwrap();
-        let kept = crate::gate::requests::read(&state, id, true)
-            .unwrap()
-            .to_string();
-        assert!(kept.contains("Shop login"), "{kept}");
-        assert!(
-            !kept.contains(password) && !kept.contains(username),
-            "{kept}"
-        );
+
+        let caller = Caller::Agent {
+            uid: fake::AGENT,
+            intent: Some(fake::CITED),
+        };
+        for task in [
+            Some("Offer the furniture for free on a local marketplace"),
+            None,
+        ] {
+            let action = fill(
+                &browsers,
+                &args,
+                Some("shop.example".into()),
+                task.map(str::to_owned),
+            );
+            let action = serde_json::value::to_raw_value(&shown(&action, &[])).unwrap();
+            let judgment = keeper.judge(caller, &action).await;
+            let id = judgment.gate["kept_request"].as_str().unwrap();
+            let kept = crate::gate::requests::read(&state, id, true).unwrap();
+            let prompt = &kept["request"]["state"];
+            assert_eq!(prompt["cited_message"]["text"], ask);
+            assert_eq!(prompt["proposed_action"]["task"], json!(task));
+            let kept = kept.to_string();
+            assert!(kept.contains("Shop login"), "{kept}");
+            assert!(
+                !kept.contains(password) && !kept.contains(username),
+                "{kept}"
+            );
+        }
     }
 
     #[test]

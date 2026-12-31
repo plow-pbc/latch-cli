@@ -44,6 +44,8 @@ pub struct World {
     pub google_paused: bool,
     /// `GET /v1/chats/{uid}`'s answer, by chat uid.
     pub chats: HashMap<String, Value>,
+    /// Fail the messages page starting at this offset.
+    pub broken_page: Option<usize>,
     /// Each chat's messages, newest first, served in pages as Plow does.
     pub messages: HashMap<String, Vec<Value>>,
 }
@@ -208,6 +210,9 @@ impl World {
             },
             None => 0,
         };
+        if self.broken_page == Some(start) {
+            return (500, json!({"detail": PLOW_BODY}));
+        }
         let page: Vec<Value> = all.iter().skip(start).take(limit).cloned().collect();
         let has_more = start + page.len() < all.len();
         (

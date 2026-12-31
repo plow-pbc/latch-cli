@@ -243,7 +243,14 @@ impl Safari {
     fn on_screen(&self, x: f64, y: f64) -> Result<(Point, CFType), Failure> {
         let area = find_web_area(&self.ax)
             .ok_or_else(|| failed("Safari shows no page in the session's window".into()))?;
-        let (origin, size) = ax_frame(&area).ok_or_else(|| failed("no page frame".into()))?;
+        let (origin, size) = super::safari_viewport::viewport(&area, |at| {
+            let parent = ax_attribute(at, "AXParent")?;
+            let role = ax_text(&parent, "AXRole")?;
+            Some((parent, role))
+        })
+        .as_ref()
+        .and_then(ax_frame)
+        .ok_or_else(|| failed("no page frame".into()))?;
         let css_width = self.js("innerWidth")?.as_f64().unwrap_or(size.x);
         Ok((to_screen(origin, size.x, css_width, x, y), area))
     }
@@ -585,7 +592,7 @@ fn named_key(name: &str) -> Option<u16> {
         .map(|at| NAMED[at])
 }
 
-/// A CSS point on a web area at `origin` (screen points), `width` points
+/// A CSS point in a viewport at `origin` (screen points), `width` points
 /// wide and `css_width` CSS pixels wide (the page's zoom).
 fn to_screen(origin: Point, width: f64, css_width: f64, x: f64, y: f64) -> Point {
     let scale = if css_width > 0.0 {

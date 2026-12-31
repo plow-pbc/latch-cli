@@ -26,6 +26,7 @@ then read each account's `status` too.
 
 ## Start
 
+- Before you send, pay, book or delete, reread the owner's newest messages in that chat. If they changed their mind, stop.
 - **On the host itself** (this machine runs `latch serve`), in your
   owner's own session: just run latch commands, with no `--host` and no
   login of your own. They reach this host as its owner, through its
@@ -121,7 +122,10 @@ then read each account's `status` too.
 
 Only the Mac owner can let all trusted agents use their Safari sign-ins.
 They opt in once in Terminal on that Mac with `latch browser setup --engine safari --agent-sign-ins on`. This also lets Safari browse the local network.
-Describe the whole task at open. The host chooses signed-in Safari when
+Describe the goal of the work in your plan. When going straight to a
+login, describe its purpose with `open --task`. Keep private details out
+of the label. The login judge sees the goal or label as context.
+The host chooses signed-in Safari when
 eligible for `--needs sign-in` with the original citation. Include `upload`,
 `downloads` or `fill` for managed Chrome or Camoufox (e.g. `--needs sign-in,upload`).
 Keep a working session. Safari has one visible tab, keeps the display awake
@@ -298,12 +302,17 @@ messages around it. A later "stop" or change wins. A short acceptance can
 approve an offer from an agent representing the owner. If a guest asks
 a question in between, cite a direct reply to the offer or the owner's
 own instructions. Quotes alone grant no permission.
-With no citation, or one the host can't use
-(not the owner's, a chat that isn't yours, a closed thread), the action is
-judged without the conversation, except that a judged `do` plan, state-changing
-`act` step, `eval` script or confirmation with an unusable citation stops with `intent_required` before
-the judge runs. Check the citation and host access. Never drop the citation
-to get past a refusal.
+Exit 3 `gatekeeper_unavailable` with reason `conversation_unavailable`
+means the host couldn't read the chat. For browser actions, check what ran
+first (`steps` and `trail` if present). Stop if unsure. If you used a confirmation,
+review again for a fresh one. Retry once with the same citation, sending only
+what remains. If it fails again, stop and report `error.chat` or
+`error.stop.chat` to the owner or host operator.
+For `agent_unmapped`, the owner runs `latch agents map` on the host.
+Never drop the citation. Cite another message only if the owner asked for this exact step in it.
+With no citation, someone else's message or a closed thread, actions are
+normally judged without the conversation. Judged browser plans, scripts
+and confirmations reject invalid citations.
 
 When the owner has configured a chief of staff, the chief can relay the
 owner's Plow request in a Swarm room shared with the owner and the receiving
@@ -342,8 +351,7 @@ the one thing to do:
   owner in chat, saying in your own words what you will do, and cite their
   answer. Refused again, stop and tell them. Its `error.chat`, when
   present, says why your citation gave no conversation (`none`,
-  `thread_closed`, `agent_unmapped`: the owner runs `latch agents map` on
-  the host, …).
+  `thread_closed`, …).
 - `confirm_needed`: a browser step that can't be undone, nothing sent. If
   it is what the task needs, carry it out with `latch browser --session ID
   do --confirm C`, as its message says.
@@ -354,8 +362,7 @@ the one thing to do:
   retry with the corrected Swarm event. The owner need not repeat the request.
 - `gatekeeper_denied` with reason `intent_required` on `vault create`:
   ask the owner in chat whether you should create the account, naming the
-  site (if `error.chat` says `agent_unmapped`, they map you first, as
-  above), then retry citing their reply.
+  site, then retry citing their reply.
 - `gatekeeper_denied` with reason `login_site_mismatch`: use a saved site or
   a known site sharing the login. Other permitted pages can only embed
   the form. A redirect to another allowed domain needs a fresh fill.
@@ -387,9 +394,15 @@ fixes it.
   `how-to-get-past-a-site-that-blocks-the-browser` if installed.
   Otherwise, see the [browser guide](https://github.com/plow-pbc/latch-cli/blob/main/latch/BROWSER.md#for-agents).
   A block alone doesn't imply an account task (§ Signing in). Never forward a challenge URL,
-  retry a policy denial, bypass a CAPTCHA or repeat a submitted action.
-  A challenge you can't do yourself is `handoff`'s; on a host with no
-  screen (`no_screen`), stop and tell the owner what the page needs.
+  retry a policy denial or repeat a submitted action.
+- Do a CAPTCHA or other challenge yourself: look with `observe` and, outside
+  Safari, `screenshot`, act with literal steps (`do 'click eN'`), press the button
+  that continues the same way, then go on with a new plan, each with the task's
+  own `--intent` so a later "stop" counts. Only for the owner, on the owner's
+  accounts and errands or research the owner asked for, at a human pace and never
+  at scale. Never use a solving service, a script (`eval` included) or another
+  tool outside latch. One you have really tried and can't solve is `handoff`'s;
+  on a host with no screen (`no_screen`), stop and tell the owner what the page needs.
 - Never drive a tab, window or page the owner may be using. When the owner
   is working on a site or you ask them to take a step there, pause all
   activity on that site in every tab, browser and engine until they say
