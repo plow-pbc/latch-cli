@@ -274,7 +274,7 @@ latch browser --host my-mac fill --item v1 --field username=e4 --field password=
 latch browser --host my-mac fill --field username=e4 --field password=e5 --press e6   # the login saved for this page's site
 latch browser --host my-mac fill --item v1 --field otp=e7 --press e8   # the current authenticator code
 latch browser --host my-mac fill --item v2 --field number=e4 --field expiry=e5 --field cvv=e6   # a card: no --press; then click Pay yourself
-latch browser --host my-mac handoff --reason captcha      # the owner takes over; waits until handed back
+latch browser --host my-mac handoff --reason signin       # the owner takes over; waits until handed back
 latch browser handoff done [HASH]                          # on the host: hand the session back
 latch browser --host my-mac sessions | close
 latch browser --host my-mac open --engine camoufox --task basket https://shop.example/
@@ -441,8 +441,8 @@ are judged like its other calls: they run unless the judge clearly finds
 exfiltration, an action unconnected to the conversation the agent cites
 with `--intent CHAT/MESSAGE` (when it gives one), or one the host's device
 rule denies. For a judged `do` plan, state-changing `act` step or confirmation with a citation, the
-host must be able to read the owner's request and later messages. Otherwise
-it refuses with `intent_required`. The owner's own devices cite nothing and are allowed
+host must be able to read the owner's request and later messages. If reading
+fails, the step stops before judgment. The owner's own devices cite nothing and are allowed
 unless the device rule denies it. Opening a site (`open URL`, or `goto
 URL` or `tab new URL` on another site) outside Safari and downloads run
 unjudged. Judged,
@@ -464,11 +464,15 @@ each before anything of it reaches the page:
 - every vault fill: a `fill`, each fill a plan makes (a literal fill step
   or one a goal chose), and every `do --confirm` that releases an
   identity: the item's kind and title, the sites it is saved for, the
-  fields and the page's site, never a value. The judge is told that the
-  agent never receives the values and that a login fills only on its own
-  sites, and that signing in is a step of any task on that site; a login
-  fill on any other site is refused by code (`login_site_mismatch`). A refused
-  fill in a plan stops the plan at that step, the reason in its `stop`.
+  fields and the page's site, never a value. For logins, the judge also
+  sees the goal being pursued. A literal fill uses the next goal in the
+  plan, and a direct fill uses the last goal reached in the session.
+  Without a goal, latch uses the session's `open --task` label if supplied.
+  With neither, the judge still sees the cited request when available.
+  The agent receives no vault values. Logins fill on saved sites and known
+  sites sharing credentials. See [vault rules](VAULT.md#filling) for
+  embedded forms. Code rejects mismatches (`login_site_mismatch`).
+  A refused fill stops the plan at that step with the reason in `stop`.
   One exception: a card fill that was allowed and filled opens its
   checkout for 10 minutes, and the judge is told so when it judges the
   card. In that session, on that site and into the frames the card went
@@ -496,9 +500,10 @@ fill and pause checks above still hold. A refusal is exit 4,
 `do` before execution, `error.plan_started: false` means that request sent
 nothing and created no journal. Missing history alone proves neither. With reason `unconnected` or `exfiltration`, ask the owner in chat,
 saying what you will do, and cite their answer; with
-`denied_by_rule`, don't. An unreadable citation for a judged plan, script, step or confirmation
-is exit 4 with reason `intent_required`. An unreachable decision model is exit 3, `gatekeeper_unavailable`. A Safari destination check can fail after a click.
-Read `steps` and `trail` and check what happened before resending. Owner calls
+`denied_by_rule`, don't. If the cited conversation or decision model
+is unavailable (exit 3, `gatekeeper_unavailable`), check what ran first.
+A Safari destination check can fail after a click. Read `steps` and `trail`
+if present. Retry only unfinished work. Owner calls
 and local modes (`setup`, `handoff done`, `do --dry-run`) refuse
 `--intent` instead of ignoring it. The call's audit record holds the
 judgment as `gate` (verdict, probabilities, model, cost, latency, the
@@ -575,9 +580,10 @@ the one already chosen marked. A typed check decides completion
 line (`model_assessed`). Before its first action a step whose result is
 already a field's value, the address or the title ends `already_held`;
 page text alone, such as a message an earlier step left, never counts. A
-pass stops, in this order, at a CAPTCHA shown on screen (`needs_owner`; a
-hidden one, such as a payment form's invisible check, is not a stop), a code stage
-or a passkey stage (`needs_fields`, before the model is asked; a code
+pass stops, in this order, at a CAPTCHA latch recognizes on screen, by its
+frame's address (any other challenge goes to the model like any page), a code stage
+or a passkey stage (`needs_fields`, before the model is asked; a CAPTCHA
+is the agent's to do with literal steps, as "For agents" says; a code
 stage's stop points to SKILL.md's "Signing in" for the code; a passkey
 stage goes on when a named item that fits holds a password, so the model
 can take the page's password path, and otherwise says to use a password
@@ -720,11 +726,13 @@ covering the options and summing to 1). A choice below its top
 probability gives way to the top option, and the call's audit record
 keeps that answer's option ids and probabilities (`corrected`). Calls send
 element names, row text, page lines, the title and non-secret field
-values; never cookies, vault values, seeds or screenshots. The host holds
+values, and for a step in words the page's full address, query and fragment
+included; never cookies, seeds or screenshots. A filled vault value the page
+prints as text goes with that text. The host holds
 no model key: it asks Plow's decision route (`POST /v1/decisions`) with
-its own Plow login, and Plow asks its decision model on OpenRouter,
-with zero data retention, and bills the call to the host's Plow account, as
-for any model call; the audit records provider `plow`, the model and Plow's
+its own Plow login. On each call to its decision model through OpenRouter,
+Plow asks the provider to retain no data. Plow bills the host's Plow account
+as for any model call. The audit records provider `plow`, the model and Plow's
 request id. A host not logged in to Plow, an account out of credits,
 or a route that fails or can't be reached, means what needs a decision
 stops with `model_unavailable`; there is no keyword stand-in. The message
@@ -747,6 +755,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 
 ## For agents
 
+- Before you send, pay, book or delete, reread the owner's newest messages in that chat. If they changed their mind, stop.
 - **One session at a time.** A session starts with the sign-ins your
   earlier sessions on the host left, and keeps them for the next: sign in
   with `fill` (or `handoff` what only the owner can do, on a host with a
@@ -757,7 +766,10 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
   block ("You have been blocked", "Access denied", a check that never
   finishes) has nothing. A block alone doesn't imply an account task. Follow
   [Signing in](SKILL.md#signing-in) for account access. Otherwise stop and tell the owner.
-  Never forward a challenge URL, retry a policy denial, bypass a CAPTCHA or repeat a submission.
+  Never forward a challenge URL, retry a policy denial or repeat a submission.
+- **Do a challenge yourself**, as [SKILL.md](SKILL.md#browsing) says: a step in
+  words stops while a CAPTCHA latch recognizes shows. Never use a solving
+  service, a script (`eval` included) or another tool outside latch.
 - **A click that fails is not a reason for `eval`.** A click or key `eval`
   makes is not trusted (`isTrusted` false), which is what a site's bot
   defenses look for. A `covered_target` names what is on top: click the
@@ -775,7 +787,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 ## Handoff and screenless hosts
 
 `handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
-session to the owner, for what only a person can do there. The call waits
+session to the owner, for what the agent can't do there. The call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still
 works), other sessions go on, and its window is the one
@@ -794,7 +806,7 @@ started with `--headless-browsers`) answers `handoff` with `needs_owner`
 and `"reason": "no_screen"` at once, and its message says what to do
 instead: for a code, ask the owner for it and type it; for anything else,
 stop and tell the owner what the page needs. The stops that name the owner
-as the way on (a CAPTCHA, a code stage, a fill the page would
+as the way on (a CAPTCHA the agent can't pass, a code stage, a fill the page would
 not keep) say the same on such a host, never to hand off. On Linux, each headed session
 runtime's worker starts a private Xvfb display (`-displayfd`)
 for its engine, up for as long as the runtime. It listens on its socket

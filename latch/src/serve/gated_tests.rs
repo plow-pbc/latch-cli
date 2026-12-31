@@ -2025,3 +2025,27 @@ async fn an_exec_is_audited_whole_and_shown_with_its_credentials_hidden() {
     assert!(board.contains("--token [redacted]"), "{board}");
     assert!(!board.contains(secret), "{board}");
 }
+
+#[tokio::test]
+async fn a_chat_outage_stops_a_cited_upload_but_not_a_read() {
+    let plow = fake::serve(judged_by(always_connected));
+    let provider = model::Plow::new(&plow.url, "made-up-login".into()).with_model(gate::MODEL);
+    let t = start_reading(
+        plow,
+        Arc::new(provider),
+        DenyExec::default(),
+        fake::Reader(Err("timeout".into())),
+    )
+    .await;
+    let agent = t.caller("agent").await;
+    let put = json!({"remote_path": "area/new.txt", "size": 5, "name": "new.txt"});
+    let (answer, _) = t.cite(&agent, "file_put", put).await;
+    let (exit, code, _) = refusal(&answer);
+    assert_eq!((exit, code), (Exit::Unreachable, "gatekeeper_unavailable"));
+    assert!(!t.area.join("new.txt").exists());
+    assert!(matches!(
+        t.cite(&agent, "vault", json!({"command":"list"})).await.0,
+        Response::Ok(_)
+    ));
+    assert_eq!(t.judged(), 0);
+}

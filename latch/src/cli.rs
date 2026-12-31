@@ -430,7 +430,7 @@ pub enum BrowserCommand {
         /// Choose a browser for all these needs, separated by commas
         #[arg(long, value_delimiter = ',', value_parser = BROWSER_NEEDS, conflicts_with = "engine")]
         needs: Vec<String>,
-        /// A label for the session, shown in listings and the audit
+        /// Session label shown in listings and the audit and sent to Plow for saved login checks
         #[arg(long)]
         task: Option<String>,
         url: Option<String>,
@@ -517,8 +517,9 @@ pub enum BrowserCommand {
     },
     /// Hand this session to the owner, and wait until they hand it back
     ///
-    /// The owner acts in its window: a CAPTCHA, a texted code, a passkey, a
-    /// sign-in. On the host, `handoff done [HASH]` hands a session back.
+    /// The owner acts in its window: a texted code, a passkey, a sign-in, a
+    /// CAPTCHA you can't get past. On the host, `handoff done [HASH]` hands a
+    /// session back.
     Handoff {
         /// `done`: on the host, hand a pending session back to its agent
         action: Option<HandoffAction>,

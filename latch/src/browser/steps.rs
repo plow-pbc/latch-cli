@@ -321,7 +321,7 @@ pub async fn run(
     if entry.runtime.filling.load(Ordering::SeqCst) {
         return Err(paused());
     }
-    let _serial = entry.serial.lock().await;
+    let mut last_goal = entry.serial.lock().await;
     audit.insert(
         "engine".into(),
         entry.session.lock().await.ready["engine"].clone(),
@@ -435,10 +435,16 @@ pub async fn run(
             }
             Work::Literal(literal, check) => {
                 shown["op"] = json!(literal.op);
-                run.literal(step_no, &literal, check.as_ref()).await
+                let purpose = plan.steps[step_no - first..]
+                    .iter()
+                    .find_map(|step| step.goal.as_deref())
+                    .or(last_goal.as_deref());
+                run.literal(step_no, &literal, check.as_ref(), purpose)
+                    .await
             }
             Work::Goal(step) => {
                 shown["goal"] = json!(step.goal);
+                last_goal.clone_from(&step.goal);
                 run.goal(step_no, n, &step, &context).await
             }
         };
@@ -617,8 +623,10 @@ pub(super) fn destination_error(
         "Actions {what} sent before the Safari destination check failed. {}",
         failure.message
     );
-    let guidance = match failure.exit {
-        Exit::Denied => failure.next.take().unwrap_or_default(),
+    let guidance = match (failure.exit, failure.details["reason"].as_str()) {
+        (Exit::Denied, _) | (_, Some("conversation_unavailable")) => {
+            failure.next.take().unwrap_or_default()
+        }
         _ => "Do not repeat completed actions.".into(),
     };
     failure.next = Some(format!("Check what happened before resending. {guidance}").into());
@@ -708,12 +716,16 @@ fn stopped(code: Code, message: String) -> Failure {
 impl<'a> Run<'a> {
     /// Judges a vault fill the plan is about to make, as `fill` is
     /// judged; a refusal is recorded and stops the plan, nothing sent.
-    async fn judge_fill(&mut self, n: usize, args: &Value) -> Result<(), Failure> {
+    async fn judge_fill(
+        &mut self,
+        n: usize,
+        args: &Value,
+        goal: Option<&str>,
+    ) -> Result<(), Failure> {
         let Some(gate) = self.gate else {
             return Ok(());
         };
-        let site = judged::site(self.browsers, self.entry).await?;
-        let fill = judged::fill(self.browsers, args, site);
+        let fill = self.entry.fill_action(self.browsers, args, goal).await?;
         let item = args["item"].as_str().unwrap_or_default();
         if let Some((record, covered)) =
             judged::Checkout::covering(self.browsers, self.entry, item, &fill)
@@ -763,6 +775,7 @@ impl Run<'_> {
         n: usize,
         literal: &Literal,
         check: Option<&Check>,
+        goal: Option<&str>,
     ) -> Result<Done, Failure> {
         if self.left().is_zero() {
             return Err(stopped(
@@ -788,7 +801,12 @@ impl Run<'_> {
             _ => Vec::new(),
         };
         match literal.op {
-            Op::Fill => self.fill(n, literal).await?,
+            Op::Fill => {
+                let args =
+                    super::fill::resolve(self.browsers, self.entry, &fill_args(literal)).await?;
+                self.judge_fill(n, &args, goal).await?;
+                self.fill_now(n, args).await?;
+            }
             Op::Click => self.risky(n, literal, false).await?,
             _ if presses_enter(literal) => self.risky(n, literal, true).await?,
             _ if presses_space(literal) => self.risky(n, literal, false).await?,
@@ -1173,13 +1191,6 @@ impl Run<'_> {
             record["target"] = target.clone();
         }
         self.journal.write(record)
-    }
-
-    /// A literal fill, judged, then carried out.
-    async fn fill(&mut self, n: usize, literal: &Literal) -> Result<(), Failure> {
-        let args = super::fill::resolve(self.browsers, self.entry, &fill_args(literal)).await?;
-        self.judge_fill(n, &args).await?;
-        self.fill_now(n, args).await
     }
 
     /// A vault fill as one action: pause, origin match, set, press, clean
