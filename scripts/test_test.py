@@ -142,6 +142,25 @@ class Suites(unittest.TestCase):
 
 
 class Plans(unittest.TestCase):
+    def test_checkouts_share_only_the_pinned_engines(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            a, b = home / "first", home / "second"
+            for state in (a, b):
+                with mock.patch.object(runner, "DEV", state):
+                    command = next(cmd for name, _, cmd, _ in runner.steps("linux", ["browser"], False, None)
+                                   if name == "engines")
+                    # Stand in for the installer, writing through the same paths.
+                    command[command.index("browser-engines.sh")] = str(home / "install.sh")
+                    (home / "install.sh").write_text(
+                        'mkdir -p "$2/plugins/cft" "$2/plugins/camoufox" "$2/profiles"\n'
+                        'touch "$2/plugins/cft/chrome" "$2/plugins/camoufox/node"\n')
+                    subprocess.run(command, cwd=runner.LATCH, env=dict(os.environ, HOME=tmp), check=True)
+            a, b = (state / runner.engines_state("linux").name for state in (a, b))
+            for file in ("plugins/cft/chrome", "plugins/camoufox/node"):
+                self.assertTrue((a / file).samefile(b / file))
+            self.assertFalse((a / "profiles").samefile(b / "profiles"))
+
     def test_gatekeeper_rejects_either_saved_remote_before_running_cargo(self):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder)

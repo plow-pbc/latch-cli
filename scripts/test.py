@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 from test_env import isolated
+from test_engines import cache
 
 ROOT = Path(__file__).resolve().parents[1]
 LATCH = ROOT / "latch"
@@ -257,13 +258,13 @@ def plan(args):
 def cargo_env(where):
     env = isolated()
     if where == "container":
-        env["LATCH_CFT_STATE"] = str(DEV / "linux-cft-state")
+        env["LATCH_CFT_STATE"] = str(DEV / "linux-browser-state")
         env["CARGO_TARGET_DIR"] = str(target_dir(where))
     return env
 
 
 def engines_state(where):
-    return DEV / ("linux-cft-state" if where == "container" else "cft-state")
+    return DEV / ("linux-browser-state" if where == "container" else "browser-state")
 
 
 def selection(suite, where, only=None):
@@ -307,6 +308,7 @@ def steps(where, suites, gate, shard, archive=None, ci=False, only=None):
         else:
             engines = ["chrome"] + (["camoufox"] if pinned_engines(pin_platform(where))["camoufox"] else [])
             command = ["sh", "browser-engines.sh", "--state-dir", str(state), *engines]
+        command = ["python3", "../scripts/test_engines.py", *command]
         out.append(("engines", ["browser", "scenario"], command, LATCH))
     if rust:
         # latch/.config/nextest.toml keeps the browser tests' limits.
@@ -500,12 +502,14 @@ def in_container(args):
         threads = max(1, int(float(cpus)))
     except ValueError:
         raise SystemExit(f"test.py: LATCH_LINUX_CPUS is a number of CPUs, not {cpus!r}")
+    cache().mkdir(parents=True, exist_ok=True)
     command = ["docker", "run", "--rm", "--init", "--platform", "linux/arm64", *apparmor, "--user", f"{os.getuid()}:{os.getgid()}",
                "--cpus", cpus, "--memory", memory, "-e", f"NEXTEST_TEST_THREADS={threads}",
                "--cap-drop=ALL", "--security-opt=no-new-privileges=true",
                "--security-opt=systempaths=unconfined",
                f"--security-opt=seccomp={docker / 'seccomp.json'}",
                "--shm-size=1g", "-v", f"{ROOT}:/repo", "-w", "/repo",
+               "-v", f"{cache()}:/tmp/.cache/latch/test-engines",
                "--tmpfs", "/repo/.dev/tests:exec,mode=1777",
                "-e", "HOME=/tmp", "-e", "LATCH_TEST_CONTAINER=1", "-e", "RUSTUP_HOME=/usr/local/rustup",
                "-e", "CARGO_HOME=/repo/latch/target/cargo-home",

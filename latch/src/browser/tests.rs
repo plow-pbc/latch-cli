@@ -2,7 +2,7 @@
 //! host's browser worker, run from a logged-in desktop session; headless
 //! unless built with `headed-tests` (see `HEADLESS`). It
 //! needs the engine installed where `just test browser` puts it,
-//! `.dev/cft-state`, or in the state directory `LATCH_CFT_STATE` names;
+//! `.dev/browser-state`, or in the state directory `LATCH_CFT_STATE` names;
 //! without it the test fails, saying so. On Linux the engine runs inside
 //! the worker's bubblewrap, and the tests are built only with
 //! `linux-browser-tests`, which `just test` on Linux builds with.
@@ -492,7 +492,7 @@ fn test_state_alone(engine: &str) -> (TestDir, PathBuf, PathBuf) {
 fn test_state_taking(engine: &str, places: usize) -> (TestDir, PathBuf, PathBuf) {
     let installed = std::env::var_os("LATCH_CFT_STATE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/cft-state"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
     let (version, engine_folder) = match engine {
         "camoufox" => (
             &super::engine::CAMOUFOX.version,

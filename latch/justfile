@@ -22,7 +22,7 @@ test-headed: engines
 [private]
 engines:
     cargo build --locked
-    HOME="$PWD/../.dev/cft-home" sh install-binary.sh --non-interactive --state-dir ../.dev/cft-state --browser chrome --browser camoufox "${CARGO_TARGET_DIR:-target}/debug/latch"
+    python3 ../scripts/test_engines.py env HOME="$PWD/../.dev/cft-home" sh install-binary.sh --non-interactive --state-dir ../.dev/browser-state --browser chrome --browser camoufox "${CARGO_TARGET_DIR:-target}/debug/latch"
 
 # Logs this checkout's ../.dev/state in to the local Plow stack, by text to
 # its Linq twin from a made-up phone (the same local account each time).

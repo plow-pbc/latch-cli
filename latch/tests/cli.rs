@@ -11405,7 +11405,7 @@ fn audit_follow_sleeps_while_the_log_is_quiet() {
 fn browser_host(host: &Path) -> PathBuf {
     let installed = std::env::var_os("LATCH_CFT_STATE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/cft-state"));
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
     let engines = installed.canonicalize().unwrap().join("plugins");
     let plugins = host.join("plugins");
     fs::create_dir_all(&plugins).unwrap();
@@ -11625,7 +11625,7 @@ mod pinned {
         let host = owner_host_on(&plow, dir.path());
         let installed = std::env::var_os("LATCH_CFT_STATE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/cft-state"));
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
         let plugins = installed.canonicalize().unwrap().join("plugins");
         std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
         fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
@@ -11723,7 +11723,7 @@ mod pinned {
         let host = owner_host_on(&plow, dir.path());
         let installed = std::env::var_os("LATCH_CFT_STATE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/cft-state"));
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
         let plugins = installed.canonicalize().unwrap().join("plugins");
         std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
         fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();
@@ -11800,7 +11800,7 @@ mod pinned {
         let host = owner_host_on(&plow, dir.path());
         let installed = std::env::var_os("LATCH_CFT_STATE")
             .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/cft-state"));
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.dev/browser-state"));
         let plugins = installed.canonicalize().unwrap().join("plugins");
         std::os::unix::fs::symlink(plugins, host.join("plugins")).unwrap();
         fs::write(host.join("host.json"), r#"{"allow_local_browsing":true}"#).unwrap();

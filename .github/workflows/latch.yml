@@ -175,11 +175,11 @@ jobs:
           name: linux-tests
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .dev/cft-state/plugins/cft
+          path: ~/.cache/latch/test-engines/*/cft
           key: cft-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .dev/cft-state/plugins/camoufox
+          path: ~/.cache/latch/test-engines/*/camoufox
           key: camoufox-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json') }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
@@ -226,7 +226,7 @@ jobs:
           name: linux-tests
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .dev/cft-state/plugins/cft
+          path: ~/.cache/latch/test-engines/*/cft
           key: cft-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
       - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
@@ -273,13 +273,15 @@ jobs:
           sudo apt-get install -y -q apparmor
           sudo apparmor_parser -r latch/docker/latch-bwrap.apparmor
           docker build -q -t latch-linux-test:ci -f latch/docker/Dockerfile.test latch/docker
+          mkdir -p "$HOME/.cache/latch/test-engines"
           docker run --rm --init --user "$(id -u):$(id -g)" --cap-drop=ALL \
             --security-opt=no-new-privileges=true --security-opt=systempaths=unconfined \
             --security-opt=apparmor=latch-bwrap --security-opt="seccomp=$PWD/latch/docker/seccomp.json" \
+            -v "$HOME/.cache/latch/test-engines:/tmp/.cache/latch/test-engines" \
             --shm-size=1g -v "$PWD:$PWD" -w "$PWD" -e HOME=/tmp latch-linux-test:ci \
             sh -ec 'test "$(cat /proc/self/attr/current)" = "latch-bwrap (enforce)"
-              sh latch/browser-engines.sh --state-dir .dev/cft-state chrome camoufox
               cd latch
+              python3 ../scripts/test_engines.py sh browser-engines.sh --state-dir ../.dev/browser-state chrome camoufox
               cargo nextest run --archive-file ../linux-tests.tar.zst --workspace-remap . --extract-to . --extract-overwrite \
                 --success-output immediate -E "test(the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing)"'
       # The archive's latch, unpacked where it was built, installs Ubuntu's

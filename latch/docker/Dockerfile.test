@@ -2,7 +2,7 @@
 # the pinned Rust, bubblewrap for latch's sandbox, Python for the installer
 # tests, cargo-nextest as CI pins it, and the libraries the pinned Chrome
 # for Testing and Camoufox need headless. browser-engines.sh installs the
-# engines themselves into .dev/linux-cft-state at test time.
+# engines themselves into .dev/linux-browser-state at test time.
 FROM rust:1.99.0
 RUN rustup component add clippy rustfmt \
  && apt-get update \
