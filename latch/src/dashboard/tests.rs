@@ -1427,3 +1427,16 @@ fn a_frame_redraws_in_place_as_one_update_never_clearing_the_screen() {
         "\x1b[?2026h\x1b[H\x1b[Kone\n\x1b[Ktwo\x1b[?2026l"
     );
 }
+
+#[test]
+fn refreshing_status_does_not_restart_the_serving_clock() {
+    let dashboard = Dashboard::new("studio");
+    dashboard.change(|board| board.since = Some(Timestamp::UNIX_EPOCH));
+    let board = dashboard.watch();
+    dashboard.serving();
+    assert_eq!(board.borrow().since, Some(Timestamp::UNIX_EPOCH));
+    dashboard.step("reconnecting");
+    dashboard.serving();
+    assert!(board.borrow().step.is_none());
+    assert_ne!(board.borrow().since, Some(Timestamp::UNIX_EPOCH));
+}

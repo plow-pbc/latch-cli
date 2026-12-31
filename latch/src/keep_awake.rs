@@ -77,13 +77,12 @@ pub fn status(dir: &Path, host: &Host) -> Result<KeepAwake, Failure> {
         }
     } else if !SUPPORTED {
         not(Reason::Unsupported)
+    } else if let Some(observed) = observed {
+        (Some(observed.held), observed.reason)
     } else if !host.running || host.state != Phase::Serving {
         not(Reason::NotServing)
     } else {
-        match observed {
-            Some(observed) => (Some(observed.held), observed.reason),
-            None => (None, None),
-        }
+        (None, None)
     };
     Ok(KeepAwake {
         display_awake: settings.display_awake,
@@ -578,6 +577,9 @@ mod tests {
             return;
         }
         assert_eq!(status(&host(true, "1-1")), shown(true, Some(true), None));
+        let mut reconnecting = host(true, "1-1");
+        reconnecting.state = Phase::Starting;
+        assert_eq!(status(&reconnecting), shown(true, Some(true), None));
         // Another run's, or a stopped host's, is not this host's hold.
         assert_eq!(status(&host(true, "2-2")), shown(true, None, None));
         assert_eq!(

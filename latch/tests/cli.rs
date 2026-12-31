@@ -3530,9 +3530,9 @@ fn a_host_logs_its_relay_link_taken_over_or_lost_and_back() {
     runtime.block_on(server.shutdown()).unwrap();
     says(&format!("relay: lost {url}/"));
     assert!(eventually(5, || {
-        let state: Value =
-            serde_json::from_slice(&fs::read(host.join("serve.json")).unwrap()).unwrap();
-        state["state"] == "starting"
+        let state = local_serve(&host);
+        state["ready"] == false
+            && state["state"] == "starting"
             && state["waiting"]
                 .as_str()
                 .is_some_and(|s| s.contains("relay"))

@@ -295,7 +295,7 @@ async fn come_online(
         }
         log(&format!("relay: {trouble}; still trying"));
         let why = format!("trying to reach a relay ({trouble})");
-        let attached = lifetime.attached.load(Ordering::SeqCst);
+        let attached = *lifetime.attached.borrow();
         if let Err(failure) = lifecycle::record_waiting(state_dir, attached, &why) {
             log(&format!("could not record the wait: {}", failure.message));
         }
@@ -509,7 +509,8 @@ async fn run_locked(
             failure.message
         )),
     }
-    let key = own_key(state, lifetime.attached.load(Ordering::SeqCst)).await?;
+    let attached = *lifetime.attached.borrow();
+    let key = own_key(state, attached).await?;
     run_host(state, key, workers, headless_browsers, deny_exec, lifetime).await
 }
 
@@ -637,12 +638,16 @@ async fn run_host(
     let local_socket = crate::transport::LocalSocket::bind(&state.path)?;
     // Held while this host serves; it lets go as `run_host` returns.
     let _awake = crate::keep_awake::start(&state.path);
+    let mut attachment = host.lifetime.attached.subscribe();
     let record = |connected: bool| {
-        let attached = host.lifetime.attached.load(Ordering::SeqCst);
+        let attached = *host.lifetime.attached.borrow();
         if connected {
+            host.dashboard.serving();
             lifecycle::record(&state.path, Phase::Serving, attached, None)
         } else {
-            lifecycle::record_waiting(&state.path, attached, "reconnecting to the relay")
+            let why = "reconnecting to the relay";
+            host.dashboard.step(why);
+            lifecycle::record_waiting(&state.path, attached, why)
         }
     };
     record(relay.borrow().is_some())?;
@@ -656,7 +661,6 @@ async fn run_host(
     };
     host.dashboard.socket(true);
     host.dashboard.connectors(host.plugins.enabled());
-    host.dashboard.serving();
     control::await_holder(&host);
     let mut heartbeat = tokio::spawn(heartbeat::run(
         host.plow.clone(),
@@ -674,7 +678,7 @@ async fn run_host(
     let moved = loop {
         tokio::select! {
             Ok(()) = relay.changed() => refresh(relay.borrow_and_update().is_some()),
-            () = host.lifetime.detached.notified() => refresh(relay.borrow().is_some()),
+            Ok(()) = attachment.changed() => refresh(relay.borrow().is_some()),
             accepted = local_socket.listener.accept() => {
                 match accepted {
                     Ok((socket, _)) => { connections.spawn(serve_local(host.clone(), socket)); }

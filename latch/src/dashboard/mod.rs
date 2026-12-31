@@ -229,8 +229,9 @@ impl Dashboard {
     /// The host serves from now on.
     pub fn serving(&self) {
         self.change(|board| {
-            board.since = Some(Timestamp::now());
-            board.step = None;
+            if board.step.take().is_some() || board.since.is_none() {
+                board.since = Some(Timestamp::now());
+            }
         });
     }
 
