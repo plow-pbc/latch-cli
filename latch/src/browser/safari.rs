@@ -16,7 +16,7 @@ use core_foundation::dictionary::CFDictionary;
 use core_foundation::string::{CFString, CFStringRef};
 use serde_json::{Value, json};
 
-use super::driver::{Download, Driver, Event, Frame, KEY_NAMES, Runtime, Tab};
+use super::driver::{Download, Driver, Event, Frame, KEY_NAMES, Runtime, Tab, WITNESS_LINES};
 use crate::failure::{Failure, code};
 
 const READER: &str = include_str!("reader.js");
@@ -25,7 +25,6 @@ pub const PACE: Duration = Duration::from_secs(2);
 pub const AFTER_LOAD: Duration = Duration::from_secs(5);
 pub const ACTIONS: u32 = 40;
 const PER_KEY: Duration = Duration::from_millis(80);
-const WITNESS_LINES: usize = 60;
 const WITNESS_NODES: usize = 2000;
 /// Marks where the target is among a witness's lines, so two alike
 /// controls in different rows are told apart.
@@ -448,19 +447,16 @@ impl Driver for Safari {
         true
     }
 
-    /// The element at the point and all the text of the largest part of the
-    /// page around it that shows at most `WITNESS_LINES`, as Accessibility
-    /// reads them.
+    /// The native target and the largest fitting region around it. If even
+    /// the target is long, bind its full text and show both ends.
     fn witness(&mut self, x: f64, y: f64) -> Result<Value, Failure> {
         let (element, area) = self.element_at(x, y)?;
         let lines = std::iter::successors(Some(element.clone()), |at| ax_attribute(at, "AXParent"))
             .take_while(|at| !same(at, &area))
             .chain([area.clone()])
             .map_while(|at| ax_lines(&at, &element))
-            .last()
-            .ok_or_else(|| {
-                failed("the element at that point shows too much text to review".into())
-            })?;
+            .max_by_key(Vec::len)
+            .ok_or_else(|| failed("reached the 2,000-node Accessibility limit".into()))?;
         let name = ["AXTitle", "AXDescription"]
             .into_iter()
             .find_map(|name| ax_text(&element, name).filter(|text| !text.trim().is_empty()));
@@ -682,8 +678,7 @@ fn ax_text(element: &CFType, name: &'static str) -> Option<String> {
 
 /// The text `element` shows, in reading order, one line per static text
 /// or image description, never what a field holds, with `TARGET` where
-/// `target` is; `None` when it shows more than `WITNESS_LINES` or holds
-/// more than `WITNESS_NODES` elements.
+/// `target` is. Stop at the node limit or an oversized ancestor.
 fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
     let mut lines = Vec::new();
     let mut shown_lines = 0;
@@ -709,13 +704,13 @@ fn ax_lines(element: &CFType, target: &CFType) -> Option<Vec<String>> {
         {
             lines.push(text.trim().to_string());
             shown_lines += 1;
-            if shown_lines > WITNESS_LINES {
+            if shown_lines == WITNESS_LINES + 1 && !same(element, target) {
                 return None;
             }
         }
         stack.extend(ax_children(&at, "AXChildren").into_iter().rev());
     }
-    stack.is_empty().then_some(lines)
+    None
 }
 
 /// Whether `element` is a page, or `None` when its role can't be read.

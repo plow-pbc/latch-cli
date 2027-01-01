@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::{Core, TEXT_CHARS, document_key};
-use crate::browser::driver::{Driver, Frame};
+use crate::browser::driver::{Driver, Frame, WITNESS_LINES};
 use crate::failure::{Failure, code};
 use crate::state::to_hex;
 
@@ -245,13 +245,12 @@ impl<D: Driver> Core<D> {
         if self.driver.reader_in_page() {
             let at = self.locate(&snapshot, position)?;
             let witness = self.driver.witness(at.x, at.y)?;
-            reviewed["lines"] = witness["lines"].clone();
+            reviewed["lines"] = witness_lines(&witness["lines"]);
             reviewed["witness"] = witness;
         }
         if fields {
             reviewed["values"] = json!(value_lines(&read["submitted"]));
-            reviewed["values_print"] =
-                json!(to_hex(&Sha256::digest(read["sent"].to_string().as_bytes())));
+            reviewed["values_print"] = json!(digest(&read["sent"]));
         }
         Ok(reviewed)
     }
@@ -399,7 +398,7 @@ impl<D: Driver> Core<D> {
         fields.truncate(FIELD_LINES);
         let scroll = self.driver.run(&main, "__latch.scroll()")?;
         let document = document_key(&main);
-        let state = page_state(&document, &fields, &on_screen, &scroll["y"]);
+        let state = digest(&json!([document, fields, on_screen, scroll["y"]]));
         result.insert("snapshot".into(), json!(reading.snapshot));
         result.insert("document".into(), json!(document));
         result.insert("elements".into(), json!(elements));
@@ -585,11 +584,18 @@ impl<D: Driver> Core<D> {
     }
 }
 
-/// The page's state as the repeat guard compares it: the same document,
-/// field values, lines on screen and scroll position hash the same.
-fn page_state(document: &str, fields: &[String], on_screen: &[String], scroll_y: &Value) -> String {
-    let state = json!([document, fields, on_screen, scroll_y]);
-    to_hex(&Sha256::digest(state.to_string().as_bytes()))
+fn digest(value: &Value) -> String {
+    to_hex(&Sha256::digest(value.to_string()))
+}
+
+fn witness_lines(lines: &Value) -> Value {
+    let mut shown = strings(lines);
+    if shown.len() > WITNESS_LINES + 1 {
+        let half = WITNESS_LINES / 2;
+        let notice = format!("… content omitted (SHA-256 {})", digest(lines));
+        shown.splice(1 + half..shown.len() - half, [notice]);
+    }
+    json!(shown)
 }
 
 pub fn strings(value: &Value) -> Vec<String> {
@@ -664,7 +670,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
             reviewed["lines"]
         ])
     };
-    let bound = json!([
+    digest(&json!([
         reviewed["url"],
         reviewed["document"],
         reviewed["uid"],
@@ -672,8 +678,7 @@ pub fn fingerprint(reviewed: &Value, form: bool) -> String {
         reviewed["acts_on"],
         reviewed["witness"],
         context
-    ]);
-    to_hex(&Sha256::digest(bound.to_string().as_bytes()))
+    ]))
 }
 
 /// Whether the page at `url` meets a URL condition, by component: the
@@ -701,6 +706,16 @@ mod tests {
         assert!(same_name("New  expense", "new expense"));
         assert!(!same_name("New expense report", "New expense"));
         assert!(!same_name("Amount (USD)", "amount"));
+    }
+
+    #[test]
+    fn long_witness_keeps_both_ends_and_binds_the_middle() {
+        let mut lines = json!((0..81).map(|n| n.to_string()).collect::<Vec<_>>());
+        let shown = witness_lines(&lines);
+        assert!(shown[31].as_str().unwrap().contains("omitted"));
+        assert_eq!((&shown[0], &shown[61]), (&lines[0], &lines[80]));
+        lines[40] = json!("changed");
+        assert_ne!(shown[31], witness_lines(&lines)[31]);
     }
 
     #[test]
