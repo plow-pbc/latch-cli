@@ -15,6 +15,38 @@ use crate::serve::Done;
 use crate::wire::{self, Response};
 use crate::worker::{Running, WorkerSetup};
 
+/// Check the command before judgment. Listing choices needs no Google token.
+pub(crate) async fn check(plow: &Plow, args: &Value, agent: bool) -> Result<(), Failure> {
+    let request: Request =
+        serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
+    let lifted = policy::lift(&request.gog_args, &request.account)?;
+    if lifted.args == ["accounts"] || policy::parse(&lifted.args)?.help {
+        return Ok(());
+    }
+    if !agent || lifted.accounts.iter().any(|name| !name.trim().is_empty()) {
+        return Ok(());
+    }
+    let mut failure = Failure::new(
+        code::account_required,
+        "choose a Google account with --account EMAIL".into(),
+    );
+    if let Ok(connections) = plow.connectors().await {
+        let accounts: Vec<_> = connections
+            .gmail
+            .accounts
+            .into_iter()
+            .map(|a| a.account)
+            .collect();
+        if !accounts.is_empty() {
+            failure
+                .message
+                .push_str(&format!(" ({})", accounts.join(", ")));
+            failure.details = json!({"accounts": accounts});
+        }
+    }
+    Err(failure)
+}
+
 /// The host's `google` operation. Every outcome, refusals included, ends as
 /// one answer for the client and an audit record of the command, flag names,
 /// accounts and recipients (never bodies, queries or tokens). `name` is
@@ -306,11 +338,9 @@ async fn operation(
 /// calendar event list put in the owner's time zone (`zone`) unless the
 /// agent chose one. `None` for `accounts`, which runs no gog.
 pub(super) fn plan(request: &mut Request, zone: &str) -> Result<Option<policy::Plan>, Failure> {
-    let lifted = policy::lift(&request.gog_args)?;
+    let lifted = policy::lift(&request.gog_args, &request.account)?;
     request.gog_args = lifted.args;
-    if let Some(accounts) = lifted.accounts {
-        request.account = accounts;
-    }
+    request.account = lifted.accounts;
     request.confirm_conflict |= lifted.confirm_conflict;
     if request.gog_args == ["accounts"] {
         return Ok(None);

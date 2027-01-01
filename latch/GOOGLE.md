@@ -49,7 +49,7 @@ directory stays denied to all workers.
 
 ```sh
 latch google --host my-mac -- accounts
-latch google --host my-mac -- gmail search 'subject:example'
+latch google --host my-mac --account me@example.com -- gmail search 'subject:example'
 latch google --host my-mac --account me@example.com -- gmail send \
   --to someone@example.com --subject Example --body-file ./body.txt --attach ./report.pdf
 latch google --host my-mac --account me@example.com -- gmail attachment MESSAGE ATTACHMENT --out ./report.pdf
@@ -63,9 +63,11 @@ own stricter command list, files, token handling and sandbox;
 latch differs.
 
 `--account` (a comma list allowed) and `--confirm-conflict` may come before
-`--` or anywhere among gog's arguments. Gmail search and calendar
+`--` or anywhere among gog's arguments. Agents must name an account
+except for help and `accounts`. Conflicting account flags are refused.
+Gmail search and calendar
 calendars/events/freebusy/conflicts merge the requested accounts, or all
-connected accounts, running at most four at once; an account the owner
+connected accounts for an owner who omitted the flag, running at most four at once; an account the owner
 connected without that kind of read (Plow's token answer gives each
 account's `capabilities`) is skipped with reason `no_access` instead of run.
 Free/busy without `--select` reports only the calendars asked for: Google

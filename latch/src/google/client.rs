@@ -20,7 +20,7 @@ pub async fn run(state: &StateDir, args: GoogleArgs) -> Result<Value, Failure> {
     if args.local_help() {
         return Ok(json!({
             "allowed": policy::allowed_commands(),
-            "usage": "latch google [--host HOST] [--account EMAIL] -- <command> [args]; \
+            "usage": "latch google [--host HOST] --account EMAIL -- <command> [args]; \
                       `-- <command> --help` shows gog's own help for one",
             "guide": "latch google --help prints the agent guide",
         }));
@@ -55,7 +55,7 @@ pub struct Prepared {
 pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
     // latch's own flags may be written among gog's; the host lifts them out
     // again, but the files gog reads are found in what is left.
-    let lifted = policy::lift(&args.gog_args)?;
+    let lifted = policy::lift(&args.gog_args, &args.account)?;
     let accounts_only = lifted.args == ["accounts"];
     let plan = if accounts_only {
         None
@@ -90,7 +90,7 @@ pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
     }
     let request = Request {
         gog_args: lifted.args,
-        account: lifted.accounts.unwrap_or_else(|| args.account.clone()),
+        account: lifted.accounts,
         confirm_conflict: args.confirm_conflict || lifted.confirm_conflict,
         inputs,
     };

@@ -36,6 +36,41 @@ fn search() -> Value {
            "confirm_conflict": false, "inputs": []})
 }
 
+#[tokio::test]
+async fn an_agent_must_name_the_google_account_before_gog_starts() {
+    let t = start(covered()).await;
+    let agent = t.caller("agent").await;
+    let (answer, rest) = t.call(&agent, "google", search()).await;
+    let (exit, code, details) = refusal(&answer);
+    assert_eq!((exit, code), (Exit::Usage, "account_required"));
+    assert_eq!(details["accounts"], json!(["me@example.com"]));
+    assert!(matches!(&answer, Response::Error { message, .. } if message.contains("--account")));
+    assert!(rest.is_empty());
+    assert_eq!(t.plow.saw("access-token"), 0);
+
+    // No gog is installed. Only calls that pass the account check reach its lookup.
+    let mut named = search();
+    named["account"] = json!(["me@example.com"]);
+    let mut inner = search();
+    inner["gog_args"] = json!(["gmail", "search", "invoice", "-a", "mailbox"]);
+    let mut help = search();
+    help["gog_args"] = json!(["gmail", "--help"]);
+    for args in [named, inner, help] {
+        assert_eq!(
+            refusal(&t.call(&agent, "google", args).await.0).1,
+            "gog_not_configured"
+        );
+    }
+    assert_eq!(
+        refusal(&t.local_call("google", search()).await).1,
+        "gog_not_configured"
+    );
+    assert_eq!(
+        ok(t.call(&agent, "google", accounts()).await.0)["accounts"],
+        details["accounts"]
+    );
+}
+
 fn ok(response: Response) -> Value {
     match response {
         Response::Ok(value) => value,

@@ -1718,7 +1718,7 @@ pub struct GoogleArgs {
     #[command(flatten)]
     pub host: HostArg,
 
-    /// Google account(s) to use, comma-separated (may also be given after `--`)
+    /// Google accounts, comma-separated (also after `--`). Required for agents except help and accounts
     #[arg(long, value_delimiter = ',', value_name = "EMAIL")]
     pub account: Vec<String>,
 
