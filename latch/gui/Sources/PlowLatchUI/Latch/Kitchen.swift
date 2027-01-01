@@ -82,7 +82,7 @@ nonisolated struct Kitchen: Sendable {
         /// kitchen, plow or tmux.
         case tools
         case claude
-        /// Claude Code isn't signed in: Terminal does that, then starts the team.
+        /// Claude Code isn't signed in: New Team does that, or a team's start.
         case claudeSignIn = "claude_sign_in"
     }
 
@@ -92,6 +92,8 @@ nonisolated struct Kitchen: Sendable {
         struct Agent: Decodable { var name: String; var state: String }
         var agents: [Agent]
     }
+
+    private struct Closed: Decodable { var deleted: Bool; var warnings: [String]? }
 
     /// `kitchen ls`: every team on this Mac, running or not, each with
     /// the agent its lead speaks as, and whether that lead is live.
@@ -144,9 +146,18 @@ nonisolated struct Kitchen: Sendable {
     }
 
     /// Stops a team and deletes its teammates, tickets and notes; its folder
-    /// and wiki stay.
+    /// and wiki stay. Kitchen keeps a team whose agents take over 3 seconds to
+    /// exit, and still succeeds, so that is tried again.
     func close(_ team: Team) async throws {
-        _ = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
+        var warnings: [String]?
+        for attempt in 0..<3 {
+            if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
+            let reply = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
+            let said = try decode(Closed.self, reply, program: "Kitchen")
+            if said.deleted { return }
+            warnings = said.warnings
+        }
+        throw LatchError.unreachable("", detail: warnings?.joined(separator: "\n"))
     }
 
     /// For the agent just made in `folder`, its credential in the folder's
@@ -201,16 +212,22 @@ nonisolated struct Kitchen: Sendable {
         }
     }, program: { try locate($0) }, latch: latch) }
 
-    /// `kitchen attach` for the team, for a terminal in the app.
+    /// `kitchen attach` for the team's lead, for a terminal in the app. Unnamed,
+    /// it would show whichever agent was shown last, a cook too.
     func attach(_ team: Team) throws -> TerminalCommand {
-        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "--kitchen-id=\(team.id)"], environment: environment)
+        TerminalCommand(program: try program("kitchen"), arguments: ["attach", "sous", "--kitchen-id=\(team.id)"], environment: environment)
+    }
+
+    /// Claude's own sign-in, for a terminal in the app.
+    func claudeSignIn() throws -> TerminalCommand {
+        TerminalCommand(program: try program("claude"), arguments: ["auth", "login"], environment: environment)
     }
 
     /// A script for Terminal: `kitchen attach` for the team, with `signingIn`
     /// after Claude's own sign-in, then what `start` does, plow's check of the
     /// folder included: it may have changed during the sign-in.
     func terminalScript(_ team: Team, signingIn: Bool = false) throws -> URL {
-        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach \(id)"
+        let kitchen = Self.quote(try program("kitchen").path), id = "--kitchen-id=\(Self.quote(team.id))", attach = "exec \(kitchen) attach sous \(id)"
         // With no plow, the shell's `:`, which passes any folder.
         let plow = (try? program("plow")).map { Self.quote($0.path) } ?? ":"
         return try script(!signingIn ? attach : """
@@ -221,7 +238,7 @@ nonisolated struct Kitchen: Sendable {
         """)
     }
 
-    /// A script for Terminal: `plow setup` for a new team in `folder`, named
+    /// A script for the app's terminal: `plow setup` for a new team in `folder`, named
     /// after it, its lead on the line with uid `line`, or on none.
     func setupScript(folder: String, line: String?) throws -> URL {
         // Joined by `=`, as a name can start with a dash.

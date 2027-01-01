@@ -6,7 +6,8 @@ import Testing
 @testable import PlowLatchUI
 
 /// New Team, Start, Give It a Line and Close: the latch, plow and kitchen
-/// each runs, the folder's settings, and what Terminal is opened on.
+/// each runs, the folder's settings, and what the app's terminal or Terminal
+/// is given.
 @MainActor
 final class TeamActionsTests {
     /// latch, recording the agents it makes and removes; `lines` are
@@ -32,7 +33,12 @@ final class TeamActionsTests {
         }
         /// Run as the lines are read.
         var reading: (@Sendable () async -> Void)?
-        func agentLines() async throws -> [AgentLine] { await reading?(); return lines }
+        var failsLines = false
+        func agentLines() async throws -> [AgentLine] {
+            await reading?()
+            if failsLines { throw LatchError.unreachable("Not read.") }
+            return lines
+        }
         /// Its credential file names the agent, as latch's does.
         func newOwnAgent(name: String, line: String, greeting: String?, key: String, credentialFile: String) async throws -> AgentsList.Agent {
             greetings.append(greeting)
@@ -61,6 +67,12 @@ final class TeamActionsTests {
         let lead = Mutex("idle")
         /// Where kitchen and plow are.
         var at = ["kitchen": "/opt/kitchen", "plow": "/opt/plow"]
+        /// How many closes leave the team, its agents still exiting.
+        let unclosed = Mutex(0)
+        /// What any other close says.
+        var closed = #"{"closed":true,"deleted":true}"#
+        /// Run before each stop.
+        var stopping: (@Sendable () async -> Void)?
         /// Run as the check runs.
         var checking: (@Sendable () async -> Void)?
         var runs: [ToolRun] { state.withLock { $0.runs } }
@@ -73,8 +85,15 @@ final class TeamActionsTests {
             Kitchen(run: { run in
                 if [run.program, run.arguments.first, run.arguments.last].contains(self.failing) { throw LatchError.unreachable("No \(self.failing!).") }
                 if run.arguments.first == "status" { return Data(#"{"agents":[{"name":"sous","state":"\#(self.lead.withLock { $0 })"}]}"#.utf8) }
+                if run.arguments.first == "suspend" { await self.stopping?() }
+                let left = run.arguments.first == "close" && self.unclosed.withLock { left in left -= 1; return left >= 0 }
                 return self.state.withLock { state in
                     state.runs.append(run)
+                    if left { return Data(#"{"closed":true,"stopped":false,"deleted":false,"warnings":["Still running."]}"#.utf8) }
+                    if run.arguments.first == "close" {
+                        state.teams.removeAll { $0.contains(#""id":"\#(run.arguments.last!)""#) }
+                        return Data(self.closed.utf8)
+                    }
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
                     return Data("{}".utf8)
                 }
@@ -102,7 +121,21 @@ final class TeamActionsTests {
         return app
     }
 
+    init() throws {
+        // The app runs setup itself, on stand-ins or nothing.
+        let real = ["claude", "codex", "latch", "plow", "kitchen", "tmux"].filter { name in ["/opt", "/usr/bin", "/bin"].contains { FileManager.default.fileExists(atPath: "\($0)/\(name)") } }
+        try #require(real.isEmpty, "It would run this Mac's own programs.")
+    }
+
     deinit { try? FileManager.default.removeItem(atPath: folder) }
+
+    /// The script the app's terminal ran, once it has ended there with no
+    /// program found, written again.
+    private func inTerminal() async throws {
+        let setup = try #require(app.setups.first)
+        await waitUntil { setup.ended }
+        opened.append(try setup.script())
+    }
 
     /// The script Terminal was given, read once.
     private func terminal() throws -> String {
@@ -165,21 +198,24 @@ final class TeamActionsTests {
         #expect(try String(contentsOfFile: "\(team)/.plow/.gitignore", encoding: .utf8) == "*\n")
         #expect(app.rows.map { [$0.agent?.uid, $0.team?.id] } == [["a9", "t9"]] && opened.isEmpty)
         app.openInTerminal(try #require(app.teams?.first))
-        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t9'\n"))
+        #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach sous --kitchen-id='t9'\n"))
     }
 
-    // New Team is `plow setup` in Terminal, given the folder, name and line
+    // New Team is `plow setup`, given the folder, name and line
     // as they are, whatever a shell would make of them, by the app's plow, with
-    // its latch, login, tools and settings, not Terminal's. The app makes nothing.
+    // its latch, login, tools and settings, not a shell's. The app makes nothing.
     @Test(arguments: [#"it's $HOME "x" `id` \\"#, "--yes; exit 1", "two  spaces\nand *", "日本"], ["ln_1", nil])
-    func newTeamRunsSetupInTerminal(name: String, line: String?) async throws {
+    func newTeamRunsSetup(name: String, line: String?) async throws {
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         runner.at["plow"] = "\(folder)/app's/plow"
         let sheet = TeamSheet(home: "\(folder)/a $(id) 'home'")
         await sheet.load(app: app)
-        (sheet.name, sheet.wantsLine) = (name, line != nil)
+        sheet.name = name
+        if line == nil { sheet.line = nil }
         await sheet.submit(app: app)
+        #expect(sheet.setup?.line?.uid == line)
         #expect(sheet.error == nil && !FileManager.default.fileExists(atPath: sheet.parent) && latch.said.isEmpty && runner.runs.isEmpty)
+        try await inTerminal()
         let tools = ["claude", "kitchen", "tmux"].map { "it's bin/\($0)" }
         let given = try await ran(["app's/plow": #"""
             printf '%s\0' "$HOME" "$KITCHEN_HOME" "$CLAUDE_CONFIG_DIR$KITCHEN_INSTANCE$LATCH_HOST$PLOW_HOME"
@@ -192,66 +228,25 @@ final class TeamActionsTests {
         #expect(given == asked.map { "\($0)\0" }.joined())
     }
 
-    // The sheet waits, through a setup that fails or is quit, whose Terminal
-    // it opens again on just what was asked; the team's lead live, it closes
-    // on the team's row, however the folder is spelled. Closed, it stops.
-    @Test func newTeamWaitsForItsLead() async throws {
-        let real = "\(folder)/real", sheet = TeamSheet(home: folder)
-        try FileManager.default.createDirectory(atPath: "\(real)/research", withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(atPath: "\(folder)/link", withDestinationPath: real)
-        await sheet.load(app: app)
-        (sheet.parent, sheet.name, sheet.wantsLine) = ("\(folder)/link", "research", true)
-        app.sheet = .team(sheet)
-        app.stage(status: try Fixtures.decode(Fixtures.serving))
-        await app.refreshAgents()
-        #expect(try app.standings["studio"]?.get().isEmpty == true)
-        await sheet.submit(app: app)
-        let asked = try terminal()
-        let closed = Task { await sheet.watchSetup(app: app) }
-        closed.cancel()
-        await closed.value
-        #expect(runner.runs.isEmpty)
-        let watch = Task { await sheet.watchSetup(app: app, every: .milliseconds(1)) }
-        await waitUntil { self.runner.runs.count > 1 }
-        // Listed, with no live lead, as when it couldn't start.
-        runner.lead.withLock { $0 = "exited" }
-        runner.add("t1", in: "\(real)/other", running: true)
-        runner.add("t9", in: "\(real)/research", running: true)
-        await waitUntil { self.app.team(in: "\(self.folder)/link/research")?.id == "t9" }
-        // Its line is its own by now, so no longer a free one.
-        (sheet.lines, sheet.line) = ([], nil)
-        sheet.openTerminal(app: app)
-        #expect(try opened.count == 2 && opened[0] != opened[1] && terminal() == asked && app.sheet == .team(sheet))
-        latch.other = "a5"
-        runner.lead.withLock { $0 = "starting" }
-        await watch.value
-        #expect(try app.sheet == nil && app.selectedRow == "t9" && app.agents?.map(\.uid) == ["a5"] && app.standings["studio"]?.get()["a5"]?.execBlocked == true)
-    }
-
-    // Terminal's script can't be written, as with no folder for it, or the
-    // app has no plow by now: said, until Run Setup Again can.
-    @Test func aTerminalThatCantOpenIsSaid() async throws {
+    // A setup whose script can't be written, as with no folder for it, is
+    // said in the sheet, which stays to try again.
+    @Test func aSetupThatCantRunIsSaid() async throws {
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
+        app.sheet = .team(sheet)
+        await sheet.load(app: app)
         await sheet.submit(app: app)
-        guard case .unreachable("Couldn't open Terminal for research.", _)? = sheet.error else { Issue.record("\(String(describing: sheet.error))"); return }
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        let plow = runner.at.removeValue(forKey: "plow")
-        sheet.openTerminal(app: app)
-        #expect(sheet.error == .unreachable("Couldn't open Terminal for research.", detail: "No plow.") && opened.isEmpty)
-        runner.at["plow"] = plow
-        sheet.openTerminal(app: app)
-        #expect(sheet.error == nil && opened.count == 1)
+        #expect(sheet.error != nil && sheet.setup == nil && app.sheet == .team(sheet) && app.setups.isEmpty)
     }
 
     // With Claude signed out, which the page doesn't say, Start and a line's
-    // restart open Terminal on Claude's own sign-in, then the team. Left undone,
+    // restart run Claude's own sign-in, then the team. Left undone,
     // it starts nothing, nor if the app's plow, saying why, refuses a folder that
     // changed meanwhile; an older plow, or none (now or from the first), is fine.
     @Test(arguments: [false, true], [("exit 1", "exit 0", "exit 1"), ("exit 0", "exit 0", nil), ("exit 0", "echo '{}' >&2; exit 2", nil), ("exit 0", nil, nil),
                                      ("cd ~/research; mkdir -p .plow; mv .plow moved; ln -s moved .plow",
                                       #"[ ! -L "$3/.plow" ] || { echo '{"error":{"code":"failed","message":"A link."}}' >&2; exit 1; }"#, "exit 1: A link.")])
-    func aSignedOutTeamStartsInTerminal(givenALine: Bool, then: (claude: String, plow: String?, refusal: String?)) async throws {
+    func aSignedOutTeamSignsInThenStarts(givenALine: Bool, then: (claude: String, plow: String?, refusal: String?)) async throws {
         let team = Team(id: "t'1", name: "research", cwd: "\(folder)/research", running: givenALine)
         try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
         runner.add(team.id, in: team.cwd, running: givenALine)
@@ -265,13 +260,14 @@ final class TeamActionsTests {
         } else {
             await app.setRunning(team, true)
         }
-        #expect(app.teamsMissing == nil && app.teamFailure == nil && opened.count == 1 && !runner.runs.contains { $0.arguments.first == "open" })
+        #expect(app.teamsMissing == nil && app.teamFailure == nil && opened.isEmpty && !runner.runs.contains { $0.arguments.first == "open" })
+        try await inTerminal()
         let calls = "\(folder)/calls", log = #"echo "${0##*/} $*" >> '\#(calls)'"#
         var programs = ["it's bin/claude": "\(log); \(then.claude)", "it's bin/kitchen": log], said: String?
         programs["app's/plow"] = then.plow.map { "\(log); \($0)" }
         do { _ = try await ran(programs) } catch { said = LatchError.from(error).details }
         let checked = then.claude == "exit 1" || then.plow == nil ? "" : "plow check-latch --team \(team.cwd)\n"
-        let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach --kitchen-id=t'1\n" : ""
+        let started = then.refusal == nil ? "kitchen open --kitchen-id=t'1 --resume --detach --no-wait\nkitchen attach sous --kitchen-id=t'1\n" : ""
         #expect(try said == then.refusal && String(contentsOfFile: calls, encoding: .utf8) == "claude auth login\n" + checked + started)
         // Signed in since, Start is kitchen's own.
         runner.missing = nil
@@ -295,8 +291,8 @@ final class TeamActionsTests {
     }
 
     // A team kitchen lists as running restarts to take up its line, though
-    // the sheet saw it stopped, then shows in Terminal; a restart that fails
-    // is said, with the teams read again.
+    // the sheet saw it stopped, then its row shows; a restart that fails is
+    // said, with the teams read again.
     @Test(arguments: [false, true], [false, true]) func aLineForARunningTeamRestartsIt(wasRunning: Bool, fails: Bool) async throws {
         runner.failing = fails ? "open" : nil
         let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: wasRunning)
@@ -309,8 +305,24 @@ final class TeamActionsTests {
         let restart = [ToolRun(arguments: ["suspend", "--kitchen-id", "t1"]), ToolRun(program: "plow", arguments: ["check-latch", "--team", team.cwd]), ToolRun(arguments: ["open", "--kitchen-id", "t1", "--resume", "--detach", "--no-wait"])]
         let ls = ToolRun(arguments: ["ls"])
         #expect(runner.runs == plowInstall + [ls] + restart.dropLast(fails ? 1 : 0) + [ls])
-        #expect(opened.isEmpty == fails)
-        if !fails { #expect(try terminal().hasSuffix("exec '/opt/kitchen' attach --kitchen-id='t1'\n")) }
+        #expect(opened.isEmpty && app.selectedRow == (fails ? nil : "t1"))
+    }
+
+    // A stop already running is over before a line restarts the team.
+    @Test func aLineWaitsForAStopThatsRunning() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: true), begun = Gate(), release = Gate()
+        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(team.id, in: team.cwd, running: true)
+        runner.stopping = { await begun.open(); await release.wait() }
+        let stop = Task { await app.setRunning(team, false) }
+        await begun.wait()
+        let line = Task { try await app.giveLine(latch.lines[0], to: team) }
+        await waitUntil { self.runner.runs.contains(self.plowInstall[1]) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(runner.runs == plowInstall)
+        release.open()
+        _ = try await (stop.value, line.value)
+        #expect(app.teamsBusy.isEmpty && runner.runs.filter { $0.arguments.first == "suspend" }.count == 2)
     }
 
     // A team kitchen doesn't list now isn't restarted, as the sheet saw it.
@@ -345,21 +357,33 @@ final class TeamActionsTests {
         }
     }
 
-    // No free line: the sheet says so and can't give one, only a team
-    // without. A name is one folder in the one chosen, never a path out of it.
+    // With no line free, New Team makes a team without, but not before the
+    // lines are read. A name is one folder in
+    // ~/Plow/agents, never a path out of it.
     @Test func noFreeLineOrABadNameOpensNothing() async throws {
-        latch.lines.removeAll()
         let sheet = TeamSheet(home: folder)
-        (sheet.name, sheet.wantsLine) = ("research", true)
+        latch.lines.removeAll()
+        sheet.name = "research"
+        #expect(!sheet.ready)
         await sheet.load(app: app)
-        #expect(sheet.lines == [] && !sheet.ready)
-        sheet.wantsLine = false
-        #expect(sheet.ready)
+        #expect(sheet.lines == [] && sheet.line == nil && sheet.ready)
         for name in ["../research", "a/b", "..", " "] {
             sheet.name = name
             await sheet.submit(app: app)
             #expect(!sheet.ready && opened.isEmpty)
         }
+    }
+
+    // Lines that can't be read are read again on asking, the first then picked.
+    @Test func linesThatCantBeReadAreReadAgain() async throws {
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        latch.failsLines = true
+        await sheet.load(app: app)
+        #expect(sheet.error != nil && !sheet.ready)
+        latch.failsLines = false
+        await sheet.load(app: app)
+        #expect(sheet.error == nil && sheet.line == "ln_1" && sheet.ready)
     }
 
     // With kitchen missing, or plow missing, too old for what's asked of it,
@@ -382,25 +406,43 @@ final class TeamActionsTests {
         runner.missing = .tools
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
-        sheet.wantsLine = true
         await sheet.load(app: app)
         await sheet.submit(app: app)
         // Said where Agent Teams says it, from the same check.
         #expect(app.teamsMissing == .tools && sheet.error == nil)
-        #expect(opened.isEmpty && sheet.settingUp == nil)
+        #expect(opened.isEmpty && app.setups.isEmpty)
         // Meanwhile the line picked was taken: back in Plow, before and
         // after the fix, another free line isn't picked in its place.
         latch.lines[0].available = false
         latch.lines.append(AgentLine(uid: "ln_3", number: "+15550000007", name: "Birch", available: true))
-        await sheet.load(app: app, again: true)
-        #expect(sheet.line == nil)
+        await sheet.load(app: app)
+        #expect(sheet.picked == nil && !sheet.ready)
         runner.missing = nil
-        await sheet.load(app: app, again: true)
-        #expect(await app.teamNeeds() == nil && sheet.line == nil && !sheet.ready)
+        await sheet.load(app: app)
+        #expect(await app.teamNeeds() == nil && !sheet.ready)
         sheet.line = "ln_3"
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         await sheet.submit(app: app)
+        try await inTerminal()
         #expect(try sheet.error == nil && terminal().contains(" --line='ln_3' "))
+    }
+
+    // A line taken during Claude's sign-in doesn't stay picked after it.
+    @Test func signingInToClaudeReadsTheLinesAgain() async throws {
+        runner.missing = .claudeSignIn
+        _ = await app.teamNeeds()
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        let window = showOffscreen(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)), size: CGSize(width: 480, height: 400))
+        defer { window.close() }
+        window.layoutIfNeeded()
+        #expect(app.claudeSignedOut && sheet.picked?.uid == "ln_1")
+        latch.lines[0].available = false
+        runner.missing = nil
+        _ = await app.teamNeeds()
+        await waitUntil { window.layoutIfNeeded(); return sheet.lines == [] }
+        #expect(sheet.line == "ln_1" && !sheet.ready)
     }
 
     // Start asks the same first: with something missing kitchen isn't told
@@ -429,6 +471,35 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
+    // Create reads the lines once more: with the one picked taken since, or
+    // not read, it makes nothing, and can be pressed again.
+    @Test(arguments: [false, true]) func createMakesNothingWithoutItsLine(unread: Bool) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        (latch.failsLines, latch.lines[0].available) = (unread, unread)
+        await sheet.submit(app: app)
+        #expect(app.setups.isEmpty && !sheet.ready && !sheet.working && sheet.line == "ln_1" && (sheet.error != nil) == unread)
+        (latch.failsLines, latch.lines[0].available) = (false, true)
+        await sheet.load(app: app)
+        await sheet.submit(app: app)
+        #expect(app.setups.count == 1 && sheet.error == nil)
+    }
+
+    // Pressed twice before it's seen to work, Create runs one setup.
+    @Test(arguments: ["ln_1", nil]) func createPressedTwiceRunsOneSetup(line: String?) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let sheet = TeamSheet(home: folder), checks = Mutex(0)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        sheet.line = line
+        runner.checking = { checks.withLock { $0 += 1 }; try? await Task.sleep(for: .milliseconds(50)) }
+        async let first: Void = sheet.submit(app: app), second: Void = sheet.submit(app: app)
+        _ = await (first, second)
+        #expect(checks.withLock { $0 } == 1 && app.setups.count == 1 && sheet.error == nil)
+    }
+
     // Lines read again, as each return to Plow does, hide the picker until
     // they're in; a read that ends late, the sheet's first or another, as
     // the sheet checks, never swaps the line picked since for another.
@@ -441,11 +512,11 @@ final class TeamActionsTests {
         }
         let begun = Gate(), release = Gate()
         latch.reading = { await begun.open(); await release.wait() }
-        let late = Task { await sheet.load(app: app, again: again) }
+        let late = Task { await sheet.load(app: app) }
         await begun.wait()
         #expect(sheet.lines == nil && !sheet.ready)
         latch.reading = nil
-        await sheet.load(app: app, again: true)
+        await sheet.load(app: app)
         sheet.line = "ln_3"
         runner.checking = { await release.open(); await late.value }
         await sheet.submit(app: app)
@@ -462,10 +533,10 @@ final class TeamActionsTests {
         let first = Task { await sheet.load(app: app) }
         await begun[0].wait()
         latch.reading = nil
-        await sheet.load(app: app, again: true)
+        await sheet.load(app: app)
         sheet.line = "ln_3"
         latch.reading = { await begun[1].open(); await release[1].wait() }
-        let another = Task { await sheet.load(app: app, again: true) }
+        let another = Task { await sheet.load(app: app) }
         await begun[1].wait()
         release[0].open()
         await first.value
@@ -482,13 +553,7 @@ final class TeamActionsTests {
         app.stage(teams: [], missing: .tools)
         runner.missing = .claude
         let flow = TeamSheet(home: folder)
-        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
-                               backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(app))
-        // Its content put in, off every display again.
-        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
+        let window = showOffscreen(NSHostingView(rootView: TeamSheetView(flow: flow).environment(app)), size: CGSize(width: 480, height: 400))
         #expect(window.screen == nil)
         await waitUntil { flow.lines != nil }
         window.close()
@@ -513,9 +578,10 @@ final class TeamActionsTests {
         try FileManager.default.createDirectory(atPath: sheet.folder, withIntermediateDirectories: true)
         runner.add("t1", in: sheet.folder)
         await app.refreshTeams()
+        await sheet.load(app: app)
         await sheet.submit(app: app)
-        #expect(sheet.error == .unreachable("\(sheet.folder) already has a team. Choose a different name or folder."))
-        #expect(opened.isEmpty && sheet.settingUp == nil)
+        #expect(sheet.error == .unreachable("\(sheet.folder) already has a team. Choose a different name."))
+        #expect(opened.isEmpty && app.setups.isEmpty)
     }
 
     // plow failing once the line is taken: said so, plow's words kept, the
@@ -623,6 +689,65 @@ final class TeamActionsTests {
         #expect(app.teamFailure == nil && (app.agentRemoveError != nil) == refused)
         // Its credential stays linked only if the agent does.
         #expect(FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env") == refused)
+    }
+
+    // A team kitchen couldn't delete yet is closed again; one it never
+    // deletes keeps its agent.
+    @Test(arguments: [1, 99]) func closeTriesAgainWhileItsAgentsExit(unclosed: Int) async throws {
+        try await teamWithALine()
+        runner.unclosed.withLock { $0 = unclosed }
+        await app.closeTeam(try #require(app.teams?.first), agent: try #require(app.agents?.first))
+        let closed = unclosed == 1
+        #expect(runner.runs.filter { $0 == ToolRun(arguments: ["close", "--kitchen-id", "t9"]) }.count == (closed ? 2 : 3))
+        #expect(latch.said.contains("removed a9") == closed && app.teams?.isEmpty == closed)
+        #expect(app.teamFailure?.title == (closed ? nil : "Couldn't close research") && app.teamFailure?.error.details == (closed ? nil : "Still running."))
+    }
+
+    // A close that doesn't say the team was deleted removes no agent.
+    @Test(arguments: [#"{"closed":true}"#, "closed"]) func aCloseThatDoesntSayItDeletedKeepsTheAgent(reply: String) async throws {
+        try await teamWithALine()
+        runner.closed = reply
+        await app.closeTeam(try #require(app.teams?.first), agent: try #require(app.agents?.first))
+        #expect(!latch.said.contains("removed a9") && FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env"))
+        #expect(app.teamFailure?.title == "Couldn't close research")
+    }
+
+    // Close confirmed while the team is stopping follows the stop; confirmed
+    // twice, it closes once and says nothing went wrong.
+    @Test func closeWaitsForAStopThatsRunning() async throws {
+        try await teamWithALine()
+        let team = try #require(app.teams?.first), begun = Gate(), release = Gate()
+        runner.stopping = { await begun.open(); await release.wait() }
+        let stop = Task { await app.setRunning(team, false) }
+        await begun.wait()
+        await app.askClose(team)
+        guard case let .confirm(confirmation)? = app.sheet else { Issue.record("Close wasn't asked"); return }
+        let closes = (0..<2).map { _ in Task { await app.confirmed(confirmation) } }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(!runner.runs.contains { ["suspend", "close"].contains($0.arguments.first) })
+        release.open()
+        await stop.value
+        for close in closes { await close.value }
+        #expect(runner.runs.compactMap(\.arguments.first).filter { ["suspend", "close"].contains($0) } == ["suspend", "close"])
+        #expect(app.teams?.isEmpty == true && app.agents?.isEmpty == true && latch.said.contains("removed a9") && app.teamFailure == nil)
+    }
+
+    // Close confirmed while a signed-out start still checks what it needs
+    // takes away the sign-in that start opens.
+    @Test func closeEndsTheSignInOfAStartThatsRunning() async throws {
+        let team = Team(id: "t1", name: "research", cwd: "\(folder)/research", running: false), begun = Gate(), release = Gate()
+        try FileManager.default.createDirectory(atPath: team.cwd, withIntermediateDirectories: true)
+        runner.add(team.id, in: team.cwd)
+        runner.missing = .claudeSignIn
+        await app.refreshTeams()
+        runner.checking = { await begun.open(); await release.wait() }
+        let start = Task { await app.setRunning(team, true) }
+        await begun.wait()
+        let close = Task { await app.closeTeam(team, agent: nil) }
+        try await Task.sleep(for: .milliseconds(200))
+        release.open()
+        _ = await (start.value, close.value)
+        #expect(app.setups.isEmpty && app.teams?.isEmpty == true)
     }
 
     // Removing an agent deletes its credential, which its team's folder

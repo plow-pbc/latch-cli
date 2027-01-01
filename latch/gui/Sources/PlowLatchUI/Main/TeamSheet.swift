@@ -1,77 +1,103 @@
 import os
 import SwiftUI
 
-/// New Team, or a line for a team: where a new team goes and its name, and
-/// the free line its lead takes, if any.
+/// New Team, or a line for a team: a new team's name, and the free line its
+/// lead takes, if any. A new team's sheet signs in to Claude first if need be
+/// and, once it's being set up, says what to expect.
 @Observable
 final class TeamSheet {
     /// The team given a line; nil for a new team.
     let team: Team?
     /// The folder a new team's folder is made in.
-    var parent: String
+    let parent: String
     var name = ""
-    var wantsLine: Bool
     /// The free lines, once read.
     var lines: [AgentLine]?
+    /// Whether they've been read, so that `line` is the person's own choice.
+    private var read = false
+    /// The one picked, which may no longer be free; nil for none.
     var line: AgentLine.ID?
     var error: LatchError?
     var working = false
-    /// The new team Terminal is setting up: the folder and line's uid asked for.
-    var settingUp: (folder: String, line: String?)?
+    /// Claude's own sign-in, from Sign in until it's cancelled.
+    private(set) var signIn: ProcessTerminal?
+    /// Its program is over: still signed out, it failed.
+    var signInEnded = false
+    /// Its terminal shows, for a code to paste or what it said as it failed.
+    var showsSignIn = false
+    /// The new team's, once Create started it.
+    var setup: TeamSetup?
 
     init(team: Team? = nil, home: String = NSHomeDirectory()) {
         self.team = team
         parent = "\(home)/Plow/agents"
-        wantsLine = team != nil
     }
 
     var folder: String { "\(parent)/\(name.trimmingCharacters(in: .whitespaces))" }
 
-    var picked: AgentLine? { wantsLine ? lines?.first { $0.uid == line } : nil }
+    var picked: AgentLine? { lines?.first { $0.uid == line } }
 
-    /// A new team's name is one folder in `parent`, never a path out of it.
+    /// A new team's name is one folder in `parent`, never a path out of it;
+    /// it waits for the lines, and never goes without the one picked.
     var ready: Bool {
         let name = name.trimmingCharacters(in: .whitespaces)
-        return (team != nil || !(name.isEmpty || name.contains("/") || name == "." || name == "..")) && (!wantsLine || picked != nil)
+        return team != nil ? picked != nil : !(name.isEmpty || name.contains("/") || name == "." || name == "..") && lines != nil && (line == nil || picked != nil)
     }
 
-    /// The free lines, the first picked; read again, the one already picked
-    /// while it's still free, else none. None when they can't be read.
-    func load(app: AppModel, again: Bool = false) async {
+    func signInToClaude(app: AppModel) {
+        guard let kitchen = app.kitchen else { return }
+        do {
+            let terminal = ProcessTerminal(try kitchen.claudeSignIn())
+            terminal.ended = { [weak self, weak terminal] in
+                Task {
+                    _ = await app.teamNeeds()
+                    if let self, self.signIn === terminal { self.signInEnded = true }
+                }
+            }
+            (signIn, signInEnded, showsSignIn) = (terminal, false, false)
+        } catch { self.error = .from(error) }
+    }
+
+    func cancelSignIn() {
+        signIn?.hangUp()
+        signIn = nil
+    }
+
+    /// The free lines, the first picked the first time; none when they can't
+    /// be read.
+    func load(app: AppModel) async {
         // Nothing to pick or give while they're read again.
-        lines = nil
+        (lines, error) = (nil, nil)
         do {
             let free = try await app.freeLines()
-            // As picked now: another read may have shown the picker meanwhile.
-            line = again || line != nil || lines != nil ? free.first { $0.uid == line }?.uid : free.first?.uid
-            lines = free
-        } catch {
-            (lines, line) = (nil, nil)
-            self.error = .from(error)
-        }
+            if !read { line = free.first?.uid }
+            (lines, read) = (free, true)
+        } catch { (lines, self.error) = (nil, .from(error)) }
     }
 
-    /// The new team's setup in Terminal, or the line for the team, once this
-    /// Mac has what the team needs to start; the sheet then waits for a new
-    /// team, else closes. It says why if it couldn't.
+    /// The new team's setup, in a row of its own behind what to expect, or the
+    /// line for the team, which closes the sheet, once this Mac has what the
+    /// team needs to start. It says why if it couldn't.
     func submit(app: AppModel) async {
-        guard ready else { return }
+        guard ready, !working else { return }
         working = true
         defer { working = false }
-        // Only the line picked as it was asked for, which may have gone
-        // while the check ran.
-        let asked = picked?.uid
-        guard await app.teamNeeds() == nil, picked?.uid == asked else { return }
+        // Only the line picked as it was asked for, which may have gone since
+        // the lines were read: they are again, as the check runs.
+        let asked = picked
+        async let needs = app.teamNeeds()
+        if asked != nil { await load(app: app) }
+        guard await needs == nil, picked?.uid == asked?.uid, team != nil || !app.claudeSignedOut else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
                 app.close(.team(self))
-            } else {
+            } else if let kitchen = app.kitchen {
+                let folder = folder
                 if app.team(in: folder) != nil {
-                    throw LatchError.unreachable("\(folder) already has a team. Choose a different name or folder.")
+                    throw LatchError.unreachable("\(folder) already has a team. Choose a different name.")
                 }
-                settingUp = (folder, asked)
-                openTerminal(app: app)
+                setup = try app.setUp(folder, line: asked) { try kitchen.setupScript(folder: folder, line: asked?.uid) }
             }
         } catch {
             let error = LatchError.from(error)
@@ -79,98 +105,151 @@ final class TeamSheet {
             self.error = error
         }
     }
-
-    /// Terminal on the new team's setup; run again, it picks up where it stopped.
-    func openTerminal(app: AppModel) {
-        guard let settingUp, let kitchen = app.kitchen else { return }
-        do {
-            app.open(try kitchen.setupScript(folder: settingUp.folder, line: settingUp.line))
-            error = nil
-        } catch {
-            let cause = LatchError.from(error), name = (settingUp.folder as NSString).lastPathComponent
-            self.error = .unreachable("Couldn't open Terminal for \(name).", detail: cause.details ?? cause.message)
-        }
-    }
-
-    /// Reads the teams again until the new one's lead is live, then closes
-    /// the sheet on its row.
-    func watchSetup(app: AppModel, every wait: Duration = .seconds(5)) async {
-        guard let settingUp else { return }
-        while (try? await Task.sleep(for: wait)) != nil {
-            await app.refreshTeams()
-            guard let team = app.team(in: settingUp.folder), team.leadLive else { continue }
-            // Its agent is setup's doing, so not listed yet, here or on a host.
-            await app.refreshAgents()
-            app.selectedRow = team.id
-            return app.close(.team(self))
-        }
-    }
 }
 
 /// That teams lack something here, and the button that sets it up.
 struct MissingNotice: View {
+    /// In New Team, worded as the first-run screens are.
+    var newTeam = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
         if let setup = app.setup, setup.error == nil {
             Text(setup.step.line)
         } else {
-            Text("Teams aren't set up on this Mac.")
-            Button("Set Up") { Task { await app.setUp() } }
+            Text(newTeam ? "Teams aren’t set up on this Mac." : "Teams aren't set up on this Mac.")
+            Button(newTeam ? "Set up" : "Set Up") { Task { await app.setUp() } }
         }
     }
+}
+
+/// Claude's sign-in, in New Team while it's signed out: its program's terminal
+/// is a click away, for a code to paste or what it said as it failed.
+private struct ClaudeSignIn: View {
+    let flow: TeamSheet
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var flow = flow
+        HStack {
+            if flow.signIn == nil {
+                PhosphorIcon(.lock, size: 16).foregroundStyle(Brand.volt)
+                Text("Sign in to Claude so this team can start.")
+            } else if flow.signInEnded {
+                PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.clay)
+                Text("Couldn’t sign in to Claude.").foregroundStyle(Brand.clay)
+            } else {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Finish signing in to Claude in your browser.")
+            }
+            Spacer()
+            if flow.signIn == nil || flow.signInEnded {
+                Button(flow.signIn == nil ? "Sign in" : "Try Again") { flow.signInToClaude(app: app) }
+            } else {
+                Button("Cancel sign-in") { flow.cancelSignIn() }
+            }
+        }
+        .buttonStyle(OutlineButtonStyle())
+        if let terminal = flow.signIn {
+            DisclosureGroup(flow.signInEnded ? "Details" : "Paste a sign-in code", isExpanded: $flow.showsSignIn) {
+                HeldTerminal(terminal: terminal).frame(height: 150).padding(6)
+                    .background(Color(nsColor: ProcessTerminal.background), in: .rect(cornerRadius: 8))
+                    .accessibilityLabel("Claude's sign-in")
+            }
+            .font(.callout)
+            .onChange(of: flow.showsSignIn) { if flow.showsSignIn { terminal.takeKeys() } }
+        }
+    }
+}
+
+/// What to expect of a new team, while it's set up behind; it stays until
+/// Continue, which goes to the team's terminal.
+private struct AlmostSet: View {
+    let flow: TeamSheet
+    let setup: TeamSetup
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let name = setup.name, folder = (setup.folder as NSString).abbreviatingWithTildeInPath
+        VStack(spacing: 0) {
+            Text("You’re almost set").font(Brand.headline).tracking(-0.3).accessibilityAddTraits(.isHeader)
+                .padding(.top, 20).padding(.bottom, 28)
+            if let line = setup.line {
+                PrivacyView.statement(.chatCircle, "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
+                Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
+                PrivacyView.statement(.code, "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it’s ready, keeps going even if you close the app.")
+            } else {
+                PrivacyView.statement(.code, "Opens in a terminal here", "\(name) opens in a live terminal inside Plow.")
+                Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
+                PrivacyView.statement(.monitor, "Keeps running in the background", "Once it’s ready, \(name) keeps running if you close Plow. Its files live in \(folder).")
+            }
+            Rectangle().fill(Brand.line).frame(height: 1).padding(.top, 20).padding(.bottom, 19)
+            HStack {
+                if let team = app.team(in: setup.folder), team.leadLive, team.lead == .ready {
+                    Circle().fill(Brand.volt).frame(width: 7, height: 7)
+                    Text("\(name) is ready")
+                } else if setup.ended {
+                    PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.clay)
+                    Text("Couldn’t start \(name).").foregroundStyle(Brand.clay)
+                } else if setup.revealed {
+                    PhosphorIcon(.warningCircle, size: 16).foregroundStyle(Brand.amber)
+                    Text("\(name) may need you. Press Continue.")
+                } else {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text("Setting up \(name)…")
+                }
+                Spacer()
+                Button {
+                    guard !NSApp.keyRepeats else { return }
+                    app.close(.team(flow))
+                    app.proceed(to: setup)
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("Continue")
+                        PhosphorIcon(.arrowRight, size: 14)
+                    }
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .keyboardShortcut(.defaultAction)
+            }
+            .foregroundStyle(Brand.muted)
+        }
+    }
+}
+
+extension NSApplication {
+    /// A key is still held from an earlier press, which may have been meant
+    /// for the screen before this one.
+    var keyRepeats: Bool { currentEvent.map { $0.type == .keyDown && $0.isARepeat } ?? false }
 }
 
 struct TeamSheetView: View {
     let flow: TeamSheet
     @Environment(AppModel.self) private var app
-    @State private var choosing = false
+    @FocusState private var naming: Bool
 
     var body: some View {
         Group {
-            if let setup = flow.settingUp {
-                almostSet((setup.folder as NSString).lastPathComponent, in: setup.folder)
-            } else {
-                form
-            }
+            if let setup = flow.setup { AlmostSet(flow: flow, setup: setup) } else { form }
         }
         // Nothing, Cancel and Escape included, while a line or team is made.
         .disabled(flow.working)
         .padding(20)
         .frame(width: 480)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { chosen in
-            if case let .success(folder) = chosen { flow.parent = folder.path }
-        }
         .task { if flow.lines == nil, !app.still { await flow.load(app: app) } }
         // Back in Plow, where the line picked may have been taken meanwhile.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app, again: true) } }
+            if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app) } }
         }
-    }
-
-    private func almostSet(_ name: String, in folder: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("You're almost set").font(.title2.weight(.semibold))
-            ForEach(["\(name) lives in \((folder as NSString).abbreviatingWithTildeInPath).",
-                     "Finish setup in Terminal. If Claude asks a question, check what's selected before pressing Return.",
-                     "Close the Terminal window when you're done. \(name) stays running."], id: \.self) { line in
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text(line)
-                }
-            }
-            if let error = flow.error { ErrorText(error: error) }
-            HStack {
-                ProgressView().controlSize(.small).accessibilityHidden(true)
-                Text("Waiting for \(name) to start…").foregroundStyle(.secondary).lineLimit(1)
-                Spacer()
-                Button("Close") { app.close(.team(flow)) }
-                    .keyboardShortcut(.cancelAction)
-                Button("Run Setup Again") { flow.openTerminal(app: app) }
-            }
+        // Signed in, as Plow finds when it's back from the browser, with the
+        // program perhaps still waiting for a key, and the line picked perhaps
+        // taken meanwhile.
+        .onChange(of: app.claudeSignedOut) {
+            guard !app.claudeSignedOut, app.teamsMissing == nil else { return }
+            flow.signIn?.hangUp()
+            flow.signInEnded = true
+            Task { await flow.load(app: app) }
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .task { if !app.still { await flow.watchSetup(app: app) } }
     }
 
     private var form: some View {
@@ -179,57 +258,70 @@ struct TeamSheetView: View {
             Text(flow.team.map { "Give \($0.name) an iMessage Line" } ?? "New Team").font(.title2.weight(.semibold))
             Form {
                 if flow.team == nil {
-                    LabeledContent("In") {
-                        HStack {
-                            Text((flow.parent as NSString).abbreviatingWithTildeInPath).truncationMode(.head).lineLimit(1)
-                            Button("Choose…") { choosing = true }
-                        }
+                    if app.claudeSignedOut {
+                        Section { ClaudeSignIn(flow: flow) }
+                    } else if flow.signIn != nil, app.teamsMissing == nil {
+                        Label { Text("Signed in to Claude.") } icon: { PhosphorIcon(.check, size: 13) }.foregroundStyle(Brand.volt)
                     }
-                    TextField("Name", text: $flow.name)
-                    Toggle("Give it an iMessage line", isOn: $flow.wantsLine)
+                    TextField("Name", text: $flow.name, prompt: Text("e.g. samson"))
+                        .focused($naming)
+                        .onAppear { naming = true }
+                        .onChange(of: app.claudeSignedOut) { naming = true }
                 }
-                if flow.wantsLine {
-                    if let lines = flow.lines {
-                        if lines.isEmpty {
-                            Text("No line is free right now. A team without a line works, but its lead can't text.")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Picker("Line", selection: $flow.line) {
-                                Text("Choose a line…").tag(nil as AgentLine.ID?)
-                                ForEach(lines) { line in
-                                    Text([line.name, PhoneNumber(line.number)?.formatted() ?? line.number].compactMap { $0 }.joined(separator: " · "))
-                                        .tag(Optional(line.uid))
-                                }
-                            }
-                            if let team = flow.team {
-                                Text("Unless it shows Stopped, \(team.name) restarts to take up its line, even if it shows Not running. That interrupts any work in progress. Terminal then opens so you can answer anything it asks.")
-                                    .foregroundStyle(.secondary)
+                if let lines = flow.lines {
+                    if !lines.isEmpty || flow.line != nil {
+                        Picker("iMessage line", selection: $flow.line) {
+                            Text(flow.team == nil ? "No line" : "Choose a line…").tag(nil as AgentLine.ID?)
+                            if flow.picked == nil, let line = flow.line { Text("Already taken. Choose another.").tag(Optional(line)) }
+                            ForEach(lines) { line in
+                                Text([line.name, line.phone].compactMap { $0 }.joined(separator: " · ")).tag(Optional(line.uid))
                             }
                         }
-                    } else if flow.error == nil {
-                        ProgressView().controlSize(.small)
+                        if let team = flow.team {
+                            Text("Unless it shows Stopped, \(team.name) restarts to take up its line, even if it shows Not running. That interrupts any work in progress. Plow then shows the team's terminal so you can answer anything it asks.")
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        LabeledContent {
+                            Text("No free line")
+                        } label: {
+                            Text("iMessage line")
+                            if flow.team == nil { Text("You can add one later.") }
+                        }
                     }
+                } else if flow.error == nil {
+                    ProgressView().controlSize(.small)
                 }
                 if app.teamsMissing != nil {
-                    VStack(alignment: .leading, spacing: 6) { MissingNotice() }
+                    VStack(alignment: .leading, spacing: 6) { MissingNotice(newTeam: flow.team == nil) }
                 }
                 if let error = flow.error {
-                    ErrorText(error: error)
+                    ErrorText(error: error, said: flow.team == nil ? ErrorCopy.said(error).replacing("'", with: "’") : nil)
+                    if flow.lines == nil { Button("Try Again") { Task { await flow.load(app: app) } } }
                 }
             }
             .formStyle(.grouped)
             // A grouped form scrolls, so the sheet, opened at its least
             // height, would show none of it.
             .fixedSize(horizontal: false, vertical: true)
+            // In line with the title: the form insets its rows by as much.
+            .padding(.horizontal, -20).padding(.vertical, -16)
+            if flow.team == nil {
+                Text("Saved in \((flow.folder as NSString).abbreviatingWithTildeInPath)").font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
             HStack {
                 Spacer()
-                Button("Cancel") { app.close(.team(flow)) }
-                    .keyboardShortcut(.cancelAction)
-                Button(flow.team == nil ? "Create" : "Give Line") {
-                    Task { await flow.submit(app: app) }
+                Button("Cancel") {
+                    flow.cancelSignIn()
+                    app.close(.team(flow))
+                }
+                .keyboardShortcut(.cancelAction)
+                let submit = Button(flow.team == nil ? "Create" : "Give Line") {
+                    if !NSApp.keyRepeats { Task { await flow.submit(app: app) } }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(!flow.ready || app.teamsMissing != nil)
+                .disabled(!flow.ready || app.teamsMissing != nil || flow.team == nil && app.claudeSignedOut)
+                if flow.team == nil { submit.buttonStyle(PrimaryButtonStyle()) } else { submit }
             }
         }
     }
