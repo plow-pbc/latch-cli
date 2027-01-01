@@ -77,15 +77,20 @@ final class TeamTerminalTests {
         let failed = LatchError.unreachable("Busy."), app = try await app()
         let window = show(NSHostingView(rootView: AgentsView().environment(app))), first = try #require(terminals(in: window.contentView).first)
         await waitUntil { self.text(first).contains("attach") }
-        let reads = Mutex(0)
-        runner.status = { if reads.withLock({ $0 }) % 2 == 0 { #"{"agents":[{"name":"sous","state":"idle"}]}"# } else { throw failed } }
-        runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
+        let reads = Mutex((count: 0, ending: false))
+        runner.status = {
+            let (count, ending) = reads.withLock { $0 }
+            if ending && exits { return #"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"# }
+            if ending || count % 2 == 1 { throw failed }
+            return #"{"agents":[{"name":"sous","state":"idle"}]}"#
+        }
+        runner.listing = { if reads.withLock({ $0.count += 1; return $0.count }) == 3 { throw failed } }
         app.place = .account(.agents)
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
-        await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
+        await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0.count } > 6 }
         #expect(terminals(in: window.contentView).first === first && first.process.running)
-        runner.status = { if exits { #"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"# } else { throw failed } }
+        reads.withLock { $0.ending = true }
         await waitUntil(within: .seconds(10)) {
             window.layoutIfNeeded()
             return app.shownRow?.team?.lead == (exits ? .exited : .unchecked(failed)) && self.terminals(in: window.contentView).isEmpty
