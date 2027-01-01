@@ -2,8 +2,9 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command encrypted. Earlier Plow history is masked before judgment.
+//! keeps each command encrypted. Earlier Plow history and Swarm text are masked for judging.
 
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 
 /// What a display says next to commands shown through this module.
@@ -46,6 +47,50 @@ pub fn hide_in(value: &mut Value) {
         Value::Object(values) => values.values_mut().for_each(hide_in),
         _ => {}
     }
+}
+
+const MARK: &str = "[redacted]";
+
+/// Hides labelled or recognizably shaped secrets and keeps the words around them.
+pub(crate) fn excerpt(text: &str) -> String {
+    // The last group of each alternative is the value to hide.
+    static RULES: std::sync::LazyLock<(Regex, Regex)> = std::sync::LazyLock::new(|| {
+        let name = r"(?:\w*pass[ -]?(?:word|phrase)s?|(?:seed|recovery) phrase|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
+        let code = r"(?:(?:pass|key)?codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
+        let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
+        let is = r#"["'”*`]*\s*(?:[:=]|\b(?:is|was|are)\b(?:\s+now\b)?\s*:?)[\s*]*"#;
+        let pattern = [
+            r#"://([^\s/?#]*:[^\s/?#]*)@|[?&#](?:\w*(?:token|secret|password|signature)|(?:api_?)?key|sig|pwd|code|auth)=([^\s&#"'<>]+)"#,
+            &format!(r"\b(?:pass|seed|recovery)[ -]?phrase{about}{is}((?:[^\s.,;!?]+[ \t]+){{1,11}}?[^\s.,;!?]+)(?:[.,;!?\n]|$|\s+(?:and|but|never|stop|only|no|not|don.?t|pay|max|for|at|please)\b)"),
+            &format!(r#"\b{name}{about}{is}(?:(?:bearer|basic)\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”|`([^`\n]+)`|(\S+))"#),
+            &format!(r"(?m:^)\W*(?:[\w'’]+[ \t]+){{0,2}}{name}[ \t]*\n\s*(\S+)[ \t]*(?:\n|$)|\b{name}\s+(\S*\d\S*)"),
+            &format!(r#"\b{code}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?(?:{code}|password)\b"#),
+            &format!(r#"\b(?:routing|account|acct|iban|ssn|social security)(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
+            r"^\s*(\d{6})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
+            r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
+        ].join("|");
+        // A match that mentions a limit, or whose value (the last line) is an amount or an instruction.
+        let keep = r"(?i)\b(?:limit|budget|cap)\b[\s\S]*\n|\n(?:.{0,2}|\p{Sc}\s?\d[\d,.]*|stop|never|not|don.?t|only|the)$";
+        let secret = Regex::new(&format!("(?i){pattern}")).unwrap();
+        (secret, Regex::new(keep).unwrap())
+    });
+    let hide = |hit: &Captures| {
+        let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
+        let closing = |c| ".,;:!?)]}>\"'”’*`".contains(c);
+        let secret = value.as_str().trim_end_matches(closing);
+        let digits = secret.chars().rev().filter_map(|c| c.to_digit(10));
+        let doubled = digits.zip([1, 2].into_iter().cycle()).map(|(d, n)| d * n);
+        let checksum = doubled.map(|d| d / 10 + d % 10).sum::<u32>() % 10;
+        let other_number = hit.name("card").is_some() && checksum != 0;
+        let mut out = all.as_str().to_string();
+        let start = value.start() - all.start();
+        out.replace_range(start..start + secret.len(), MARK);
+        if other_number || RULES.1.is_match(&format!("{out}\n{secret}")) {
+            return all.as_str().to_string();
+        }
+        out
+    };
+    RULES.0.replace_all(text, hide).into_owned()
 }
 
 /// Withhold credentials and grouped sign-in codes. Mask other
@@ -94,7 +139,6 @@ pub fn argv(argv: &[String]) -> Vec<String> {
 }
 
 fn mask(argv: &[String], command: bool) -> Vec<String> {
-    const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
         "--passwd",
@@ -275,6 +319,76 @@ mod tests {
             assert_eq!(history_text(token).as_ref(), Some(&masked));
             let query = format!("?code={token}");
             assert_eq!(history_text(&query), Some(format!("?code={masked}")));
+        }
+    }
+
+    /// `⟦value⟧` marks what must be hidden; a row without it stays as it is.
+    #[test]
+    fn an_excerpt_hides_the_secret_and_keeps_the_rest() {
+        for row in [
+            // Passwords, phrases, keys and tokens after their label.
+            "Password: ⟦Example!Only⟧. Never more than 500 dollars.",
+            "password = ⟦example⟧, stop at 500",
+            "The wifi password is ⟦example⟧. Max 500",
+            "The password is now ⟦example⟧",
+            "Wifi password\n⟦example⟧\nPay Jo 1200",
+            "password: \"⟦two words⟧\" and 300 dollars",
+            "**Password:** ⟦example⟧",
+            r#"{"password":"⟦example⟧","limit":500}"#,
+            "password for the guest wifi is ⟦example⟧",
+            "password ⟦example1⟧ then pay 1200",
+            "passphrase: ⟦example maple example otter⟧. Never more than 500 dollars",
+            "The passphrase is ⟦example maple otter⟧ and never more than 500 dollars",
+            "API key: ⟦example-only⟧, 3 seats",
+            "client secret = ⟦example⟧",
+            "MY_TOKEN=⟦example⟧ for order 78541",
+            // Codes, with a digit.
+            "Door code: ⟦0000⟧. Pay 1200 on 2027-01-04.",
+            "The gate code is ⟦0000#⟧, arrive at 1530",
+            "code for the front door is ⟦0000⟧",
+            "Alarm code ⟦0000⟧",
+            "PIN ⟦0000⟧ and never over 2000",
+            "Sign-in code\n⟦000 000⟧",
+            "one-time code = \"⟦A0B0C0⟧\"",
+            "⟦000000⟧ is your Example verification code. Limit 4000",
+            "⟦000000⟧",
+            // Card security, bank and identity numbers.
+            "Lock code for unit 1200 is ⟦0000⟧",
+            "Keypad: ⟦0000⟧",
+            "password for Max is ⟦example⟧",
+            "CVV: ⟦000⟧, max 500",
+            "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
+            "IBAN: ⟦XX00EXAMPLE0000000000⟧",
+            "SSN ⟦000-00-0000⟧",
+            "It's ⟦000-00-0000⟧, pay 900",
+            // By shape.
+            "Use ⟦4242 4242 4242 4242⟧ 12/30, never over 500",
+            "Use ⟦4242424242424242⟧",
+            "Here: ⟦sk-example-only-0000⟧ for 2 seats",
+            "Authorization: Bearer ⟦example.only⟧",
+            "https://x.test/a?token=⟦example⟧&count=500",
+            "https://⟦user:example⟧@x.test/a",
+            "Seed phrase: ⟦example maple otter⟧",
+            "Use ⟦000000⟧ as the code, pay 1200",
+            "Social security number is ⟦000 00 0000⟧",
+            // Stays.
+            "Never more than 500 dollars. Stop at 1,250 or €900.",
+            "The password is never shared. Stop.",
+            "password: $1200",
+            "Forgot my password\nStop",
+            "Reset the password\nPay Jo 1200",
+            "The code for Jo is fine, limit is 5000",
+            "5000 is your limit for the code",
+            "Order 4242424242424241 on 2027-01-04 at 15:30",
+            "Call +1 (555) 010-0000, 12 Example St, order 78541",
+            "https://docs.test/d/0aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX/edit?gid=0",
+            "Bring the code to 1200 Example St",
+            "Account ending 0000 pays 1200",
+            "Post code review notes to 3 people",
+        ] {
+            let raw = row.replace(['⟦', '⟧'], "");
+            let kept: Vec<&str> = row.split(['⟦', '⟧']).step_by(2).collect();
+            assert_eq!(excerpt(&raw), kept.join(MARK), "{raw}");
         }
     }
 

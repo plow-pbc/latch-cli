@@ -483,6 +483,21 @@ pub(super) mod tests {
         thread(read, None, OWNER, AGENT, Timestamp::now()).unwrap()
     }
 
+    /// An earlier, a cited and a later owner message, the agent's and a guest's.
+    pub(in crate::gate) fn secret_in_every_message(text: &str) -> Thread {
+        let mut room = read(
+            &[OWNER, AGENT, "@guest:test"],
+            vec![
+                message("$a", AGENT, 3, text, Some("$ask")),
+                message("$b", "@guest:test", 2, text, Some("$ask")),
+                message("$c", OWNER, 1, text, Some("$ask")),
+            ],
+        );
+        room["event"]["text"] = json!(text);
+        room["before"] = json!([message("$old", OWNER, 31, text, None)]);
+        of(&room)
+    }
+
     pub(in crate::gate) fn relay(text: &str, reply: Option<&str>) -> Thread {
         let chief = "@chief:test";
         let replies = reply
@@ -739,32 +754,26 @@ pub(super) mod tests {
         assert_eq!(later, ["actually stop"]);
     }
 
-    pub(in crate::gate) fn long_exchange(posts: i64, width: usize) -> Thread {
-        let mut replies: Vec<_> = (0..posts)
+    pub(in crate::gate) fn long_exchange() -> Thread {
+        let yes = message("$yes", OWNER, 1, "yes", Some("$ask"));
+        let mut replies: Vec<_> = (4..24)
+            .rev()
             .map(|i| {
                 message(
                     &format!("$post{i}"),
                     AGENT,
-                    posts + 3 - i,
-                    &"x".repeat(width),
+                    i,
+                    &"x".repeat(3000),
                     Some("$ask"),
                 )
             })
             .collect();
-        let yes = message("$yes", OWNER, 1, "yes", Some("$ask"));
         replies.extend([
             message("$ok", OWNER, 3, "ok", Some("$ask")),
-            message("$offer", AGENT, 2, "Pay the bills?", Some("$ask")),
+            message("$offer", AGENT, 2, "Send it?", Some("$ask")),
             yes.clone(),
         ]);
-        let mut root = read(&[OWNER, AGENT], replies);
-        root["event"] = message(
-            "$ask",
-            OWNER,
-            posts + 4,
-            "Handle the bills. Never pay outside the family",
-            None,
-        );
+        let root = read(&[OWNER, AGENT], replies);
         let mut cited = read(&[OWNER, AGENT], vec![]);
         cited["event"] = yes;
         thread(&cited, Some(&root), OWNER, AGENT, Timestamp::now()).unwrap()

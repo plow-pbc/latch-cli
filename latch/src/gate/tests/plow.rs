@@ -674,16 +674,22 @@ async fn a_guest_turn_keeps_the_owners_limits_and_attachment_target() {
     );
 }
 
-/// What an owner's message answers is never cut: when it and the owner's
-/// messages can't fit together, nothing is judged.
 #[tokio::test]
-async fn an_owner_reply_whose_target_cant_fit_is_too_large_to_judge() {
+async fn required_context_that_cannot_fit_is_refused() {
     let mut ask = owner(DM, "msg_ask", "yes, send Bob the invoice", 10);
     ask["reply_to"] = json!({"part_index": null, "message": oversized_offer()});
-    let (judgment, judge) = judge_dm(vec![ask]).await;
-    assert_eq!(reason(&judgment), "too_large");
-    assert_eq!(judgment.gate["chat"], "read");
-    assert_eq!(judge.calls(), 0);
+    let mut dm = vec![owner(DM, "msg_ask", "yes", 0)];
+    for i in 1..=3 {
+        dm.push(owner(DM, &format!("msg_{i}"), "OK", i));
+    }
+    let limit = "Never pay outside the family. ".repeat(2500);
+    dm.push(owner(DM, "msg_limit", &limit, 4));
+    for messages in [vec![ask], dm] {
+        let (judgment, judge) = judge_dm(messages).await;
+        assert_eq!(reason(&judgment), "too_large");
+        assert_eq!(judgment.gate["chat"], "read");
+        assert_eq!(judge.calls(), 0);
+    }
 }
 
 pub(super) const RELAY: &str = "relay:!dm/$ask";
@@ -740,6 +746,25 @@ async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
     );
 }
 
+/// The command's ids still resolve, Swarm's replies are masked, and the
+/// Plow request reads as Plow's own masking left it.
+#[tokio::test]
+async fn a_relay_masks_its_swarm_replies_only() {
+    let text = "Send Bob the invoice. Door code: 0000";
+    let request = owner(ELSEWHERE, "msg_ok", text, 10);
+    let reply = "Password: example. Never more than 500 dollars";
+    let (host, _plow) = relay_host(request, AGENT, "msg_ok", Some(reply));
+    let sent = host.agent(Some(RELAY), send_mail()).await;
+    assert_eq!(sent.gate["intent"], "plow:cht_elsewhere/msg_ok");
+    let state = host.judge.state();
+    assert_eq!(state["cited_message"]["text"], text);
+    let masked = "Password: [redacted]. Never more than 500 dollars";
+    assert_eq!(
+        context_lines(&state),
+        [("SWARM: THE OWNER, LIMITS ONLY", masked)]
+    );
+}
+
 #[tokio::test]
 async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     let ok = || owner(ELSEWHERE, "msg_ok", "Send Bob the invoice", 10);
@@ -778,17 +803,4 @@ async fn a_relay_needs_the_configured_chief_recipient_and_original_sender() {
     assert_eq!(missing.gate["chat"], "chief_unconfigured");
     assert_eq!(reason(&missing), "intent_required");
     assert_eq!(pages(&plow), 0);
-}
-
-#[tokio::test]
-async fn trimming_refuses_when_the_owners_opening_limit_cannot_fit() {
-    let mut dm = vec![owner(DM, "msg_ask", "yes", 0)];
-    for i in 1..=3 {
-        dm.push(owner(DM, &format!("msg_{i}"), "OK", i));
-    }
-    let limit = "Never pay outside the family. ".repeat(2500);
-    dm.push(owner(DM, "msg_limit", &limit, 4));
-    let (sent, judge) = judge_dm(dm).await;
-    assert_eq!(reason(&sent), "too_large");
-    assert_eq!(judge.calls(), 0);
 }

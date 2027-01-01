@@ -191,6 +191,11 @@ messages, the host replaces flagged pinned text with a placeholder and
 masks digit-bearing words of at least four characters, including hyphens, except amounts prefixed by a currency symbol.
 Codes split by spaces can slip through. A later “stop” wins.
 
+Before the check, the host also replaces passwords, keys, codes, and card,
+bank and identity numbers it recognizes in Swarm messages with `[redacted]`.
+The rest of each message, such as a spending limit, stays. This is best effort,
+so keep secrets out of chat.
+
 In Plow and Swarm, Latch keeps your selected messages and removes optional
 messages from others, oldest first, to fit the check. If the required
 messages and the action still don’t fit, the step stops with `too_large`.

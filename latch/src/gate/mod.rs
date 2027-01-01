@@ -559,9 +559,18 @@ impl Gatekeeper {
             if original.cited.at.as_second() > thread.cited.at.as_second() {
                 return Err("bad_intent");
             }
+            for c in &mut thread.context {
+                c.text = crate::redact::excerpt(&c.text);
+            }
             original.context.extend(thread.context);
             original.is_owner_dm = false;
             thread = original;
+        } else if !intent.is_plow() {
+            let said = thread.later_owner.iter_mut().chain([&mut thread.cited]);
+            let context = thread.context.iter_mut().map(|c| &mut c.text);
+            for text in said.map(|m| &mut m.text).chain(context) {
+                *text = crate::redact::excerpt(text);
+            }
         }
         match unusable(&thread) {
             Some(unread) => Err(unread),

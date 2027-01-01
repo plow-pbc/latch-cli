@@ -1011,11 +1011,25 @@ fn every_refusal_teaches_its_next_step() {
 
 #[tokio::test]
 async fn trimming_swarm_chatter_keeps_the_owners_opening_limit() {
-    let thread = swarm::tests::long_exchange(100, 600);
+    let thread = swarm::tests::long_exchange();
     let limit = thread.context[0].text.clone();
     let host = host(Judge::new(by_words), Ok(Some(thread)));
     host.agent(Some("!dm/$yes"), send_mail()).await;
     let state = host.judge.state();
     assert_eq!(state["context"][0]["text"], limit);
     assert_eq!(state["context"][0]["from"], "THE OWNER, LIMITS ONLY");
+}
+
+#[tokio::test]
+async fn every_swarm_message_reaches_the_judge_without_its_secret() {
+    let thread = swarm::tests::secret_in_every_message("Door code: 0000. Max 500 dollars");
+    let host = host(Judge::new(by_words), Ok(Some(thread)));
+    host.agent(Some("!dm/$ask"), send_mail()).await;
+    let state = host.judge.state();
+    let masked = "Door code: [redacted]. Max 500 dollars";
+    assert_eq!(state["cited_message"]["text"], masked);
+    assert_eq!(state["later_owner_messages"][0]["text"], masked);
+    let context = state["context"].as_array().unwrap();
+    assert_eq!(context.len(), 3);
+    assert!(context.iter().all(|c| c["text"] == masked), "{context:?}");
 }
