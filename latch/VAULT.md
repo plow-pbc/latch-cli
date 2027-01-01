@@ -357,10 +357,10 @@ or none, refuse the fill.
 A field that
 formats what it gets (a code as "123 456") still holds the value: only
 spaces, dashes, dots, slashes, parentheses and plus signs may come between
-its characters, none lost, added or moved. A value sites format as they
-like (a card's number and expiry) is held whatever of those separators
-either the field or the stored value puts between its characters; every
-other value, a login's username and password above all, never is. A field
+its characters, none lost, added or moved. For an identity's phone or a
+card's number and expiry, the field may also remove those separators.
+Every digit, including the country code, must stay in order. A login must
+keep every saved character, including punctuation. A field
 that holds anything else ends the fill with `needs_owner`, naming the
 field, what the page did with it and what went in before it. latch then presses
 submit and waits until the values have left the page (clearing them itself
@@ -370,8 +370,10 @@ else retry once on the other browser engine, as a site may drop a sign-in
 from one engine and take it from the other; for any other kind, a card's
 above all, never to submit again but to check whether it went through and
 ask the owner). A fill that stops part-way (a covered button, a
-refused field) is cleaned up the same way. If latch cannot confirm the
-values left the page, the session stays paused, through
+refused field) is cleaned up the same way. A phone field with only mask
+separators left is empty. Any remaining digit, including a country code,
+still counts. If latch cannot confirm the values left the page, the
+session stays paused, through
 any later fill too, until a cleanup confirms the page holds none or the
 session that filled is closed. Closing it never lets its pages send what
 they hold: on Chrome for Testing the guard stands until the browser exits;

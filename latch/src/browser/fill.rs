@@ -46,6 +46,7 @@ use std::sync::atomic::Ordering;
 use serde_json::{Map, Value, json};
 
 use super::OWN_SAFARI;
+use super::core::FieldFormat;
 use super::host::{Browsers, Entry, paused, take_audit};
 use super::judged::Checking;
 use super::plan::Op;
@@ -1201,7 +1202,7 @@ async fn release_and_set(
             let set = json!({"op": "set_value", "target": target["ref"], "value": piece,
                              "whole": (meta.kind == "login" && boxes.len() > 1 && !whole_in_each(&meta, label)).then_some(&value),
                              "secret": suggest::secret_field(&meta, label),
-                             "formatted": formatted(meta.kind, label)});
+                             "formatted": formatted(meta.kind, label, &piece)});
             let answer = step(session, set, audit).await?;
             // A value split across boxes must land whole in each one.
             let dropped = answer["dropped_breaks"] == true;
@@ -1268,13 +1269,16 @@ fn not_kept(
     )
 }
 
-/// Whether a site may format field `label` of an item of `kind` as it
-/// likes, so that the page keeps it whatever separators either side puts
-/// in it: a card's number and expiry, which checkouts space and slash as
-/// they please. Every other value stays as it is, a login's above all: a
-/// username or password a page changed is no longer the account's.
-fn formatted(kind: &str, label: &str) -> bool {
-    kind == "card" && (label == "number" || label.starts_with("expiry"))
+/// A login must keep every saved character: dropping punctuation can
+/// identify another account. Only these fields tolerate reformatting.
+fn formatted(kind: &str, label: &str, piece: &str) -> Option<FieldFormat> {
+    match kind {
+        "identity" if label == "phone" && piece.bytes().any(|b| b.is_ascii_digit()) => {
+            Some(FieldFormat::Phone)
+        }
+        "card" if label == "number" || label.starts_with("expiry") => Some(FieldFormat::Card),
+        _ => None,
+    }
 }
 
 /// A field `item` lacks, refused with the fields it has.

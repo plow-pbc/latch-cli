@@ -323,7 +323,7 @@ impl<D: Driver> Core<D> {
         value: &str,
         whole: Option<&str>,
         secret: bool,
-        formatted: bool,
+        formatted: Option<super::FieldFormat>,
     ) -> Result<Value, Failure> {
         let Some(at) = self.fill.targets.iter().position(|t| t.reference == target) else {
             return Err(Failure::new(
@@ -419,7 +419,7 @@ impl<D: Driver> Core<D> {
         value: &str,
         origin: &str,
         token: &str,
-        formatted: bool,
+        formatted: Option<super::FieldFormat>,
     ) -> Result<Value, Failure> {
         let at = value
             .char_indices()
@@ -432,13 +432,14 @@ impl<D: Driver> Core<D> {
         } else {
             self.driver.call(
                 frame,
-                "function (s, i, h, o, t) { return __latch.typeStart(s, i, h, o, t); }",
+                "function (s, i, h, o, t, f) { return __latch.typeStart(s, i, h, o, t, f); }",
                 vec![
                     json!(snapshot),
                     json!(index),
                     json!(head),
                     json!(origin),
                     json!(token),
+                    json!(formatted),
                 ],
             )?
         };
@@ -479,14 +480,8 @@ impl<D: Driver> Core<D> {
         }
         self.driver.call(
             frame,
-            "function (s, i, v, t, f) { return __latch.typeEnd(s, i, v, t, f); }",
-            vec![
-                json!(snapshot),
-                json!(index),
-                json!(value),
-                json!(token),
-                json!(formatted),
-            ],
+            "function (s, i, v, t) { return __latch.typeEnd(s, i, v, t); }",
+            vec![json!(snapshot), json!(index), json!(value), json!(token)],
         )
     }
 
@@ -937,7 +932,7 @@ mod tests {
                 origin: "https://shop.example".into(),
                 token: "t".into(),
             });
-            let typed = core.set_value(field, value, None, true, false);
+            let typed = core.set_value(field, value, None, true, None);
             assert_eq!(typed.unwrap_err().code, "fill_refused");
         }
         let stops = |url: &str| crate::browser::cdp::carries(url, &core.driver.guarded);
