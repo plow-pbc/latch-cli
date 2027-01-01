@@ -186,9 +186,9 @@ fn run(asked: &SetupArgs) -> Result<(), Failure> {
     progress::log(&started.join("\n"));
     let back = come_back(&folder, &home, &tools.kitchen);
     say(&format!("  Opening {name}…"));
-    // Until the person leaves it.
+    // Until the person leaves it: the lead, where unnamed kitchen may show a cook.
     let mut attach = background::kitchen(&tools.kitchen);
-    attach.arg("attach").current_dir(&folder);
+    attach.args(["attach", "sous"]).current_dir(&folder);
     // A program reading setup's stderr gets only its error line.
     if !std::io::stderr().is_terminal() {
         attach.stderr(progress::to_log());
@@ -288,7 +288,7 @@ fn handoff(
 /// and which after the `cd` a name could find in the agent's folder.
 fn come_back(folder: &Path, home: &Path, kitchen: &Path) -> String {
     let folder = tilde(folder, home);
-    format!("cd {folder} && {} attach", tilde(kitchen, home))
+    format!("cd {folder} && {} attach sous", tilde(kitchen, home))
 }
 
 /// `path` as a shell word, from `~` when what follows needs no quoting.

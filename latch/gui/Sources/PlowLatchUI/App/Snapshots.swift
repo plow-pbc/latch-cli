@@ -359,6 +359,31 @@ nonisolated enum Fixtures {
         Team(id: "f2e397f72646d1cd", name: "kitchen-agents-agents-grok-bot", cwd: "/Users/morgan/Plow/agents/grok-bot", running: true,
              attachCommand: "kitchen attach --kitchen-id='f2e397f72646d1cd'", agentUID: "e1f0d2c3b4a5968778695a4b3c2d1e0f"),
     ]
+    /// A kitchen whose `attach` shows a made-up session, a script in `folder`.
+    static func attachable(in folder: URL) throws -> Kitchen {
+        let program = folder.appending(path: "kitchen")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"""
+            #!/bin/sh
+            printf '\033[1;35m✻\033[0m \033[1mWelcome to Claude Code\033[0m\r\n\r\n\033[90m>\033[0m Add a dark mode toggle to the settings page\r\n\r\n'
+            printf '\033[32m●\033[0m \033[1mUpdate\033[0m(src/settings.tsx)\r\n  \033[32m+ <Toggle label="Dark mode" />\033[0m\r\n\r\n'
+            printf '\033[32m●\033[0m Settings has a dark mode toggle, off by default. See \033[34mhttps://example.com/settings\033[0m\r\n\r\n\033[90m>\033[0m '; exec cat
+            """#.utf8).write(to: program)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        let claude = try signIn(in: folder, fails: false)
+        return Kitchen(run: { _ in Data(#"{"kitchens":[]}"#.utf8) }, program: { $0 == "claude" ? claude : program }, latch: (program, folder))
+    }
+    /// A setup at Claude's sign-in, made up; with `fails`, one that didn't work.
+    static func signIn(in folder: URL, fails: Bool) throws -> URL {
+        let script = folder.appending(path: "setup-\(fails)")
+        try Data(#"""
+            #!/bin/sh
+            printf '\r\n  \033[1mClaude\033[0m\r\n  Your browser is opening. Sign in to Claude there, then come back.\r\nIf the browser didn'\''t open, visit:\r\nhttps://claude.ai/oauth/authorize?code=true&client_id=example&state=example\r\nPaste code here if prompted > '
+            \#(fails ? #"printf '\r\n\r\n  \033[31m✗\033[0m Claude sign-in did not finish.\r\n'"# : "exec cat")
+            """#.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        return script
+    }
     /// As a New Team leaves it when Claude Code or tmux is missing.
     static let leadless = Team(id: "432d73888dd4a651", name: "samson", cwd: "/Users/morgan/Plow/agents/samson", running: true, lead: .neverStarted)
     /// The same team with a lead that isn't ready yet.
@@ -842,12 +867,16 @@ package enum SnapshotRunner {
         // Agents: three agents, sidecar offline, a cloud one picked and your
         // own; a removal that failed; none yet; and the ⋯ menu, drawn from
         // its items (an open menu isn't part of any window to draw).
+        let scripts = URL(filePath: #filePath).appending(path: "../../../../../../.dev/tests/snapshots-\(UUID().uuidString)").standardized
+        defer { try? FileManager.default.removeItem(at: scripts) }
+        let attachable = try Fixtures.attachable(in: scripts)
         for dark in [false, true] {
             let sidecarOffline = Fixtures.studioHosts.replacingOccurrences(
                 of: #""self":false,"online":true,"last_seen_at":"2026-10-22T22:06:33.384336Z""#,
                 with: #""self":false,"online":false,"last_seen_at":null"#)
             func app(_ agents: String) async throws -> AppModel {
-                let app = AppModel(client: FakeLatchClient(), still: true)
+                let app = AppModel(client: FakeLatchClient(), kitchen: attachable, still: true)
+                app.stage(teams: [])
                 app.stage(status: try Fixtures.decode(Fixtures.serving))
                 app.stage(account: try Fixtures.decode(sidecarOffline))
                 app.stage(agents: try Fixtures.decode(agents), standings: [
@@ -911,32 +940,70 @@ package enum SnapshotRunner {
                 stage(app)
                 try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: output.appending(path: "\(name)-\(mode).png"))
             }
-            // New Team with a line picked, or none free; a line for a running team.
+            // New Team with a line picked, or none free, or signing in to Claude;
+            // what to expect; a line for a running team.
             let maple = AgentLine(uid: "ln_1", number: "+16505550190", name: "Maple", available: true)
             let cedar = AgentLine(uid: "ln_2", number: "+16505550191", name: "Cedar", available: true)
             let sheets: [(String, TeamSheet, [AgentLine])] = [
-                ("15-teams-new", TeamSheet(home: "/Users/morgan"), [maple, cedar]),
-                ("15-teams-new-no-free-line", TeamSheet(home: "/Users/morgan"), []),
+                ("15-teams-new", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-no-free-line", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-signed-out", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-signing-in", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-sign-in-code", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-sign-in-failed", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-signed-in", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-almost-set", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-almost-set-no-line", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-almost-set-needs-you", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-lines-unread", TeamSheet(home: NSHomeDirectory()), []),
+                ("15-teams-new-updating", TeamSheet(home: NSHomeDirectory()), [maple, cedar]),
+                ("15-teams-new-line-gone", TeamSheet(home: NSHomeDirectory()), [cedar]),
                 ("15-teams-give-line-running", TeamSheet(team: Fixtures.teams[1]), [maple, cedar]),
             ]
             for (name, sheet, lines) in sheets where wanted(output.appending(path: "\(name)-\(mode).png")) {
-                let app = try await app(Fixtures.trio)
-                app.stage(teams: [])
-                sheet.name = sheet.team == nil ? "research" : ""
-                sheet.wantsLine = true
+                let app = try await app(Fixtures.trio), signs = name.contains("sign")
+                app.stage(teams: [], missing: signs ? .claudeSignIn : nil)
+                sheet.name = sheet.team == nil ? "samson" : ""
                 (sheet.lines, sheet.line) = (lines, lines.first?.uid)
-                try await render(TeamSheetView(flow: sheet).environment(app), size: CGSize(width: 480, height: 360), dark: dark,
-                                 file: output.appending(path: "\(name)-\(mode).png"))
+                if name.contains("sign-in") || name.contains("signing-in") || name.hasSuffix("signed-in") {
+                    sheet.signInToClaude(app: app)
+                }
+                sheet.signInEnded = name.hasSuffix("failed")
+                sheet.showsSignIn = name.hasSuffix("code")
+                if name.hasSuffix("signed-in") { app.stage(teams: []) }
+                if name.contains("almost") { sheet.setup = TeamSetup(folder: sheet.folder, team: nil, line: lines.first) { scripts } }
+                sheet.setup?.revealed = name.hasSuffix("needs-you")
+                if name.hasSuffix("unread") { (sheet.lines, sheet.error) = (nil, .unreachable("Couldn't reach Plow.")) }
+                if name.hasSuffix("updating") { sheet.error = .unreachable("Plow is updating. Try again when it's done.") }
+                if name.hasSuffix("line-gone") { sheet.line = maple.uid }
+                // Shown as a window in use, its terminal included.
+                try await renderWindow(size: nil, dark: dark, file: output.appending(path: "\(name)-\(mode).png")) { window -> AnyObject? in
+                    let content = NSHostingController(rootView: TeamSheetView(flow: sheet).environment(app))
+                    content.safeAreaRegions = []
+                    window.contentViewController = content
+                    window.titlebarAppearsTransparent = true
+                    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(button)?.isHidden = true }
+                    return nil
+                }
+                sheet.cancelSignIn()
             }
-            // New Team while Terminal sets the team up, or couldn't open.
-            let unopened = LatchError.unreachable("Couldn't open Terminal for samson.", detail: "The disk is full.")
-            for (name, error) in [("15-teams-new-setting-up", nil), ("15-teams-new-terminal-failed", unopened)]
-            where wanted(output.appending(path: "\(name)-\(mode).png")) {
-                let sheet = TeamSheet(home: NSHomeDirectory())
-                sheet.settingUp = ("\(sheet.parent)/samson", nil)
-                sheet.error = error
-                try await render(TeamSheetView(flow: sheet).environment(app(Fixtures.trio)), size: CGSize(width: 480, height: 280), dark: dark,
-                                 file: output.appending(path: "\(name)-\(mode).png"))
+            // A new team's setup: starting, its terminal once it may be asking
+            // something, and over too soon; a stopped team's start with Claude
+            // signed out; quitting.
+            for name in ["setting-up", "setup-asks", "setup-ended", "signing-in", "quit"] {
+                let file = output.appending(path: "15-teams-\(name)-\(mode).png"), starts = name == "signing-in"
+                guard wanted(file) else { continue }
+                let app = try await app(Fixtures.trio), folder = starts ? scripts.path : "/Users/morgan/Plow/agents/samson"
+                let team = starts ? Team(id: "432d73888dd4a651", name: "samson", cwd: folder, running: false) : nil
+                app.stage(teams: Fixtures.teams + [team].compactMap { $0 })
+                let setup = try app.setUp(folder, starting: team) { try Fixtures.signIn(in: scripts, fails: name == "setup-ended") }
+                defer { app.endSetups() }
+                setup.revealed = name == "setup-asks"
+                if name == "quit", let question = app.quitQuestion() {
+                    try await renderAlert(question, dark: dark, file: file)
+                } else {
+                    try await renderWindow(app, size: CGSize(width: 1120, height: 700), dark: dark, file: file)
+                }
             }
             let menu = output.appending(path: "15-agents-menu-\(mode).png")
             if wanted(menu) {
@@ -1326,19 +1393,22 @@ package enum SnapshotRunner {
     }
 
     /// `build` fills the window, returning what must stay alive while it's drawn.
-    private static func renderWindow(size: CGSize, dark: Bool, file: URL, build: (NSWindow) -> AnyObject?) async throws {
+    /// With no `size`, as large as its content.
+    private static func renderWindow(size: CGSize?, dark: Bool, file: URL, build: (NSWindow) -> AnyObject?) async throws {
         guard wanted(file) else { return }
-        let window = StillWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size),
+        let window = StillWindow(contentRect: CGRect(origin: CGPoint(x: -4000, y: -4000), size: size ?? .zero),
                                styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                                backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         let owner = build(window)
-        window.setFrame(CGRect(origin: CGPoint(x: -4000, y: -4000), size: size), display: true)
+        window.setFrame(CGRect(origin: CGPoint(x: -4000, y: -4000), size: size ?? window.frame.size), display: true)
         // Drawn as the window in use. Key in this app only: the app never
         // comes to the front, and the window is on no display.
         window.makeKeyAndOrderFront(nil)
         // Past the scroll bars' flash as a window first shows.
-        try await Task.sleep(for: .milliseconds(2000))
+        try await Task.sleep(for: .milliseconds(1800))
+        window.inSight = true
+        try await Task.sleep(for: .milliseconds(200))
         try Render.window(window, to: file)
         window.orderOut(nil)
         withExtendedLifetime(owner) {}
@@ -1425,6 +1495,11 @@ class Offscreen: NSWindow {
 /// A still's window: off every display like any `Offscreen`, but drawn,
 /// for the window server's picture of it, as the window in use.
 final class StillWindow: Offscreen {
+    /// A terminal draws only once its window comes into sight, which this
+    /// one, on no display, otherwise never does.
+    var inSight = false { didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) } }
+    override var occlusionState: NSWindow.OcclusionState { inSight ? .visible : [] }
+
     override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
         super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
         alphaValue = 1

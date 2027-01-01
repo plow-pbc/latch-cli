@@ -167,6 +167,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             await app.noticeDenials()
         })
         tasks.append(Task { [app] in await app.followVault() })
+        tasks.append(Task { [app] in await app.watchTeams() })
         // A newer Latch, looked for now and while the window stays open.
         tasks.append(Task { [app] in
             await app.noticeUnseenUpdate()
@@ -214,6 +215,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
         if let window { sheets.end(over: window) }
         app.sheet = nil
         app.endGoogleSignIn()
+    }
+
+    /// Quits instead while that would ask first, which can keep the window.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard app.quitQuestion() != nil else { return true }
+        app.quit()
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {

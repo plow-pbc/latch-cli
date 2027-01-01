@@ -129,15 +129,21 @@ struct TeamsTests {
         }
     }
 
-    // While a team starts or waits, Agent Teams reads it again by itself,
-    // and stops once it's running.
-    @Test func aStartIsWatchedUntilItsRunning() async throws {
+    // The teams are read again and again while Agent Teams shows, and not
+    // while another page does.
+    @Test func teamsAreWatched() async throws {
         let runner = try Runner(), states = Mutex(["idle", "blocked", "starting"])
         runner.status = { #"{"agents":[{"name":"sous","state":"\#(states.withLock { $0.popLast() ?? "exited" })"}]}"# }
         let app = await app(runner.kitchen)
-        #expect(app.teamsStarting)
-        await app.watchStarts(every: .milliseconds(1))
-        #expect(app.teams?.last?.state == "Running" && states.withLock { $0.isEmpty })
+        app.place = .account(.activity)
+        let watch = Task { await app.watchTeams(every: .milliseconds(1)) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(states.withLock { $0.count } == 2)
+        app.place = .account(.agents)
+        await waitUntil { app.teams?.last?.lead == .exited }
+        watch.cancel()
+        await watch.value
+        #expect(states.withLock { $0.isEmpty })
     }
 
     // Whatever a team's state, its agent's number is drawn whole: just as
@@ -211,7 +217,7 @@ struct TeamsTests {
         let script = try #require(opened.first)
         #expect(script.path.contains("/.dev/tests/teams "))
         let ran = try await LatchProcess(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"]).output()
-        #expect(String(decoding: ran, as: UTF8.self) == "kitchen attach --kitchen-id=k2\n")
+        #expect(String(decoding: ran, as: UTF8.self) == "kitchen attach sous --kitchen-id=k2\n")
         #expect(!FileManager.default.fileExists(atPath: script.path))
     }
 

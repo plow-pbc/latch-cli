@@ -94,7 +94,7 @@ fn setup_help_says_what_enter_does() {
     let out = plow(&["setup", "--help"]);
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8_lossy(&out.stdout);
-    for said in ["press Enter", "kitchen attach"] {
+    for said in ["press Enter", "kitchen attach sous"] {
         assert!(text.contains(said), "{said:?} not in: {text}");
     }
 }
