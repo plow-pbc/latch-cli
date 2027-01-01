@@ -16,14 +16,21 @@ use crate::wire::{self, Response};
 use crate::worker::{Running, WorkerSetup};
 
 /// Check the command before judgment. Listing choices needs no Google token.
-pub(crate) async fn check(plow: &Plow, args: &mut Value, agent: bool) -> Result<(), Failure> {
+pub(crate) async fn check(plow: &Plow, args: &mut Value, require: bool) -> Result<(), Failure> {
     let request: Request =
         serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
     let lifted = policy::lift(&request.gog_args, &request.account)?;
-    if policy::command_plan(&lifted.args)?.is_none_or(|plan| plan.help) {
-        return Ok(());
+    if require && lifted.conflicting {
+        let message = "conflicting --account flags";
+        return Err(Failure::new(code::usage, message.into()));
     }
-    if !agent || lifted.accounts.iter().any(|name| !name.trim().is_empty()) {
+    if lifted.conflicting {
+        args["account"] = json!(lifted.accounts);
+        args["gog_args"] = json!(lifted.args);
+    }
+    let plan = policy::command_plan(&lifted.args)?;
+    let named = lifted.accounts.iter().any(|name| !name.trim().is_empty());
+    if !require || plan.is_none_or(|p| p.help) || named {
         return Ok(());
     }
     let accounts = plow.connectors().await?.google_accounts();

@@ -33,7 +33,7 @@ connected); with some working it turns Google on and names the rest in
 `needs_sign_in`, as `setup --status` does. An agent's call on such an
 account gets the same code. With no connected account, an agent gets
 `google_not_connected`. If all need sign-in, `accounts` returns `google_needs_sign_in`.
-An unnamed agent command with several accounts returns `account_required` first.
+With `require_google_account` on, an unnamed agent command with several accounts returns `account_required` first.
 Since an agent is refused `plugins enable`, their
 `next` says to ask the owner to run `latch plugins enable google` on the
 host.
@@ -64,13 +64,15 @@ own stricter command list, files, token handling and sandbox;
 latch differs.
 
 `--account` (a comma list allowed) and `--confirm-conflict` may come before
-`--` or anywhere among gog's arguments. An agent can omit the flag with one connected
-account. With several, including any needing a new sign-in, choose one or more
-except for help and `accounts`. Lookup errors pass through unchanged.
-Conflicting account flags are refused.
-Gmail search and calendar
-calendars/events/freebusy/conflicts merge the requested accounts, or all
-connected accounts for an owner who omitted the flag, running at most four at once; an account the owner
+`--` or anywhere among gog's arguments. Name the intended account on every command.
+The owner can run `latch settings set --require-google-account on` on the host.
+It prints the saved settings and takes effect without a restart. Use `off` to
+restore the default. With this on, agents must choose among multiple connected
+accounts, including any needing a new sign-in. Conflicting flags are refused.
+A single account remains implicit. Help and `accounts` need no selection.
+Gmail search and calendar calendars/events/freebusy/conflicts merge the
+requested accounts, or all connected accounts by default, running at most
+four at once. An account the owner
 connected without that kind of read (Plow's token answer gives each
 account's `capabilities`) is skipped with reason `no_access` instead of run.
 Free/busy without `--select` reports only the calendars asked for: Google

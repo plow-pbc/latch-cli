@@ -102,7 +102,8 @@ then read each account's `status` too.
   credentials out of argv.
 - `latch google --host H --account EMAIL -- COMMAND…` runs an allowed Google command
   (`latch google --help` lists them). Choose from `latch google --host H -- accounts`.
-  Omit `--account` only with one connected account. Accounts needing sign-in still count.
+  Name the account on every command. Hosts with `require_google_account` on
+  require a choice among multiple accounts, including any needing sign-in.
 - `latch browser --host H open URL` for public pages. For an account add
   `--needs sign-in --intent CHAT/MESSAGE` and include every need (§ Signing in).
   Keep the session and use its refs (`latch browser --host H --session ID observe`).

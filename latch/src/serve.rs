@@ -1591,7 +1591,10 @@ async fn check<'a>(
         }
     }
     let google_failure = if op == "google" && !upgraded && not_enabled.is_none() && gate.is_ok() {
-        crate::google::host::check(host.plow, &mut request.args, identity.kind == "agent")
+        let settings = crate::settings::load(&host.workers.state_dir)
+            .inspect_err(|_| log("cannot read host settings, require-google-account off"));
+        let require = identity.kind == "agent" && settings.is_ok_and(|s| s.require_google_account);
+        crate::google::host::check(host.plow, &mut request.args, require)
             .await
             .err()
     } else {

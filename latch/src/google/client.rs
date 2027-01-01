@@ -20,8 +20,7 @@ pub async fn run(state: &StateDir, args: GoogleArgs) -> Result<Value, Failure> {
     if args.local_help() {
         return Ok(json!({
             "allowed": policy::allowed_commands(),
-            "usage": "latch google [--host HOST] [--account EMAIL] -- <command> [args]. \
-                      Agents must choose when several accounts are connected, except for help and `accounts`. \
+            "usage": "latch google [--host HOST] [--account EMAIL] -- <command> [args]; \
                       `-- <command> --help` shows gog's own help for one",
             "guide": "latch google --help prints the agent guide",
         }));
@@ -56,10 +55,19 @@ pub struct Prepared {
 pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
     // latch's own flags may be written among gog's; the host lifts them out
     // again, but the files gog reads are found in what is left.
-    let mut lifted = policy::lift(&args.gog_args, &[])?;
-    for value in &args.account {
-        policy::select_accounts(&mut lifted.accounts, value)?;
+    let mut words = args.gog_args.clone();
+    let mut outer: Vec<_> = args
+        .account
+        .iter()
+        .flat_map(|v| v.split(',').map(str::to_owned))
+        .collect();
+    // Older hosts use the last inner flag. Keep that effective selection
+    // while letting the host compare it with the first outer flag.
+    if args.account.windows(2).any(|pair| pair[0] != pair[1]) {
+        words.insert(0, format!("--account={}", args.account.join(",")));
+        outer.truncate(args.account[0].split(',').count());
     }
+    let lifted = policy::lift(&words, &outer)?;
     let plan = policy::command_plan(&lifted.args).ok().flatten();
     let mut files = Vec::new();
     let mut inputs = Vec::new();
@@ -87,9 +95,14 @@ pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
             files.push(file);
         }
     }
+    let (gog_args, account) = if lifted.conflicting {
+        (words, outer)
+    } else {
+        (lifted.args, lifted.accounts)
+    };
     let request = Request {
-        gog_args: lifted.args,
-        account: lifted.accounts,
+        gog_args,
+        account,
         confirm_conflict: args.confirm_conflict || lifted.confirm_conflict,
         inputs,
     };

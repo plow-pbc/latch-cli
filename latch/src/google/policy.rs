@@ -336,30 +336,9 @@ pub struct Lifted {
     pub args: Vec<String>,
     /// The accounts named on either side of `--`.
     pub accounts: Vec<String>,
+    pub conflicting: bool,
     /// `--confirm-conflict` was among the arguments.
     pub confirm_conflict: bool,
-}
-
-pub fn select_accounts(selected: &mut Vec<String>, value: &str) -> Result<(), Failure> {
-    let accounts: Vec<String> = value
-        .split(',')
-        .filter(|account| !account.is_empty())
-        .map(str::to_owned)
-        .collect();
-    if accounts.is_empty() {
-        return Err(Failure::new(
-            code::usage,
-            "--account needs a value: the account's email address".into(),
-        ));
-    }
-    if !selected.is_empty() && *selected != accounts {
-        return Err(Failure::new(
-            code::usage,
-            "conflicting --account values".into(),
-        ));
-    }
-    *selected = accounts;
-    Ok(())
 }
 
 /// Takes `--account EMAIL[,EMAIL…]` and `--confirm-conflict` out of gog's
@@ -371,6 +350,7 @@ pub fn lift(args: &[String], accounts: &[String]) -> Result<Lifted, Failure> {
     let mut lifted = Lifted {
         args: Vec::new(),
         accounts: accounts.to_vec(),
+        conflicting: false,
         confirm_conflict: false,
     };
     let mut i = 0;
@@ -389,7 +369,19 @@ pub fn lift(args: &[String], accounts: &[String]) -> Result<Lifted, Failure> {
                 .or_else(|| arg.strip_prefix("-a"))
         };
         if let Some(value) = value {
-            select_accounts(&mut lifted.accounts, value)?;
+            let accounts: Vec<String> = value
+                .split(',')
+                .filter(|account| !account.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if accounts.is_empty() {
+                return Err(Failure::new(
+                    code::usage,
+                    "--account needs a value: the account's email address".into(),
+                ));
+            }
+            lifted.conflicting |= !lifted.accounts.is_empty() && lifted.accounts != accounts;
+            lifted.accounts = accounts;
         } else if arg == "--confirm-conflict" {
             lifted.confirm_conflict = true;
         } else {
@@ -811,39 +803,25 @@ mod tests {
     }
     #[test]
     fn latchs_own_flags_are_lifted_from_anywhere_in_gogs_arguments() {
-        let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        let words = args(&[
-            "calendar",
-            "create",
-            "primary",
-            "--account",
-            "a@x",
-            "--confirm-conflict",
-        ]);
-        let lifted = lift(&words, &[]).unwrap();
-        assert_eq!(lifted.args, args(&["calendar", "create", "primary"]));
+        let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let argv = words("calendar create primary --account a@x --confirm-conflict");
+        let lifted = lift(&argv, &[]).unwrap();
+        assert_eq!(lifted.args, words("calendar create primary"));
         assert_eq!(lifted.accounts, ["a@x"]);
         assert!(lifted.confirm_conflict);
-        let list = args(&["b@x", "c@x"]);
-        let search = args(&["gmail", "search", "q", "--account=b@x,c@x"]);
+        let list = words("b@x c@x");
+        let search = words("gmail search q --account=b@x,c@x");
         assert_eq!(lift(&search, &list).unwrap().accounts, list);
-        assert!(lift(&search, &lifted.accounts).is_err());
-        assert!(lift(&args(&["-a", "a@x", "--account=b@x"]), &[]).is_err());
-        let positional = args(&["gmail", "search", "--", "--account", "x"]);
+        assert!(lift(&search, &lifted.accounts).unwrap().conflicting);
+        let repeated = words("-a a@x --account=b@x");
+        assert!(lift(&repeated, &[]).unwrap().conflicting);
+        let positional = words("gmail search -- --account x");
         let lifted = lift(&positional, &[]).unwrap();
         assert_eq!(lifted.args, positional);
         assert!(lifted.accounts.is_empty());
-        for empty in [
-            &["--account"][..],
-            &["--account="],
-            &["-a"],
-            &["-a="],
-            &["--account", ","],
-        ] {
-            assert_eq!(
-                lift(&args(empty), &[]).err().expect("refused").code,
-                "usage"
-            );
+        for empty in ["--account", "--account=", "-a", "-a=", "--account ,"] {
+            let error = lift(&words(empty), &[]).err().expect("refused");
+            assert_eq!(error.code, "usage");
         }
     }
     #[test]

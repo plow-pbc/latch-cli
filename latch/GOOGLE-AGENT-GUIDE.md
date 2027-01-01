@@ -32,15 +32,16 @@ Google call: `{"accounts": [...]}`.
 
 ## Choose the account
 
-With one connected account, agents can omit `--account`. With several, agents must choose.
-Accounts needing a new sign-in still count. If lookup fails, latch returns that
-error. With no connected account, ask the owner to connect one.
-Help and `accounts` need none. If you give the flag more than once, the lists
-must agree. Choose the account the owner intended. Ask if it is unclear.
+Name the intended account with `--account` on every command. Ask if it is unclear.
+On hosts with `require_google_account` on, agents must choose when several accounts
+are connected, including accounts needing a new sign-in. Repeated flags must agree
+on those hosts. One account stays implicit. Help and `accounts` need no selection.
+The setting defaults to off. Without a selection the reads below can then span
+all connected accounts. If lookup fails, latch returns that error.
 
 **Reads across several named accounts.** `gmail search`, `calendar calendars`,
 `calendar events`, `calendar freebusy` and `calendar conflicts` run once per
-named account (at most four at a time) and come back as ONE merged
+selected account (at most four at a time) and come back as ONE merged
 answer:
 
     {"items": [...], "accounts": [{"account", "status", "reason"?}], "truncated"?, "audit_id", "host"}

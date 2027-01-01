@@ -406,7 +406,7 @@ async fn a_refused_operation_runs_nothing_and_returns_nothing() {
     assert!(!t.area.join("new.txt").exists());
 
     let google = json!({"gog_args": ["gmail", "send", "--to", "a@example.com", "--body", "hi"],
-                        "account": ["me@example.com"], "confirm_conflict": false, "inputs": []});
+                        "account": [], "confirm_conflict": false, "inputs": []});
     let (answer, rest) = t.cite(&agent, "google", google).await;
     assert_eq!(refusal(&answer).1, "gatekeeper_denied");
     assert!(rest.is_empty());
@@ -616,7 +616,7 @@ async fn unusual_and_missing_caches_do_not_fail_exec_or_grant_aliases() {
 async fn a_repeated_google_change_is_judged_again_and_a_read_never() {
     let t = start(judged_by(always_connected)).await;
     let agent = t.caller("agent").await;
-    let google = |gog_args: &[&str]| json!({"gog_args": gog_args, "account": ["me@example.com"], "confirm_conflict": false, "inputs": []});
+    let google = |gog_args: &[&str]| json!({"gog_args": gog_args, "account": [], "confirm_conflict": false, "inputs": []});
     let send = google(&[
         "gmail",
         "send",

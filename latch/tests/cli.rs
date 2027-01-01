@@ -5947,6 +5947,10 @@ fn display_awake_defaults_to_safari_and_preserves_system_sleep_settings() {
         assert!(out.status.success(), "{out:?}");
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["settings"].clone()
     };
+    let key = "require_google_account";
+    assert_eq!(set("--require-google-account", "on")[key], true);
+    assert_eq!(set("--keep-awake", "on")[key], true);
+    assert_eq!(set("--require-google-account", "off")[key], false);
     assert_eq!(set("--keep-awake", "on")["display_awake"], "safari");
     assert_eq!(set("--display-awake", "always")["keep_awake"], true);
     assert_eq!(set("--keep-awake", "off")["display_awake"], "always");
@@ -5968,7 +5972,7 @@ fn keep_awake_is_saved_without_a_host_and_a_serving_host_follows_it_without_a_re
         let on = on == "on";
         assert_eq!(
             saved,
-            json!({"settings": {"keep_awake": on, "display_awake":"safari"}, "next": "latch status --local"})
+            json!({"settings": {"keep_awake": on, "display_awake":"safari", "require_google_account":false}, "next": "latch status --local"})
         );
     };
     let keep_awake = |state: &Path| {

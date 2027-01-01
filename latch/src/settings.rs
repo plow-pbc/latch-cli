@@ -8,6 +8,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::cli::{OnOff, SettingsCommand};
 use crate::failure::{Failure, code};
 use crate::state::{StateDir, write_private};
 
@@ -18,6 +19,8 @@ pub struct Settings {
     /// The host keeps this machine from idle sleep while it serves.
     #[serde(default)]
     pub keep_awake: bool,
+    #[serde(default)]
+    pub require_google_account: bool,
     #[serde(default)]
     pub display_awake: DisplayAwake,
 }
@@ -50,23 +53,24 @@ pub fn load(dir: &Path) -> Result<Settings, Failure> {
 
 /// `settings set`: saves the choice, before login too. That it is saved
 /// is all this says; whether the host holds it is `status --local`'s.
-pub fn set(
-    state: &StateDir,
-    keep_awake: Option<bool>,
-    display_awake: Option<DisplayAwake>,
-) -> Result<Value, Failure> {
+pub fn set(state: &StateDir, command: SettingsCommand) -> Result<Value, Failure> {
+    let SettingsCommand::Set {
+        keep_awake,
+        display_awake,
+        require_google_account,
+    } = command;
     state.create()?;
     // A concurrent save from Host Settings must preserve the other choice.
     let lock_path = state.path.join("settings.lock");
     let _lock = crate::state::lock_private(&lock_path)
         .map_err(|err| Failure::new(code::state_io, format!("{}: {err}", lock_path.display())))?;
     let mut settings = load(&state.path)?;
-    if let Some(on) = keep_awake {
-        settings.keep_awake = on;
-    }
-    if let Some(mode) = display_awake {
-        settings.display_awake = mode;
-    }
+    let on = |value| value == OnOff::On;
+    settings.keep_awake = keep_awake.map(on).unwrap_or(settings.keep_awake);
+    settings.display_awake = display_awake.unwrap_or(settings.display_awake);
+    settings.require_google_account = require_google_account
+        .map(on)
+        .unwrap_or(settings.require_google_account);
     let path = state.path.join(FILE);
     let text = serde_json::to_string_pretty(&settings).expect("settings serialize") + "\n";
     write_private(&path, text.as_bytes())

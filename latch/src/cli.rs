@@ -1035,13 +1035,16 @@ pub enum SettingsCommand {
     Set {
         /// Keep this machine from idle sleep while its host serves, on AC
         /// power only (macOS). Display sleep is controlled separately
-        #[arg(long, value_name = "on|off", required_unless_present = "display_awake")]
+        #[arg(long, value_name = "on|off", required_unless_present_any = ["display_awake", "require_google_account"])]
         keep_awake: Option<OnOff>,
         /// Keep the Mac display awake during Safari sessions (safari, default)
         /// or whenever the host serves (always), even on battery. Prevents idle
         /// display sleep and the lock it triggers. Cannot unlock a locked Mac
         #[arg(long)]
         display_awake: Option<crate::settings::DisplayAwake>,
+        /// Require agents to choose among multiple connected Google accounts (default off)
+        #[arg(long, value_name = "on|off")]
+        require_google_account: Option<OnOff>,
     },
 }
 
@@ -1718,7 +1721,7 @@ pub struct GoogleArgs {
     #[command(flatten)]
     pub host: HostArg,
 
-    /// Google accounts, comma-separated (also after `--`). Agents must choose when several are connected
+    /// Google accounts, comma-separated (also after `--`). Name the intended account
     #[arg(long, value_name = "EMAIL")]
     pub account: Vec<String>,
 
@@ -2032,46 +2035,25 @@ mod tests {
     #[tokio::test]
     async fn google_requires_the_separator_and_leaves_gog_flags_alone() {
         assert!(Cli::try_parse_from(["latch", "google", "gmail", "labels", "list"]).is_err());
-        let args = Cli::try_parse_from([
-            "latch",
-            "google",
-            "--account",
-            "one@example.com",
-            "--",
-            "gmail",
-            "labels",
-            "list",
-            "--account",
-            "two@example.com",
-        ])
-        .unwrap();
-        let Some(Command::Google(args)) = args.command else {
-            panic!("google");
-        };
-        assert_eq!(args.account, ["one@example.com"]);
-        assert_eq!(
-            args.gog_args,
-            ["gmail", "labels", "list", "--account", "two@example.com"]
-        );
-        assert!(crate::google::client::prepare(&args).await.is_err());
-        for (accounts, accepted) in [("one,two", true), ("two", false)] {
-            let mut argv = vec![
-                "latch",
-                "google",
-                "--account",
-                "one,two",
-                "--account",
-                accounts,
-            ];
-            argv.extend(["--", "gmail", "search", "invoice"]);
-            let cli = Cli::try_parse_from(argv).unwrap();
+        let parse = |line: &str| {
+            let cli = Cli::try_parse_from(line.split_whitespace()).unwrap();
             let Some(Command::Google(args)) = cli.command else {
                 panic!("google")
             };
-            assert_eq!(
-                crate::google::client::prepare(&args).await.is_ok(),
-                accepted
-            );
+            args
+        };
+        let args = parse("latch google --account a@x -- gmail labels list --account b@x");
+        assert_eq!(args.account, ["a@x"]);
+        assert_eq!(
+            args.gog_args,
+            ["gmail", "labels", "list", "--account", "b@x"]
+        );
+        let repeated = parse("latch google --account a@x --account b@x -- gmail search q");
+        for (args, expected) in [(args, "b@x"), (repeated, "a@x,b@x")] {
+            let req = crate::google::client::prepare(&args).await.unwrap().request;
+            let lifted = crate::google::policy::lift(&req.gog_args, &req.account).unwrap();
+            assert!(lifted.conflicting);
+            assert_eq!(lifted.accounts.join(","), expected);
         }
     }
 
