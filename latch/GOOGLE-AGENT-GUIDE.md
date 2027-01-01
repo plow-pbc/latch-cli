@@ -32,7 +32,7 @@ Google call: `{"accounts": [...]}`.
 
 ## Choose the account
 
-Agents must name an account with `--account` even when only one is connected.
+With one connected account, agents can omit `--account`. With several, agents must choose.
 Help and `accounts` need none. If you give the flag more than once, the lists
 must agree. Choose the account the owner intended. Ask if it is unclear.
 
@@ -104,7 +104,7 @@ account: an item with `errors` (`notShared`, `notFound`) and no `busy` is
 unknown, not free.
 
 **Everything else runs on ONE account**, reads included: `{"account",
-"result", "files", "audit_id", "host"}`, where `result` is gog's JSON. Without `--account` an agent gets exit 2
+"result", "files", "audit_id", "host"}`, where `result` is gog's JSON. With several accounts, omitting `--account` gives an agent exit 2
 (`account_required`) listing the connected accounts. An account that is not
 connected exits 2 (`unknown_account`), listing them too.
 

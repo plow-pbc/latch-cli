@@ -340,6 +340,28 @@ pub struct Lifted {
     pub confirm_conflict: bool,
 }
 
+pub fn select_accounts(selected: &mut Vec<String>, value: &str) -> Result<(), Failure> {
+    let accounts: Vec<String> = value
+        .split(',')
+        .filter(|account| !account.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if accounts.is_empty() {
+        return Err(Failure::new(
+            code::usage,
+            "--account needs a value: the account's email address".into(),
+        ));
+    }
+    if !selected.is_empty() && *selected != accounts {
+        return Err(Failure::new(
+            code::usage,
+            "conflicting --account values".into(),
+        ));
+    }
+    *selected = accounts;
+    Ok(())
+}
+
 /// Takes `--account EMAIL[,EMAIL…]` and `--confirm-conflict` out of gog's
 /// arguments, so an agent may write them before `--` or anywhere after it.
 /// The account flag is spelled as gog spells its own: `--account v`,
@@ -367,24 +389,7 @@ pub fn lift(args: &[String], accounts: &[String]) -> Result<Lifted, Failure> {
                 .or_else(|| arg.strip_prefix("-a"))
         };
         if let Some(value) = value {
-            let accounts: Vec<String> = value
-                .split(',')
-                .filter(|account| !account.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if accounts.is_empty() {
-                return Err(Failure::new(
-                    code::usage,
-                    "--account needs a value: the account's email address".into(),
-                ));
-            }
-            if !lifted.accounts.is_empty() && lifted.accounts != accounts {
-                return Err(Failure::new(
-                    code::usage,
-                    "conflicting --account values".into(),
-                ));
-            }
-            lifted.accounts = accounts;
+            select_accounts(&mut lifted.accounts, value)?;
         } else if arg == "--confirm-conflict" {
             lifted.confirm_conflict = true;
         } else {
@@ -420,6 +425,14 @@ pub fn command_prefix(args: &[String]) -> String {
     } else {
         path.join(".")
     }
+}
+
+/// Account discovery runs on the host without a gog command.
+pub fn command_plan(args: &[String]) -> Result<Option<Plan>, Failure> {
+    if args == ["accounts"] {
+        return Ok(None);
+    }
+    parse(args).map(Some)
 }
 
 /// Reads gog arguments against the grammar. Returns what gog will run, or

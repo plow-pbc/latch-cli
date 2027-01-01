@@ -16,11 +16,11 @@ use crate::wire::{self, Response};
 use crate::worker::{Running, WorkerSetup};
 
 /// Check the command before judgment. Listing choices needs no Google token.
-pub(crate) async fn check(plow: &Plow, args: &Value, agent: bool) -> Result<(), Failure> {
+pub(crate) async fn check(plow: &Plow, args: &mut Value, agent: bool) -> Result<(), Failure> {
     let request: Request =
         serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
     let lifted = policy::lift(&request.gog_args, &request.account)?;
-    if lifted.args == ["accounts"] || policy::parse(&lifted.args)?.help {
+    if policy::command_plan(&lifted.args)?.is_none_or(|plan| plan.help) {
         return Ok(());
     }
     if !agent || lifted.accounts.iter().any(|name| !name.trim().is_empty()) {
@@ -31,12 +31,12 @@ pub(crate) async fn check(plow: &Plow, args: &Value, agent: bool) -> Result<(), 
         "choose a Google account with --account EMAIL".into(),
     );
     if let Ok(connections) = plow.connectors().await {
-        let accounts: Vec<_> = connections
-            .gmail
-            .accounts
-            .into_iter()
-            .map(|a| a.account)
-            .collect();
+        let accounts = connections.google_accounts();
+        // Bind the choice now so a later connection cannot widen the command.
+        if accounts.len() == 1 {
+            args["account"] = json!(accounts);
+            return Ok(());
+        }
         if !accounts.is_empty() {
             failure
                 .message
@@ -342,10 +342,9 @@ pub(super) fn plan(request: &mut Request, zone: &str) -> Result<Option<policy::P
     request.gog_args = lifted.args;
     request.account = lifted.accounts;
     request.confirm_conflict |= lifted.confirm_conflict;
-    if request.gog_args == ["accounts"] {
+    let Some(plan) = policy::command_plan(&request.gog_args)? else {
         return Ok(None);
-    }
-    let plan = policy::parse(&request.gog_args)?;
+    };
     // A calendar id belongs to one account. Sent to every account asked, it
     // came back as the same events once per account that could read it and a
     // failure from each that could not.

@@ -1591,7 +1591,7 @@ async fn check<'a>(
         }
     }
     let google_failure = if op == "google" && !upgraded && not_enabled.is_none() && gate.is_ok() {
-        crate::google::host::check(host.plow, &request.args, identity.kind == "agent")
+        crate::google::host::check(host.plow, &mut request.args, identity.kind == "agent")
             .await
             .err()
     } else {

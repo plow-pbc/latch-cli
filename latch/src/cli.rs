@@ -1718,8 +1718,8 @@ pub struct GoogleArgs {
     #[command(flatten)]
     pub host: HostArg,
 
-    /// Google accounts, comma-separated (also after `--`). Required for agents except help and accounts
-    #[arg(long, value_delimiter = ',', value_name = "EMAIL")]
+    /// Google accounts, comma-separated (also after `--`). Agents must choose when several are connected
+    #[arg(long, value_name = "EMAIL")]
     pub account: Vec<String>,
 
     /// Book a calendar event even though it overlaps busy time, after the owner agreed (may also be given after `--`)
@@ -2029,8 +2029,8 @@ mod tests {
         assert!(serve(&[]).deny_exec.is_empty());
         assert!(Cli::try_parse_from(["latch", "serve", "--deny-exec", "ab12"]).is_err());
     }
-    #[test]
-    fn google_requires_the_separator_and_leaves_gog_flags_alone() {
+    #[tokio::test]
+    async fn google_requires_the_separator_and_leaves_gog_flags_alone() {
         assert!(Cli::try_parse_from(["latch", "google", "gmail", "labels", "list"]).is_err());
         let args = Cli::try_parse_from([
             "latch",
@@ -2053,6 +2053,26 @@ mod tests {
             args.gog_args,
             ["gmail", "labels", "list", "--account", "two@example.com"]
         );
+        assert!(crate::google::client::prepare(&args).await.is_err());
+        for (accounts, accepted) in [("one,two", true), ("two", false)] {
+            let mut argv = vec![
+                "latch",
+                "google",
+                "--account",
+                "one,two",
+                "--account",
+                accounts,
+            ];
+            argv.extend(["--", "gmail", "search", "invoice"]);
+            let cli = Cli::try_parse_from(argv).unwrap();
+            let Some(Command::Google(args)) = cli.command else {
+                panic!("google")
+            };
+            assert_eq!(
+                crate::google::client::prepare(&args).await.is_ok(),
+                accepted
+            );
+        }
     }
 
     #[test]

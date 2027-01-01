@@ -63,7 +63,7 @@ own stricter command list, files, token handling and sandbox;
 latch differs.
 
 `--account` (a comma list allowed) and `--confirm-conflict` may come before
-`--` or anywhere among gog's arguments. Agents must name an account
+`--` or anywhere among gog's arguments. With multiple connected accounts, agents must choose one or more
 except for help and `accounts`. Conflicting account flags are refused.
 Gmail search and calendar
 calendars/events/freebusy/conflicts merge the requested accounts, or all
