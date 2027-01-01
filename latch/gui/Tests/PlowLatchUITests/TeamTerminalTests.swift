@@ -311,7 +311,7 @@ final class TeamTerminalTests {
         await waitUntil { self.lines("attached").count == 1 }
         await app.refreshTeams()
         #expect(app.setups.isEmpty && app.shownRow?.team?.state == "Running")
-        await waitUntil(within: .seconds(5)) { self.said(in: window).contains("samson is ready") }
+        await waitUntil { self.said(in: window).contains("samson is ready") }
         #expect(!said(in: window).contains("Setting up samson…") && app.sheet == .team(sheet))
         #expect(try window.performKeyEquivalent(with: returnKey(in: window)))
         #expect(app.sheet == nil && app.shownRow?.team?.id == "k9")
