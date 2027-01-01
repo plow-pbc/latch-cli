@@ -64,6 +64,8 @@ final class TeamActionsTests {
         var at = ["kitchen": "/opt/kitchen", "plow": "/opt/plow"]
         /// How many closes leave the team, its agents still exiting.
         let unclosed = Mutex(0)
+        /// What any other close says.
+        var closed = #"{"closed":true,"deleted":true}"#
         /// Run before each stop.
         var stopping: (@Sendable () async -> Void)?
         /// Run as the check runs.
@@ -83,7 +85,10 @@ final class TeamActionsTests {
                 return self.state.withLock { state in
                     state.runs.append(run)
                     if left { return Data(#"{"closed":true,"stopped":false,"deleted":false,"warnings":["Still running."]}"#.utf8) }
-                    if run.arguments.first == "close" { state.teams.removeAll { $0.contains(#""id":"\#(run.arguments.last!)""#) } }
+                    if run.arguments.first == "close" {
+                        state.teams.removeAll { $0.contains(#""id":"\#(run.arguments.last!)""#) }
+                        return Data(self.closed.utf8)
+                    }
                     if run.arguments == ["ls"] { return Data(#"{"kitchens":[\#(state.teams.joined(separator: ","))]}"#.utf8) }
                     return Data("{}".utf8)
                 }
@@ -635,6 +640,15 @@ final class TeamActionsTests {
         #expect(runner.runs.filter { $0 == ToolRun(arguments: ["close", "--kitchen-id", "t9"]) }.count == (closed ? 2 : 3))
         #expect(latch.said.contains("removed a9") == closed && app.teams?.isEmpty == closed)
         #expect(app.teamFailure?.title == (closed ? nil : "Couldn't close research") && app.teamFailure?.error.details == (closed ? nil : "Still running."))
+    }
+
+    // A close that doesn't say the team was deleted removes no agent.
+    @Test(arguments: [#"{"closed":true}"#, "closed"]) func aCloseThatDoesntSayItDeletedKeepsTheAgent(reply: String) async throws {
+        try await teamWithALine()
+        runner.closed = reply
+        await app.closeTeam(try #require(app.teams?.first), agent: try #require(app.agents?.first))
+        #expect(!latch.said.contains("removed a9") && FileManager.default.fileExists(atPath: "\(folder)/research/.plow/agent.env"))
+        #expect(app.teamFailure?.title == "Couldn't close research")
     }
 
     // Close confirmed while the team is stopping follows the stop; confirmed
