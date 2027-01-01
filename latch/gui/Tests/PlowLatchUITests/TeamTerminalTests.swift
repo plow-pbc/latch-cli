@@ -83,6 +83,7 @@ final class TeamTerminalTests {
         runner.status = { try said.withLock { $0 }.get() }
         let reads = Mutex(0)
         runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
+        app.place = .account(.agents)
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
         await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
@@ -240,12 +241,20 @@ final class TeamTerminalTests {
         (try? String(contentsOf: runner.folder.appending(path: file), encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }
 
+    /// An account that has the agent u9 once it's made.
+    private final class Making: LatchClient {
+        let stateDir = "/s", made = Mutex(false)
+        func agents(host: String?) async throws -> AgentsList {
+            AgentsList(agents: try TeamsTests.Agents().result.get().agents + (made.withLock { $0 } ? [.init(uid: "u9", name: "samson", kind: "own")] : []))
+        }
+    }
+
     // A new team is set up in a row of its own, which goes on out of sight;
     // once live, that same terminal is the team's, with no second attach,
     // through its agent joining the row. Leaving it then ends it, and coming
     // back attaches.
     @Test func aNewTeamKeepsTheTerminalItWasSetUpIn() async throws {
-        let app = try await samson()
+        let latch = Making(), app = try await samson(client: latch)
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         let setup = try await create(app), terminal = try #require(setup.terminal), pid = terminal.process.shellPid
         #expect(app.shownRow == .setup(setup) && app.shownRow?.place == .thisMac && app.quitQuestion() != nil)
@@ -257,7 +266,14 @@ final class TeamTerminalTests {
         app.selectedRow = setup.folder
         await waitUntil { shows(terminal) }
         type("good", in: setup)
-        await app.watch(setup, every: .milliseconds(5))
+        // Another page shows: the one watch goes on for the setup.
+        app.place = .account(.activity)
+        let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
+        defer { watch.cancel() }
+        // The agent setup made is listed once its team is live.
+        latch.made.withLock { $0 = true }
+        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u9" } == true }
+        app.place = .account(.agents)
         #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9" && app.quitQuestion() == nil)
         await waitUntil { self.lines("attached").count == 1 && self.text(terminal).contains("session") }
         try "# plow-agent-uid: u1\n".write(to: runner.folder.appending(path: "Plow/agents/samson/.plow/agent.env"), atomically: true, encoding: .utf8)

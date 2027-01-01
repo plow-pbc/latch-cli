@@ -95,7 +95,6 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task { if !app.still { await app.watchTeams() } }
     }
 }
 

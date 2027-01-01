@@ -929,10 +929,19 @@ final class AppModel {
         }
     }
 
-    /// Reads the teams again and again, as Agent Teams does while it shows: a
-    /// lead can exit with its session going on, showing one of its cooks.
+    /// Reads the teams again and again while Agent Teams shows, as a lead can
+    /// exit with its session going on, showing one of its cooks, and while
+    /// any is set up, until it's live or its row is closed.
     func watchTeams(every wait: Duration = .seconds(5)) async {
-        while (try? await Task.sleep(for: wait)) != nil { await refreshTeams(keeping: true) }
+        var pending = setups
+        while (try? await Task.sleep(for: wait)) != nil {
+            pending += setups
+            if place == .account(.agents) || !setups.isEmpty { await refreshTeams(keeping: true) }
+            // Its agent is setup's doing, so not listed yet, here or on a host,
+            // which can be slow to say.
+            if !pending.allSatisfy(setups.contains) { Task { await refreshAgents() } }
+            pending = setups
+        }
     }
 
     /// Starts a stopped team, or stops a running one; then the teams are

@@ -55,7 +55,6 @@ extension AppModel {
             try run(setup)
             setups.removeAll { $0.folder == folder }
             setups.append(setup)
-            if !still { Task { await watch(setup) } }
         }
         selectedRow = folder
     }
@@ -94,16 +93,6 @@ extension AppModel {
     func close(_ setup: TeamSetup) {
         setup.terminal?.hangUp()
         setups.removeAll { $0 == setup }
-    }
-
-    /// Reads the teams again until the setup's is live or its row is closed.
-    func watch(_ setup: TeamSetup, every wait: Duration = .seconds(5)) async {
-        while setups.contains(setup) {
-            guard (try? await Task.sleep(for: wait)) != nil else { return }
-            await refreshTeams(keeping: true)
-        }
-        // Its agent is setup's doing, so not listed yet, here or on a host.
-        await refreshAgents()
     }
 
     func setup(for team: Team) -> TeamSetup? { setups.first { self.team(in: $0.folder)?.id == team.id } }
