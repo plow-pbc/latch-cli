@@ -608,7 +608,7 @@ fn oversized_offer() -> Value {
 }
 
 #[tokio::test]
-async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
+async fn trimming_keeps_the_cancellation_without_restoring_the_earlier_permission() {
     let mut ask = owner(DM, "msg_ask", "yes", 1);
     ask["reply_to"] = json!({"message": owner(DM, "msg_old", "Stop, don't pay 482913", 3000)});
     let mut yes = owner(DM, "msg_yes", "Stop the order", 10);
@@ -623,13 +623,18 @@ async fn trimming_keeps_direct_owner_words_but_drops_missing_reply_links() {
     let state = judge_dm(dm).await.1.state();
     let target = state["context"][0]["id"].as_str().unwrap();
     assert_eq!(state["cited_message"]["replies_to"], target);
-    assert!(state["context"][3].get("replies_to").is_none());
+    assert_eq!(
+        state["later_owner_messages"][0]["replies_to"],
+        state["context"][1]["id"]
+    );
+    assert!(state["context"][4].get("replies_to").is_none());
     let owner = "THE OWNER, BEFORE THE CITED MESSAGE";
     assert_eq!(
         context_lines(&state),
         [
             ("THE OWNER, LIMITS ONLY", "[withheld: may contain a code]"),
             ("THE OWNER, LIMITS ONLY", "Place the order"),
+            ("THE OWNER, LIMITS ONLY", "Cancel it"),
             ("THIS AGENT, BEFORE THE CITED MESSAGE", "Checking"),
             (owner, "Stop the order"),
             (owner, "stop"),
@@ -669,16 +674,22 @@ async fn a_guest_turn_keeps_the_owners_limits_and_attachment_target() {
     );
 }
 
-/// What an owner's message answers is never cut: when it and the owner's
-/// messages can't fit together, nothing is judged.
 #[tokio::test]
-async fn an_owner_reply_whose_target_cant_fit_is_too_large_to_judge() {
+async fn required_context_that_cannot_fit_is_refused() {
     let mut ask = owner(DM, "msg_ask", "yes, send Bob the invoice", 10);
     ask["reply_to"] = json!({"part_index": null, "message": oversized_offer()});
-    let (judgment, judge) = judge_dm(vec![ask]).await;
-    assert_eq!(reason(&judgment), "too_large");
-    assert_eq!(judgment.gate["chat"], "read");
-    assert_eq!(judge.calls(), 0);
+    let mut dm = vec![owner(DM, "msg_ask", "yes", 0)];
+    for i in 1..=3 {
+        dm.push(owner(DM, &format!("msg_{i}"), "OK", i));
+    }
+    let limit = "Never pay outside the family. ".repeat(2500);
+    dm.push(owner(DM, "msg_limit", &limit, 4));
+    for messages in [vec![ask], dm] {
+        let (judgment, judge) = judge_dm(messages).await;
+        assert_eq!(reason(&judgment), "too_large");
+        assert_eq!(judgment.gate["chat"], "read");
+        assert_eq!(judge.calls(), 0);
+    }
 }
 
 pub(super) const RELAY: &str = "relay:!dm/$ask";
@@ -732,6 +743,25 @@ async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
     assert_eq!(
         context_lines(&state),
         [("SWARM: THE OWNER, LIMITS ONLY", "stop")]
+    );
+}
+
+/// The command's ids still resolve, Swarm's replies are masked, and the
+/// Plow request reads as Plow's own masking left it.
+#[tokio::test]
+async fn a_relay_masks_its_swarm_replies_only() {
+    let text = "Send Bob the invoice. Door code: 0000";
+    let request = owner(ELSEWHERE, "msg_ok", text, 10);
+    let reply = "Password: example1. Never more than 500 dollars";
+    let (host, _plow) = relay_host(request, AGENT, "msg_ok", Some(reply));
+    let sent = host.agent(Some(RELAY), send_mail()).await;
+    assert_eq!(sent.gate["intent"], "plow:cht_elsewhere/msg_ok");
+    let state = host.judge.state();
+    assert_eq!(state["cited_message"]["text"], text);
+    let masked = "Password: [redacted]. Never more than 500 dollars";
+    assert_eq!(
+        context_lines(&state),
+        [("SWARM: THE OWNER, LIMITS ONLY", masked)]
     );
 }
 

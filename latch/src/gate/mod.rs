@@ -559,9 +559,18 @@ impl Gatekeeper {
             if original.cited.at.as_second() > thread.cited.at.as_second() {
                 return Err("bad_intent");
             }
+            for c in &mut thread.context {
+                c.text = crate::redact::excerpt(&c.text);
+            }
             original.context.extend(thread.context);
             original.is_owner_dm = false;
             thread = original;
+        } else if !intent.is_plow() {
+            let said = thread.later_owner.iter_mut().chain([&mut thread.cited]);
+            let context = thread.context.iter_mut().map(|c| &mut c.text);
+            for text in said.map(|m| &mut m.text).chain(context) {
+                *text = crate::redact::excerpt(text);
+            }
         }
         match unusable(&thread) {
             Some(unread) => Err(unread),
@@ -759,7 +768,7 @@ fn next_step(reason: &str) -> String {
         "intent_required" => format!("Ask the owner in chat whether you should create this account, naming the site, then {HOW_TO_CITE}."),
         "conversation_unavailable" => "For browser actions, check what ran first. Read steps and trail if present. If unsure, stop. Review again for a fresh confirmation if one was used. Retry once with the same citation, sending only what remains. If it fails again, stop and report error.chat or error.stop.chat to the owner or host operator. Cite another message only if the owner asked for this exact step in it. Never drop the citation.".into(),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
-        "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
+        "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it. If neither is possible, stop and tell the owner.".into(),
         "device_rule_unreadable" | "audit_unwritable" => "Tell the owner the host's gatekeeper files can't be read or written; nothing judged runs there until they fix it.".into(),
         other => unreachable!("a refusal reason with no next step: {other}"),
     }
@@ -868,7 +877,7 @@ struct ContextShown<'a> {
     replies_to: Option<String>,
 }
 
-/// The judge's state with the thread's pinned context and the newest
+/// The judge's state with the thread's required context and the newest
 /// `context` messages of the rest.
 fn state<'a>(
     asked: &Asked<'a>,
@@ -915,19 +924,20 @@ fn state<'a>(
     };
     if let Some(thread) = asked.chat {
         const EARLIER_OWNER: &str = "THE OWNER, BEFORE THE CITED MESSAGE";
-        let mut skip = unpinned(thread) - context;
+        let mut skip = thread.optional_context() - context;
         let mut shown = Vec::new();
         let mut start = 0;
         let oldest = now.as_second() - WINDOW_S;
         for c in &thread.context {
-            if c.pinned || skip == 0 {
+            if skip == 0 || c.required() {
                 shown.push(c);
             } else {
-                // A missing correction can supersede a pinned earlier request.
-                if c.role == EARLIER_OWNER {
-                    start = shown.len();
-                }
                 skip -= 1;
+            }
+            // Retain an opening owner message as a limit, not permission,
+            // when the conversation following it has been cut.
+            if skip > 0 && !c.pinned && c.role == EARLIER_OWNER {
+                start = shown.len();
             }
         }
         // Each shown message with a uid is named m1, m2, … in the order
@@ -989,13 +999,13 @@ fn fit(
     clock: &str,
     action: &RawValue,
 ) -> Result<(Box<RawValue>, usize), Failure> {
-    let mut shown = asked.chat.map_or(0, unpinned);
-    let pinned = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
+    let mut shown = asked.chat.map_or(0, Thread::optional_context);
+    let required = asked.chat.map_or(0, |thread| thread.context.len()) - shown;
     let rest = request_size(&Value::Null, questions);
     loop {
         let state = state(asked, shown, now, clock, action);
         if rest + state.get().len() <= REQUEST_BUDGET {
-            return Ok((state, pinned + shown));
+            return Ok((state, required + shown));
         }
         if shown == 0 {
             return Err(unavailable(
@@ -1005,11 +1015,6 @@ fn fit(
         }
         shown -= (shown / 10).max(1);
     }
-}
-
-/// How many of the thread's context messages may be left out.
-fn unpinned(thread: &Thread) -> usize {
-    thread.context.iter().filter(|c| !c.pinned).count()
 }
 
 /// Whether the browser action the judge is shown fills from the vault: a

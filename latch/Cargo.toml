@@ -73,6 +73,7 @@ unicode-width = "0.2.2"
 # `latch update`: a release's minisign signature, checked with the key latch
 # carries (src/update.rs).
 minisign-verify = "0.3.0"
+regex = { version = "1.13", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-perl"] }
 
 [dev-dependencies]
 # A local iroh relay (plain HTTP), so the test that runs a real host and

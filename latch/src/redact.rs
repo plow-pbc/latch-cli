@@ -2,8 +2,9 @@
 //! dashboard, `serve.log`, `latch audit` and anything else that displays a
 //! command. It is
 //! best effort and can miss things, and says so (`NOTE`). The audit log
-//! keeps each command encrypted. Earlier Plow history is masked before judgment.
+//! keeps each command encrypted. Earlier Plow history and Swarm text are masked for judging.
 
+use regex::{Captures, Regex};
 use serde_json::{Value, json};
 
 /// What a display says next to commands shown through this module.
@@ -46,6 +47,49 @@ pub fn hide_in(value: &mut Value) {
         Value::Object(values) => values.values_mut().for_each(hide_in),
         _ => {}
     }
+}
+
+const MARK: &str = "[redacted]";
+
+/// Hides labelled or recognizably shaped secrets and keeps the words around them.
+pub(crate) fn excerpt(text: &str) -> String {
+    // The last group of each alternative is the value to hide.
+    static RULES: std::sync::LazyLock<[Regex; 3]> = std::sync::LazyLock::new(|| {
+        let word = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
+        let label = r"(?:(?:the|an?|your|my|our|his|her|their|its|s|this|that|new|and|or|is|with|use|enter|to|for|by|of|on|at|from|in|door|gate|lock|lock[ -]?box|keypad|alarm|entry|access|garage|wi[ -]?fi|verification|security|log[ -]?in|sign[ -]?in|one[ -]time|confirmation|recovery|backup|authentication|authenticator|unlock|safe|vault|2fa|two[ -]factor|master|reset|bypass|building|apartment|house|cabin|front|back|entrance|digit|secret|pin|otp|cv[vc]2?|pass|key)[ \t-]+codes?|(?:pass|key)codes?|keypad|lock[ -]?box|pin|otp|cvv2?|cvc2?)";
+        let account = r"(?:routing|account|acct|iban|ssn|social security)";
+        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d+(?:[.,]\d+)*[kmb]?[ \t-]?(?:\p{Sc}|%|percent|dollars?|euros?|pounds?|bucks|usd|eur|gbp|minutes?|hours?|days?|nights?|weeks?|months?|guests?|people|seats?))";
+        let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
+        let is = r#"["'”*`]*\s*(?:[:=]|\b(?:is|was|are)\b(?:\s+now\b)?\s*:?)[\s*]*"#;
+        let pattern = [
+            r#"://([^\s/?#]*:[^\s/?#]*)@|[?&#](?:\w*(?:token|secret|password|signature)|(?:api_?)?key|sig|pwd|code|auth)=([^\s&#"'<>]+)"#,
+            &format!(r"\W?\b(?P<stays>(?:{word}|{label}|codes?|{account})(?:{about}{is}|\s+){amount})(?:\W|$)"),
+            &format!(r#"\b(?:{word}|{label}|codes?)(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:(?:[\w-]+\s+){{0,3}}?(?:{word}|{label})|codes?)\b|\b([a-z]+)[ \t-]+codes?\b"#),
+            &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
+            r"^\s*(\d{3}[ -]?\d{3})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
+            r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
+        ].map(|rule| format!("(?i){rule}"));
+        // Kept, except for a known key or bearer token (the last alternative): a match that runs into another clause or a limit, a value of one or two characters,
+        // a number under six digits after a `word`, a count after a plural, another kind of code.
+        [pattern.join("|"), pattern[5].clone(), format!(r"(?is).\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{{0,2}}$|^{word}(?:{about}{is}|\s+)\W*redacted.*\n\d{{1,5}}$|^(?:\w+[ _-]?(?:word|phrase|key)|(?:[\w-]+[ \t]+){{0,2}}[\w-]*code)s\b.*\n\d[\d.]*[kmb]?$|^\W*redacted\W+codes?\n")].map(|rule| Regex::new(&rule).unwrap())
+    });
+    let hide = |hit: &Captures| {
+        let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
+        let closing = |c| ".,;:!?)]}>\"'”’*`".contains(c);
+        let secret = value.as_str().trim_end_matches(closing);
+        let digits = secret.chars().rev().filter_map(|c| c.to_digit(10));
+        let doubled = digits.zip([1, 2].into_iter().cycle()).map(|(d, n)| d * n);
+        let checksum = doubled.map(|d| d / 10 + d % 10).sum::<u32>() % 10;
+        let stays = hit.name("stays").is_some() || hit.name("card").is_some() && checksum != 0;
+        let (mut out, start) = (all.as_str().to_string(), value.start() - all.start());
+        out.replace_range(start..start + secret.len(), MARK);
+        if stays || RULES[2].is_match(&format!("{out}\n{secret}")) {
+            return all.as_str().to_string();
+        }
+        out
+    };
+    let text = RULES[0].replace_all(text, hide);
+    RULES[1].replace_all(&text, hide).into_owned()
 }
 
 /// Withhold credentials and grouped sign-in codes. Mask other
@@ -94,7 +138,6 @@ pub fn argv(argv: &[String]) -> Vec<String> {
 }
 
 fn mask(argv: &[String], command: bool) -> Vec<String> {
-    const MARK: &str = "[redacted]";
     const FLAGS: &[&str] = &[
         "--password",
         "--passwd",
@@ -275,6 +318,118 @@ mod tests {
             assert_eq!(history_text(token).as_ref(), Some(&masked));
             let query = format!("?code={token}");
             assert_eq!(history_text(&query), Some(format!("?code={masked}")));
+        }
+    }
+
+    /// `⟦value⟧` marks what must be hidden; a row without it stays as it is.
+    #[test]
+    fn an_excerpt_hides_the_secret_and_keeps_the_rest() {
+        for row in [
+            // Passwords, keys, tokens and codes: a value with a digit after its label.
+            "Password: ⟦Example!1⟧. Never more than 500 dollars.",
+            "password = ⟦example1⟧, stop at 500",
+            "The password is now ⟦example1⟧",
+            "Wifi password\n⟦example1⟧\nPay Jo 1200",
+            r#"{"password":"⟦example1⟧","limit":500}"#,
+            "password:⟦example1⟧,limit:500",
+            "password for the guest wifi for Max is ⟦example1⟧",
+            "password ⟦example1⟧ then pay 1200",
+            "**API key:** ⟦example-only-1⟧, 3 seats",
+            "MY_TOKEN=⟦example1⟧ for order 78541",
+            "Door code: ⟦0000⟧. Pay 1200 on 2027-01-04.",
+            "The gate code is ⟦0000#⟧, arrive at 1530",
+            "Lock code for unit 1200 is ⟦0000⟧",
+            "Keypad: ⟦0000⟧",
+            "PIN ⟦0000⟧ and never over 2000",
+            "code ⟦0000⟧ $500 max",
+            "Sign-in code\n⟦000 000⟧",
+            "one-time code = \"⟦A0B0C0⟧\"",
+            "⟦000000⟧ is your Example verification code. Limit 4000",
+            "Use ⟦000000⟧ as the code, pay 1200",
+            "⟦000000⟧",
+            "⟦000-000⟧",
+            "Door code: ⟦0000⟧. Max 2 guests",
+            "Door code: ⟦0000⟧, 500 dollars max",
+            "Sign-in code ⟦000000⟧\nmax 3 days",
+            // A code of its own, after a small word, or of a secret kind.
+            "Meet Jo at 1530, code ⟦0000⟧ max 500",
+            "Zip 94110 and code ⟦0000⟧",
+            "Garage code ⟦0000⟧ per the host, 300 per night",
+            "The secret code is ⟦0000⟧, Jo's code is ⟦1111⟧",
+            "⟦0000⟧ is the new door code, 94110 is the zip code",
+            "Zip code: 94110, wi-fi code: ⟦0000⟧",
+            "Recovery code: ⟦11112222⟧, backup code ⟦A0B0⟧, safe code ⟦0000⟧",
+            "Master code ⟦0000⟧, reset code ⟦1111⟧, bypass code ⟦2222⟧, lock box: ⟦3333⟧",
+            "Your 4-digit code is ⟦0000⟧, cabin code ⟦1111⟧, entrance code ⟦2222⟧",
+            "Unlock code ⟦0000⟧, the vault code is ⟦1111⟧, 2FA code ⟦000000⟧",
+            "⟦000000⟧ is your two-factor code, authenticator code: ⟦111111⟧",
+            // Card security, bank and identity numbers.
+            "CVV: ⟦000⟧, max 500",
+            "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
+            "IBAN: ⟦XX00EXAMPLE0000000000⟧",
+            "Social security number is ⟦000 00 0000⟧",
+            "It's ⟦000-00-0000⟧, pay 900",
+            // By shape.
+            "Use ⟦4242 4242 4242 4242⟧ 12/30, never over 500",
+            "Use ⟦4242424242424242⟧",
+            "Here: ⟦sk-example-only-0000⟧ for 2 seats",
+            "API key for the limit check is ⟦sk-example-only-0000⟧, stop at 500",
+            "Access token for test and prod: ⟦ghp_example0000⟧. Max 2 seats",
+            "Password for ⟦sk-example-only-0000⟧ is ⟦example1⟧",
+            "Authorization: Bearer ⟦example.only⟧",
+            "https://x.test/a?token=⟦example⟧&count=500",
+            "https://⟦user:example⟧@x.test/a",
+            // Amounts and limits stay, also right after a label.
+            "API key: $500 max",
+            "API key: \\$500 max",
+            "Password: US$1,250.50/month",
+            "Code is 250,000 € at most",
+            "Key code: 500k€",
+            "token 500 dollars max",
+            "Account: 1000000 dollars",
+            "Token: 500 max",
+            "PIN 1200 people at most",
+            "The code is 250 percent",
+            "password 120 days",
+            "Zip code 94110, area code: 415",
+            "94110 is the zip code",
+            "Jo says 94110 is the postal code",
+            "Promo code: SAVE20, error code 500",
+            "Tracking code is 1Z0000",
+            "The code for Jo and the price is 5000",
+            "5000 is your limit for the code",
+            "5000 is the max per code",
+            // A number under six digits after a password, key, token or secret stays.
+            "Token: 500 max, 2 seats",
+            "API key: 12345. Password: ⟦1234-abcd⟧",
+            "Secret: 12345, password: ⟦123456⟧",
+            // After a plural, a number is a count.
+            "Door codes: 4821, PINs 4821, tokens 500000",
+            "API keys: 1000000, backup codes: 500k",
+            "Passwords: ⟦example1⟧, door codes: ⟦A0B0⟧",
+            // Every other kind of code stays.
+            "Booking code: 123456, the dress code is B52",
+            "Zip-code 94110, country code 049",
+            // Ordinary sentences stay word for word.
+            "Password: never share it, stop at 500",
+            "The password is still the same. Only pay Jo.",
+            "API key: do not use it over 500 dollars",
+            "The secret is out, cancel order 78541",
+            "Reset the password\nPay Jo 1200",
+            "Forgot my passphrase\nStop",
+            "Code: stop everything until 5pm",
+            "The code for Jo is fine, limit is 5000",
+            "Token: only for the 3 seats",
+            "Never more than 500 dollars. Stop at 1,250 or €900.",
+            "Order 4242424242424241 on 2027-01-04 at 15:30",
+            "Call +1 (555) 010-0000, 12 Example St, order 78541",
+            "https://docs.test/d/0aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX/edit?gid=0",
+            "Bring the code to 1200 Example St",
+            "Account ending 0000 pays 1200",
+        ] {
+            let raw = row.replace(['⟦', '⟧'], "");
+            let kept: Vec<&str> = row.split(['⟦', '⟧']).step_by(2).collect();
+            assert_eq!(excerpt(&raw), kept.join(MARK), "{raw}");
         }
     }
 

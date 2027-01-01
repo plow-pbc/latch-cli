@@ -3,7 +3,7 @@
 Every crate `latch` depends on directly, and why. The usage numbers are from
 the library audit (crates.io and GitHub APIs, pulled 2026-10-14). `rand` is not in
 the audit; its row was pulled from the same APIs on 2026-10-15, and the vault's six
-(`aes-gcm` to `zip`, named in the browser spec) on 2026-10-19, `qrcode` on 2026-10-19, and the two `tracing` crates on 2026-10-21, `minisign-verify` and `minisign` on 2026-10-22, `unicode-width` on 2026-10-23. Downloads
+(`aes-gcm` to `zip`, named in the browser spec) on 2026-10-19, `qrcode` on 2026-10-19, and the two `tracing` crates on 2026-10-21, `minisign-verify` and `minisign` on 2026-10-22, `unicode-width` on 2026-10-23, `regex` on 2026-12-31. Downloads
 are all-time / last 90 days. The two WebSocket rows were pulled on 2026-11-24. The bar for a new crate: widely used, actively
 maintained, from a known owner. Add a row here in the same change that adds a
 crate to `Cargo.toml`. `cargo deny --locked check` holds the whole locked graph
@@ -12,6 +12,7 @@ only. CI runs it on every dependency change and daily.
 
 | Crate | Used for | Downloads (all / 90 d) | Stars | Owner | Version (released) | License |
 |---|---|---|---|---|---|---|
+| `regex` | Finding secrets in Swarm messages before the gatekeeper's check | 1,653M / 436M | 4.1k | rust-lang org | 1.13.2 (2026-11-18) | MIT/Apache-2.0 |
 | `clap` (derive, env) | Command-line parsing, `--help`, `$LATCH_HOST` fallback | 1,228M / 254M | 16.8k | clap-rs org | 4.6.7 (2026-09-14) | MIT/Apache-2.0 |
 | `tokio` | Async runtime; iroh and reqwest are built on it | 1,065M / 257M | 33.4k | tokio-rs org | 1.53.3 (2026-10-13) | MIT |
 | `iroh` | Peer identity (`SecretKey`, `EndpointId`) and the QUIC transport | 3.3M / 2.1M | 12.7k | n0-computer org | 1.3.0 (2026-09-28) | MIT/Apache-2.0 |

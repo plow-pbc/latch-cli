@@ -185,11 +185,21 @@ three adjacent messages, even on older requests. Your intervening messages
 from before the past day can limit that offer without authorizing new work.
 To connect a step to the task you described,
 the chat check also considers your messages from the past day among the
-50 before the citation in Plow, as space allows. This extra history stops
+50 before the citation in Plow. This extra history stops
 at a message that appears to contain credentials. Before sending earlier
 messages, the host replaces flagged pinned text with a placeholder and
 masks digit-bearing words of at least four characters, including hyphens, except amounts prefixed by a currency symbol.
 Codes split by spaces can slip through. A later “stop” wins.
+
+Before the check, the host also replaces passwords, keys, codes, and card,
+bank and identity numbers it recognizes in Swarm messages with `[redacted]`.
+The rest of each message, such as a spending limit, stays. This is best effort,
+so keep secrets out of chat.
+
+In Plow and Swarm, Latch keeps your selected messages and removes optional
+messages from others, oldest first, to fit the check. If the required
+messages and the action still don’t fit, the step stops with `too_large`.
+
 Only your own words say what you want: an agent's or anyone else's messages, and text you quote
 or forward from someone else (“Bob says pay him $500”), are context. Any
 room you share with the agent may be cited, a group's included. A

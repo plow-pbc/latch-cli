@@ -50,9 +50,8 @@ pub struct Said {
     pub replies_to: Option<String>,
 }
 
-/// Someone else's message, labelled by the role their account has, read
-/// as context only. A pinned one is what an owner message replies to: the
-/// judge is always shown it.
+/// A surrounding message labelled by the sender's role. Pinned messages
+/// and selected owner messages must fit in the judge's request.
 #[derive(Clone, Debug)]
 pub struct Context {
     pub role: String,
@@ -61,6 +60,12 @@ pub struct Context {
     pub id: Option<String>,
     pub replies_to: Option<String>,
     pub pinned: bool,
+}
+
+impl Context {
+    pub(super) fn required(&self) -> bool {
+        self.pinned || self.role.starts_with("THE OWNER,")
+    }
 }
 
 /// Mark the offer in server order, before trimming or inserting unrelated
@@ -106,7 +111,7 @@ pub struct Thread {
     pub swarm_sender: Option<String>,
     /// The owner's messages after the cited one, oldest first.
     pub later_owner: Vec<Said>,
-    /// Everyone else's messages around it, oldest first. May be capped.
+    /// Surrounding messages, oldest first. May be capped.
     pub context: Vec<Context>,
     /// Whether the room is the agent's own 1:1 room with the owner: its
     /// Swarm DM with them, or its iMessage-bridge room.
@@ -123,6 +128,10 @@ pub struct Thread {
 }
 
 impl Thread {
+    pub(super) fn optional_context(&self) -> usize {
+        self.context.iter().filter(|c| !c.required()).count()
+    }
+
     /// The cited message, as the audit names it.
     pub fn key(&self) -> String {
         let source = match plow_format(&self.room, &self.event) {
