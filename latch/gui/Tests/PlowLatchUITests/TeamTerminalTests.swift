@@ -201,7 +201,7 @@ final class TeamTerminalTests {
         try writeTool(tools.appending(path: "plow"), #"""
             [ $1 = setup ] || exit 0
             echo "$*" >> "$HOME/setups"; (trap '' HUP; while kill -0 $$; do sleep 0.1; done; sleep 1) 2>/dev/null & claude || exit
-            mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach; echo Left
+            mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach sous; echo Left
             """#)
         try writeTool(tools.appending(path: "kitchen"), #"case $1 in open) touch "$HOME/started";; attach) echo $$ >> "$HOME/attached"; echo session; while [ -e "$HOME/started" ]; do read -t 1 line && break; done;; esac"#)
         var kitchen = Kitchen(run: { run in
