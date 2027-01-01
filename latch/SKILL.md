@@ -26,7 +26,7 @@ then read each account's `status` too.
 
 ## Start
 
-- Right before you send, pay, book, delete or move something, reread the owner's newest messages. If they've paused it or changed their mind, stop.
+- Right before you send, pay, book, delete or move something, reread the owner's newest messages to you, in every chat you share with them. If they've paused it or changed their mind, stop.
 - **On the host itself** (this machine runs `latch serve`), in your
   owner's own session: just run latch commands, with no `--host` and no
   login of your own. They reach this host as its owner, through its
