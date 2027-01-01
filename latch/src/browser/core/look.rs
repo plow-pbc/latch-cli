@@ -124,17 +124,15 @@ impl<D: Driver> Core<D> {
     /// Each of `targets` as its snapshot listed it: `{"role", "name"}`, or
     /// `null` for a ref or snapshot it doesn't know.
     pub(super) fn named(&mut self, targets: &[super::Named]) -> Value {
-        let latest = self.last_shown.clone();
         // Nearby controls often name the item a generic button acts on.
         let mut around = Vec::new();
         let mut button = None;
         let named: Vec<Value> = targets
             .iter()
             .map(|named| {
-                let number = named.target.strip_prefix('e')?.parse::<usize>().ok()?;
-                let id = named.snapshot.as_deref().or(latest.as_deref())?;
-                let found = self.snapshot(id).ok()?;
-                let at = found.refs.iter().position(|r| r.number == number)?;
+                let (found, at) = self
+                    .resolve_ref(named.snapshot.as_deref(), &named.target)
+                    .ok()?;
                 let r = &found.refs[at];
                 if r.role == "button" {
                     button = Some(named);
@@ -144,7 +142,7 @@ impl<D: Driver> Core<D> {
                         break;
                     }
                     if other.frame.id == r.frame.id
-                        && other.number != number
+                        && other.number != r.number
                         && !other.name.is_empty()
                         && !around.contains(&other.name)
                     {
@@ -180,24 +178,32 @@ impl<D: Driver> Core<D> {
         json!({"named": named, "around": around})
     }
 
-    /// The snapshot `target` is read in, if it holds that ref. The page
-    /// may have moved on since; that is checked when the step runs.
-    pub(super) fn pin(&mut self, snapshot: Option<&str>, target: &str) -> Result<Value, Failure> {
-        let number = target
-            .strip_prefix('e')
-            .and_then(|n| n.parse::<usize>().ok())
-            .filter(|n| *n > 0)
-            .ok_or_else(|| Failure::new(code::bad_target, format!("{target:?} is not a ref")))?;
-        let latest = self.last_shown.clone();
-        let id = snapshot.or(latest.as_deref()).ok_or_else(super::stale)?;
-        let found = self.snapshot(id)?;
-        if !found.refs.iter().any(|r| r.number == number) {
-            return Err(Failure::new(
-                code::no_such_target,
-                format!("snapshot {id} has no {target}"),
-            ));
+    /// A plan pins refs without reading the page. An upload also needs
+    /// the top origin of the ref's own tab, even for an opaque input.
+    pub(super) fn pin(
+        &mut self,
+        snapshot: Option<&str>,
+        target: &str,
+        upload: bool,
+    ) -> Result<Value, Failure> {
+        let (found, at) = self.resolve_ref(snapshot, target)?;
+        let mut pin = json!({"snapshot": found.id});
+        if upload {
+            let tab = found.tab.clone();
+            pin["origin"] = json!(found.refs[at].origin);
+            let page = self
+                .tabs()?
+                .into_iter()
+                .find(|t| t.active && t.tab == tab)
+                .ok_or_else(|| {
+                    Failure::new(
+                        code::stale_snapshot,
+                        "That tab isn’t active. Switch back and observe again.".into(),
+                    )
+                })?;
+            pin["page"] = json!(super::audited(&page.url));
         }
-        Ok(json!({"snapshot": id}))
+        Ok(pin)
     }
 
     /// What acting on `target` would act on: the element, or for Enter its

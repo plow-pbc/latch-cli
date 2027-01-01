@@ -83,6 +83,8 @@ pub enum Call {
     /// The snapshot a ref is read in (`snapshot`, else the latest shown),
     /// checked to hold it: how a plan pins its refs before it runs.
     Pin {
+        #[serde(default)]
+        upload: bool,
         snapshot: Option<String>,
         target: String,
     },
@@ -431,14 +433,18 @@ impl<D: Driver> Core<D> {
                 | Call::View { .. }
                 | Call::Shot
                 | Call::Wait { .. }
-                | Call::Pin { .. }
+                | Call::Pin { upload: false, .. }
                 | Call::Named { .. }
                 | Call::Review { .. }
                 | Call::FillInventory { .. }
         );
         let result = match call {
             Call::Resolve { role, name } => self.resolve(&role, &name, &mut audit),
-            Call::Pin { snapshot, target } => self.pin(snapshot.as_deref(), &target),
+            Call::Pin {
+                snapshot,
+                target,
+                upload,
+            } => self.pin(snapshot.as_deref(), &target, upload),
             Call::Named { targets } => Ok(self.named(&targets)),
             Call::Review {
                 snapshot,
@@ -697,9 +703,16 @@ impl<D: Driver> Core<D> {
         fs::create_dir_all(&folder)
             .and_then(|()| file?.persist(folder.join(&name)).map_err(|err| err.error))
             .map_err(|err| Failure::new(code::upload_failed, err.to_string()))?;
+        // Check the effective origin in the same evaluation that obtains
+        // the element handle. A replaced frame must never get the file.
+        let origin = &self.snapshot(&snapshot)?.refs[position].origin;
+        let expected = if origin == "opaque" { "null" } else { origin };
         self.driver.set_files(
             &frame,
-            &format!("__latch.elementAt({snapshot:?}, {index})"),
+            &format!(
+                "self.origin === {} ? __latch.elementAt({snapshot:?}, {index}) : null",
+                json!(expected)
+            ),
             &[folder.join(&name)],
         )?;
         let events = self.settle()?;
@@ -1507,9 +1520,11 @@ impl<D: Driver> Core<D> {
         Ok((entry.frame.clone(), entry.index))
     }
 
-    /// The snapshot and position `target` names, checked against the page as
-    /// it is now: same tab, same frame document.
-    fn bound(&mut self, snapshot: Option<&str>, target: &str) -> Result<(String, usize), Failure> {
+    fn resolve_ref(
+        &self,
+        snapshot: Option<&str>,
+        target: &str,
+    ) -> Result<(&Snapshot, usize), Failure> {
         let number = target
             .strip_prefix('e')
             .and_then(|n| n.parse::<usize>().ok())
@@ -1520,17 +1535,21 @@ impl<D: Driver> Core<D> {
                     format!("{target:?} is not a ref; refs look like e7"),
                 )
             })?;
-        let latest = self.last_shown.clone();
-        let snapshot = match snapshot.or(latest.as_deref()) {
-            Some(id) => self.snapshot(id)?,
-            None => return Err(stale()),
-        };
+        let id = snapshot.or(self.last_shown.as_deref()).ok_or_else(stale)?;
+        let snapshot = self.snapshot(id)?;
         let Some(position) = snapshot.refs.iter().position(|r| r.number == number) else {
             return Err(Failure::new(
                 code::no_such_target,
                 format!("snapshot {} has no {target}", snapshot.id),
             ));
         };
+        Ok((snapshot, position))
+    }
+
+    /// The snapshot and position `target` names, checked against the page as
+    /// it is now: same tab, same frame document.
+    fn bound(&mut self, snapshot: Option<&str>, target: &str) -> Result<(String, usize), Failure> {
+        let (snapshot, position) = self.resolve_ref(snapshot, target)?;
         let entry = &snapshot.refs[position];
         if snapshot.tab != self.driver.active_tab() {
             return Err(stale());
@@ -1975,6 +1994,34 @@ mod tests {
             }],
         });
         core
+    }
+
+    #[test]
+    fn an_upload_cannot_borrow_another_tabs_site() {
+        let mut core = field_snapshot();
+        core.snapshots[0].tab = "t2".into();
+        core.snapshots[0].refs[0].origin = "opaque".into();
+        core.driver.url = "https://shop.example".into();
+        let pin = core.pin(Some("s1"), "e1", true);
+        let error = pin.unwrap_err();
+        assert_eq!(error.code, "stale_snapshot");
+        assert!(error.message.contains("Switch back"));
+    }
+
+    #[test]
+    fn upload_pin_names_the_receiving_frame_and_expires_with_its_document() {
+        let mut core = field_snapshot();
+        core.last_shown = Some("s1".into());
+        core.snapshots[0].refs[0].origin = "https://files.example".into();
+        core.driver.url = "https://shop.example/secret?query".into();
+        let pin = core.pin(None, "e1", true).unwrap();
+        assert_eq!(pin["page"], "https://shop.example");
+        assert_eq!(pin["origin"], "https://files.example");
+        assert_eq!(pin["snapshot"], "s1");
+        core.last_shown = None;
+        core.driver.documents.push_back("replacement".into());
+        let result = core.bound(pin["snapshot"].as_str(), "e1");
+        assert_eq!(result.unwrap_err().code, "stale_snapshot");
     }
 
     #[test]
