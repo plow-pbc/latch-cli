@@ -445,7 +445,7 @@ final class TeamActionsTests {
         latch.lines[0].available = false
         runner.missing = nil
         _ = await app.teamNeeds()
-        await waitUntil(within: .seconds(5)) { window.layoutIfNeeded(); return sheet.lines == [] }
+        await waitUntil { window.layoutIfNeeded(); return sheet.lines == [] }
         #expect(sheet.line == "ln_1" && !sheet.ready)
     }
 
