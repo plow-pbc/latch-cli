@@ -122,11 +122,8 @@ pub struct Connectors {
 
 impl Connectors {
     pub fn google_accounts(&self) -> Vec<String> {
-        self.gmail
-            .accounts
-            .iter()
-            .map(|a| a.account.clone())
-            .collect()
+        let accounts = &self.gmail.accounts;
+        accounts.iter().map(|a| a.account.clone()).collect()
     }
 
     /// The page where the owner connects accounts.

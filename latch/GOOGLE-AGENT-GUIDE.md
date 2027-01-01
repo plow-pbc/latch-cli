@@ -33,8 +33,8 @@ Google call: `{"accounts": [...]}`.
 ## Choose the account
 
 With one connected account, agents can omit `--account`. With several, agents must choose.
-If `account_required` lists no choices, run `latch google -- accounts` on the same
-host for the account list or instructions to ask the owner to reconnect.
+Accounts needing a new sign-in still count. If lookup fails, latch returns that
+error. With no connected account, ask the owner to connect one.
 Help and `accounts` need none. If you give the flag more than once, the lists
 must agree. Choose the account the owner intended. Ask if it is unclear.
 

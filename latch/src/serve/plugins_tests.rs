@@ -50,8 +50,8 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
         "gog_not_configured"
     );
 
-    t.plow
-        .world
+    let world = &t.plow.world;
+    world
         .lock()
         .unwrap()
         .google_accounts
@@ -63,6 +63,10 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     assert_eq!(details["accounts"], choices);
     assert!(matches!(&answer, Response::Error { message, .. } if message.contains("--account")));
     assert!(rest.is_empty());
+    world.lock().unwrap().google_reauth = vec!["work@example.com".into()];
+    let stale = t.call(&agent, "google", search()).await.0;
+    assert_eq!(refusal(&stale).1, code);
+    assert_eq!(refusal(&stale).2["accounts"], choices);
     assert_eq!(t.plow.saw("access-token"), 0);
 
     // No gog is installed. Only calls that pass the account check reach its lookup.
@@ -82,10 +86,15 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
         refusal(&t.local_call("google", search()).await).1,
         "gog_not_configured"
     );
-    assert_eq!(
-        ok(t.call(&agent, "google", accounts()).await.0)["accounts"],
-        details["accounts"]
-    );
+    let listed = ok(t.call(&agent, "google", accounts()).await.0);
+    assert_eq!(listed["accounts"], choices);
+
+    world.lock().unwrap().google_accounts.clear();
+    let empty = t.call(&agent, "google", search()).await.0;
+    assert_eq!(refusal(&empty).1, "google_not_connected");
+    world.lock().unwrap().broken = Some("/v1/connectors".into());
+    let failed = t.call(&agent, "google", search()).await.0;
+    assert_eq!(refusal(&failed).1, "plow_error");
 }
 
 fn ok(response: Response) -> Value {

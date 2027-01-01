@@ -26,24 +26,19 @@ pub(crate) async fn check(plow: &Plow, args: &mut Value, agent: bool) -> Result<
     if !agent || lifted.accounts.iter().any(|name| !name.trim().is_empty()) {
         return Ok(());
     }
-    let mut failure = Failure::new(
-        code::account_required,
-        "choose a Google account with --account EMAIL".into(),
-    );
-    if let Ok(connections) = plow.connectors().await {
-        let accounts = connections.google_accounts();
-        // Bind the choice now so a later connection cannot widen the command.
-        if accounts.len() == 1 {
-            args["account"] = json!(accounts);
-            return Ok(());
-        }
-        if !accounts.is_empty() {
-            failure
-                .message
-                .push_str(&format!(" ({})", accounts.join(", ")));
-            failure.details = json!({"accounts": accounts});
-        }
+    let accounts = plow.connectors().await?.google_accounts();
+    if accounts.is_empty() {
+        let failure = super::not_connected();
+        return Err(signed_in_by_the_owner(failure, "this host", false));
     }
+    // Bind the choice now so a later connection cannot widen the command.
+    if accounts.len() == 1 {
+        args["account"] = json!(accounts);
+        return Ok(());
+    }
+    let mut failure = problem(code::account_required, json!({"accounts": accounts}));
+    let choices = accounts.join(", ");
+    failure.message = format!("choose a Google account with --account EMAIL ({choices})");
     Err(failure)
 }
 
