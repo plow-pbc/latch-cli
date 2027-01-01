@@ -22,9 +22,7 @@ fn latch_plan(argv: &[&str]) -> Value {
     }
     let mut request = Request {
         gog_args: argv.iter().map(|arg| arg.to_string()).collect(),
-        account: vec![],
-        confirm_conflict: false,
-        inputs: vec![],
+        ..Request::default()
     };
     match host::plan(&mut request, PACIFIC) {
         Err(failure) => json!({"kind": "refused", "code": failure.code}),
@@ -548,9 +546,7 @@ fn several_accounts_on_a_one_account_command_are_refused_at_run_time() {
         ]
         .map(str::to_owned)
         .to_vec(),
-        account: vec![],
-        confirm_conflict: false,
-        inputs: vec![],
+        ..Request::default()
     };
     let plan = host::plan(&mut request, PACIFIC).unwrap().unwrap();
     assert_eq!(request.account, ["a@example.com", "b@example.com"]);

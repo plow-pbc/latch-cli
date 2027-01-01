@@ -15,6 +15,31 @@ use crate::serve::Done;
 use crate::wire::{self, Response};
 use crate::worker::{Running, WorkerSetup};
 
+/// Check the command before judgment. Listing choices needs no Google token.
+pub(crate) async fn check(plow: &Plow, args: &mut Value, require: bool) -> Result<(), Failure> {
+    let mut request: Request =
+        serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
+    let plan = policy::selection(&mut request, require)?;
+    *args = json!(request);
+    if !require || plan.is_none_or(|p| p.help) || !request.account.is_empty() {
+        return Ok(());
+    }
+    let accounts = plow.connectors().await?.google_accounts();
+    if accounts.is_empty() {
+        let failure = super::not_connected();
+        return Err(signed_in_by_the_owner(failure, "this host", false));
+    }
+    // Bind the choice now so a later connection cannot widen the command.
+    if accounts.len() == 1 {
+        args["account"] = json!(accounts);
+        return Ok(());
+    }
+    let mut failure = problem(code::account_required, json!({"accounts": accounts}));
+    let choices = accounts.join(", ");
+    failure.message = format!("choose a Google account with --account EMAIL ({choices})");
+    Err(failure)
+}
+
 /// The host's `google` operation. Every outcome, refusals included, ends as
 /// one answer for the client and an audit record of the command, flag names,
 /// accounts and recipients (never bodies, queries or tokens). `name` is
@@ -306,16 +331,9 @@ async fn operation(
 /// calendar event list put in the owner's time zone (`zone`) unless the
 /// agent chose one. `None` for `accounts`, which runs no gog.
 pub(super) fn plan(request: &mut Request, zone: &str) -> Result<Option<policy::Plan>, Failure> {
-    let lifted = policy::lift(&request.gog_args)?;
-    request.gog_args = lifted.args;
-    if let Some(accounts) = lifted.accounts {
-        request.account = accounts;
-    }
-    request.confirm_conflict |= lifted.confirm_conflict;
-    if request.gog_args == ["accounts"] {
+    let Some(plan) = policy::selection(request, false)? else {
         return Ok(None);
-    }
-    let plan = policy::parse(&request.gog_args)?;
+    };
     // A calendar id belongs to one account. Sent to every account asked, it
     // came back as the same events once per account that could read it and a
     // failure from each that could not.
@@ -537,9 +555,7 @@ async fn conflict(
     for account in checked_accounts(tokens, target) {
         let listing = Request {
             gog_args: vec!["calendar".into(), "calendars".into(), "--all".into()],
-            account: vec![],
-            confirm_conflict: false,
-            inputs: vec![],
+            ..Request::default()
         };
         let listed = match invoke(workers, program, account, &listing, None).await {
             Ok((worker, output, _folder)) => {
@@ -568,9 +584,7 @@ async fn conflict(
                 "--to".into(),
                 to.into(),
             ],
-            account: vec![],
-            confirm_conflict: false,
-            inputs: vec![],
+            ..Request::default()
         };
         let answer = match invoke(workers, program, account, &request, None).await {
             Ok((worker, output, _folder)) => {
@@ -790,9 +804,7 @@ mod tests {
         for (argv, added) in cases {
             let mut request = Request {
                 gog_args: argv.split_whitespace().map(str::to_owned).collect(),
-                account: vec![],
-                confirm_conflict: false,
-                inputs: vec![],
+                ..Request::default()
             };
             plan(&mut request, la).unwrap();
             let tail = request.gog_args[argv.split_whitespace().count()..].join(" ");

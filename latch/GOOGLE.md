@@ -31,9 +31,10 @@ naming the accounts: an enable with none working offers the same link and
 waits until an account works (one of them signed in again, or another one
 connected); with some working it turns Google on and names the rest in
 `needs_sign_in`, as `setup --status` does. An agent's call on such an
-account gets the same code. An agent's call with no Google account in Plow
-gets `google_not_connected`; with none working,
-`google_needs_sign_in`. Since an agent is refused `plugins enable`, their
+account gets the same code. With no connected account, an agent gets
+`google_not_connected`. If all need sign-in, `accounts` returns `google_needs_sign_in`.
+With `require_google_account` on, an unnamed agent command with several accounts returns `account_required` first.
+Since an agent is refused `plugins enable`, their
 `next` says to ask the owner to run `latch plugins enable google` on the
 host.
 The link is a credential until used: latch never writes it to the audit,
@@ -49,7 +50,7 @@ directory stays denied to all workers.
 
 ```sh
 latch google --host my-mac -- accounts
-latch google --host my-mac -- gmail search 'subject:example'
+latch google --host my-mac --account me@example.com -- gmail search 'subject:example'
 latch google --host my-mac --account me@example.com -- gmail send \
   --to someone@example.com --subject Example --body-file ./body.txt --attach ./report.pdf
 latch google --host my-mac --account me@example.com -- gmail attachment MESSAGE ATTACHMENT --out ./report.pdf
@@ -63,10 +64,16 @@ own stricter command list, files, token handling and sandbox;
 latch differs.
 
 `--account` (a comma list allowed) and `--confirm-conflict` may come before
-`--` or anywhere among gog's arguments. Gmail search and calendar
-calendars/events/freebusy/conflicts merge the requested accounts, or all
-connected accounts, running at most four at once; an account the owner
-connected without that kind of read (Plow's token answer gives each
+`--` or anywhere among gog's arguments. Name the intended account on every command.
+The owner can run `latch settings set --require-google-account on` on the host.
+It prints the saved settings and takes effect without a restart. Use `off` to
+restore the default. With this on, agents must choose among multiple connected
+accounts, including any needing a new sign-in. Update both client and host
+to check conflicting flags. Older clients send only their resolved selection.
+A single account remains implicit. Help and `accounts` need no selection.
+Gmail search and calendar calendars/events/freebusy/conflicts merge the
+requested accounts, or all connected accounts by default, running at most
+four at once. An account the owner connected without that kind of read (Plow's token answer gives each
 account's `capabilities`) is skipped with reason `no_access` instead of run.
 Free/busy without `--select` reports only the calendars asked for: Google
 can answer a person's calendar that is not shared with the account under

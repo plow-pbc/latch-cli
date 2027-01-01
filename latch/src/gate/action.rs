@@ -258,11 +258,11 @@ pub fn classify(action: &Value) -> Class {
             let Ok(lifted) = crate::google::policy::lift(&words) else {
                 return Class::Judged;
             };
-            if lifted.args == ["accounts"] {
-                return Class::Free;
-            }
-            match crate::google::policy::parse(&lifted.args) {
-                Ok(plan) if plan.read_only() || FREE_DRAFTS.contains(&plan.command.as_str()) => {
+            match crate::google::policy::command_plan(&lifted.args) {
+                Ok(None) => Class::Free,
+                Ok(Some(plan))
+                    if plan.read_only() || FREE_DRAFTS.contains(&plan.command.as_str()) =>
+                {
                     Class::Free
                 }
                 _ => Class::Judged,

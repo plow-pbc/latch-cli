@@ -55,15 +55,21 @@ pub struct Prepared {
 pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
     // latch's own flags may be written among gog's; the host lifts them out
     // again, but the files gog reads are found in what is left.
-    let lifted = policy::lift(&args.gog_args)?;
-    let accounts_only = lifted.args == ["accounts"];
-    let plan = if accounts_only {
-        None
-    } else {
-        policy::parse(&lifted.args).ok()
+    let flags: Vec<Vec<String>> = args
+        .account
+        .iter()
+        .map(|v| v.split(',').map(str::to_owned).collect())
+        .collect();
+    let mut request = Request {
+        gog_args: args.gog_args.clone(),
+        account: flags.concat(),
+        account_flags_v2: flags,
+        confirm_conflict: args.confirm_conflict,
+        ..Request::default()
     };
+    policy::normalize(&mut request)?;
+    let plan = policy::command_plan(&request.gog_args).ok().flatten();
     let mut files = Vec::new();
-    let mut inputs = Vec::new();
     if let Some(plan) = &plan {
         for input in &plan.inputs {
             let file = File::open(&input.path)
@@ -80,7 +86,7 @@ pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .ok_or_else(|| problem(code::local_file, json!({})))?;
-            inputs.push(Input {
+            request.inputs.push(Input {
                 index: input.index,
                 size: metadata.len(),
                 name: name.into(),
@@ -88,12 +94,6 @@ pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
             files.push(file);
         }
     }
-    let request = Request {
-        gog_args: lifted.args,
-        account: lifted.accounts.unwrap_or_else(|| args.account.clone()),
-        confirm_conflict: args.confirm_conflict || lifted.confirm_conflict,
-        inputs,
-    };
     Ok(Prepared {
         request,
         files,
@@ -221,9 +221,7 @@ mod tests {
         let plan = policy::parse(&words).unwrap();
         let request = Request {
             gog_args: words,
-            account: vec![],
-            confirm_conflict: false,
-            inputs: vec![],
+            ..Request::default()
         };
         let connection = connection.into();
         let exchanging = exchange(&connection, None, request, vec![], Some(&plan));

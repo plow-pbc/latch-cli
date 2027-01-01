@@ -331,13 +331,59 @@ pub fn allowed_help() -> &'static str {
 pub const CALENDAR_EVENTS_MAX: &str = "100";
 
 /// latch's own arguments, which may also be written among gog's.
+#[derive(Default)]
 pub struct Lifted {
     /// gog's arguments with latch's taken out.
     pub args: Vec<String>,
-    /// The accounts the last `--account` (or `-a`) named, if any.
-    pub accounts: Option<Vec<String>>,
+    pub flags: Vec<Vec<String>>,
     /// `--confirm-conflict` was among the arguments.
     pub confirm_conflict: bool,
+}
+
+/// Put the effective command and accounts where every consumer reads them.
+/// The last inner flag wins by default. Keep repeated lists for the host.
+pub fn normalize(req: &mut super::Request) -> Result<(), Failure> {
+    let lifted = lift(&req.gog_args)?;
+    if let Some(last) = lifted.flags.last() {
+        if req.account_flags_v2.is_empty() && !req.account.is_empty() {
+            req.account_flags_v2.push(std::mem::take(&mut req.account));
+        }
+        req.account = last.clone();
+        req.account_flags_v2.extend(lifted.flags);
+    }
+    if req.account_flags_v2.len() < 2 {
+        req.account_flags_v2.clear();
+    }
+    req.gog_args = lifted.args;
+    req.confirm_conflict |= lifted.confirm_conflict;
+    Ok(())
+}
+
+fn clean_list(list: &mut Vec<String>) -> Result<(), Failure> {
+    list.retain(|name| !name.is_empty());
+    if list.is_empty() {
+        let message = "--account needs a value: the account's email address";
+        return Err(Failure::new(code::usage, message.into()));
+    }
+    Ok(())
+}
+
+pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>, Failure> {
+    normalize(req)?;
+    let mut flags = std::mem::take(&mut req.account_flags_v2);
+    if require && !req.account.is_empty() {
+        let default = std::mem::take(&mut req.account);
+        req.account = flags.pop().unwrap_or(default);
+        clean_list(&mut req.account)?;
+        for mut list in flags {
+            clean_list(&mut list)?;
+            if list != req.account {
+                let message = "conflicting --account flags";
+                return Err(Failure::new(code::usage, message.into()));
+            }
+        }
+    }
+    command_plan(&req.gog_args)
 }
 
 /// Takes `--account EMAIL[,EMAIL…]` and `--confirm-conflict` out of gog's
@@ -346,11 +392,7 @@ pub struct Lifted {
 /// `--account=v`, `-a v`, `-a=v` or `-av`. Words after a bare `--` are
 /// gog's positional values and stay as they are.
 pub fn lift(args: &[String]) -> Result<Lifted, Failure> {
-    let mut lifted = Lifted {
-        args: Vec::new(),
-        accounts: None,
-        confirm_conflict: false,
-    };
+    let mut lifted = Lifted::default();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -367,18 +409,9 @@ pub fn lift(args: &[String]) -> Result<Lifted, Failure> {
                 .or_else(|| arg.strip_prefix("-a"))
         };
         if let Some(value) = value {
-            let accounts: Vec<String> = value
-                .split(',')
-                .filter(|account| !account.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if accounts.is_empty() {
-                return Err(Failure::new(
-                    code::usage,
-                    "--account needs a value: the account's email address".into(),
-                ));
-            }
-            lifted.accounts = Some(accounts);
+            let mut accounts = value.split(',').map(str::to_owned).collect();
+            clean_list(&mut accounts)?;
+            lifted.flags.push(accounts);
         } else if arg == "--confirm-conflict" {
             lifted.confirm_conflict = true;
         } else {
@@ -414,6 +447,14 @@ pub fn command_prefix(args: &[String]) -> String {
     } else {
         path.join(".")
     }
+}
+
+/// Account discovery runs on the host without a gog command.
+pub fn command_plan(args: &[String]) -> Result<Option<Plan>, Failure> {
+    if args == ["accounts"] {
+        return Ok(None);
+    }
+    parse(args).map(Some)
 }
 
 /// Reads gog arguments against the grammar. Returns what gog will run, or
@@ -631,16 +672,6 @@ fn add_calendar_list_max(plan: &mut Plan) {
     }
 }
 
-/// Whether `gog_args`, latch's own flags among them, are within the allowed
-/// interface: what `parse` refuses runs nothing.
-pub fn check(gog_args: &[String]) -> Result<(), Failure> {
-    let lifted = lift(gog_args)?;
-    if lifted.args != ["accounts"] {
-        parse(&lifted.args)?;
-    }
-    Ok(())
-}
-
 fn denied() -> Failure {
     Failure::new(
         code::not_allowed,
@@ -802,48 +833,24 @@ mod tests {
     }
     #[test]
     fn latchs_own_flags_are_lifted_from_anywhere_in_gogs_arguments() {
-        let args = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
-        let lifted = lift(&args(&[
-            "calendar",
-            "create",
-            "primary",
-            "--account",
-            "a@example.com",
-            "--confirm-conflict",
-        ]))
-        .unwrap();
-        assert_eq!(lifted.args, args(&["calendar", "create", "primary"]));
-        assert_eq!(lifted.accounts, Some(vec!["a@example.com".to_owned()]));
+        let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
+        let argv = words("calendar create primary --account a@x --confirm-conflict");
+        let lifted = lift(&argv).unwrap();
+        assert_eq!(lifted.args, words("calendar create primary"));
+        assert_eq!(lifted.flags, [words("a@x")]);
         assert!(lifted.confirm_conflict);
-        // The last one wins, as with gog's flags.
-        let lifted = lift(&args(&[
-            "gmail",
-            "search",
-            "q",
-            "-a",
-            "a@x",
-            "--account=b@x,c@x",
-        ]))
-        .unwrap();
+        let repeated = words("-a a@x --account=b@x,c@x");
         assert_eq!(
-            lifted.accounts,
-            Some(vec!["b@x".to_owned(), "c@x".to_owned()])
+            lift(&repeated).unwrap().flags,
+            [words("a@x"), words("b@x c@x")]
         );
-        // After a bare `--` everything is gog's.
-        let lifted = lift(&args(&["gmail", "search", "--", "--account", "x"])).unwrap();
-        assert_eq!(
-            lifted.args,
-            args(&["gmail", "search", "--", "--account", "x"])
-        );
-        assert_eq!(lifted.accounts, None);
-        for empty in [
-            &["--account"][..],
-            &["--account="],
-            &["-a"],
-            &["-a="],
-            &["--account", ","],
-        ] {
-            assert_eq!(lift(&args(empty)).err().expect("refused").code, "usage");
+        let positional = words("gmail search -- --account x");
+        let lifted = lift(&positional).unwrap();
+        assert_eq!(lifted.args, positional);
+        assert!(lifted.flags.is_empty());
+        for empty in ["--account", "--account=", "-a", "-a=", "--account ,"] {
+            let error = lift(&words(empty)).err().expect("refused");
+            assert_eq!(error.code, "usage");
         }
     }
     #[test]

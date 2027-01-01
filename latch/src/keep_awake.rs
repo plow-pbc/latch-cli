@@ -559,10 +559,8 @@ mod tests {
             shown(false, Some(false), Some(Reason::Disabled))
         );
 
-        let state = crate::state::StateDir {
-            path: dir.path().to_path_buf(),
-        };
-        crate::settings::set(&state, Some(true), None).unwrap();
+        let path = dir.path().join(crate::settings::FILE);
+        std::fs::write(path, r#"{"keep_awake":true}"#).unwrap();
         let held = Observed {
             run: "1-1".into(),
             display_held: false,

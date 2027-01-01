@@ -2,10 +2,9 @@
 
 `latch google` runs one Gmail or Calendar command with gog, the Google CLI,
 on one of the owner's machines (a host), with short-lived tokens for the
-owner's connected Google accounts — all of them. You never see or supply a
-token.
+owner's connected Google accounts. You never see or supply a token.
 
-    latch google --host my-mac -- gmail search 'newer_than:7d'
+    latch google --host my-mac --account <email> -- gmail search 'newer_than:7d'
 
 Everything after `--` is gog's grammar, one argument per word, as a shell
 passes it. `latch google -- help` lists every command a host will run, and
@@ -31,11 +30,18 @@ search for a word that starts with `-`, write `-- gmail search -- -after:2026/01
 `latch google --host H -- accounts` lists the connected accounts, with no
 Google call: `{"accounts": [...]}`.
 
-## Every connected account
+## Choose the account
 
-**Reads fan out by default.** `gmail search`, `calendar calendars`,
+Name the intended account with `--account` on every command. Ask if it is unclear.
+On hosts with `require_google_account` on, agents must choose when several accounts
+are connected, including accounts needing a new sign-in. Use one flag with a
+comma list for several accounts. Help and `accounts` need no selection.
+The setting defaults to off. Without a selection the reads below can then span
+all connected accounts. If lookup fails, latch returns that error.
+
+**Reads across several named accounts.** `gmail search`, `calendar calendars`,
 `calendar events`, `calendar freebusy` and `calendar conflicts` run once per
-connected account (at most four at a time) and come back as ONE merged
+selected account (at most four at a time) and come back as ONE merged
 answer:
 
     {"items": [...], "accounts": [{"account", "status", "reason"?}], "truncated"?, "audit_id", "host"}
@@ -49,8 +55,7 @@ in Plow if they want it read). latch
 exits 0 when at least one account answered, even if others failed, and 1
 when none did. **Report a failed account rather than reading it as an
 absence**: "no mail from Dana" is only true for the accounts that answered.
-To read some of the accounts rather than all, name them: `--account a@x,b@y`;
-naming one account still gives this envelope, for that account. A calendar id
+Naming one account still gives this envelope, for that account. A calendar id
 (`--calendars`) has an owner, so on a fan-out it needs exactly one
 `--account`, the one whose calendar it is; otherwise latch exits 2
 (`account_required`).
@@ -86,7 +91,7 @@ A merged answer carries no page cursor, so an account that returned exactly
 **`primary` is one calendar per account, not the owner's week.** Their
 commitments also sit on the other calendars they keep: a shared family
 calendar, a second work calendar, a colleague's calendar. For availability,
-list them first (`calendar calendars` fans out) and read every one the owner
+list them first (`calendar calendars --account <emails>`) and read every one the owner
 shows (`selected: true`), one account at a time: `calendar events --calendars
 <ids> --account <that account>`. `--all` is not the same: it also reads the
 calendars they have hidden.
@@ -102,12 +107,11 @@ account: an item with `errors` (`notShared`, `notFound`) and no `busy` is
 unknown, not free.
 
 **Everything else runs on ONE account**, reads included: `{"account",
-"result", "files", "audit_id", "host"}`, where `result` is gog's JSON. With more than
-one account connected, pass `--account`; without it latch exits 2
+"result", "files", "audit_id", "host"}`, where `result` is gog's JSON. With several accounts, omitting `--account` gives an agent exit 2
 (`account_required`) listing the connected accounts. An account that is not
 connected exits 2 (`unknown_account`), listing them too.
 
-**Unnamed writes go to the default.** When the user composes without naming
+**Name the account for writes too.** When the user composes without naming
 an account ("write an email", "add a cal invite"), use the account they treat
 as their main one if they have said which; otherwise ask, rather than
 picking one. Follow-ups are different: a reply or an edit stays on the
@@ -229,11 +233,11 @@ Every byte you fetch lands in your context and stays there:
 Useful starting points:
 
     latch google -- accounts
-    latch google -- gmail search 'from:someone newer_than:30d' --max 10
+    latch google -- gmail search 'from:someone newer_than:30d' --max 10 --account <email>
     latch google -- gmail thread get <the row's id> --sanitize-content --account <the row's account>
     latch google -- gmail drafts reply <a message id from thread get> --body '...' --account <account>
     latch google -- gmail drafts forward <a message id from thread get> --to a@b.com --note '...' --account <account>
     latch google -- gmail send --to a@b.com --subject '...' --body-file ./body.txt --attach ./receipt.pdf --account <account>
-    latch google -- calendar calendars
+    latch google -- calendar calendars --account <emails>
     latch google -- calendar events --calendars <the shown ids> --from 2026-09-01T00:00:00-07:00 --to 2026-09-08T00:00:00-07:00 --account <account>
     latch google -- calendar create primary --summary '...' --from <time> --to <time> --account <account>

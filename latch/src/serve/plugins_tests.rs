@@ -36,6 +36,82 @@ fn search() -> Value {
            "confirm_conflict": false, "inputs": []})
 }
 
+#[tokio::test]
+async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
+    let t = start(covered()).await;
+    let agent = t.caller("agent").await;
+    let call = |args| t.call(&agent, "google", args);
+    let code = async |args| refusal(&call(args).await.0).1.to_owned();
+    let settings = t.state.join(crate::settings::FILE);
+    let save = |text: &str| std::fs::write(&settings, text).unwrap();
+    let on = r#"{"require_google_account":true}"#;
+    save(on);
+    use crate::google::host::check;
+    for (choice, expected) in [(json!([]), "me@example.com"), (json!([" "]), " ")] {
+        let mut args = search();
+        args["account"] = choice;
+        check(&t.host.plow, &mut args, true).await.unwrap();
+        assert_eq!(args["account"], json!([expected]));
+    }
+    // No gog is installed. Only calls that pass the account check reach its lookup.
+    let lookup = "gog_not_configured";
+    assert_eq!(code(search()).await, lookup);
+    let world = &t.plow.world;
+    let second = "work@example.com".to_owned();
+    world.lock().unwrap().google_accounts.push(second.clone());
+    let mut named = search();
+    named["account"] = json!(["me@example.com"]);
+    let mut conflict = named.clone();
+    conflict["gog_args"] = json!(["gmail", "search", "invoice", "-a", second]);
+    std::fs::remove_file(&settings).unwrap();
+    assert_eq!(code(search()).await, lookup);
+    for value in ["{}", r#"{"require_google_account":false}"#, "{"] {
+        save(value);
+        assert_eq!(code(search()).await, lookup);
+        assert_eq!(code(conflict.clone()).await, lookup);
+    }
+    let logs = crate::log::captured().join("\n");
+    assert!(logs.contains("require-google-account off"));
+    save(on);
+    assert_eq!(code(conflict).await, "usage");
+    let choices = json!(["me@example.com", second]);
+    for reauth in [vec![], vec![second]] {
+        world.lock().unwrap().google_reauth = reauth;
+        let (answer, rest) = call(search()).await;
+        let Response::Error {
+            exit,
+            code,
+            details,
+            message,
+            ..
+        } = answer
+        else {
+            panic!("expected refusal")
+        };
+        assert_eq!((exit, code.as_str()), (Exit::Usage, "account_required"));
+        assert_eq!(details["accounts"], choices);
+        assert!(message.contains("--account"));
+        assert!(rest.is_empty());
+    }
+    assert_eq!(t.plow.saw("access-token"), 0);
+
+    let mut inner = search();
+    inner["gog_args"] = json!(["gmail", "search", "invoice", "-a", "mailbox"]);
+    let mut help = search();
+    help["gog_args"] = json!(["gmail", "--help"]);
+    for args in [named, inner, help] {
+        assert_eq!(code(args).await, lookup);
+    }
+    let owner = t.local_call("google", search()).await;
+    assert_eq!(refusal(&owner).1, lookup);
+    assert_eq!(ok(call(accounts()).await.0)["accounts"], choices);
+
+    world.lock().unwrap().google_accounts.clear();
+    assert_eq!(code(search()).await, "google_not_connected");
+    world.lock().unwrap().broken = Some("/v1/connectors".into());
+    assert_eq!(code(search()).await, "plow_error");
+}
+
 fn ok(response: Response) -> Value {
     match response {
         Response::Ok(value) => value,

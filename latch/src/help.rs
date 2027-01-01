@@ -1430,7 +1430,7 @@ const ENTRIES: &[Entry] = &[
     Entry {
         id: "settings.set",
         runs_on: |_| RunsOn::Local,
-        output: "`settings`, every setting as saved (`keep_awake`, `display_awake`), and `next`: `latch status --local`, whose `this_machine.hosting.keep_awake` (`enabled`; `held`, null while the running host has not said; `reason` when not held: disabled, not_serving, on_battery, unsupported, refused or unknown) reports system sleep. `display_awake` is safari (default) or always. `display_held` reports the serving host’s own display assertion, excluding Safari sessions.",
+        output: "`settings`, every setting as saved (`keep_awake`, `display_awake`, `require_google_account`), and `next`: `latch status --local`, whose `this_machine.hosting.keep_awake` (`enabled`; `held`, null while the running host has not said; `reason` when not held: disabled, not_serving, on_battery, unsupported, refused or unknown) reports system sleep. `display_awake` is safari (default) or always. `display_held` reports the serving host’s own display assertion, excluding Safari sessions.",
         effect: Repeatable(
             "saves this machine's host setting, which a running host picks up without a restart",
         ),

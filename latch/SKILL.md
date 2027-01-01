@@ -100,8 +100,10 @@ then read each account's `status` too.
   Program argv after `--` stays literal. The judge is remote: argv,
   workdir, writes and network go to Plow and into the sealed audit. Keep
   credentials out of argv.
-- `latch google --host H -- COMMAND…` runs an allowed Google command
-  (`latch google --help` lists them).
+- `latch google --host H --account EMAIL -- COMMAND…` runs an allowed Google command
+  (`latch google --help` lists them). Choose from `latch google --host H -- accounts`.
+  Name the account on every command. Hosts with `require_google_account` on
+  require a choice among multiple accounts, including any needing sign-in.
 - `latch browser --host H open URL` for public pages. For an account add
   `--needs sign-in --intent CHAT/MESSAGE` and include every need (§ Signing in).
   Keep the session and use its refs (`latch browser --host H --session ID observe`).
@@ -192,7 +194,7 @@ When the site then asks for a one-time code (`observe`'s
 2. **The code the site sent**, searched where the page says it went, on a
    host with that plugin on (`latch status`: the host's `plugins` has
    `google` or `messages` `enabled`); both when the page doesn't say:
-   - email: `latch google --host G -- gmail search 'from:shop.example
+   - email: `latch google --host G --account A -- gmail search 'from:shop.example
      newer_than:1d' --max 5`, with the site's domain. A row is a thread: its
      subject is the first message's, its `internalDateIso` the newest's, so
      the subject can show an older code. Read each row from the last few

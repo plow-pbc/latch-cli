@@ -1035,13 +1035,16 @@ pub enum SettingsCommand {
     Set {
         /// Keep this machine from idle sleep while its host serves, on AC
         /// power only (macOS). Display sleep is controlled separately
-        #[arg(long, value_name = "on|off", required_unless_present = "display_awake")]
+        #[arg(long, value_name = "on|off", required_unless_present_any = ["display_awake", "require_google_account"])]
         keep_awake: Option<OnOff>,
         /// Keep the Mac display awake during Safari sessions (safari, default)
         /// or whenever the host serves (always), even on battery. Prevents idle
         /// display sleep and the lock it triggers. Cannot unlock a locked Mac
         #[arg(long)]
         display_awake: Option<crate::settings::DisplayAwake>,
+        /// Require agents to choose among multiple connected Google accounts (default off)
+        #[arg(long, value_name = "on|off")]
+        require_google_account: Option<OnOff>,
     },
 }
 
@@ -1718,8 +1721,8 @@ pub struct GoogleArgs {
     #[command(flatten)]
     pub host: HostArg,
 
-    /// Google account(s) to use, comma-separated (may also be given after `--`)
-    #[arg(long, value_delimiter = ',', value_name = "EMAIL")]
+    /// Google accounts, comma-separated (also after `--`). Name the intended account
+    #[arg(long, value_name = "EMAIL")]
     pub account: Vec<String>,
 
     /// Book a calendar event even though it overlaps busy time, after the owner agreed (may also be given after `--`)
@@ -2029,30 +2032,39 @@ mod tests {
         assert!(serve(&[]).deny_exec.is_empty());
         assert!(Cli::try_parse_from(["latch", "serve", "--deny-exec", "ab12"]).is_err());
     }
-    #[test]
-    fn google_requires_the_separator_and_leaves_gog_flags_alone() {
+    #[tokio::test]
+    async fn google_requires_the_separator_and_leaves_gog_flags_alone() {
         assert!(Cli::try_parse_from(["latch", "google", "gmail", "labels", "list"]).is_err());
-        let args = Cli::try_parse_from([
-            "latch",
-            "google",
-            "--account",
-            "one@example.com",
-            "--",
-            "gmail",
-            "labels",
-            "list",
-            "--account",
-            "two@example.com",
-        ])
-        .unwrap();
-        let Some(Command::Google(args)) = args.command else {
-            panic!("google");
+        let parse = |line: &str| {
+            let cli = Cli::try_parse_from(line.split_whitespace()).unwrap();
+            let Some(Command::Google(args)) = cli.command else {
+                panic!("google")
+            };
+            args
         };
-        assert_eq!(args.account, ["one@example.com"]);
-        assert_eq!(
-            args.gog_args,
-            ["gmail", "labels", "list", "--account", "two@example.com"]
-        );
+        use crate::google::{client::prepare, policy::selection};
+        let write = parse("latch google -- -a a@x gmail send --to b@x --body hello");
+        let sent = prepare(&write).await.unwrap().request;
+        assert_eq!(sent.account, ["a@x"]);
+        assert_eq!(&sent.gog_args[..2], ["gmail", "send"]);
+        let args = parse("latch google --account a@x -- gmail labels list --account b@x");
+        assert_eq!(args.account, ["a@x"]);
+        assert_eq!(args.gog_args.join(" "), "gmail labels list --account b@x");
+        let repeated = parse("latch google --account a@x --account b@x -- gmail search q");
+        let same = parse("latch google --account a@x --account a@x -- gmail search q -a a@x");
+        let comma = parse("latch google --account a@x, -- gmail search q -a a@x,");
+        for (args, expected, conflict) in [
+            (comma, "a@x", false),
+            (args, "b@x", true),
+            (repeated, "a@x,b@x", true),
+            (same, "a@x", false),
+        ] {
+            let mut strict = prepare(&args).await.unwrap().request;
+            let mut default = prepare(&args).await.unwrap().request;
+            assert_eq!(selection(&mut strict, true).is_err(), conflict);
+            selection(&mut default, false).unwrap();
+            assert_eq!(default.account.join(","), expected);
+        }
     }
 
     #[test]

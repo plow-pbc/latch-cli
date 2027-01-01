@@ -86,6 +86,7 @@ struct Host {
 
 /// What a request's checks read of a host.
 struct Checks<'a> {
+    plow: &'a Plow,
     workers: &'a WorkerSetup,
     gatekeeper: &'a Gatekeeper,
     deny_exec: &'a DenyExec,
@@ -1589,15 +1590,16 @@ async fn check<'a>(
             Err(done) => unplanned = Some(*done),
         }
     }
-    // A Google command outside the allowed interface runs nothing: it is
-    // refused as it is, not judged.
-    let ungrammatical = (op == "google")
-        .then(|| {
-            let words: Vec<String> =
-                serde_json::from_value(request.args["gog_args"].clone()).unwrap_or_default();
-            crate::google::policy::check(&words).err()
-        })
-        .flatten();
+    let google_failure = if op == "google" && !upgraded && not_enabled.is_none() && gate.is_ok() {
+        let settings = crate::settings::load(&host.workers.state_dir)
+            .inspect_err(|_| log("cannot read host settings, require-google-account off"));
+        let require = identity.kind == "agent" && settings.is_ok_and(|s| s.require_google_account);
+        crate::google::host::check(host.plow, &mut request.args, require)
+            .await
+            .err()
+    } else {
+        None
+    };
     // The vault is the owner's own setting: only an agent's list is judged.
     let gated = gate::gated(op, &request.args).filter(|_| {
         (op != "vault" || identity.kind == "agent")
@@ -1607,7 +1609,7 @@ async fn check<'a>(
             && exec_failure.is_none()
             && unplanned.is_none()
             && unplaced.is_none()
-            && ungrammatical.is_none()
+            && google_failure.is_none()
     });
     let unjudgeable = match (&gate, &gated) {
         (Ok(_), Some(gated)) => gated.unjudgeable.as_ref(),
@@ -1656,7 +1658,7 @@ async fn check<'a>(
         Some(Stop::Host(refused_now(failure, audit)))
     } else if let Some(unplanned) = unplanned {
         Some(Stop::Refused(unplanned))
-    } else if let Some(failure) = ungrammatical {
+    } else if let Some(failure) = google_failure {
         let audit = gate::gated(op, &request.args).map_or(Value::Null, |gated| gated.audit);
         Some(Stop::Refused(refused_now(failure, audit)))
     } else if let Some(refused) = refused {
@@ -1881,6 +1883,7 @@ impl Host {
 
     fn checks(&self) -> Checks<'_> {
         Checks {
+            plow: &self.plow,
             workers: &self.workers,
             gatekeeper: &self.gatekeeper,
             deny_exec: &self.deny_exec,

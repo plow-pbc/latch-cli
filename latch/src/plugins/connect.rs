@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::failure::{Failure, code};
-use crate::plow::{self, ConnectLink, Plow};
+use crate::plow::{ConnectLink, Plow};
 use crate::state::StateDir;
 use crate::term;
 
@@ -70,7 +70,7 @@ where
         page = Some(connectors.connections_page());
         let wanted = match &again {
             Some(_) => Goal::Working,
-            None => Goal::New(accounts(&connectors)),
+            None => Goal::New(connectors.google_accounts()),
         };
         let mut link = plow.google_connect_link().await?;
         if !events && !at_terminal {
@@ -180,7 +180,10 @@ enum Goal {
 /// known to work only by getting its credentials.
 async fn reached(plow: &Plow, goal: &Goal) -> Result<bool, Failure> {
     match goal {
-        Goal::New(had) => Ok(accounts(&plow.connectors().await?)
+        Goal::New(had) => Ok(plow
+            .connectors()
+            .await?
+            .google_accounts()
             .iter()
             .any(|account| !had.contains(account))),
         Goal::Working => match plow.google_tokens().await {
@@ -295,15 +298,6 @@ fn expired(link: &ConnectLink) -> bool {
     link.expires_at
         .parse::<jiff::Timestamp>()
         .is_ok_and(|at| at <= jiff::Timestamp::now())
-}
-
-fn accounts(connectors: &plow::Connectors) -> Vec<String> {
-    connectors
-        .gmail
-        .accounts
-        .iter()
-        .map(|account| account.account.clone())
-        .collect()
 }
 
 /// Finishes once stdout's reader has gone, with `--events` or at a

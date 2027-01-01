@@ -722,12 +722,7 @@ fn google_in_plow(
             return;
         }
     };
-    let accounts: Vec<String> = connectors
-        .gmail
-        .accounts
-        .iter()
-        .map(|account| account.account.clone())
-        .collect();
+    let accounts = connectors.google_accounts();
     if !connectors.gmail.connected {
         let page = connectors.connections_page();
         step.state = Needed;
