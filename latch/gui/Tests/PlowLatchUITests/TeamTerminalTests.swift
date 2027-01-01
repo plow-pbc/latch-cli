@@ -22,18 +22,8 @@ final class TeamTerminalTests {
         try? FileManager.default.removeItem(at: runner.folder)
     }
 
-    /// A window that's the key one only when told, as the app never comes forward.
-    private final class Window: Offscreen {
-        var key = false
-        override var isKeyWindow: Bool { key }
-    }
-
-    private func show(_ view: NSView) -> Window {
-        let window = Window(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
+    private func show(_ view: NSView) -> TestWindow {
+        let window = showOffscreen(view, size: CGSize(width: 900, height: 600))
         window.layoutIfNeeded()
         windows.append(window)
         return window
@@ -83,22 +73,23 @@ final class TeamTerminalTests {
     // A lead can exit with its cooks still running, its session then showing
     // one: the terminal goes, though its attach goes on. One read that fails
     // says nothing of the lead, so it stays; two running, and it can't be told.
-    @Test func aTerminalLastsAsLongAsItsLead() async throws {
-        let failed = LatchError.unreachable("Busy."), said = Mutex<Result<String, LatchError>>(.failure(failed)), app = try await app()
+    @Test(arguments: [true, false]) func aTerminalLastsAsLongAsItsLead(exits: Bool) async throws {
+        let failed = LatchError.unreachable("Busy."), app = try await app()
         let window = show(NSHostingView(rootView: AgentsView().environment(app))), first = try #require(terminals(in: window.contentView).first)
         await waitUntil { self.text(first).contains("attach") }
         let reads = Mutex(0)
-        runner.status = { try reads.withLock { $0 } % 2 == 0 ? #"{"agents":[{"name":"sous","state":"idle"}]}"# : said.withLock { $0 }.get() }
+        runner.status = { if reads.withLock({ $0 }) % 2 == 0 { #"{"agents":[{"name":"sous","state":"idle"}]}"# } else { throw failed } }
         runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
         app.place = .account(.agents)
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
         await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
         #expect(terminals(in: window.contentView).first === first && first.process.running)
-        runner.status = { try said.withLock { $0 }.get() }
-        await waitUntil(within: .seconds(10)) { app.shownRow?.team?.lead == .unchecked(failed) }
-        said.withLock { $0 = .success(#"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"#) }
-        await waitUntil(within: .seconds(10)) { window.layoutIfNeeded(); return self.terminals(in: window.contentView).isEmpty }
+        runner.status = { if exits { #"{"agents":[{"name":"ada","state":"idle"},{"name":"sous","state":"exited"}]}"# } else { throw failed } }
+        await waitUntil(within: .seconds(10)) {
+            window.layoutIfNeeded()
+            return app.shownRow?.team?.lead == (exits ? .exited : .unchecked(failed)) && self.terminals(in: window.contentView).isEmpty
+        }
         #expect(app.shownRow?.team?.state == "Not running")
         await waitUntil { !first.process.running }
     }

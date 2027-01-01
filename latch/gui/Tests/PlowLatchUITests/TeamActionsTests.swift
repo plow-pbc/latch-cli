@@ -434,12 +434,8 @@ final class TeamActionsTests {
         let sheet = TeamSheet(home: folder)
         sheet.name = "research"
         await sheet.load(app: app)
-        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = showOffscreen(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)), size: CGSize(width: 480, height: 400))
         defer { window.close() }
-        window.contentView = NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app))
-        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
         window.layoutIfNeeded()
         #expect(app.claudeSignedOut && sheet.picked?.uid == "ln_1")
         latch.lines[0].available = false
@@ -528,13 +524,7 @@ final class TeamActionsTests {
         app.stage(teams: [], missing: .tools)
         runner.missing = .claude
         let flow = TeamSheet(home: folder)
-        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled],
-                               backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: TeamSheetView(flow: flow).environment(app))
-        // Its content put in, off every display again.
-        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
-        window.orderFrontRegardless()
+        let window = showOffscreen(NSHostingView(rootView: TeamSheetView(flow: flow).environment(app)), size: CGSize(width: 480, height: 400))
         #expect(window.screen == nil)
         await waitUntil { flow.lines != nil }
         window.close()

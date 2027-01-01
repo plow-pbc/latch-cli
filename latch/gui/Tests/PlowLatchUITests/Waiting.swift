@@ -1,6 +1,7 @@
 import AppKit
 import Synchronization
 import Testing
+@testable import PlowLatchUI
 
 /// Waits for `done`, looking again after a brief yield, and records an
 /// issue if it still doesn't hold by `deadline`: a stuck operation fails,
@@ -46,6 +47,25 @@ final class Gate: Sendable {
         }
         for waiter in waiting { waiter.resume() }
     }
+}
+
+/// A window that's the key one only when told, as the app never comes forward.
+final class TestWindow: Offscreen {
+    var key = false
+    override var isKeyWindow: Bool { key }
+}
+
+/// Shows `view` in a window off every display, for the test to close.
+@MainActor
+func showOffscreen(_ view: NSView, size: CGSize) -> TestWindow {
+    let frame = CGRect(origin: CGPoint(x: -4000, y: -4000), size: size)
+    let window = TestWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.contentView = view
+    // Its content put in, off every display again.
+    window.setFrameOrigin(frame.origin)
+    window.orderFrontRegardless()
+    return window
 }
 
 /// The text views in a window's views, in view order: a SwiftUI
