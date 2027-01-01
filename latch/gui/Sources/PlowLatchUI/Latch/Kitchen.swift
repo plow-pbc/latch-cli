@@ -93,8 +93,7 @@ nonisolated struct Kitchen: Sendable {
         var agents: [Agent]
     }
 
-    /// What `close` did; an older kitchen doesn't say whether it deleted the team.
-    private struct Closed: Decodable { var deleted: Bool?; var warnings: [String]? }
+    private struct Closed: Decodable { var deleted: Bool; var warnings: [String]? }
 
     /// `kitchen ls`: every team on this Mac, running or not, each with
     /// the agent its lead speaks as, and whether that lead is live.
@@ -154,9 +153,9 @@ nonisolated struct Kitchen: Sendable {
         for attempt in 0..<3 {
             if attempt > 0 { try await Task.sleep(for: .seconds(1)) }
             let reply = try await run(ToolRun(arguments: ["close", "--kitchen-id", team.id]))
-            let said = try? LatchJSON.decoder.decode(Closed.self, from: reply)
-            guard said?.deleted == false else { return }
-            warnings = said?.warnings
+            let said = try decode(Closed.self, reply, program: "Kitchen")
+            if said.deleted { return }
+            warnings = said.warnings
         }
         throw LatchError.unreachable("", detail: warnings?.joined(separator: "\n"))
     }
