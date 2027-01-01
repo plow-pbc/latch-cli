@@ -556,10 +556,7 @@ async fn conflict(
     for account in checked_accounts(tokens, target) {
         let listing = Request {
             gog_args: vec!["calendar".into(), "calendars".into(), "--all".into()],
-            account: vec![],
-            additional_accounts: vec![],
-            confirm_conflict: false,
-            inputs: vec![],
+            ..Request::default()
         };
         let listed = match invoke(workers, program, account, &listing, None).await {
             Ok((worker, output, _folder)) => {
@@ -588,10 +585,7 @@ async fn conflict(
                 "--to".into(),
                 to.into(),
             ],
-            account: vec![],
-            additional_accounts: vec![],
-            confirm_conflict: false,
-            inputs: vec![],
+            ..Request::default()
         };
         let answer = match invoke(workers, program, account, &request, None).await {
             Ok((worker, output, _folder)) => {
@@ -811,10 +805,7 @@ mod tests {
         for (argv, added) in cases {
             let mut request = Request {
                 gog_args: argv.split_whitespace().map(str::to_owned).collect(),
-                account: vec![],
-                additional_accounts: vec![],
-                confirm_conflict: false,
-                inputs: vec![],
+                ..Request::default()
             };
             plan(&mut request, la).unwrap();
             let tail = request.gog_args[argv.split_whitespace().count()..].join(" ");

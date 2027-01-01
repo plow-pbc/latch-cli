@@ -255,7 +255,7 @@ pub fn classify(action: &Value) -> Class {
         "google" => {
             let words: Vec<String> =
                 serde_json::from_value(action["command"].clone()).unwrap_or_default();
-            let Ok(lifted) = crate::google::policy::lift(&words, &[]) else {
+            let Ok(lifted) = crate::google::policy::lift(&words) else {
                 return Class::Judged;
             };
             match crate::google::policy::command_plan(&lifted.args) {

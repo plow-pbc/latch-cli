@@ -46,10 +46,9 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     let save = |text: &str| std::fs::write(&settings, text).unwrap();
     let on = r#"{"require_google_account":true}"#;
     save(on);
+    use crate::google::host::check;
     let mut args = search();
-    crate::google::host::check(&t.host.plow, &mut args, true)
-        .await
-        .unwrap();
+    check(&t.host.plow, &mut args, true).await.unwrap();
     assert_eq!(args["account"], json!(["me@example.com"]));
     // No gog is installed. Only calls that pass the account check reach its lookup.
     let lookup = "gog_not_configured";
@@ -75,12 +74,18 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     for reauth in [vec![], vec![second]] {
         world.lock().unwrap().google_reauth = reauth;
         let (answer, rest) = call(search()).await;
-        let (exit, code, details) = refusal(&answer);
-        assert_eq!((exit, code), (Exit::Usage, "account_required"));
-        assert_eq!(details["accounts"], choices);
-        let Response::Error { message, .. } = answer else {
-            unreachable!()
+        let Response::Error {
+            exit,
+            code,
+            details,
+            message,
+            ..
+        } = answer
+        else {
+            panic!("expected refusal")
         };
+        assert_eq!((exit, code.as_str()), (Exit::Usage, "account_required"));
+        assert_eq!(details["accounts"], choices);
         assert!(message.contains("--account"));
         assert!(rest.is_empty());
     }

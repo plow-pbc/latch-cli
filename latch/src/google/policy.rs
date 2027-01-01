@@ -334,29 +334,40 @@ pub const CALENDAR_EVENTS_MAX: &str = "100";
 pub struct Lifted {
     /// gog's arguments with latch's taken out.
     pub args: Vec<String>,
-    /// The accounts named on either side of `--`.
-    pub accounts: Vec<String>,
-    pub conflicting: bool,
+    pub flags: Vec<Vec<String>>,
     /// `--confirm-conflict` was among the arguments.
     pub confirm_conflict: bool,
 }
 
-/// By default outer flags form one list. When a choice is required,
-/// every flag must name the same list, including flags after the separator.
-pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>, Failure> {
-    let extra = std::mem::take(&mut req.additional_accounts);
-    let conflict = extra.iter().any(|list| list != &req.account);
-    if !require {
-        req.account.extend(extra.into_iter().flatten());
+/// Put the effective command and accounts where every consumer reads them.
+/// The last inner flag wins by default. Keep repeated lists for the host.
+pub fn normalize(req: &mut super::Request) -> Result<(), Failure> {
+    let lifted = lift(&req.gog_args)?;
+    if let Some(last) = lifted.flags.last() {
+        if req.account_flags_v2.is_empty() && !req.account.is_empty() {
+            req.account_flags_v2.push(std::mem::take(&mut req.account));
+        }
+        req.account = last.clone();
+        req.account_flags_v2.extend(lifted.flags);
     }
-    let lifted = lift(&req.gog_args, &req.account)?;
-    if require && (lifted.conflicting || conflict) {
-        let message = "conflicting --account flags";
-        return Err(Failure::new(code::usage, message.into()));
+    if req.account_flags_v2.len() < 2 {
+        req.account_flags_v2.clear();
     }
-    req.account = lifted.accounts;
     req.gog_args = lifted.args;
     req.confirm_conflict |= lifted.confirm_conflict;
+    Ok(())
+}
+
+pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>, Failure> {
+    normalize(req)?;
+    let flags = std::mem::take(&mut req.account_flags_v2);
+    if require && let Some(first) = flags.first() {
+        if flags.iter().any(|list| list != first) {
+            let message = "conflicting --account flags";
+            return Err(Failure::new(code::usage, message.into()));
+        }
+        req.account = first.clone();
+    }
     command_plan(&req.gog_args)
 }
 
@@ -365,11 +376,10 @@ pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>
 /// The account flag is spelled as gog spells its own: `--account v`,
 /// `--account=v`, `-a v`, `-a=v` or `-av`. Words after a bare `--` are
 /// gog's positional values and stay as they are.
-pub fn lift(args: &[String], accounts: &[String]) -> Result<Lifted, Failure> {
+pub fn lift(args: &[String]) -> Result<Lifted, Failure> {
     let mut lifted = Lifted {
         args: Vec::new(),
-        accounts: accounts.to_vec(),
-        conflicting: false,
+        flags: Vec::new(),
         confirm_conflict: false,
     };
     let mut i = 0;
@@ -399,8 +409,7 @@ pub fn lift(args: &[String], accounts: &[String]) -> Result<Lifted, Failure> {
                     "--account needs a value: the account's email address".into(),
                 ));
             }
-            lifted.conflicting |= !lifted.accounts.is_empty() && lifted.accounts != accounts;
-            lifted.accounts = accounts;
+            lifted.flags.push(accounts);
         } else if arg == "--confirm-conflict" {
             lifted.confirm_conflict = true;
         } else {
@@ -824,22 +833,21 @@ mod tests {
     fn latchs_own_flags_are_lifted_from_anywhere_in_gogs_arguments() {
         let words = |s: &str| s.split_whitespace().map(str::to_owned).collect::<Vec<_>>();
         let argv = words("calendar create primary --account a@x --confirm-conflict");
-        let lifted = lift(&argv, &[]).unwrap();
+        let lifted = lift(&argv).unwrap();
         assert_eq!(lifted.args, words("calendar create primary"));
-        assert_eq!(lifted.accounts, ["a@x"]);
+        assert_eq!(lifted.flags, [words("a@x")]);
         assert!(lifted.confirm_conflict);
-        let list = words("b@x c@x");
-        let search = words("gmail search q --account=b@x,c@x");
-        assert_eq!(lift(&search, &list).unwrap().accounts, list);
-        assert!(lift(&search, &lifted.accounts).unwrap().conflicting);
-        let repeated = words("-a a@x --account=b@x");
-        assert!(lift(&repeated, &[]).unwrap().conflicting);
+        let repeated = words("-a a@x --account=b@x,c@x");
+        assert_eq!(
+            lift(&repeated).unwrap().flags,
+            [words("a@x"), words("b@x c@x")]
+        );
         let positional = words("gmail search -- --account x");
-        let lifted = lift(&positional, &[]).unwrap();
+        let lifted = lift(&positional).unwrap();
         assert_eq!(lifted.args, positional);
-        assert!(lifted.accounts.is_empty());
+        assert!(lifted.flags.is_empty());
         for empty in ["--account", "--account=", "-a", "-a=", "--account ,"] {
-            let error = lift(&words(empty), &[]).err().expect("refused");
+            let error = lift(&words(empty)).err().expect("refused");
             assert_eq!(error.code, "usage");
         }
     }

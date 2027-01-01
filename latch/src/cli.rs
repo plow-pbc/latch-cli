@@ -2042,6 +2042,11 @@ mod tests {
             };
             args
         };
+        use crate::google::{client::prepare, policy::selection};
+        let write = parse("latch google -- -a a@x gmail send --to b@x --body hello");
+        let sent = prepare(&write).await.unwrap().request;
+        assert_eq!(sent.account, ["a@x"]);
+        assert_eq!(&sent.gog_args[..2], ["gmail", "send"]);
         let args = parse("latch google --account a@x -- gmail labels list --account b@x");
         assert_eq!(args.account, ["a@x"]);
         assert_eq!(
@@ -2055,7 +2060,6 @@ mod tests {
             (repeated, "a@x,b@x", true),
             (same, "a@x", false),
         ] {
-            use crate::google::{client::prepare, policy::selection};
             let mut strict = prepare(&args).await.unwrap().request;
             let mut default = prepare(&args).await.unwrap().request;
             assert_eq!(selection(&mut strict, true).is_err(), conflict);
