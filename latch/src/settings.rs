@@ -15,13 +15,11 @@ use crate::state::{StateDir, write_private};
 pub const FILE: &str = "settings.json";
 
 #[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
 pub struct Settings {
     /// The host keeps this machine from idle sleep while it serves.
-    #[serde(default)]
     pub keep_awake: bool,
-    #[serde(default)]
     pub require_google_account: bool,
-    #[serde(default)]
     pub display_awake: DisplayAwake,
 }
 

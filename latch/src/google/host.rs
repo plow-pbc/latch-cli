@@ -17,19 +17,11 @@ use crate::worker::{Running, WorkerSetup};
 
 /// Check the command before judgment. Listing choices needs no Google token.
 pub(crate) async fn check(plow: &Plow, args: &mut Value, require: bool) -> Result<(), Failure> {
-    let request: Request =
+    let mut request: Request =
         serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
-    let lifted = policy::lift(&request.gog_args, &request.account)?;
-    if require && lifted.conflicting {
-        let message = "conflicting --account flags";
-        return Err(Failure::new(code::usage, message.into()));
-    }
-    if lifted.conflicting {
-        args["account"] = json!(lifted.accounts);
-        args["gog_args"] = json!(lifted.args);
-    }
-    let plan = policy::command_plan(&lifted.args)?;
-    let named = lifted.accounts.iter().any(|name| !name.trim().is_empty());
+    let plan = policy::selection(&mut request, require)?;
+    let named = request.account.iter().any(|name| !name.trim().is_empty());
+    *args = json!(request);
     if !require || plan.is_none_or(|p| p.help) || named {
         return Ok(());
     }
@@ -340,11 +332,7 @@ async fn operation(
 /// calendar event list put in the owner's time zone (`zone`) unless the
 /// agent chose one. `None` for `accounts`, which runs no gog.
 pub(super) fn plan(request: &mut Request, zone: &str) -> Result<Option<policy::Plan>, Failure> {
-    let lifted = policy::lift(&request.gog_args, &request.account)?;
-    request.gog_args = lifted.args;
-    request.account = lifted.accounts;
-    request.confirm_conflict |= lifted.confirm_conflict;
-    let Some(plan) = policy::command_plan(&request.gog_args)? else {
+    let Some(plan) = policy::selection(request, false)? else {
         return Ok(None);
     };
     // A calendar id belongs to one account. Sent to every account asked, it
@@ -569,6 +557,7 @@ async fn conflict(
         let listing = Request {
             gog_args: vec!["calendar".into(), "calendars".into(), "--all".into()],
             account: vec![],
+            additional_accounts: vec![],
             confirm_conflict: false,
             inputs: vec![],
         };
@@ -600,6 +589,7 @@ async fn conflict(
                 to.into(),
             ],
             account: vec![],
+            additional_accounts: vec![],
             confirm_conflict: false,
             inputs: vec![],
         };
@@ -822,6 +812,7 @@ mod tests {
             let mut request = Request {
                 gog_args: argv.split_whitespace().map(str::to_owned).collect(),
                 account: vec![],
+                additional_accounts: vec![],
                 confirm_conflict: false,
                 inputs: vec![],
             };

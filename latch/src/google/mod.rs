@@ -116,6 +116,9 @@ pub struct Input {
 pub struct Request {
     pub gog_args: Vec<String>,
     pub account: Vec<String>,
+    /// Additional outer flags, kept separate until the host chooses its policy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub additional_accounts: Vec<Vec<String>>,
     pub confirm_conflict: bool,
     pub inputs: Vec<Input>,
 }

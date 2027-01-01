@@ -23,6 +23,7 @@ fn latch_plan(argv: &[&str]) -> Value {
     let mut request = Request {
         gog_args: argv.iter().map(|arg| arg.to_string()).collect(),
         account: vec![],
+        additional_accounts: vec![],
         confirm_conflict: false,
         inputs: vec![],
     };
@@ -549,6 +550,7 @@ fn several_accounts_on_a_one_account_command_are_refused_at_run_time() {
         .map(str::to_owned)
         .to_vec(),
         account: vec![],
+        additional_accounts: vec![],
         confirm_conflict: false,
         inputs: vec![],
     };

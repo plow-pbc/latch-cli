@@ -341,6 +341,25 @@ pub struct Lifted {
     pub confirm_conflict: bool,
 }
 
+/// By default outer flags form one list. When a choice is required,
+/// every flag must name the same list, including flags after the separator.
+pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>, Failure> {
+    let extra = std::mem::take(&mut req.additional_accounts);
+    let conflict = extra.iter().any(|list| list != &req.account);
+    if !require {
+        req.account.extend(extra.into_iter().flatten());
+    }
+    let lifted = lift(&req.gog_args, &req.account)?;
+    if require && (lifted.conflicting || conflict) {
+        let message = "conflicting --account flags";
+        return Err(Failure::new(code::usage, message.into()));
+    }
+    req.account = lifted.accounts;
+    req.gog_args = lifted.args;
+    req.confirm_conflict |= lifted.confirm_conflict;
+    command_plan(&req.gog_args)
+}
+
 /// Takes `--account EMAIL[,EMAIL…]` and `--confirm-conflict` out of gog's
 /// arguments, so an agent may write them before `--` or anywhere after it.
 /// The account flag is spelled as gog spells its own: `--account v`,

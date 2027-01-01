@@ -67,12 +67,8 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
         assert_eq!(code(search()).await, lookup);
         assert_eq!(code(conflict.clone()).await, lookup);
     }
-    let logged = crate::log::captured();
-    assert!(
-        logged
-            .iter()
-            .any(|line| line.contains("require-google-account off"))
-    );
+    let logs = crate::log::captured().join("\n");
+    assert!(logs.contains("require-google-account off"));
     save(on);
     assert_eq!(code(conflict).await, "usage");
     let choices = json!(["me@example.com", second]);
@@ -82,9 +78,10 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
         let (exit, code, details) = refusal(&answer);
         assert_eq!((exit, code), (Exit::Usage, "account_required"));
         assert_eq!(details["accounts"], choices);
-        assert!(
-            matches!(&answer, Response::Error { message, .. } if message.contains("--account"))
-        );
+        let Response::Error { message, .. } = answer else {
+            unreachable!()
+        };
+        assert!(message.contains("--account"));
         assert!(rest.is_empty());
     }
     assert_eq!(t.plow.saw("access-token"), 0);

@@ -5949,9 +5949,10 @@ fn display_awake_defaults_to_safari_and_preserves_system_sleep_settings() {
     };
     let key = "require_google_account";
     assert_eq!(set("--require-google-account", "on")[key], true);
-    assert_eq!(set("--keep-awake", "on")[key], true);
+    let saved = set("--keep-awake", "on");
+    assert_eq!(saved[key], true);
     assert_eq!(set("--require-google-account", "off")[key], false);
-    assert_eq!(set("--keep-awake", "on")["display_awake"], "safari");
+    assert_eq!(saved["display_awake"], "safari");
     assert_eq!(set("--display-awake", "always")["keep_awake"], true);
     assert_eq!(set("--keep-awake", "off")["display_awake"], "always");
     let awake = &local_serve(state)["keep_awake"];

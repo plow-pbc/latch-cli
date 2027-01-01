@@ -55,19 +55,7 @@ pub struct Prepared {
 pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
     // latch's own flags may be written among gog's; the host lifts them out
     // again, but the files gog reads are found in what is left.
-    let mut words = args.gog_args.clone();
-    let mut outer: Vec<_> = args
-        .account
-        .iter()
-        .flat_map(|v| v.split(',').map(str::to_owned))
-        .collect();
-    // Older hosts use the last inner flag. Keep that effective selection
-    // while letting the host compare it with the first outer flag.
-    if args.account.windows(2).any(|pair| pair[0] != pair[1]) {
-        words.insert(0, format!("--account={}", args.account.join(",")));
-        outer.truncate(args.account[0].split(',').count());
-    }
-    let lifted = policy::lift(&words, &outer)?;
+    let lifted = policy::lift(&args.gog_args, &[])?;
     let plan = policy::command_plan(&lifted.args).ok().flatten();
     let mut files = Vec::new();
     let mut inputs = Vec::new();
@@ -95,14 +83,14 @@ pub async fn prepare(args: &GoogleArgs) -> Result<Prepared, Failure> {
             files.push(file);
         }
     }
-    let (gog_args, account) = if lifted.conflicting {
-        (words, outer)
-    } else {
-        (lifted.args, lifted.accounts)
-    };
+    let mut flags = args
+        .account
+        .iter()
+        .map(|flag| flag.split(',').map(str::to_owned).collect());
     let request = Request {
-        gog_args,
-        account,
+        gog_args: args.gog_args.clone(),
+        account: flags.next().unwrap_or_default(),
+        additional_accounts: flags.collect(),
         confirm_conflict: args.confirm_conflict || lifted.confirm_conflict,
         inputs,
     };
@@ -234,6 +222,7 @@ mod tests {
         let request = Request {
             gog_args: words,
             account: vec![],
+            additional_accounts: vec![],
             confirm_conflict: false,
             inputs: vec![],
         };

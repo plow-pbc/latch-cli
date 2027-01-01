@@ -2049,11 +2049,18 @@ mod tests {
             ["gmail", "labels", "list", "--account", "b@x"]
         );
         let repeated = parse("latch google --account a@x --account b@x -- gmail search q");
-        for (args, expected) in [(args, "b@x"), (repeated, "a@x,b@x")] {
-            let req = crate::google::client::prepare(&args).await.unwrap().request;
-            let lifted = crate::google::policy::lift(&req.gog_args, &req.account).unwrap();
-            assert!(lifted.conflicting);
-            assert_eq!(lifted.accounts.join(","), expected);
+        let same = parse("latch google --account a@x --account a@x -- gmail search q -a a@x");
+        for (args, expected, conflict) in [
+            (args, "b@x", true),
+            (repeated, "a@x,b@x", true),
+            (same, "a@x", false),
+        ] {
+            use crate::google::{client::prepare, policy::selection};
+            let mut strict = prepare(&args).await.unwrap().request;
+            let mut default = prepare(&args).await.unwrap().request;
+            assert_eq!(selection(&mut strict, true).is_err(), conflict);
+            selection(&mut default, false).unwrap();
+            assert_eq!(default.account.join(","), expected);
         }
     }
 
