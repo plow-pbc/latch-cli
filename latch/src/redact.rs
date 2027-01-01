@@ -57,21 +57,21 @@ pub(crate) fn excerpt(text: &str) -> String {
     static RULES: std::sync::LazyLock<(Regex, Regex)> = std::sync::LazyLock::new(|| {
         let label = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token|(?:pass|key)?codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
         let account = r"(?:routing|account|acct|iban|ssn|social security)";
-        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d[\d.,]*[kmb]?\s?(?:\p{Sc}|dollars?|euros?|bucks|usd|eur))";
+        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d+(?:[.,]\d+)*[kmb]?[ \t-]?(?:\p{Sc}|%|percent|dollars?|euros?|pounds?|bucks|usd|eur|gbp|per|max|maximum|min|minimum|limit|cap|budget|at most|at least|minutes?|hours?|days?|nights?|weeks?|months?|guests?|people|seats?))";
         let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
         let is = r#"["'”*`]*\s*(?:[:=]|\b(?:is|was|are)\b(?:\s+now\b)?\s*:?)[\s*]*"#;
         let pattern = [
             r#"://([^\s/?#]*:[^\s/?#]*)@|[?&#](?:\w*(?:token|secret|password|signature)|(?:api_?)?key|sig|pwd|code|auth)=([^\s&#"'<>]+)"#,
-            &format!(r"\b(?:{label}|{account})(?:{about}{is}|\s+)({amount})(?:\W|$)"),
+            &format!(r"\W?\b(?P<stays>(?:[\w-]*\d[\w-]*\s+(?:is|as)\s+(?:your|the|my|our)\s+)?(?:zip|postal|area|country|error|exit|product|promo|discount|coupon|tracking)[ -]codes?|(?:{label}|{account})(?:{about}{is}|\s+){amount})(?:\W|$)"),
             &format!(r#"\b{label}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?{label}\b"#),
             &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
             r"^\s*(\d{3}[ -]?\d{3})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
             r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
         ].join("|");
-        // Kept: a match that runs into another clause or a limit, a short value, or an amount.
-        let keep = format!(r"(?is)\b(?:and|but|limit|(?-i:max))\b.*\n|\n(?:.{{0,2}}|{amount})$");
+        // Kept: a match that runs into another clause or a limit, or a value of one or two characters.
+        let keep = r"(?is)\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{0,2}$";
         let secret = Regex::new(&format!("(?i){pattern}")).unwrap();
-        (secret, Regex::new(&keep).unwrap())
+        (secret, Regex::new(keep).unwrap())
     });
     let hide = |hit: &Captures| {
         let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
@@ -80,11 +80,11 @@ pub(crate) fn excerpt(text: &str) -> String {
         let digits = secret.chars().rev().filter_map(|c| c.to_digit(10));
         let doubled = digits.zip([1, 2].into_iter().cycle()).map(|(d, n)| d * n);
         let checksum = doubled.map(|d| d / 10 + d % 10).sum::<u32>() % 10;
-        let other_number = hit.name("card").is_some() && checksum != 0;
+        let stays = hit.name("stays").is_some() || hit.name("card").is_some() && checksum != 0;
         let mut out = all.as_str().to_string();
         let start = value.start() - all.start();
         out.replace_range(start..start + secret.len(), MARK);
-        if other_number || RULES.1.is_match(&format!("{out}\n{secret}")) {
+        if stays || RULES.1.is_match(&format!("{out}\n{secret}")) {
             return all.as_str().to_string();
         }
         out
@@ -348,6 +348,9 @@ mod tests {
             "Use ⟦000000⟧ as the code, pay 1200",
             "⟦000000⟧",
             "⟦000-000⟧",
+            "Door code: ⟦0000⟧. Max 2 guests",
+            "Door code: ⟦0000⟧, 500 dollars max",
+            "Sign-in code ⟦000000⟧\nmax 3 days",
             // Card security, bank and identity numbers.
             "CVV: ⟦000⟧, max 500",
             "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
@@ -369,6 +372,16 @@ mod tests {
             "Key code: 500k€",
             "token 500 dollars max",
             "Account: 1000000 dollars",
+            "Token: 500 max",
+            "PIN 1200 people at most",
+            "The code is 250 percent",
+            "Key code 300 per night",
+            "password 120 days",
+            "Zip code 94110, area code: 415",
+            "94110 is the zip code",
+            "Jo says 94110 is the postal code",
+            "Promo code: SAVE20, error code 500",
+            "Tracking code is 1Z0000",
             "The code for Jo and the price is 5000",
             "5000 is your limit for the code",
             "5000 is the max per code",
