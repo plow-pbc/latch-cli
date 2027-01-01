@@ -3476,28 +3476,32 @@ fn serving_with(
 /// though Plow still lists it online.
 #[test]
 fn a_host_logs_its_relay_link_taken_over_or_lost_and_back() {
-    use iroh_relay::server::{RelayConfig, Server, ServerConfig};
-    let runtime = tokio::runtime::Runtime::new().unwrap();
-    let relay = |port: u16| {
-        let mut config = ServerConfig::default();
-        config.relay = Some(RelayConfig::new(([127, 0, 0, 1], port)));
-        runtime.block_on(Server::spawn(config)).unwrap()
-    };
-    let server = relay(0);
-    let address = server.http_addr().unwrap();
-    let url = format!("http://{address}");
+    use tokio::net::{TcpListener, TcpStream};
+    let (runtime, relay) = local_relay();
+    let proxy = runtime.block_on(TcpListener::bind("127.0.0.1:0")).unwrap();
+    let url = format!("http://{}", proxy.local_addr().unwrap());
+    let (cut, outage) = tokio::sync::watch::channel(false);
+    runtime.spawn(async move {
+        while let Ok((mut client, _)) = proxy.accept().await {
+            let mut upstream = TcpStream::connect(relay.trim_start_matches("http://"))
+                .await
+                .unwrap();
+            let mut outage = outage.clone();
+            tokio::spawn(async move {
+                // Silently discard traffic on cut connections. Only a fresh
+                // connection after restoration can reach the same relay.
+                tokio::select! {
+                    _ = tokio::io::copy_bidirectional(&mut client, &mut upstream) => return,
+                    _ = outage.wait_for(|cut| *cut) => {}
+                }
+                let _ = tokio::io::copy(&mut client, &mut tokio::io::sink()).await;
+            });
+        }
+    });
     let plow = LivePlow::start();
     let dir = test_dir();
     let host = owner_host_on(&plow, dir.path());
-    let (serve, log, lines) = serving_with(serve_command(&host, &url));
-    let logged = Logged(std::sync::Arc::new(std::sync::Mutex::new(lines)));
-    let keep = logged.0.clone();
-    thread::spawn(move || {
-        for line in log.lines() {
-            keep.lock().unwrap().push(line.unwrap());
-        }
-    });
-    until_serving(&host, &serve);
+    let (serve, logged) = serve_logged(&host, &url);
     let says = |text: &str| {
         let said = eventually(30, || logged.count(text) == 1);
         assert!(said, "no {text:?} in {:?}", logged.0.lock().unwrap());
@@ -3527,10 +3531,29 @@ fn a_host_logs_its_relay_link_taken_over_or_lost_and_back() {
     runtime.block_on(other.close());
     says(&format!("relay: {url}/ delivers to this host again after "));
 
-    runtime.block_on(server.shutdown()).unwrap();
+    cut.send_replace(true);
     says(&format!("relay: lost {url}/"));
-    let _server = relay(address.port());
+    assert!(eventually(5, || {
+        let state = local_serve(&host);
+        state["ready"] == false
+            && state["state"] == "starting"
+            && state["waiting"]
+                .as_str()
+                .is_some_and(|s| s.contains("relay"))
+    }));
+    // The directory expired the listing while the relay was down.
+    plow.state.lock().unwrap().peers.clear();
+    cut.send_replace(false);
     says(&format!("relay: connected again to {url}/ after "));
+    until_serving(&host, &serve);
+    assert!(eventually(10, || {
+        plow.state
+            .lock()
+            .unwrap()
+            .peers
+            .iter()
+            .any(|(peer, _)| peer["relay_url"] == format!("{url}/"))
+    }));
 }
 
 #[test]
@@ -6295,20 +6318,6 @@ impl Owners {
         serving(state, &self.relay)
     }
 
-    /// `serve`, keeping what the host logs.
-    fn serve_logged(&self, state: &Path) -> (Serving, Logged) {
-        let (serve, log, lines) = serving_with(serve_command(state, &self.relay));
-        let logged = Logged(std::sync::Arc::new(std::sync::Mutex::new(lines)));
-        let keep = logged.0.clone();
-        thread::spawn(move || {
-            for line in log.lines() {
-                keep.lock().unwrap().push(line.unwrap());
-            }
-        });
-        until_serving(state, &serve);
-        (serve, logged)
-    }
-
     /// The audit records of `host`'s that `from`'s key made.
     fn records_by(&self, host: &Path, from: &Path) -> Vec<Value> {
         let config: Value =
@@ -6318,6 +6327,20 @@ impl Owners {
             .filter(|record| record["caller"] == config["peer"]["key"])
             .collect()
     }
+}
+
+/// `serve`, keeping what the host logs.
+fn serve_logged(state: &Path, relay: &str) -> (Serving, Logged) {
+    let (serve, log, lines) = serving_with(serve_command(state, relay));
+    let logged = Logged(std::sync::Arc::new(std::sync::Mutex::new(lines)));
+    let keep = logged.0.clone();
+    thread::spawn(move || {
+        for line in log.lines() {
+            keep.lock().unwrap().push(line.unwrap());
+        }
+    });
+    until_serving(state, &serve);
+    (serve, logged)
 }
 
 /// Every line a host logged, as it logs them.
@@ -6686,7 +6709,7 @@ fn a_call_through_this_machines_host_answers_and_is_recorded_as_a_direct_one() {
     };
     let direct_records = after_follow();
 
-    let (_studio, log) = owners.serve_logged(&owners.studio);
+    let (_studio, log) = serve_logged(&owners.studio, &owners.relay);
     let proxied = run_all(&owners.studio);
     assert_eq!(proxied, direct);
     assert_eq!(direct[0].1["stdout"], "hi\n", "{direct:?}");
@@ -7050,7 +7073,7 @@ fn a_command_never_dials_around_a_host_that_holds_the_key() {
 
     // A host stopping takes no new call. One it carries keeps it stopping
     // until the drain cuts it off.
-    let (mut studio, log) = owners.serve_logged(&owners.studio);
+    let (mut studio, log) = serve_logged(&owners.studio, &owners.relay);
     let carried = Held::start(&owners.studio, owners.dir.path(), "carried");
     // SAFETY: signals our own child.
     unsafe { libc::kill(studio.0.id() as i32, libc::SIGTERM) };
@@ -12816,7 +12839,7 @@ mod messages {
         let direct = answered_alike(&latch(&owners.studio, &search, &[]));
         assert_eq!(direct.0, Some(0), "{direct:?}");
         assert_eq!(direct.1["count"], 1, "{direct:?}");
-        let (_studio, log) = owners.serve_logged(&owners.studio);
+        let (_studio, log) = serve_logged(&owners.studio, &owners.relay);
         let proxied = answered_alike(&latch(&owners.studio, &search, &[]));
         assert_eq!(proxied, direct);
         assert_eq!(log.count("proxy: messages to \"host\""), 1);

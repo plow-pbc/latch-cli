@@ -16,6 +16,7 @@ use std::time::Instant;
 
 use iroh::{Endpoint, Watcher};
 use iroh_relay::protos::relay::Status;
+use tokio::sync::watch;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
 use tracing::{Event, Level, Subscriber};
@@ -31,12 +32,13 @@ const ACTOR: &str = "iroh::socket::transports::relay::actor";
 const RELAY_SPAN: &str = "active-relay";
 
 /// Logs each time the endpoint loses its relay connection and each time it
-/// has it back.
-pub fn watch(endpoint: &Endpoint) {
+/// has it back. Publish the connected relay for registration and local status.
+pub fn watch(endpoint: &Endpoint) -> watch::Receiver<Option<String>> {
     let mut statuses = endpoint.home_relay_status();
+    let mut connected = connections(&statuses.get());
+    let (relay, changes) = watch::channel(active(&connected));
     tokio::spawn(async move {
         let mut lost: HashMap<String, Instant> = HashMap::new();
-        let mut connected = connections(&statuses.get());
         // It ends once the endpoint is gone.
         while let Ok(now) = statuses.updated().await {
             let now = connections(&now);
@@ -57,9 +59,21 @@ pub fn watch(endpoint: &Endpoint) {
                     }
                 }
             }
+            let next = active(&now);
+            if next != active(&connected) {
+                relay.send_replace(next);
+            }
             connected = now;
         }
     });
+    changes
+}
+
+fn active(connections: &Connections) -> Option<String> {
+    connections
+        .iter()
+        .find(|(_, up, _)| *up)
+        .map(|(url, _, _)| url.clone())
 }
 
 /// Each home relay's URL, whether it is connected, and its latest error.

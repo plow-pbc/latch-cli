@@ -20,11 +20,11 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::AsyncReadExt;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, watch};
 
 use super::{Host, Stopping, answer, failed};
 use crate::failure::code;
-use crate::lifecycle::{self, Phase};
+use crate::lifecycle;
 use crate::log::log;
 use crate::wire::{self, Request, Response};
 
@@ -50,7 +50,7 @@ const HOLD_WITHIN: Duration = Duration::from_secs(30);
 
 pub struct Lifetime {
     /// Held by the `latch serve` that started it, until that one detaches.
-    pub attached: AtomicBool,
+    pub attached: watch::Sender<bool>,
     /// Started by `latch serve -d`: nobody waits at a terminal, so it keeps
     /// trying to reach a relay instead of giving up.
     pub managed: bool,
@@ -62,7 +62,7 @@ pub struct Lifetime {
 impl Lifetime {
     pub fn new(attached: bool, managed: bool) -> Lifetime {
         Lifetime {
-            attached: AtomicBool::new(attached),
+            attached: watch::Sender::new(attached),
             managed,
             held: AtomicBool::new(false),
             stop: Notify::new(),
@@ -78,7 +78,7 @@ impl Lifetime {
 /// An attached host whose holder never comes stops, rather than run on
 /// with no one to stop it.
 pub fn await_holder(host: &Arc<Host>) {
-    if !host.lifetime.attached.load(Ordering::SeqCst) {
+    if !*host.lifetime.attached.borrow() {
         return;
     }
     let host = host.clone();
@@ -111,7 +111,7 @@ pub async fn serve(host: &Host, request: &Request, mut send: OwnedWriteHalf, rec
         "host_watch" => {
             watch(host, hello, send, recv).await;
         }
-        _ if !host.lifetime.attached.load(Ordering::SeqCst) => {
+        _ if !*host.lifetime.attached.borrow() => {
             let message = "this host was started detached, so no `latch serve` holds it; \
                            `latch dashboard` views it"
                 .to_string();
@@ -125,12 +125,7 @@ pub async fn serve(host: &Host, request: &Request, mut send: OwnedWriteHalf, rec
             Watched::Detached => {
                 // From now on this host is as if started with -d, as
                 // other latch processes (an upgrade) see it too.
-                host.lifetime.attached.store(false, Ordering::SeqCst);
-                if let Err(failure) =
-                    lifecycle::record(&host.workers.state_dir, Phase::Serving, false, None)
-                {
-                    log(&format!("could not record the detach: {}", failure.message));
-                }
+                host.lifetime.attached.send_replace(false);
                 log("the `latch serve` that held this host detached; it runs until `latch stop`");
             }
             Watched::Gone => host
@@ -146,7 +141,7 @@ pub async fn serve(host: &Host, request: &Request, mut send: OwnedWriteHalf, rec
 fn hello(host: &Host) -> Value {
     json!({"pid": std::process::id(), "run": lifecycle::this_run(),
            "version": crate::cli::version(),
-           "attached": host.lifetime.attached.load(Ordering::SeqCst)})
+           "attached": *host.lifetime.attached.borrow()})
 }
 
 /// Answers `hello`, then sends the board as it changes until the watcher

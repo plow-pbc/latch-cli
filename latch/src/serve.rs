@@ -295,7 +295,7 @@ async fn come_online(
         }
         log(&format!("relay: {trouble}; still trying"));
         let why = format!("trying to reach a relay ({trouble})");
-        let attached = lifetime.attached.load(Ordering::SeqCst);
+        let attached = *lifetime.attached.borrow();
         if let Err(failure) = lifecycle::record_waiting(state_dir, attached, &why) {
             log(&format!("could not record the wait: {}", failure.message));
         }
@@ -509,7 +509,8 @@ async fn run_locked(
             failure.message
         )),
     }
-    let key = own_key(state, lifetime.attached.load(Ordering::SeqCst)).await?;
+    let attached = *lifetime.attached.borrow();
+    let key = own_key(state, attached).await?;
     run_host(state, key, workers, headless_browsers, deny_exec, lifetime).await
 }
 
@@ -632,24 +633,39 @@ async fn run_host(
     watch_binary(&host, BINARY_CHECK_EVERY);
     sweep_browsers(&host);
     sync::start(&host);
-    crate::relay_link::watch(&endpoint);
+    let mut relay = crate::relay_link::watch(&endpoint);
     crate::update::watch(&state.path, &host.dashboard);
     let local_socket = crate::transport::LocalSocket::bind(&state.path)?;
     // Held while this host serves; it lets go as `run_host` returns.
     let _awake = crate::keep_awake::start(&state.path);
-    lifecycle::record(
-        &state.path,
-        Phase::Serving,
-        host.lifetime.attached.load(Ordering::SeqCst),
-        None,
-    )?;
+    let mut attachment = host.lifetime.attached.subscribe();
+    let record = |connected: bool| {
+        let attached = *host.lifetime.attached.borrow();
+        if connected {
+            host.dashboard.serving();
+            lifecycle::record(&state.path, Phase::Serving, attached, None)
+        } else {
+            let why = "reconnecting to the relay";
+            host.dashboard.step(why);
+            lifecycle::record_waiting(&state.path, attached, why)
+        }
+    };
+    record(relay.borrow().is_some())?;
+    let refresh = |connected| {
+        if let Err(failure) = record(connected) {
+            log(&format!(
+                "could not record host status: {}",
+                failure.message
+            ));
+        }
+    };
     host.dashboard.socket(true);
     host.dashboard.connectors(host.plugins.enabled());
-    host.dashboard.serving();
     control::await_holder(&host);
     let mut heartbeat = tokio::spawn(heartbeat::run(
         host.plow.clone(),
-        endpoint.clone(),
+        own,
+        relay.clone(),
         heartbeat_state,
         config,
         host.dashboard.clone(),
@@ -661,6 +677,8 @@ async fn run_host(
     let mut accept_failure = None;
     let moved = loop {
         tokio::select! {
+            Ok(()) = relay.changed() => refresh(relay.borrow_and_update().is_some()),
+            Ok(()) = attachment.changed() => refresh(relay.borrow().is_some()),
             accepted = local_socket.listener.accept() => {
                 match accepted {
                     Ok((socket, _)) => { connections.spawn(serve_local(host.clone(), socket)); }
