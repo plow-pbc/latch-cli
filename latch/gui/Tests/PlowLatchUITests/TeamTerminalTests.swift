@@ -400,7 +400,7 @@ final class TeamTerminalTests {
     @Test func newTeamSignsInToClaudeOnlyWhenSignedOut() async throws {
         let ask = "Sign in to Claude so this team can start."
         for signedOut in [false, true] {
-            let app = try await samson(signedOut: signedOut), sheet = newTeam(app)
+            let app = try await samson(client: TeamActionsTests.Latch(), signedOut: signedOut), sheet = newTeam(app)
             let window = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
             await waitUntil { self.said(in: window).contains("New Team") }
             #expect(said(in: window).contains(ask) == signedOut)
@@ -431,7 +431,7 @@ final class TeamTerminalTests {
             app.stage(teams: [], missing: .claudeSignIn)
             sheet.cancelSignIn()
             try await signIn("good")
-            await waitUntil { !app.claudeSignedOut && self.said(in: window).contains("Signed in to Claude.") }
+            await waitUntil { sheet.picked != nil && self.said(in: window).contains("Signed in to Claude.") }
             // Signed out again, it isn't still signing in.
             app.stage(teams: [], missing: .claudeSignIn)
             await waitUntil { self.said(in: window).contains("Couldn’t sign in to Claude.") }

@@ -173,13 +173,13 @@ private struct AlmostSet: View {
             Text("You’re almost set").font(Brand.headline).tracking(-0.3).accessibilityAddTraits(.isHeader)
                 .padding(.top, 20).padding(.bottom, 28)
             if let line = setup.line {
-                item(.chatCircle, "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
+                PrivacyView.statement(.chatCircle, "Expect a hello in Messages", "\(name) will text you from its iMessage line, \(Confirmation.unbroken(line.phone)).")
                 Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
-                item(.code, "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it’s ready, keeps going even if you close the app.")
+                PrivacyView.statement(.code, "Opens in a terminal here", "\(name) runs in a terminal inside Plow and, once it’s ready, keeps going even if you close the app.")
             } else {
-                item(.code, "Opens in a terminal here", "\(name) opens in a live terminal inside Plow.")
+                PrivacyView.statement(.code, "Opens in a terminal here", "\(name) opens in a live terminal inside Plow.")
                 Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44)
-                item(.monitor, "Keeps running in the background", "Once it’s ready, \(name) keeps running if you close Plow. Its files live in \(folder).")
+                PrivacyView.statement(.monitor, "Keeps running in the background", "Once it’s ready, \(name) keeps running if you close Plow. Its files live in \(folder).")
             }
             Rectangle().fill(Brand.line).frame(height: 1).padding(.top, 20).padding(.bottom, 19)
             HStack {
@@ -213,21 +213,6 @@ private struct AlmostSet: View {
             .foregroundStyle(Brand.muted)
         }
     }
-
-    /// Laid out as a promise on the first-run Privacy screen is.
-    private func item(_ icon: Phosphor, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 16) {
-            PhosphorIcon(icon, size: 16).frame(width: 28, height: 28)
-                .background(Brand.accentGray, in: .rect(cornerRadius: 7, style: .continuous))
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).fontWeight(.semibold)
-                Text(detail).foregroundStyle(Brand.muted).fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.vertical, 12)
-        .accessibilityElement(children: .combine)
-    }
 }
 
 extension NSApplication {
@@ -255,8 +240,14 @@ struct TeamSheetView: View {
             if app.teamsMissing != nil, !flow.working { Task { await flow.load(app: app) } }
         }
         // Signed in, as Plow finds when it's back from the browser, with the
-        // program perhaps still waiting for a key.
-        .onChange(of: app.claudeSignedOut) { if !app.claudeSignedOut, app.teamsMissing == nil { flow.signIn?.hangUp(); flow.signInEnded = true } }
+        // program perhaps still waiting for a key, and the line picked perhaps
+        // taken meanwhile.
+        .onChange(of: app.claudeSignedOut) {
+            guard !app.claudeSignedOut, app.teamsMissing == nil else { return }
+            flow.signIn?.hangUp()
+            flow.signInEnded = true
+            Task { await flow.load(app: app) }
+        }
     }
 
     private var form: some View {

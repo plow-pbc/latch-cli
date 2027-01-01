@@ -422,6 +422,28 @@ final class TeamActionsTests {
         #expect(try sheet.error == nil && terminal().contains(" --line='ln_3' "))
     }
 
+    // A line taken during Claude's sign-in doesn't stay picked after it.
+    @Test func signingInToClaudeReadsTheLinesAgain() async throws {
+        runner.missing = .claudeSignIn
+        _ = await app.teamNeeds()
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 480, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app))
+        window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
+        window.orderFrontRegardless()
+        window.layoutIfNeeded()
+        #expect(app.claudeSignedOut && sheet.picked?.uid == "ln_1")
+        latch.lines[0].available = false
+        runner.missing = nil
+        _ = await app.teamNeeds()
+        await waitUntil(within: .seconds(5)) { window.layoutIfNeeded(); return sheet.lines == [] }
+        #expect(sheet.line == "ln_1" && !sheet.ready)
+    }
+
     // Start asks the same first: with something missing kitchen isn't told
     // to start, and the page says what's missing, not that Start failed.
     @Test func aTeamThatCantStartHereIsNotStarted() async {
