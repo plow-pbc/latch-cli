@@ -54,7 +54,7 @@ const MARK: &str = "[redacted]";
 /// Hides labelled or recognizably shaped secrets and keeps the words around them.
 pub(crate) fn excerpt(text: &str) -> String {
     // The last group of each alternative is the value to hide.
-    static RULES: std::sync::LazyLock<[Regex; 2]> = std::sync::LazyLock::new(|| {
+    static RULES: std::sync::LazyLock<[Regex; 3]> = std::sync::LazyLock::new(|| {
         let word = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
         let label = r"(?:(?:the|an?|your|my|our|his|her|their|its|s|this|that|new|and|or|is|with|use|enter|to|for|by|of|on|at|from|in|door|gate|lock|lock[ -]?box|keypad|alarm|entry|access|garage|wi[ -]?fi|verification|security|log[ -]?in|sign[ -]?in|one[ -]time|confirmation|recovery|backup|authentication|authenticator|unlock|safe|vault|2fa|two[ -]factor|master|reset|bypass|building|apartment|house|cabin|front|back|entrance|digit|secret|pin|otp|cv[vc]2?|pass|key)[ \t-]+codes?|(?:pass|key)codes?|keypad|lock[ -]?box|pin|otp|cvv2?|cvc2?)";
         let account = r"(?:routing|account|acct|iban|ssn|social security)";
@@ -68,10 +68,10 @@ pub(crate) fn excerpt(text: &str) -> String {
             &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
             r"^\s*(\d{3}[ -]?\d{3})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
             r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
-        ].join("|");
-        // Kept: a match that runs into another clause or a limit, a value of one or two characters,
+        ].map(|rule| format!("(?i){rule}"));
+        // Kept, except for a known key or bearer token (the last alternative): a match that runs into another clause or a limit, a value of one or two characters,
         // a number under six digits after a `word`, a count after a plural, another kind of code.
-        [format!("(?i){pattern}"), format!(r"(?is).\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{{0,2}}$|^{word}(?:{about}{is}|\s+)\W*redacted.*\n\d{{1,5}}$|^(?:\w+[ _-]?(?:word|phrase|key)|(?:[\w-]+[ \t]+){{0,2}}[\w-]*code)s\b.*\n\d[\d.]*[kmb]?$|^\W*redacted\W+codes?\n")].map(|rule| Regex::new(&rule).unwrap())
+        [pattern.join("|"), pattern[5].clone(), format!(r"(?is).\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{{0,2}}$|^{word}(?:{about}{is}|\s+)\W*redacted.*\n\d{{1,5}}$|^(?:\w+[ _-]?(?:word|phrase|key)|(?:[\w-]+[ \t]+){{0,2}}[\w-]*code)s\b.*\n\d[\d.]*[kmb]?$|^\W*redacted\W+codes?\n")].map(|rule| Regex::new(&rule).unwrap())
     });
     let hide = |hit: &Captures| {
         let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
@@ -81,15 +81,15 @@ pub(crate) fn excerpt(text: &str) -> String {
         let doubled = digits.zip([1, 2].into_iter().cycle()).map(|(d, n)| d * n);
         let checksum = doubled.map(|d| d / 10 + d % 10).sum::<u32>() % 10;
         let stays = hit.name("stays").is_some() || hit.name("card").is_some() && checksum != 0;
-        let mut out = all.as_str().to_string();
-        let start = value.start() - all.start();
+        let (mut out, start) = (all.as_str().to_string(), value.start() - all.start());
         out.replace_range(start..start + secret.len(), MARK);
-        if stays || RULES[1].is_match(&format!("{out}\n{secret}")) {
+        if stays || RULES[2].is_match(&format!("{out}\n{secret}")) {
             return all.as_str().to_string();
         }
         out
     };
-    RULES[0].replace_all(text, hide).into_owned()
+    let text = RULES[0].replace_all(text, hide);
+    RULES[1].replace_all(&text, hide).into_owned()
 }
 
 /// Withhold credentials and grouped sign-in codes. Mask other
@@ -373,6 +373,9 @@ mod tests {
             "Use ⟦4242 4242 4242 4242⟧ 12/30, never over 500",
             "Use ⟦4242424242424242⟧",
             "Here: ⟦sk-example-only-0000⟧ for 2 seats",
+            "API key for the limit check is ⟦sk-example-only-0000⟧, stop at 500",
+            "Access token for test and prod: ⟦ghp_example0000⟧. Max 2 seats",
+            "Password for ⟦sk-example-only-0000⟧ is ⟦example1⟧",
             "Authorization: Bearer ⟦example.only⟧",
             "https://x.test/a?token=⟦example⟧&count=500",
             "https://⟦user:example⟧@x.test/a",
