@@ -292,10 +292,13 @@ final class TeamTerminalTests {
     // shows its new session, not that setup's ended.
     @Test func aSessionThatEndedOutOfSightIsForgotten() async throws {
         let app = try await samson(), setup = try await create(app), terminal = try #require(setup.terminal)
+        app.stage(agents: .init(agents: try #require(app.agents).filter { $0.uid != "u1" }), standings: [:])
         app.selectedRow = "u2"
         type("good", in: setup)
         await waitUntil { self.lines("attached").count == 1 }
         await app.refreshTeams()
+        // Whatever found it live, the agent setup made is listed.
+        await waitUntil(within: .seconds(10)) { app.agents?.contains { $0.uid == "u1" } == true }
         let team = try #require(app.teams?.first)
         #expect(app.attached[team.id] === terminal)
         await app.setRunning(team, false)
