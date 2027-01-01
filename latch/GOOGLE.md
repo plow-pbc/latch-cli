@@ -32,8 +32,9 @@ waits until an account works (one of them signed in again, or another one
 connected); with some working it turns Google on and names the rest in
 `needs_sign_in`, as `setup --status` does. An agent's call on such an
 account gets the same code. With no connected account, an agent gets
-`google_not_connected`; with none working,
-`google_needs_sign_in`. Since an agent is refused `plugins enable`, their
+`google_not_connected`. If all need sign-in, `accounts` returns `google_needs_sign_in`.
+An unnamed agent command with several accounts returns `account_required` first.
+Since an agent is refused `plugins enable`, their
 `next` says to ask the owner to run `latch plugins enable google` on the
 host.
 The link is a credential until used: latch never writes it to the audit,

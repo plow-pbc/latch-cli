@@ -51,22 +51,20 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     );
 
     let world = &t.plow.world;
-    world
-        .lock()
-        .unwrap()
-        .google_accounts
-        .push("work@example.com".into());
-    let (answer, rest) = t.call(&agent, "google", search()).await;
-    let (exit, code, details) = refusal(&answer);
-    assert_eq!((exit, code), (Exit::Usage, "account_required"));
-    let choices = json!(["me@example.com", "work@example.com"]);
-    assert_eq!(details["accounts"], choices);
-    assert!(matches!(&answer, Response::Error { message, .. } if message.contains("--account")));
-    assert!(rest.is_empty());
-    world.lock().unwrap().google_reauth = vec!["work@example.com".into()];
-    let stale = t.call(&agent, "google", search()).await.0;
-    assert_eq!(refusal(&stale).1, code);
-    assert_eq!(refusal(&stale).2["accounts"], choices);
+    let second = "work@example.com".to_owned();
+    world.lock().unwrap().google_accounts.push(second.clone());
+    let choices = json!(["me@example.com", second]);
+    for reauth in [vec![], vec![second]] {
+        world.lock().unwrap().google_reauth = reauth;
+        let (answer, rest) = t.call(&agent, "google", search()).await;
+        let (exit, code, details) = refusal(&answer);
+        assert_eq!((exit, code), (Exit::Usage, "account_required"));
+        assert_eq!(details["accounts"], choices);
+        assert!(
+            matches!(&answer, Response::Error { message, .. } if message.contains("--account"))
+        );
+        assert!(rest.is_empty());
+    }
     assert_eq!(t.plow.saw("access-token"), 0);
 
     // No gog is installed. Only calls that pass the account check reach its lookup.
