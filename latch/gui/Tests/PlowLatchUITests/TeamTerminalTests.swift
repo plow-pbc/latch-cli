@@ -241,20 +241,13 @@ final class TeamTerminalTests {
         (try? String(contentsOf: runner.folder.appending(path: file), encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }
 
-    /// An account that has the agent u9 once it's made.
-    private final class Making: LatchClient {
-        let stateDir = "/s", made = Mutex(false)
-        func agents(host: String?) async throws -> AgentsList {
-            AgentsList(agents: try TeamsTests.Agents().result.get().agents + (made.withLock { $0 } ? [.init(uid: "u9", name: "samson", kind: "own")] : []))
-        }
-    }
-
     // A new team is set up in a row of its own, which goes on out of sight;
     // once live, that same terminal is the team's, with no second attach,
     // through its agent joining the row. Leaving it then ends it, and coming
     // back attaches.
     @Test func aNewTeamKeepsTheTerminalItWasSetUpIn() async throws {
-        let latch = Making(), app = try await samson(client: latch)
+        let app = try await samson()
+        app.stage(agents: .init(agents: try #require(app.agents).filter { $0.uid != "u1" }), standings: [:])
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         let setup = try await create(app), terminal = try #require(setup.terminal), pid = terminal.process.shellPid
         #expect(app.shownRow == .setup(setup) && app.shownRow?.place == .thisMac && app.quitQuestion() != nil)
@@ -271,8 +264,7 @@ final class TeamTerminalTests {
         let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
         defer { watch.cancel() }
         // The agent setup made is listed once its team is live.
-        latch.made.withLock { $0 = true }
-        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u9" } == true }
+        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u1" } == true }
         app.place = .account(.agents)
         #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9" && app.quitQuestion() == nil)
         await waitUntil { self.lines("attached").count == 1 && self.text(terminal).contains("session") }
