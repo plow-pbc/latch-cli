@@ -167,6 +167,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate, NSToolba
             await app.noticeDenials()
         })
         tasks.append(Task { [app] in await app.followVault() })
+        tasks.append(Task { [app] in await app.watchTeams() })
         // A newer Latch, looked for now and while the window stays open.
         tasks.append(Task { [app] in
             await app.noticeUnseenUpdate()

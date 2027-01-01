@@ -84,6 +84,7 @@ final class TeamTerminalTests {
         let reads = Mutex(0)
         runner.status = { try reads.withLock { $0 } % 2 == 0 ? #"{"agents":[{"name":"sous","state":"idle"}]}"# : said.withLock { $0 }.get() }
         runner.listing = { if reads.withLock({ $0 += 1; return $0 }) == 3 { throw failed } }
+        app.place = .account(.agents)
         let watch = Task { await app.watchTeams(every: .milliseconds(20)) }
         defer { watch.cancel() }
         await waitUntil { window.layoutIfNeeded(); return reads.withLock { $0 } > 6 }
@@ -205,7 +206,7 @@ final class TeamTerminalTests {
             echo "$*" >> "$HOME/setups"
             \#(busy ? #"while [ ! -e "$HOME/go" ]; do printf .; sleep 0.1; done"# : "claude || exit")
             [ ! -e "$HOME/fails" ] || { echo Failed; exit 1; }
-            mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach; echo Left
+            mkdir -p "$HOME/Plow/agents/samson/.plow"; touch "$HOME/started"; kitchen attach sous; echo Left
             """#)
         try writeTool(tools.appending(path: "kitchen"), #"case $1 in open) touch "$HOME/started";; attach) echo $$ >> "$HOME/attached"; echo session; while [ -e "$HOME/started" ]; do read -t 1 line && break; done;; esac"#)
         var kitchen = Kitchen(run: { run in
@@ -449,12 +450,20 @@ final class TeamTerminalTests {
         (try? String(contentsOf: runner.folder.appending(path: file), encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }
 
+    /// An account that has the agent u9 once it's made.
+    private final class Making: LatchClient {
+        let stateDir = "/s", made = Mutex(false)
+        func agents(host: String?) async throws -> AgentsList {
+            AgentsList(agents: try TeamsTests.Agents().result.get().agents + (made.withLock { $0 } ? [.init(uid: "u9", name: "samson", kind: "own")] : []))
+        }
+    }
+
     // A new team is set up in a row of its own, which goes on out of sight;
     // once live, that same terminal is the team's, with no second attach,
     // through its agent joining the row. Leaving it then ends it, and coming
     // back attaches.
     @Test func aNewTeamKeepsTheTerminalItWasSetUpIn() async throws {
-        let app = try await samson()
+        let latch = Making(), app = try await samson(client: latch)
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         let setup = try await create(app), terminal = try #require(setup.terminal), pid = terminal.process.shellPid
         #expect(app.shownRow == .setup(setup) && app.shownRow?.place == .thisMac && app.quitQuestion() != nil)
@@ -466,7 +475,14 @@ final class TeamTerminalTests {
         app.selectedRow = setup.folder
         await waitUntil { shows(terminal) }
         type("good", in: setup)
-        await app.watch(setup, every: .milliseconds(5))
+        // Another page shows: the one watch goes on for the setup.
+        app.place = .account(.activity)
+        let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
+        defer { watch.cancel() }
+        // The agent setup made is listed once its team is live.
+        latch.made.withLock { $0 = true }
+        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u9" } == true }
+        app.place = .account(.agents)
         #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9" && app.quitQuestion() == nil)
         await waitUntil { self.lines("attached").count == 1 && self.text(terminal).contains("session") }
         try "# plow-agent-uid: u1\n".write(to: runner.folder.appending(path: "Plow/agents/samson/.plow/agent.env"), atomically: true, encoding: .utf8)
@@ -485,9 +501,10 @@ final class TeamTerminalTests {
     // until another row is picked.
     @Test func detailsStaysAsATeamIsSetUp() async throws {
         let app = try await samson(), window = show(NSHostingView(rootView: AgentsView().environment(app))), setup = try await create(app)
+        let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
+        defer { watch.cancel() }
         app.showsTerminal = false
         type("good", in: setup)
-        await app.watch(setup, every: .milliseconds(5))
         await waitUntil { window.layoutIfNeeded(); return app.shownRow?.id == "k9" }
         try "# plow-agent-uid: u1\n".write(to: runner.folder.appending(path: "Plow/agents/samson/.plow/agent.env"), atomically: true, encoding: .utf8)
         await app.refreshTeams()
@@ -581,15 +598,15 @@ final class TeamTerminalTests {
         await app.setRunning(team, true)
         let setup = try #require(app.setups.first), terminal = try #require(setup.terminal)
         #expect(app.rows.count == 4 && app.shownRow?.team == team && app.quitQuestion()?.messageText == "Quit Plow while sam is starting?")
+        let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
+        defer { watch.cancel() }
         await signIn(setup)
         type("good", in: setup)
         await waitUntil { self.lines("attached").count == 1 }
-        await app.refreshTeams()
-        await waitUntil { window.layoutIfNeeded(); return self.terminals(in: window.contentView).first === terminal }
-        #expect(app.setups.isEmpty && terminal.process.running && lines("attached").count == 1)
+        await waitUntil { window.layoutIfNeeded(); return app.setups.isEmpty && self.terminals(in: window.contentView).first === terminal }
+        #expect(terminal.process.running && lines("attached").count == 1)
         // New Team, next, needs no sign-in of its own.
-        await app.watch(setup)
-        #expect(!app.claudeSignedOut)
+        await waitUntil { !app.claudeSignedOut }
     }
 
     // Try Again on a start that failed signs in only if that's still needed.

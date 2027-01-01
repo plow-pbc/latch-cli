@@ -129,12 +129,17 @@ struct TeamsTests {
         }
     }
 
-    // Agent Teams reads the teams again by itself while it shows.
+    // The teams are read again and again while Agent Teams shows, and not
+    // while another page does.
     @Test func teamsAreWatched() async throws {
         let runner = try Runner(), states = Mutex(["idle", "blocked", "starting"])
         runner.status = { #"{"agents":[{"name":"sous","state":"\#(states.withLock { $0.popLast() ?? "exited" })"}]}"# }
         let app = await app(runner.kitchen)
+        app.place = .account(.activity)
         let watch = Task { await app.watchTeams(every: .milliseconds(1)) }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(states.withLock { $0.count } == 2)
+        app.place = .account(.agents)
         await waitUntil { app.teams?.last?.lead == .exited }
         watch.cancel()
         await watch.value
