@@ -22,8 +22,14 @@ final class TeamTerminalTests {
         try? FileManager.default.removeItem(at: runner.folder)
     }
 
-    private func show(_ view: NSView) -> NSWindow {
-        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    /// A window that's the key one only when told, as the app never comes forward.
+    private final class Window: Offscreen {
+        var key = false
+        override var isKeyWindow: Bool { key }
+    }
+
+    private func show(_ view: NSView) -> Window {
+        let window = Window(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
@@ -158,14 +164,21 @@ final class TeamTerminalTests {
     }
 
     // A session can put text on the clipboard, as Claude's own copy does,
-    // but never read it.
+    // while it has the keyboard, but never read it.
     @Test func aSessionCanCopyButNotReadTheClipboard() async throws {
         pasteboard.setString("secret", forType: .string)
         // "copied" in base64, once the read has had time to be answered. It
         // then stays: SwiftTerm may drop what a program says as it exits.
-        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; exec cat"#)
+        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; stty min 1; exec cat"#)
         defer { terminal.stop() }
-        _ = show(terminal)
+        let window = show(terminal)
+        for (key, focused) in [(true, false), (false, true)] {
+            window.key = key
+            window.makeFirstResponder(focused ? terminal : nil)
+            terminal.clipboardCopy(source: terminal, content: Data("elsewhere".utf8))
+            #expect(pasteboard.string(forType: .string) == "secret")
+        }
+        window.key = true
         await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
         #expect(text(terminal).contains("got0."))
     }

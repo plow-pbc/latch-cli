@@ -17,7 +17,7 @@ final class ProcessTerminal: TerminalView {
     var ended: () -> Void = {}
     /// Called once it has gone from its window, and not to show elsewhere.
     var left: (() -> Void)?
-    /// Where text the program copies goes.
+    /// Where text the program copies goes, while this has the keyboard.
     var pasteboard = NSPasteboard.general
     private var keys: Any?
 
@@ -147,7 +147,7 @@ extension ProcessTerminal: TerminalViewDelegate {
         process?.updateWindowSize(&size)
     }
     func clipboardCopy(source: TerminalView, content: Data) {
-        guard let text = String(data: content, encoding: .utf8) else { return }
+        guard window?.isKeyWindow == true, window?.firstResponder === self, let text = String(data: content, encoding: .utf8) else { return }
         pasteboard.clearContents()
         pasteboard.setString(text, forType: .string)
     }
