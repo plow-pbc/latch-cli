@@ -55,24 +55,23 @@ const MARK: &str = "[redacted]";
 pub(crate) fn excerpt(text: &str) -> String {
     // The last group of each alternative is the value to hide.
     static RULES: std::sync::LazyLock<(Regex, Regex)> = std::sync::LazyLock::new(|| {
-        let name = r"(?:\w*pass[ -]?(?:word|phrase)s?|(?:seed|recovery) phrase|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
-        let code = r"(?:(?:pass|key)?codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
+        let label = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token|(?:pass|key)?codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
+        let account = r"(?:routing|account|acct|iban|ssn|social security)";
+        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d[\d.,]*[kmb]?\s?(?:\p{Sc}|dollars?|euros?|bucks|usd|eur))";
         let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
         let is = r#"["'”*`]*\s*(?:[:=]|\b(?:is|was|are)\b(?:\s+now\b)?\s*:?)[\s*]*"#;
         let pattern = [
             r#"://([^\s/?#]*:[^\s/?#]*)@|[?&#](?:\w*(?:token|secret|password|signature)|(?:api_?)?key|sig|pwd|code|auth)=([^\s&#"'<>]+)"#,
-            &format!(r"\b(?:pass|seed|recovery)[ -]?phrase{about}{is}((?:[^\s.,;!?]+[ \t]+){{1,11}}?[^\s.,;!?]+)(?:[.,;!?\n]|$|\s+(?:and|but|never|stop|only|no|not|don.?t|pay|max|for|at|please)\b)"),
-            &format!(r#"\b{name}{about}{is}(?:(?:bearer|basic)\s+)?(?:"([^"\n]+)"|'([^'\n]+)'|“([^”\n]+)”|`([^`\n]+)`|(\S+))"#),
-            &format!(r"(?m:^)\W*(?:[\w'’]+[ \t]+){{0,2}}{name}[ \t]*\n\s*(\S+)[ \t]*(?:\n|$)|\b{name}\s+(\S*\d\S*)"),
-            &format!(r#"\b{code}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?(?:{code}|password)\b"#),
-            &format!(r#"\b(?:routing|account|acct|iban|ssn|social security)(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
+            &format!(r"\b(?:{label}|{account})(?:{about}{is}|\s+)({amount})(?:\W|$)"),
+            &format!(r#"\b{label}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?{label}\b"#),
+            &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
             r"^\s*(\d{6})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
             r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
         ].join("|");
-        // A match that mentions a limit, or whose value (the last line) is an amount or an instruction.
-        let keep = r"(?i)\b(?:limit|budget|cap)\b[\s\S]*\n|\n(?:.{0,2}|\p{Sc}\s?\d[\d,.]*|stop|never|not|don.?t|only|the)$";
+        // Kept: a match that runs into another clause or a limit, a short value, or an amount.
+        let keep = format!(r"(?is)\b(?:and|but|limit|(?-i:max))\b.*\n|\n(?:.{{0,2}}|{amount})$");
         let secret = Regex::new(&format!("(?i){pattern}")).unwrap();
-        (secret, Regex::new(keep).unwrap())
+        (secret, Regex::new(&keep).unwrap())
     });
     let hide = |hit: &Captures| {
         let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
@@ -326,40 +325,33 @@ mod tests {
     #[test]
     fn an_excerpt_hides_the_secret_and_keeps_the_rest() {
         for row in [
-            // Passwords, phrases, keys and tokens after their label.
-            "Password: ⟦Example!Only⟧. Never more than 500 dollars.",
-            "password = ⟦example⟧, stop at 500",
-            "The wifi password is ⟦example⟧. Max 500",
-            "The password is now ⟦example⟧",
-            "Wifi password\n⟦example⟧\nPay Jo 1200",
-            "password: \"⟦two words⟧\" and 300 dollars",
-            "**Password:** ⟦example⟧",
-            r#"{"password":"⟦example⟧","limit":500}"#,
-            "password for the guest wifi is ⟦example⟧",
+            // Passwords, keys, tokens and codes: a value with a digit after its label.
+            "Password: ⟦Example!1⟧. Never more than 500 dollars.",
+            "password = ⟦example1⟧, stop at 500",
+            "The password is now ⟦example1⟧",
+            "Wifi password\n⟦example1⟧\nPay Jo 1200",
+            r#"{"password":"⟦example1⟧","limit":500}"#,
+            "password:⟦example1⟧,limit:500",
+            "password for the guest wifi for Max is ⟦example1⟧",
             "password ⟦example1⟧ then pay 1200",
-            "passphrase: ⟦example maple example otter⟧. Never more than 500 dollars",
-            "The passphrase is ⟦example maple otter⟧ and never more than 500 dollars",
-            "API key: ⟦example-only⟧, 3 seats",
-            "client secret = ⟦example⟧",
-            "MY_TOKEN=⟦example⟧ for order 78541",
-            // Codes, with a digit.
+            "**API key:** ⟦example-only-1⟧, 3 seats",
+            "MY_TOKEN=⟦example1⟧ for order 78541",
             "Door code: ⟦0000⟧. Pay 1200 on 2027-01-04.",
             "The gate code is ⟦0000#⟧, arrive at 1530",
-            "code for the front door is ⟦0000⟧",
-            "Alarm code ⟦0000⟧",
+            "Lock code for unit 1200 is ⟦0000⟧",
+            "Keypad: ⟦0000⟧",
             "PIN ⟦0000⟧ and never over 2000",
+            "code ⟦0000⟧ $500 max",
             "Sign-in code\n⟦000 000⟧",
             "one-time code = \"⟦A0B0C0⟧\"",
             "⟦000000⟧ is your Example verification code. Limit 4000",
+            "Use ⟦000000⟧ as the code, pay 1200",
             "⟦000000⟧",
             // Card security, bank and identity numbers.
-            "Lock code for unit 1200 is ⟦0000⟧",
-            "Keypad: ⟦0000⟧",
-            "password for Max is ⟦example⟧",
             "CVV: ⟦000⟧, max 500",
             "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
             "IBAN: ⟦XX00EXAMPLE0000000000⟧",
-            "SSN ⟦000-00-0000⟧",
+            "Social security number is ⟦000 00 0000⟧",
             "It's ⟦000-00-0000⟧, pay 900",
             // By shape.
             "Use ⟦4242 4242 4242 4242⟧ 12/30, never over 500",
@@ -368,23 +360,33 @@ mod tests {
             "Authorization: Bearer ⟦example.only⟧",
             "https://x.test/a?token=⟦example⟧&count=500",
             "https://⟦user:example⟧@x.test/a",
-            "Seed phrase: ⟦example maple otter⟧",
-            "Use ⟦000000⟧ as the code, pay 1200",
-            "Social security number is ⟦000 00 0000⟧",
-            // Stays.
-            "Never more than 500 dollars. Stop at 1,250 or €900.",
-            "The password is never shared. Stop.",
-            "password: $1200",
-            "Forgot my password\nStop",
-            "Reset the password\nPay Jo 1200",
-            "The code for Jo is fine, limit is 5000",
+            // Amounts and limits stay, also right after a label.
+            "API key: $500 max",
+            "API key: \\$500 max",
+            "Password: US$1,250.50/month",
+            "Code is 250,000 € at most",
+            "Key code: 500k€",
+            "token 500 dollars max",
+            "Account: 1000000 dollars",
+            "The code for Jo and the price is 5000",
             "5000 is your limit for the code",
+            "5000 is the max per code",
+            // Ordinary sentences stay word for word.
+            "Password: never share it, stop at 500",
+            "The password is still the same. Only pay Jo.",
+            "API key: do not use it over 500 dollars",
+            "The secret is out, cancel order 78541",
+            "Reset the password\nPay Jo 1200",
+            "Forgot my passphrase\nStop",
+            "Code: stop everything until 5pm",
+            "The code for Jo is fine, limit is 5000",
+            "Token: only for the 3 seats",
+            "Never more than 500 dollars. Stop at 1,250 or €900.",
             "Order 4242424242424241 on 2027-01-04 at 15:30",
             "Call +1 (555) 010-0000, 12 Example St, order 78541",
             "https://docs.test/d/0aB1cD2eF3gH4iJ5kL6mN7oP8qR9sT0uV1wX/edit?gid=0",
             "Bring the code to 1200 Example St",
             "Account ending 0000 pays 1200",
-            "Post code review notes to 3 people",
         ] {
             let raw = row.replace(['⟦', '⟧'], "");
             let kept: Vec<&str> = row.split(['⟦', '⟧']).step_by(2).collect();

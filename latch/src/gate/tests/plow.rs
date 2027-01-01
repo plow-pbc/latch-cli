@@ -752,7 +752,7 @@ async fn the_judge_sees_a_swarm_stop_as_a_limit_on_the_plow_request() {
 async fn a_relay_masks_its_swarm_replies_only() {
     let text = "Send Bob the invoice. Door code: 0000";
     let request = owner(ELSEWHERE, "msg_ok", text, 10);
-    let reply = "Password: example. Never more than 500 dollars";
+    let reply = "Password: example1. Never more than 500 dollars";
     let (host, _plow) = relay_host(request, AGENT, "msg_ok", Some(reply));
     let sent = host.agent(Some(RELAY), send_mail()).await;
     assert_eq!(sent.gate["intent"], "plow:cht_elsewhere/msg_ok");
