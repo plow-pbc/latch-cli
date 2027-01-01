@@ -26,7 +26,7 @@ final class TeamSetup: Identifiable {
     var id: String { folder }
     var name: String { team?.name ?? (folder as NSString).lastPathComponent }
 
-    init(folder: String, team: Team?, line: AgentLine? = nil, script: @escaping () throws -> URL) {
+    init(folder: String, team: Team?, line: AgentLine?, script: @escaping () throws -> URL) {
         (self.folder, self.team, self.line, self.script) = (folder, team, line, script)
     }
 
