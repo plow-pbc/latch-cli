@@ -191,6 +191,7 @@
     if (el.getAttribute('aria-expanded')) item.expanded = el.getAttribute('aria-expanded') === 'true';
     if (isDisabled(el)) item.disabled = true;
     if (offscreen(rect)) item.offscreen = true;
+    if (fileInput(el)) item.file = true;
     if (!rendered(el)) item.hidden = true;
     const row = el.parentElement && el.parentElement.closest(ROWS);
     if (row) {

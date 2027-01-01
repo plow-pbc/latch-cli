@@ -400,10 +400,10 @@ impl Driver for Camoufox {
     /// The session's tab to the front of its window, then the app to the
     /// front of the owner's screen: Playwright's `bringToFront` only
     /// switches the tab.
-    fn front(&mut self) -> Result<(), Failure> {
-        self.ask::<Value>("front", json!({}))?;
+    fn handoff(&mut self, owner: bool) -> Result<(), Failure> {
+        self.ask::<Value>("handoff", json!({"owner":owner}))?;
         #[cfg(target_os = "macos")]
-        if !self.headless && !activate(self.browser) {
+        if owner && !self.headless && !activate(self.browser) {
             crate::log::log(&format!(
                 "browser: macOS did not bring Camoufox ({}) to the front for a handoff",
                 self.browser

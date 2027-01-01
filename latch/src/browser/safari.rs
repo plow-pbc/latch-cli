@@ -281,8 +281,11 @@ impl Driver for Safari {
         (tab == TAB).then_some(()).ok_or_else(one_tab)
     }
 
-    fn front(&mut self) -> Result<(), Failure> {
-        self.safari("front", Value::Null).map(drop)
+    fn handoff(&mut self, owner: bool) -> Result<(), Failure> {
+        if owner {
+            self.safari("front", Value::Null)?;
+        }
+        Ok(())
     }
 
     fn close_tab(&mut self, _: &str) -> Result<(), Failure> {

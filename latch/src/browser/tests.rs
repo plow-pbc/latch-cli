@@ -395,6 +395,7 @@ conformance!(
     mac:
     the_engine_runs_from_the_host_with_its_own_sandbox_and_leaves_nothing,
     the_core_reads_frames_and_acts_by_ref_with_trusted_input,
+    file_choosers_follow_the_handoff,
     eval_upload_and_download_move_values_and_files,
     sessions_keep_their_callers_profile_and_share_nothing_with_anothers,
     a_busy_browser_dies_with_its_host,
@@ -1938,6 +1939,66 @@ async fn a_popup_that_asks_for_a_passkey_as_it_loads_raises_no_sheet(engine: &st
     );
 }
 
+async fn file_choosers_follow_the_handoff(engine: &str) {
+    let (_dir, state, _area) = test_state(engine);
+    let html = br#"<!doctype html><button onclick="
+        document.querySelector('input')?.remove();
+        const input = document.createElement('input');
+        input.type = 'file';
+        input.hidden = true;
+        input.onchange = () => parent.postMessage(input.files[0].name, '*');
+        document.body.append(input);
+        input.click()">Choose</button>"#;
+    let child = serve(vec![("/".into(), html.to_vec())]);
+    let wrapper = format!(
+        r#"<!doctype html>
+        <script>onmessage = e => document.title = e.data</script>
+        <iframe src="http://localhost:{child}/"></iframe>"#
+    );
+    let port = serve(vec![("/".into(), wrapper.into_bytes())]);
+    let mut session =
+        Session::start_with(&latch(), &state, engine, Duration::from_secs(120), HEADLESS)
+            .await
+            .unwrap();
+    let open = json!({"op": "open", "url": format!("http://127.0.0.1:{port}/")});
+    let page = session.call(open).await.unwrap().result;
+    let click = json!({"op": "act", "action": "click", "target": find(&page, "button", "Choose")});
+    let chosen = session.call(click.clone()).await.unwrap().result;
+    assert_eq!(chosen["events"][0]["event"], "file_chooser");
+    fn file_ref(page: &serde_json::Value) -> &serde_json::Value {
+        let input = page["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["file"] == true && e["hidden"] == true)
+            .unwrap();
+        &input["ref"]
+    }
+    let target = file_ref(&chosen);
+    let uploaded = session
+        .call_with(
+            json!({"op": "upload", "target": target, "name": "example.txt", "size": 1}),
+            Some(&super::runtime::upload_file(b"x")),
+        )
+        .await
+        .unwrap()
+        .result;
+
+    assert_eq!(uploaded["changed"]["title"], "example.txt");
+    session.call(json!({"op": "front"})).await.unwrap();
+    session.call(json!({"op": "forget"})).await.unwrap();
+    session.call(json!({"op": "observe"})).await.unwrap();
+    let resumed = session.call(click.clone()).await.unwrap().result;
+    assert_eq!(resumed["events"][0]["event"], "file_chooser");
+
+    // Simulate the owner's click directly through the worker during handoff.
+    session.call(json!({"op": "front"})).await.unwrap();
+    let owner = session.call(click).await.unwrap().result;
+    assert_ne!(file_ref(&owner), file_ref(&resumed));
+    assert!(owner["events"].is_null(), "{owner}");
+    session.close().await.unwrap();
+}
+
 async fn eval_upload_and_download_move_values_and_files(engine: &str) {
     let (_dir, state, _area) = test_state(engine);
     let mut session =
@@ -2900,6 +2961,32 @@ async fn an_answer_shows_the_screen_and_observe_all_every_element(engine: &str) 
 /// `conformance!`).
 mod mac {
     use super::*;
+
+    #[tokio::test]
+    async fn chrome_can_hand_off_and_resume_with_alerts_open() {
+        let (_dir, state, _area) = test_state("cft");
+        let mut session =
+            Session::start_with(&latch(), &state, "cft", Duration::from_secs(120), HEADLESS)
+                .await
+                .unwrap();
+        let url = test_site().replace("frames.html", "alert.html");
+        let open = json!({"op": "open", "url": url});
+        let mut page = session.call(open).await.unwrap().result;
+        for op in ["front", "forget"] {
+            let target = find(&page, "button", "Show alert");
+            let click = json!({"op": "act", "action": "click", "target": target});
+            let alerted = session.call(click).await.unwrap();
+            assert_eq!(alerted.result["blocked_by_dialog"], true);
+            tokio::time::timeout(Duration::from_secs(5), session.call(json!({"op": op})))
+                .await
+                .expect("handoff waited on the alert")
+                .unwrap();
+            let dismiss = json!({"op": "dialog", "accept": true});
+            page = session.call(dismiss).await.unwrap().result;
+        }
+        session.call(json!({"op": "observe"})).await.unwrap();
+        session.close().await.unwrap();
+    }
 
     /// A browser that does not close in time is stopped, every process of
     /// its engine with it (Camoufox's helper and browser lead groups of

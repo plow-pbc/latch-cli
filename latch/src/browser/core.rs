@@ -499,11 +499,11 @@ impl<D: Driver> Core<D> {
             }
             Call::Dialog { accept, text } => self.dialog(accept, text.as_deref(), &mut audit),
             Call::Tabs => self.tabs().map(|tabs| json!({"tabs": tabs})),
-            Call::Front => self.driver.front().map(|()| json!({"front": true})),
+            Call::Front => self.driver.handoff(true).map(|()| json!({"front": true})),
             Call::Forget => {
                 self.snapshots.clear();
                 self.last_shown = None;
-                Ok(json!({"forgot": true}))
+                self.driver.handoff(false).map(|()| json!({"forgot": true}))
             }
             Call::Eval { script } => self.eval(&script, &mut audit),
             Call::Upload {
@@ -1733,7 +1733,7 @@ mod tests {
         fn new_tab(&mut self, _: Option<&str>) -> Result<String, Failure> {
             unreachable!()
         }
-        fn front(&mut self) -> Result<(), Failure> {
+        fn handoff(&mut self, _: bool) -> Result<(), Failure> {
             unreachable!()
         }
         fn switch_tab(&mut self, _: &str) -> Result<(), Failure> {
@@ -2094,7 +2094,7 @@ mod tests {
     }
 
     impl Driver for Slow {
-        fn front(&mut self) -> Result<(), Failure> {
+        fn handoff(&mut self, _: bool) -> Result<(), Failure> {
             unreachable!()
         }
         fn limit(&mut self, _: Option<Instant>) {}

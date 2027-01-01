@@ -129,6 +129,10 @@ async fn devtools(listener: TcpListener) -> (usize, Vec<String>, usize) {
             | "Network.enable"
             | "Network.setBypassServiceWorker"
             | "Fetch.enable" => json!({}),
+            "Page.setInterceptFileChooserDialog" => {
+                assert_eq!(params["enabled"], true);
+                json!({})
+            }
             "Page.getFrameTree" => {
                 json!({"frameTree":{"frame":{"id":"latch-frame","loaderId":"login"}}})
             }

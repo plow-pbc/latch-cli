@@ -398,6 +398,12 @@ An engine without a command's optional feature (`eval`, `upload`,
 `downloads`; CfT has all three) refuses it with `unsupported_capability`
 before anything is dispatched.
 
+In Camoufox and Chrome, a click that opens a file chooser reports a
+`file_chooser` event. Use the ref marked `"file": true` in `elements` with
+`upload`, even if the input is hidden. If the answer omitted it, check
+`observe --all`. The event identifies only the tab. If no listed
+field clearly matches, use `handoff --reason upload` so the owner can pick it.
+
 The host audits each call: command, session, engine, tab, origin
 (never the path or query), snapshot, target ref and role, the outcome,
 and the client's parent process id. A plan
@@ -786,7 +792,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 
 ## Handoff and screenless hosts
 
-`handoff --reason captcha|2fa|passkey|signin [--within S]` hands the
+`handoff --reason captcha|2fa|passkey|signin|upload [--within S]` hands the
 session to the owner, for what the agent can't do there. The call waits
 until the owner hands it back (at most `--within`, 600 s by default).
 Meanwhile that session alone is paused (`session_paused`; `close` still

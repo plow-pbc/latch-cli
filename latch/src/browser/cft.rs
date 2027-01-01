@@ -113,6 +113,7 @@ pub struct Cft {
     deadline: Option<Instant>,
     /// Whether every request is paused for the guards (`Driver::guard`).
     pausing: bool,
+    intercept_files: bool,
 }
 
 impl Cft {
@@ -197,6 +198,7 @@ impl Cft {
             scratch: scratch.to_path_buf(),
             deadline: None,
             pausing: false,
+            intercept_files: true,
         }
     }
 
@@ -440,8 +442,6 @@ impl Cft {
             .unwrap_or_default()
             .to_string();
         self.cdp
-            .call("Page.enable", json!({}), Some(&session), deadline)?;
-        self.cdp
             .call("Network.enable", json!({}), Some(&session), deadline)?;
         // No proxy stands between an attached browser and the network: every
         // request of the tab is paused for `cdp` to check, as are its
@@ -478,21 +478,32 @@ impl Cft {
         Ok(id)
     }
 
+    fn chooser(&mut self, session: &str, deadline: Option<Instant>) -> Result<(), Failure> {
+        let method = "Page.setInterceptFileChooserDialog";
+        let params = json!({"enabled": self.intercept_files});
+        if let Some(deadline) = deadline {
+            self.session_call(method, params, session, deadline, |_| false)?;
+        } else {
+            // A page with an open alert replies only after dismissal. Handoff cannot wait.
+            self.cdp.send(method, params, Some(session))?;
+        }
+        Ok(())
+    }
+
     /// Has Chrome attach the frames that `session`'s page runs in other
     /// processes. False when the session went away first.
     fn auto_attach(&mut self, session: &str) -> Result<bool, Failure> {
+        // Out-of-process frames need their own Page domain and interception.
+        let deadline = self.by(COMMAND);
+        self.session_call("Page.enable", json!({}), session, deadline, |_| false)?;
+        self.chooser(session, Some(deadline))?;
         let params = if self.cdp.scoped {
             cdp::scoped_auto_attach()
         } else {
             json!({"autoAttach": true, "waitForDebuggerOnStart": false, "flatten": true})
         };
-        let reply = self.session_call(
-            "Target.setAutoAttach",
-            params,
-            session,
-            self.by(COMMAND),
-            |_| false,
-        )?;
+        let reply =
+            self.session_call("Target.setAutoAttach", params, session, deadline, |_| false)?;
         Ok(matches!(reply, Reply::Answer(_)))
     }
 
@@ -642,6 +653,11 @@ impl Cft {
                         {
                             share.active = last.id.clone();
                         }
+                    }
+                }
+                "Page.fileChooserOpened" => {
+                    if let Some(tab) = self.tab_of(session) {
+                        self.share.pending.push(Event::FileChooser { tab });
                     }
                 }
                 "Page.javascriptDialogOpening" => {
@@ -1197,7 +1213,16 @@ impl Driver for Cft {
     }
 
     /// The session's active tab to the front: the owner is to act in it.
-    fn front(&mut self) -> Result<(), Failure> {
+    fn handoff(&mut self, owner: bool) -> Result<(), Failure> {
+        self.intercept_files = !owner;
+        let mut sessions = self.tab_sessions();
+        sessions.extend(self.remotes.keys().cloned());
+        for session in sessions {
+            self.chooser(&session, None)?;
+        }
+        if !owner {
+            return Ok(());
+        }
         let target = self.tab(&self.share.active.clone())?.target.clone();
         self.cdp.call(
             "Target.activateTarget",

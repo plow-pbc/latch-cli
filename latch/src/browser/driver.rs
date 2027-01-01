@@ -70,6 +70,9 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         opener: Option<String>,
     },
+    FileChooser {
+        tab: String,
+    },
     TabClosed {
         tab: String,
     },
@@ -121,9 +124,8 @@ pub trait Driver {
     /// Opens a tab (on `url`, or blank) and makes it the active one.
     fn new_tab(&mut self, url: Option<&str>) -> Result<String, Failure>;
     fn switch_tab(&mut self, tab: &str) -> Result<(), Failure>;
-    /// Brings the session's active tab, its window and the browser to the
-    /// front, for the owner: what only a handoff does.
-    fn front(&mut self) -> Result<(), Failure>;
+    /// Switch file choosers with control of the session and bring it forward for the owner.
+    fn handoff(&mut self, owner: bool) -> Result<(), Failure>;
     fn close_tab(&mut self, tab: &str) -> Result<(), Failure>;
     fn active_tab(&self) -> String;
 
