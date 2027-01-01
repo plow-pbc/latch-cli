@@ -47,17 +47,21 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     let on = r#"{"require_google_account":true}"#;
     save(on);
     use crate::google::host::check;
-    let mut args = search();
-    check(&t.host.plow, &mut args, true).await.unwrap();
-    assert_eq!(args["account"], json!(["me@example.com"]));
+    for (choice, expected) in [(json!([]), "me@example.com"), (json!([" "]), " ")] {
+        let mut args = search();
+        args["account"] = choice;
+        check(&t.host.plow, &mut args, true).await.unwrap();
+        assert_eq!(args["account"], json!([expected]));
+    }
     // No gog is installed. Only calls that pass the account check reach its lookup.
     let lookup = "gog_not_configured";
     assert_eq!(code(search()).await, lookup);
     let world = &t.plow.world;
     let second = "work@example.com".to_owned();
     world.lock().unwrap().google_accounts.push(second.clone());
-    let mut conflict = search();
-    conflict["account"] = json!(["me@example.com"]);
+    let mut named = search();
+    named["account"] = json!(["me@example.com"]);
+    let mut conflict = named.clone();
     conflict["gog_args"] = json!(["gmail", "search", "invoice", "-a", second]);
     std::fs::remove_file(&settings).unwrap();
     assert_eq!(code(search()).await, lookup);
@@ -91,8 +95,6 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     }
     assert_eq!(t.plow.saw("access-token"), 0);
 
-    let mut named = search();
-    named["account"] = json!(["me@example.com"]);
     let mut inner = search();
     inner["gog_args"] = json!(["gmail", "search", "invoice", "-a", "mailbox"]);
     let mut help = search();
@@ -102,8 +104,7 @@ async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     }
     let owner = t.local_call("google", search()).await;
     assert_eq!(refusal(&owner).1, lookup);
-    let listed = ok(call(accounts()).await.0);
-    assert_eq!(listed["accounts"], choices);
+    assert_eq!(ok(call(accounts()).await.0)["accounts"], choices);
 
     world.lock().unwrap().google_accounts.clear();
     assert_eq!(code(search()).await, "google_not_connected");

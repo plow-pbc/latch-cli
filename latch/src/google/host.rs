@@ -20,9 +20,8 @@ pub(crate) async fn check(plow: &Plow, args: &mut Value, require: bool) -> Resul
     let mut request: Request =
         serde_json::from_value(args.clone()).map_err(|_| problem(code::not_allowed, json!({})))?;
     let plan = policy::selection(&mut request, require)?;
-    let named = request.account.iter().any(|name| !name.trim().is_empty());
     *args = json!(request);
-    if !require || plan.is_none_or(|p| p.help) || named {
+    if !require || plan.is_none_or(|p| p.help) || !request.account.is_empty() {
         return Ok(());
     }
     let accounts = plow.connectors().await?.google_accounts();
