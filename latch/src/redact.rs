@@ -65,7 +65,7 @@ pub(crate) fn excerpt(text: &str) -> String {
             &format!(r"\b(?:{label}|{account})(?:{about}{is}|\s+)({amount})(?:\W|$)"),
             &format!(r#"\b{label}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?{label}\b"#),
             &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
-            r"^\s*(\d{6})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
+            r"^\s*(\d{3}[ -]?\d{3})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
             r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
         ].join("|");
         // Kept: a match that runs into another clause or a limit, a short value, or an amount.
@@ -347,6 +347,7 @@ mod tests {
             "⟦000000⟧ is your Example verification code. Limit 4000",
             "Use ⟦000000⟧ as the code, pay 1200",
             "⟦000000⟧",
+            "⟦000-000⟧",
             // Card security, bank and identity numbers.
             "CVV: ⟦000⟧, max 500",
             "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
