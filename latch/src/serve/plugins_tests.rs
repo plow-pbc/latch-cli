@@ -37,7 +37,7 @@ fn search() -> Value {
 }
 
 #[tokio::test]
-async fn an_agent_can_omit_the_google_account_when_only_one_is_connected() {
+async fn an_agent_must_choose_the_google_account_after_a_second_connects() {
     let t = start(covered()).await;
     let mut args = search();
     crate::google::host::check(&t.host.plow, &mut args, true)
@@ -49,21 +49,18 @@ async fn an_agent_can_omit_the_google_account_when_only_one_is_connected() {
         refusal(&t.call(&agent, "google", search()).await.0).1,
         "gog_not_configured"
     );
-}
 
-#[tokio::test]
-async fn an_agent_must_name_the_google_account_when_several_are_connected() {
-    let mut world = covered();
-    world.google_accounts.push("work@example.com".into());
-    let t = start(world).await;
-    let agent = t.caller("agent").await;
+    t.plow
+        .world
+        .lock()
+        .unwrap()
+        .google_accounts
+        .push("work@example.com".into());
     let (answer, rest) = t.call(&agent, "google", search()).await;
     let (exit, code, details) = refusal(&answer);
     assert_eq!((exit, code), (Exit::Usage, "account_required"));
-    assert_eq!(
-        details["accounts"],
-        json!(["me@example.com", "work@example.com"])
-    );
+    let choices = json!(["me@example.com", "work@example.com"]);
+    assert_eq!(details["accounts"], choices);
     assert!(matches!(&answer, Response::Error { message, .. } if message.contains("--account")));
     assert!(rest.is_empty());
     assert_eq!(t.plow.saw("access-token"), 0);
