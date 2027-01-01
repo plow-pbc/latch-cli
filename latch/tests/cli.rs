@@ -2291,6 +2291,7 @@ fn only_a_mac_owner_can_enable_agent_safari() {
                 assert!(message.contains("Open sessions continue until closed"));
             }
             settings["agent_safari"] = json!(choice == "on");
+            settings["safari_notice_sent"] = json!(true);
             let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved, settings);
         }

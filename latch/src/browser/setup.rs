@@ -19,6 +19,7 @@ use crate::cli::{EngineArg, OnOff};
 use crate::failure::{Failure, code};
 use crate::state::StateDir;
 
+const SAFARI_NOTICE: &str = "An agent working in Safari can end up in a tab you're using, and could read or change it. Until we fix this, keep private work in another browser.";
 const SAFARI_ACCESS: &str = "All trusted agents can use your Safari sign-ins. They won’t ask each time. They can use every site you’re signed in to in Safari, including services you use to sign in or pay on other sites. Latch checks each new site against your request. Turning this on also allows Safari to browse your local network. To stop new agent Safari sessions, run `latch browser setup --engine safari --agent-sign-ins off`. Open sessions continue until closed. Local network settings are unchanged when you turn it off.";
 
 /// What `browser-engines.sh` reads, at the paths it reads them from.
@@ -76,7 +77,7 @@ pub fn run(state: &StateDir, engine: EngineArg, choice: Option<OnOff>) -> Result
     }
     if matches!(engine, EngineArg::Safari) {
         let setup = format!(
-            "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."
+            "To opt in, run `latch browser setup --engine safari --agent-sign-ins on`. {SAFARI_NOTICE} {SAFARI_ACCESS} Safari’s visible window can keep the display awake. Requires Accessibility, Automation and Develop > Allow JavaScript from Apple Events."
         );
         return Ok(json!({"engine": "safari", "setup": setup}));
     }
@@ -140,7 +141,6 @@ fn install(state: &StateDir, engine: &str) -> Result<(), Failure> {
 }
 
 pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Result<Value, Failure> {
-    let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
     let (_lock, mut settings) = super::egress::locked_host_settings(&state.path)?;
     let before = settings.clone();
     if on && !super::egress::local(&settings, Some("safari"))? {
@@ -152,24 +152,66 @@ pub(super) fn safari(state: &StateDir, on: bool, key: &str, name: &str) -> Resul
     let fields = settings.as_object_mut().unwrap();
     fields.remove("prior_safari_agents");
     settings["agent_safari"] = json!(on);
-    let path = state.path.join("host.json");
+    let setup = if on {
+        settings["safari_notice_sent"] = json!(true);
+        &format!("{SAFARI_NOTICE} {SAFARI_ACCESS}")
+    } else {
+        "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
+    };
     if settings != before {
         let mut log = AuditLog::open(state.path.join(audit::FILE))?;
-        crate::state::write_private(&path, settings.to_string().as_bytes()).map_err(io)?;
+        super::egress::write_host_settings(&state.path, &settings)?;
         let mut record = audit::record(key, None, "browser", "allow", "ok");
         record.caller_name = Some(name.into());
         record.args = json!({"command":"setup","engine":"safari","agent_sign_ins":on});
         if let Err(error) = log.append(record) {
-            crate::state::write_private(&path, before.to_string().as_bytes()).map_err(io)?;
+            super::egress::write_host_settings(&state.path, &before)?;
             return Err(error);
         }
     }
-    let setup = if on {
-        SAFARI_ACCESS
-    } else {
-        "New agent Safari sessions are off. Open sessions continue until closed. Local network settings are unchanged."
-    };
     Ok(json!({"engine":"safari","setup":setup}))
+}
+
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn safari_notice(
+    state: &std::path::Path,
+    alert: impl FnOnce(&str) -> bool,
+) -> Result<(), Failure> {
+    let settings = super::egress::host_settings(state)?;
+    let enabled = settings["agent_safari"] == true
+        || !super::egress::prior_safari_agents(&settings)?.is_empty();
+    if !enabled || settings["safari_notice_sent"] == true || !alert(SAFARI_NOTICE) {
+        return Ok(());
+    }
+    let (_lock, mut settings) = super::egress::locked_host_settings(state)?;
+    settings["safari_notice_sent"] = json!(true);
+    super::egress::write_host_settings(state, &settings)
+}
+
+#[test]
+fn safari_notice_once() {
+    let (dir, _) = crate::state::logged_in_device();
+    let state = dir.path();
+    safari_notice(state, |_| panic!()).unwrap();
+    for mut settings in [
+        json!({"agent_safari":true}),
+        json!({"allow_local_browsing":true,"prior_safari_agents":["a"]}),
+    ] {
+        super::egress::write_host_settings(state, &settings).unwrap();
+        let mut shown = Vec::new();
+        for dismissed in [false, true, true] {
+            safari_notice(state, |text| {
+                shown.push(text.to_owned());
+                settings["other"] = json!(dismissed);
+                super::egress::write_host_settings(state, &settings).unwrap();
+                dismissed
+            })
+            .unwrap();
+        }
+        assert_eq!(shown, [SAFARI_NOTICE; 2]);
+        settings["safari_notice_sent"] = json!(true);
+        assert_eq!(super::egress::host_settings(state).unwrap(), settings);
+    }
 }
 
 /// Only the installer replacing a pre-switch app imports prior use.
@@ -177,11 +219,10 @@ pub(crate) fn migrate_safari(state: &std::path::Path, switch: i64) -> Result<(),
     use std::os::unix::fs::MetadataExt;
     let (_lock, mut settings) = super::egress::locked_host_settings(state)?;
     // Restoring a backup can preserve mtime but changes inode status time.
-    let path = state.join("host.json");
     let io = |err: std::io::Error| Failure::new(code::state_io, err.to_string());
     if settings.get("agent_safari").is_some()
         || !super::egress::local(&settings, Some("safari"))?
-        || path.metadata().map_err(io)?.ctime() >= switch
+        || state.join("host.json").metadata().map_err(io)?.ctime() >= switch
     {
         return Ok(());
     }
@@ -205,19 +246,18 @@ pub(crate) fn migrate_safari(state: &std::path::Path, switch: i64) -> Result<(),
     }
     if !agents.is_empty() {
         settings["prior_safari_agents"] = json!(agents);
-        crate::state::write_private(&path, settings.to_string().as_bytes()).map_err(io)?;
+        super::egress::write_host_settings(state, &settings)?;
     }
     Ok(())
 }
 
 #[test]
 fn safari_changes_appear_in_activity() {
-    let dir = tempfile::tempdir().unwrap();
-    let state = StateDir {
-        path: dir.path().into(),
-    };
+    let (_dir, state) = crate::state::logged_in_device();
     for on in [true, true, false] {
-        safari(&state, on, "device-key", "studio").unwrap();
+        let out = safari(&state, on, "device-key", "studio").unwrap();
+        safari_notice(&state.path, |_| panic!()).unwrap();
+        assert_eq!(out["setup"].as_str().unwrap().contains(SAFARI_NOTICE), on);
     }
     let path = state.path.join(audit::FILE);
     let records = audit::read_all(&path).unwrap();

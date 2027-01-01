@@ -724,6 +724,10 @@ if [ -n "$reopen" ]; then
   reopen=""
 fi
 
+if [ -n "$app" ] && [ -z "$client_only" ] && [ -f "$state_dir/host.json" ]; then
+  "$dest" --state-dir "$state_dir" safari-notice </dev/null >/dev/null 2>&1 &
+fi
+
 # Whether this machine holds an agent's Plow credential, where `latch login`
 # looks for one: set and not blank, as latch reads it.
 agent_credential() {
