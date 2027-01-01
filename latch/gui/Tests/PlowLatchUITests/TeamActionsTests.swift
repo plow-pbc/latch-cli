@@ -471,6 +471,35 @@ final class TeamActionsTests {
         #expect(latch.said.isEmpty && runner.runs.isEmpty && sheet.error == nil)
     }
 
+    // Create reads the lines once more: with the one picked taken since, or
+    // not read, it makes nothing, and can be pressed again.
+    @Test(arguments: [false, true]) func createMakesNothingWithoutItsLine(unread: Bool) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let sheet = TeamSheet(home: folder)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        (latch.failsLines, latch.lines[0].available) = (unread, unread)
+        await sheet.submit(app: app)
+        #expect(app.setups.isEmpty && !sheet.ready && !sheet.working && sheet.line == "ln_1" && (sheet.error != nil) == unread)
+        (latch.failsLines, latch.lines[0].available) = (false, true)
+        await sheet.load(app: app)
+        await sheet.submit(app: app)
+        #expect(app.setups.count == 1 && sheet.error == nil)
+    }
+
+    // Pressed twice before it's seen to work, Create runs one setup.
+    @Test(arguments: ["ln_1", nil]) func createPressedTwiceRunsOneSetup(line: String?) async throws {
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        let sheet = TeamSheet(home: folder), checks = Mutex(0)
+        sheet.name = "research"
+        await sheet.load(app: app)
+        sheet.line = line
+        runner.checking = { checks.withLock { $0 += 1 }; try? await Task.sleep(for: .milliseconds(50)) }
+        async let first: Void = sheet.submit(app: app), second: Void = sheet.submit(app: app)
+        _ = await (first, second)
+        #expect(checks.withLock { $0 } == 1 && app.setups.count == 1 && sheet.error == nil)
+    }
+
     // Lines read again, as each return to Plow does, hide the picker until
     // they're in; a read that ends late, the sheet's first or another, as
     // the sheet checks, never swaps the line picked since for another.

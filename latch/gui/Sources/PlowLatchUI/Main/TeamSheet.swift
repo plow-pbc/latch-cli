@@ -79,13 +79,15 @@ final class TeamSheet {
     /// line for the team, which closes the sheet, once this Mac has what the
     /// team needs to start. It says why if it couldn't.
     func submit(app: AppModel) async {
-        guard ready else { return }
+        guard ready, !working else { return }
         working = true
         defer { working = false }
-        // Only the line picked as it was asked for, which may have gone
-        // while the check ran.
+        // Only the line picked as it was asked for, which may have gone since
+        // the lines were read: they are again, as the check runs.
         let asked = picked
-        guard await app.teamNeeds() == nil, picked?.uid == asked?.uid, team != nil || !app.claudeSignedOut else { return }
+        async let needs = app.teamNeeds()
+        if asked != nil { await load(app: app) }
+        guard await needs == nil, picked?.uid == asked?.uid, team != nil || !app.claudeSignedOut else { return }
         do {
             if let team, let picked {
                 try await app.giveLine(picked, to: team)
