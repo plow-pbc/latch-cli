@@ -413,16 +413,16 @@ fn full_disk_access_is_granted_to_the_app_the_latch_is_inside() {
 }
 
 /// Google with the pinned gog `install-binary.sh` downloads (`just test
-/// browser` puts it in `.dev/cft-state`).
+/// browser` puts it in `.dev/browser-state`).
 #[cfg(target_os = "macos")]
 mod pinned {
     use super::*;
 
-    /// Installs the pinned gog `just test browser` puts in `.dev/cft-state`,
+    /// Installs the pinned gog `just test browser` puts in `.dev/browser-state`,
     /// and returns where.
     fn install_pinned_gog(t: &TestHost) -> PathBuf {
         let pinned = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../.dev/cft-state/plugins/gog")
+            .join("../.dev/browser-state/plugins/gog")
             .join(&crate::google::PIN.version)
             .join("gog");
         let gog = gog_folder(t).join("gog");

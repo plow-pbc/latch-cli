@@ -924,8 +924,11 @@ process, but latch's sandbox still confines them all, as above. The
 ## Tests
 
 `src/browser/tests.rs` runs real sessions against the pinned CfT
-and Camoufox in `.dev/cft-state`, which `just test browser` (and the gate,
-`just test`) installs first; CI does the same. They run headless, so a test run never puts
+and Camoufox in `.dev/browser-state`, which `just test browser` (and the gate,
+`just test`) prepares first. Dev checkouts link just the engine plugins to
+`~/.latch-test-engines`, keyed by platform and pin. Installs take a
+lock there. The verification receipt stays beside each build, while test
+profiles and logins stay in the checkout. The tests run headless, so a test run never puts
 a window on the screen. `just test-headed` (the `headed-tests` feature)
 runs the same tests headed, where the checks that the engine never becomes
 the front app have something to check; it is not part of the gate. In headless
@@ -959,10 +962,9 @@ gatekeeper` runs.
 
 On Linux they are built only with `--features linux-browser-tests`, which
 `just test` (on Linux, or `--linux` in the test container) builds
-with, against the engines installed in `.dev/cft-state` or
+with, against the engines installed in `.dev/browser-state` or
 `LATCH_CFT_STATE`. Missing GTK3/audio/X11/DBus libraries join the
-installer's root package step; browser, Node and helper files stay inside
-the state folder.
+installer's root package step; browser, Node and helper files stay in the engine cache.
 There the sandbox checks look at the user namespaces and
 seccomp mode of the engine's processes, exec's view of the network at
 `/proc/net`, and the front-app checks have no front app to watch.
