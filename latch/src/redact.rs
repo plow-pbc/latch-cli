@@ -54,24 +54,24 @@ const MARK: &str = "[redacted]";
 /// Hides labelled or recognizably shaped secrets and keeps the words around them.
 pub(crate) fn excerpt(text: &str) -> String {
     // The last group of each alternative is the value to hide.
-    static RULES: std::sync::LazyLock<(Regex, Regex)> = std::sync::LazyLock::new(|| {
-        let label = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token|(?:pass|key)?codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
+    static RULES: std::sync::LazyLock<[Regex; 2]> = std::sync::LazyLock::new(|| {
+        let word = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
+        let label = r"(?:(?:the|an?|your|my|our|his|her|their|its|s|this|that|new|and|or|is|with|use|enter|to|for|by|of|on|at|from|in|door|gate|lock|lockbox|keypad|alarm|entry|access|garage|wi[ -]?fi|verification|security|log[ -]?in|sign[ -]?in|one[ -]time|confirmation|secret|pin|otp|cv[vc]2?|pass|key)[ \t-]+codes?|(?:pass|key)codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
         let account = r"(?:routing|account|acct|iban|ssn|social security)";
-        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d+(?:[.,]\d+)*[kmb]?[ \t-]?(?:\p{Sc}|%|percent|dollars?|euros?|pounds?|bucks|usd|eur|gbp|per|max|maximum|min|minimum|limit|cap|budget|at most|at least|minutes?|hours?|days?|nights?|weeks?|months?|guests?|people|seats?))";
+        let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d+(?:[.,]\d+)*[kmb]?[ \t-]?(?:\p{Sc}|%|percent|dollars?|euros?|pounds?|bucks|usd|eur|gbp|minutes?|hours?|days?|nights?|weeks?|months?|guests?|people|seats?))";
         let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
         let is = r#"["'”*`]*\s*(?:[:=]|\b(?:is|was|are)\b(?:\s+now\b)?\s*:?)[\s*]*"#;
         let pattern = [
             r#"://([^\s/?#]*:[^\s/?#]*)@|[?&#](?:\w*(?:token|secret|password|signature)|(?:api_?)?key|sig|pwd|code|auth)=([^\s&#"'<>]+)"#,
-            &format!(r"\W?\b(?P<stays>(?:[\w-]*\d[\w-]*\s+(?:is|as)\s+(?:your|the|my|our)\s+)?(?:zip|postal|area|country|error|exit|product|promo|discount|coupon|tracking)[ -]codes?|(?:{label}|{account})(?:{about}{is}|\s+){amount})(?:\W|$)"),
-            &format!(r#"\b{label}(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:[\w-]+\s+){{0,3}}?{label}\b"#),
+            &format!(r"\W?\b(?P<stays>(?:{word}|{label}|codes?|{account})(?:{about}{is}|\s+){amount})(?:\W|$)"),
+            &format!(r#"\b(?:{word}|{label}|codes?)(?:{about}{is}|(?:\s+number)?\s+)["'“`#]*(\d{{3}}[ -]\d{{3}}\b|[^\s,;]*\d[^\s,;]*)|(?:^|[^\w\p{{Sc}}.,-])([\w-]*\d[\w-]*)\s+(?:is|as)\s+(?:your|the|my|our)\s+(?:(?:[\w-]+\s+){{0,3}}?(?:{word}|{label})|codes?)\b|\b([a-z]+)[ \t-]+codes?\b"#),
             &format!(r#"\b{account}(?:{about}{is}|(?:\s+(?:number|no\.?))?\s+)["'“`#]*(\d{{3}}[ -]\d\d[ -]\d{{4}}\b|[a-z]{{2}}\d\d[a-z\d]{{10,}}|\d{{6,}})"#),
             r"^\s*(\d{3}[ -]?\d{3})\s*$|\b(\d{3}-\d\d-\d{4})\b|\b(?P<card>\d{4}(?:[ -]\d{4}){3}|\d{4}[ -]\d{6}[ -]\d{5}|\d{13,19})\b",
             r"\b(?-i:((?:sk-|[sr]k_|AKIA|ASIA|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|AIza|eyJ)[\w.-]{8,}))|\b(?:bearer|authorization:\s*(?:basic|token))\s+([\w.~+/=-]{8,})",
         ].join("|");
-        // Kept: a match that runs into another clause or a limit, or a value of one or two characters.
-        let keep = r"(?is)\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{0,2}$";
-        let secret = Regex::new(&format!("(?i){pattern}")).unwrap();
-        (secret, Regex::new(keep).unwrap())
+        // Kept: a match that runs into another clause or a limit, a value of one or two characters,
+        // a number under six digits after a `word`, a count after a plural, another kind of code.
+        [format!("(?i){pattern}"), format!(r"(?is).\b(?:and|but|limit|(?-i:max))\b.*\n|\n.{{0,2}}$|^{word}(?:{about}{is}|\s+)\W*redacted.*\n\d{{1,5}}$|^(?:\w+[ _-]?(?:word|phrase|key)|(?:[\w-]+[ \t]+){{0,2}}[\w-]*code)s\b.*\n\d[\d.]*[kmb]?$|^\W*redacted\W+codes?\n")].map(|rule| Regex::new(&rule).unwrap())
     });
     let hide = |hit: &Captures| {
         let (all, value) = (hit.get(0).unwrap(), hit.iter().flatten().last().unwrap());
@@ -84,12 +84,12 @@ pub(crate) fn excerpt(text: &str) -> String {
         let mut out = all.as_str().to_string();
         let start = value.start() - all.start();
         out.replace_range(start..start + secret.len(), MARK);
-        if stays || RULES.1.is_match(&format!("{out}\n{secret}")) {
+        if stays || RULES[1].is_match(&format!("{out}\n{secret}")) {
             return all.as_str().to_string();
         }
         out
     };
-    RULES.0.replace_all(text, hide).into_owned()
+    RULES[0].replace_all(text, hide).into_owned()
 }
 
 /// Withhold credentials and grouped sign-in codes. Mask other
@@ -351,6 +351,13 @@ mod tests {
             "Door code: ⟦0000⟧. Max 2 guests",
             "Door code: ⟦0000⟧, 500 dollars max",
             "Sign-in code ⟦000000⟧\nmax 3 days",
+            // A code of its own, after a small word, or of a secret kind.
+            "Meet Jo at 1530, code ⟦0000⟧ max 500",
+            "Zip 94110 and code ⟦0000⟧",
+            "Garage code ⟦0000⟧ per the host, 300 per night",
+            "The secret code is ⟦0000⟧, Jo's code is ⟦1111⟧",
+            "⟦0000⟧ is the new door code, 94110 is the zip code",
+            "Zip code: 94110, wi-fi code: ⟦0000⟧",
             // Card security, bank and identity numbers.
             "CVV: ⟦000⟧, max 500",
             "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
@@ -375,7 +382,6 @@ mod tests {
             "Token: 500 max",
             "PIN 1200 people at most",
             "The code is 250 percent",
-            "Key code 300 per night",
             "password 120 days",
             "Zip code 94110, area code: 415",
             "94110 is the zip code",
@@ -385,6 +391,17 @@ mod tests {
             "The code for Jo and the price is 5000",
             "5000 is your limit for the code",
             "5000 is the max per code",
+            // A number under six digits after a password, key, token or secret stays.
+            "Token: 500 max, 2 seats",
+            "API key: 12345. Password: ⟦1234-abcd⟧",
+            "Secret: 12345, password: ⟦123456⟧",
+            // After a plural, a number is a count.
+            "Door codes: 4821, PINs 4821, tokens 500000",
+            "API keys: 1000000, backup codes: 500k",
+            "Passwords: ⟦example1⟧, door codes: ⟦A0B0⟧",
+            // Every other kind of code stays.
+            "Booking code: 123456, the dress code is B52",
+            "Zip-code 94110, country code 049",
             // Ordinary sentences stay word for word.
             "Password: never share it, stop at 500",
             "The password is still the same. Only pay Jo.",
