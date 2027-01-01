@@ -755,7 +755,7 @@ the code the site emailed or texted, and only then the owner, is SKILL.md's
 
 ## For agents
 
-- Before you send, pay, book or delete, reread the owner's newest messages in that chat. If they changed their mind, stop.
+- Right before you send, pay, book, delete or move something, reread the owner's newest messages to you, in every chat you share with them. If they've paused it or changed their mind, stop.
 - **One session at a time.** A session starts with the sign-ins your
   earlier sessions on the host left, and keeps them for the next: sign in
   with `fill` (or `handoff` what only the owner can do, on a host with a
