@@ -22,8 +22,14 @@ final class TeamTerminalTests {
         try? FileManager.default.removeItem(at: runner.folder)
     }
 
-    private func show(_ view: NSView) -> NSWindow {
-        let window = Offscreen(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+    /// A window that's the key one only when told, as the app never comes forward.
+    private final class Window: Offscreen {
+        var key = false
+        override var isKeyWindow: Bool { key }
+    }
+
+    private func show(_ view: NSView) -> Window {
+        let window = Window(contentRect: CGRect(x: -4000, y: -4000, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
         window.setFrameOrigin(CGPoint(x: -4000, y: -4000))
@@ -161,14 +167,21 @@ final class TeamTerminalTests {
     }
 
     // A session can put text on the clipboard, as Claude's own copy does,
-    // but never read it.
+    // while it has the keyboard, but never read it.
     @Test func aSessionCanCopyButNotReadTheClipboard() async throws {
         pasteboard.setString("secret", forType: .string)
         // "copied" in base64, once the read has had time to be answered. It
         // then stays: SwiftTerm may drop what a program says as it exits.
-        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; exec cat"#)
+        let terminal = terminal(#"stty raw -echo min 0 time 5; printf '\033]52;c;?\007'; got=$(dd bs=100 count=1 2>/dev/null | wc -c); printf 'got%d.' $got; printf '\033]52;c;Y29waWVk\007'; stty min 1; exec cat"#)
         defer { terminal.stop() }
-        _ = show(terminal)
+        let window = show(terminal)
+        for (key, focused) in [(true, false), (false, true)] {
+            window.key = key
+            window.makeFirstResponder(focused ? terminal : nil)
+            terminal.clipboardCopy(source: terminal, content: Data("elsewhere".utf8))
+            #expect(pasteboard.string(forType: .string) == "secret")
+        }
+        window.key = true
         await waitUntil { self.pasteboard.string(forType: .string) == "copied" }
         #expect(text(terminal).contains("got0."))
     }
@@ -450,20 +463,13 @@ final class TeamTerminalTests {
         (try? String(contentsOf: runner.folder.appending(path: file), encoding: .utf8))?.split(separator: "\n").map(String.init) ?? []
     }
 
-    /// An account that has the agent u9 once it's made.
-    private final class Making: LatchClient {
-        let stateDir = "/s", made = Mutex(false)
-        func agents(host: String?) async throws -> AgentsList {
-            AgentsList(agents: try TeamsTests.Agents().result.get().agents + (made.withLock { $0 } ? [.init(uid: "u9", name: "samson", kind: "own")] : []))
-        }
-    }
-
     // A new team is set up in a row of its own, which goes on out of sight;
     // once live, that same terminal is the team's, with no second attach,
     // through its agent joining the row. Leaving it then ends it, and coming
     // back attaches.
     @Test func aNewTeamKeepsTheTerminalItWasSetUpIn() async throws {
-        let latch = Making(), app = try await samson(client: latch)
+        let app = try await samson()
+        app.stage(agents: .init(agents: try #require(app.agents).filter { $0.uid != "u1" }), standings: [:])
         let window = show(NSHostingView(rootView: AgentsView().environment(app)))
         let setup = try await create(app), terminal = try #require(setup.terminal), pid = terminal.process.shellPid
         #expect(app.shownRow == .setup(setup) && app.shownRow?.place == .thisMac && app.quitQuestion() != nil)
@@ -480,8 +486,7 @@ final class TeamTerminalTests {
         let watch = Task { await app.watchTeams(every: .milliseconds(5)) }
         defer { watch.cancel() }
         // The agent setup made is listed once its team is live.
-        latch.made.withLock { $0 = true }
-        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u9" } == true }
+        await waitUntil { app.setups.isEmpty && app.agents?.contains { $0.uid == "u1" } == true }
         app.place = .account(.agents)
         #expect(app.setups.isEmpty && app.shownRow?.team?.id == "k9" && app.quitQuestion() == nil)
         await waitUntil { self.lines("attached").count == 1 && self.text(terminal).contains("session") }
@@ -520,10 +525,13 @@ final class TeamTerminalTests {
     // shows its new session, not that setup's ended.
     @Test func aSessionThatEndedOutOfSightIsForgotten() async throws {
         let app = try await samson(), setup = try await create(app), terminal = try #require(setup.terminal)
+        app.stage(agents: .init(agents: try #require(app.agents).filter { $0.uid != "u1" }), standings: [:])
         app.selectedRow = "u2"
         type("good", in: setup)
         await waitUntil { self.lines("attached").count == 1 }
         await app.refreshTeams()
+        // Whatever found it live, the agent setup made is listed.
+        await waitUntil(within: .seconds(10)) { app.agents?.contains { $0.uid == "u1" } == true }
         let team = try #require(app.teams?.first)
         #expect(app.attached[team.id] === terminal)
         await app.setRunning(team, false)

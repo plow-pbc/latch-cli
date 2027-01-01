@@ -893,8 +893,12 @@ final class AppModel {
     }
 
     /// The teams being set up here, or started with Claude signed out, until
-    /// each is live or its row is closed.
-    var setups: [TeamSetup] = []
+    /// each is live or its row is closed. The agent one made isn't listed
+    /// yet as it goes, here or on a host, which can be slow to say. It may
+    /// have signed in to Claude.
+    var setups: [TeamSetup] = [] {
+        didSet { if setups.count < oldValue.count { Task { await refreshAgents(); _ = await teamNeeds() } } }
+    }
     /// The terminals setups left to their teams, by team id.
     var attached: [String: ProcessTerminal] = [:]
     /// Asks whether to quit; a test answers it.
@@ -941,14 +945,8 @@ final class AppModel {
     /// exit with its session going on, showing one of its cooks, and while
     /// any is set up, sooner, until it's live or its row is closed.
     func watchTeams(every wait: Duration? = nil) async {
-        var pending = setups
         while (try? await Task.sleep(for: wait ?? .seconds(setups.isEmpty ? 5 : 2))) != nil {
-            pending += setups
             if place == .account(.agents) || !setups.isEmpty { await refreshTeams(keeping: true) }
-            // Its agent is setup's doing, so not listed yet, here or on a host,
-            // which can be slow to say. It may have signed in to Claude.
-            if !pending.allSatisfy(setups.contains) { Task { await refreshAgents(); _ = await teamNeeds() } }
-            pending = setups
         }
     }
 
