@@ -48,42 +48,52 @@ pub fn hide_in(value: &mut Value) {
     }
 }
 
-/// Withhold credentials and grouped sign-in codes. Mask other
-/// digit-bearing words before sending chat history for judgment.
+const CURRENCY: [char; 4] = ['$', '€', '£', '¥'];
+
+/// Whether `text` groups four or more digits, currency amounts aside.
+pub(crate) fn long_number(text: &str) -> bool {
+    let mut money = false;
+    text.split_inclusive(|c: char| c.is_alphabetic() || CURRENCY.contains(&c))
+        .any(|mut part| {
+            if money {
+                part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
+            }
+            money = part.ends_with(CURRENCY);
+            part.matches(char::is_numeric).count() >= 4
+        })
+}
+
+/// Withhold credentials, and a long number beside a secret, link or
+/// command flag. Mask other digit-bearing words before sending chat
+/// history for judgment: all of them beside a long number, else the longer.
 pub(crate) fn history_text(text: &str) -> Option<String> {
     let lower = text.to_ascii_lowercase();
-    if lower.contains("sign-in code")
-        || lower.contains("sign in code")
-        || lower.contains("verification code")
-        || lower.contains("one-time code")
+    let says = |words: &str| words.split('|').any(|word| lower.contains(word));
+    let long = long_number(text);
+    let link_or_flag = |word: &str| {
+        word.split_once('.')
+            .is_some_and(|(_, rest)| rest.contains('/'))
+            || word.starts_with('-') && word.contains(char::is_alphabetic)
+    };
+    if says("sign-in code|sign in code|verification code|one-time code")
         || mask(&[text.into()], false)[0] != text
+        || long
+            && (says("code|password|passphrase|pass |secret|token|://")
+                || lower.split_whitespace().any(link_or_flag))
     {
         return None;
     }
-    // Exclude currency amounts when counting digits in a grouped code.
-    let currency = ['$', '€', '£', '¥'];
-    let mut money = false;
-    for mut part in text.split_inclusive(|c: char| c.is_alphabetic() || currency.contains(&c)) {
-        if money {
-            part = part.trim_start_matches(|c: char| c.is_numeric() || matches!(c, ',' | '.'));
-        }
-        money = part.ends_with(currency);
-        if part.matches(char::is_numeric).count() >= 4 {
-            return None;
-        }
-    }
+    let mut amount = false;
     let mut out = String::new();
     let boundary = |c: char| !c.is_alphanumeric() && c != '-';
     for part in text.split_inclusive(boundary) {
         let word = part.trim_end_matches(boundary);
         let len = word.chars().count();
-        let amount = out.ends_with(currency) && word.chars().all(|c| c.is_ascii_digit());
-        if !amount && len >= 4 && word.contains(char::is_numeric) {
-            out.push_str(&"#".repeat(len));
-            out.push_str(&part[word.len()..]);
-        } else {
-            out.push_str(part);
-        }
+        amount = word.chars().all(|c| c.is_ascii_digit())
+            && (out.ends_with(CURRENCY) || amount && len < 4 && out.ends_with([',', '.']));
+        let hide = !amount && word.contains(char::is_numeric) && (long || len >= 4);
+        out.push_str(&if hide { "#".repeat(len) } else { word.into() });
+        out.push_str(&part[word.len()..]);
     }
     Some(out)
 }
@@ -265,10 +275,27 @@ mod tests {
     }
 
     #[test]
-    fn history_withholds_sign_in_codes() {
+    fn history_masks_numbers_and_withholds_credentials() {
         assert_eq!(history_text("Fee $1200").as_deref(), Some("Fee $1200"));
-        for code in ["123–456", "Sign-in code A3", "Code 482913", "PASSWORD= 1"] {
+        for code in [
+            "Sign-in code A3",
+            "Code 482913",
+            "PASSWORD= 1",
+            "Password bluebird, 3/14/2027",
+            "tool -p bluebird 3/14/2027",
+            "192.0.2.1/r/kJxQ by 3/14/2027",
+            "$5,x.example/r/kJxQ by 3/14/2027",
+        ] {
             assert_eq!(history_text(code), None);
+        }
+        for (text, masked) in [
+            (
+                "Pay $1,250.00 for 2 on 3/14/27",
+                "Pay $1,250.00 for # on #/##/##",
+            ),
+            ("$80, not A1B or 4111 1111", "$80, not ### or #### ####"),
+        ] {
+            assert_eq!(history_text(text).as_deref(), Some(masked));
         }
         for token in ["X7K-9QP", "abc123def456", "a1bcdefghijklmnopqrstuvw"] {
             let masked = "#".repeat(token.len());
