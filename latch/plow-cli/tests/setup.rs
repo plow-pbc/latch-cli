@@ -53,7 +53,7 @@ case "$1 $2" in
   "open --help") [ -e "$FAKES/old-kitchen" ] || echo '      --no-wait  With --detach, return once the sous starts' ;;
   "open --detach") [ "$3" != --no-wait ] && [ -e "$FAKES/first-run" ] && { echo '{"error":{"message":"timed out"}}' >&2; exit 1; }; echo '{}' ;;
   "serve -d") echo '{}' ;;
-  "attach ") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] || { echo 'open terminal failed: not a terminal' >&2; exit 1; } ;;
+  "attach sous") echo "attached in $PWD" >> "$HOME/calls"; [ ! -e "$FAKES/no-tty" ] || { echo 'open terminal failed: not a terminal' >&2; exit 1; } ;;
 esac
 "#;
 
@@ -500,7 +500,7 @@ fn an_update_that_fails_leaves_setup_unfinished_after_the_rest() {
         "{calls}"
     );
     // Still opened, so the person can answer Claude's first-run screens.
-    assert!(calls.contains("kitchen attach"), "{calls}");
+    assert!(calls.contains("kitchen attach sous"), "{calls}");
 }
 
 #[test]
@@ -537,7 +537,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
     let named = first.find("Name your agent [Elm]: ").expect(&first);
     assert!(picked < named, "{first}");
     assert!(!first.contains("goes by"), "{first}");
-    let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
+    let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach sous";
     let handoff = first
         .find("Press Enter to launch Robin's kitchen")
         .expect(&first);
@@ -582,7 +582,7 @@ fn setup_signs_in_makes_the_agent_and_starts_it_and_a_rerun_keeps_it() {
         "--name=Robin --line ln_1",
         "kitchen open --detach --no-wait --resume",
         "latch serve -d --again",
-        "kitchen attach",
+        "kitchen attach sous",
     ] {
         assert!(calls.contains(call), "{call}: {calls}");
     }
@@ -683,7 +683,7 @@ fn nothing_texts_before_enter_and_an_agent_that_cant_start_is_not_attached() {
     mac.write("no-tty", "");
     let out = mac.answering("\nRobin\n\n\n");
     let line: serde_json::Value = serde_json::from_slice(&out.stderr).unwrap();
-    let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach";
+    let back = "cd ~/Plow/agents/robin && ~/.local/bin/kitchen attach sous";
     assert_eq!(line["error"]["next"], back, "{line}");
     assert!(mac.log().contains("not a terminal"), "{}", mac.log());
 }

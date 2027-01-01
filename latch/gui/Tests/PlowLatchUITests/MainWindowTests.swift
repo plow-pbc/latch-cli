@@ -78,6 +78,9 @@ struct MainWindowTests {
         client.installing.open()
         await setup.value
         await waitUntil(within: .seconds(10)) { app.teamsError == nil && app.teams == [] && app.teamsMissing == nil }
+        // The window goes on reading them by itself.
+        let read = state.withLock { $0.lists }
+        await waitUntil { state.withLock { $0.lists > read + 1 } }
     }
 
     // The update pill shows on every place while a newer build waits, and

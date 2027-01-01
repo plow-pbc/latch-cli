@@ -105,3 +105,9 @@ The Mac app's window (`gui/`) depends on the same package at the same
 version, pinned in `gui/Package.swift`, to write an agent's number as its
 region writes it; its metadata is linked into `libPlowLatchUI.dylib` the
 same way.
+
+The window also depends on `SwiftTerm` (MIT, owner migueldeicaza, 1.8k stars),
+pinned the same way at 1.99.6 (2026-12-07), for the terminal that shows a
+team's session and the pseudo-terminal `kitchen attach` runs in. 1.99, the
+preview of its 2.0, is the first to build without Apple's separately
+downloaded Metal toolchain: it leaves its GPU renderer's shader out.

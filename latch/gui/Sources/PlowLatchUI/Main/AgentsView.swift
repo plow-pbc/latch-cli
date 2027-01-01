@@ -1,15 +1,16 @@
 import SwiftUI
 
 /// One row of Agent Teams: an account's agent, with the team on this Mac
-/// whose lead speaks as it, or a team with no agent.
+/// whose lead speaks as it, a team with no agent, or one being set up.
 enum TeamRow: Identifiable, Equatable {
     case account(AgentsList.Agent, Team?)
     case local(Team)
+    case setup(TeamSetup)
 
     var agent: AgentsList.Agent? { if case let .account(agent, _) = self { agent } else { nil } }
-    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team } }
-    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id } }
-    var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name } }
+    var team: Team? { switch self { case let .account(_, team): team; case let .local(team): team; case .setup: nil } }
+    var id: String { switch self { case let .account(agent, _): agent.uid; case let .local(team): team.id; case let .setup(setup): setup.id } }
+    var name: String { switch self { case let .account(agent, _): agent.name; case let .local(team): team.name; case let .setup(setup): setup.name } }
 
     /// Where it runs, titled as its section of the list, in their order.
     enum Place: String, CaseIterable {
@@ -18,7 +19,7 @@ enum TeamRow: Identifiable, Equatable {
 
     /// Other is an agent you run that leads no team here: Plow doesn't say
     /// where it runs.
-    var place: Place { team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
+    var place: Place { agent == nil || team != nil ? .thisMac : agent?.kind == "cloud" ? .cloud : .other }
 }
 
 /// What Agent Teams shows under its notices.
@@ -44,8 +45,8 @@ struct TeamFailure: Equatable {
 /// Agent Teams: the account's agents and this Mac's teams in one list, a
 /// team whose lead is an agent as one row, and the one picked in full:
 /// an agent with Message, a row for each host that opens its requests
-/// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop and
-/// Open in Terminal. New Team is here too.
+/// there, and Copy and Remove… in its ⋯ menu; a team with Start, Stop, Open
+/// in Terminal and, while its lead is live, its session. New Team is here too.
 struct AgentsView: View {
     @Environment(AppModel.self) private var app
 
@@ -78,7 +79,15 @@ struct AgentsView: View {
                         Divider()
                         switch row {
                         case let .account(agent, team): AgentDetail(agent: agent, team: team).id(row.id)
-                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).id(row.id)
+                        case let .local(team): Form { TeamSection(team: team) }.formStyle(.grouped).modifier(WithTerminal(team: team)).id(row.id)
+                        case let .setup(setup):
+                            Form {
+                                Section("Team on this Mac") {
+                                    LabeledContent("Name", value: setup.name)
+                                    LabeledContent("Folder", value: (setup.folder as NSString).abbreviatingWithTildeInPath)
+                                }
+                            }
+                            .formStyle(.grouped).modifier(WithTerminal(setup: setup)).id(row.id)
                         }
                     }
                 case .listing:
@@ -93,7 +102,6 @@ struct AgentsView: View {
             .safeAreaInset(edge: .top, spacing: 0) { Notices() }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .task(id: app.teamsStarting) { if !app.still { await app.watchStarts() } }
     }
 }
 
@@ -178,6 +186,7 @@ struct Row: View {
 
     var body: some View {
         let name = row.name
+        let setup = if case let .setup(setup) = row { setup.ended ? "Not running" : "Setting up…" } else { nil as String? }
         let under = row.agent.map { $0.phone } ?? row.team.map { Self.folder($0) }
         HStack(spacing: 10) {
             if let agent = row.agent { Monogram(agent: agent, size: 30) } else { TeamMark(size: 30) }
@@ -187,6 +196,7 @@ struct Row: View {
                     Text(name).lineLimit(1)
                     Spacer(minLength: 0)
                     if let team = row.team { TeamState(team: team).font(.caption).fixedSize() }
+                    if let setup { Text(setup).font(.caption).foregroundStyle(.secondary).fixedSize() }
                 }
                 if let under {
                     Text(under).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
@@ -195,10 +205,46 @@ struct Row: View {
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, under, row.team?.state].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel([name, under, row.team?.state ?? setup].compactMap { $0 }.joined(separator: ", "))
     }
 
     static func folder(_ team: Team) -> String { (team.cwd as NSString).abbreviatingWithTildeInPath }
+}
+
+/// A row's details and, for a team on this Mac with a session to show, its
+/// terminal, a tab away; or its setup or start in the app, while that runs.
+private struct WithTerminal: ViewModifier {
+    var team: Team?
+    var setup: TeamSetup?
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        @Bindable var app = app
+        let setup = setup ?? team.flatMap(app.setup(for:))
+        // A restart ends its session: the new one is attached once it's over.
+        let live = team.flatMap { $0.leadLive && $0.attachCommand != nil && !app.teamsBusy.contains($0.id) ? $0 : nil }
+        // One that signs in first shows whichever tab was picked.
+        if let setup, setup.team != nil {
+            TeamSetupView(setup: setup)
+        } else if setup != nil || live != nil {
+            VStack(spacing: 0) {
+                Picker("Show", selection: $app.showsTerminal) {
+                    Text("Details").tag(false)
+                    Text("Terminal").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().padding(8)
+                if !app.showsTerminal {
+                    content
+                } else if let setup {
+                    TeamSetupView(setup: setup)
+                } else if let live, let kitchen = app.kitchen {
+                    TeamTerminal(team: live, kitchen: kitchen).id(live.id)
+                }
+            }
+        } else {
+            content
+        }
+    }
 }
 
 /// A team's folder and state, with what can be done to it now.
@@ -216,7 +262,7 @@ private struct TeamSection: View {
                 TeamState(team: team)
                 switch team.lead {
                 case .ready, .starting: EmptyView()
-                case .waiting: Text("It may have a question in Terminal.")
+                case .waiting: Text("It may have a question in its Terminal tab, or in the Terminal app if you opened it there.")
                 case .neverStarted: Text("Its lead never started.")
                 case .exited: Text("Its lead exited.")
                 case let .unchecked(error): ErrorText(error: error, said: "Plow couldn't confirm the lead is running.")
@@ -343,6 +389,7 @@ struct AgentDetail: View {
                 }
             }
             .formStyle(.grouped)
+            .modifier(WithTerminal(team: team))
         }
     }
 }
