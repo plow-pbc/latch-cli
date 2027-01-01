@@ -861,7 +861,9 @@ final class AppModel {
     }
 
     /// The row Agent Teams shows, by its id, kept for a return to it.
-    var selectedRow: String?
+    var selectedRow: String? { didSet { showsTerminal = true } }
+    /// Its Terminal tab is picked, not Details, until another row is.
+    var showsTerminal = true
 
     /// The one picked, while it's listed (a team picked, in its agent's
     /// row; a setup's, in its team's); else the first.
@@ -892,9 +894,10 @@ final class AppModel {
 
     /// The teams being set up here, or started with Claude signed out, until
     /// each is live or its row is closed. The agent one made isn't listed
-    /// yet as it goes, here or on a host, which can be slow to say.
+    /// yet as it goes, here or on a host, which can be slow to say. It may
+    /// have signed in to Claude.
     var setups: [TeamSetup] = [] {
-        didSet { if setups.count < oldValue.count { Task { await refreshAgents() } } }
+        didSet { if setups.count < oldValue.count { Task { await refreshAgents(); _ = await teamNeeds() } } }
     }
     /// The terminals setups left to their teams, by team id.
     var attached: [String: ProcessTerminal] = [:]
@@ -914,15 +917,21 @@ final class AppModel {
     /// dismissed.
     var teamFailure: TeamFailure?
 
-    /// A failed read says nothing of a lead that was live, so that's kept; so
-    /// is the list with `keeping`, for a read that follows no change.
+    /// The teams whose lead's last read failed, by id.
+    @ObservationIgnored private var leadsUnread: Set<String> = []
+
+    /// One failed read says nothing of a lead that was live, so that's kept;
+    /// so is the list with `keeping`, for a read that follows no change.
     func refreshTeams(keeping: Bool = false) async {
         guard let kitchen else { return }
         switch await Self.result({ try await kitchen.teams() }) {
         case nil: break
         case var .success(listed)?:
+            let before = leadsUnread
+            leadsUnread = []
             for i in listed.indices {
-                guard case .unchecked = listed[i].lead, let last = teams?.first(where: { $0.id == listed[i].id }), last.leadLive else { continue }
+                guard case .unchecked = listed[i].lead, leadsUnread.insert(listed[i].id).inserted, !before.contains(listed[i].id),
+                      let last = teams?.first(where: { $0.id == listed[i].id }), last.leadLive else { continue }
                 listed[i].lead = last.lead
             }
             (teams, teamsError) = (listed, nil)
@@ -934,9 +943,9 @@ final class AppModel {
 
     /// Reads the teams again and again while Agent Teams shows, as a lead can
     /// exit with its session going on, showing one of its cooks, and while
-    /// any is set up, until it's live or its row is closed.
-    func watchTeams(every wait: Duration = .seconds(5)) async {
-        while (try? await Task.sleep(for: wait)) != nil {
+    /// any is set up, sooner, until it's live or its row is closed.
+    func watchTeams(every wait: Duration? = nil) async {
+        while (try? await Task.sleep(for: wait ?? .seconds(setups.isEmpty ? 5 : 2))) != nil {
             if place == .account(.agents) || !setups.isEmpty { await refreshTeams(keeping: true) }
         }
     }
@@ -945,7 +954,10 @@ final class AppModel {
     /// read again, whichever way it went.
     func setRunning(_ team: Team, _ running: Bool) async {
         await changeTeam(team, running ? "start" : "stop") { kitchen in
-            guard running else { return try await kitchen.stop(team) }
+            guard running else {
+                self.letGo(of: team)
+                return try await kitchen.stop(team)
+            }
             // What's missing shows in the page's bar instead.
             if await self.teamNeeds() == nil { try await self.start(team, with: kitchen) }
         }
@@ -995,8 +1007,9 @@ final class AppModel {
             var found = stat()
             return stat(path, &found) == 0 ? [Int64(found.st_dev), Int64(bitPattern: found.st_ino)] : nil
         }
-        guard let folder = file(folder) else { return nil }
-        return teams?.first { file($0.cwd) == folder }
+        // Read first, so that a view asking before there's a folder asks again.
+        guard let teams, let folder = file(folder) else { return nil }
+        return teams.first { file($0.cwd) == folder }
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
@@ -1010,6 +1023,7 @@ final class AppModel {
         defer { teamsBusy.remove(team.id) }
         await refreshTeams()
         guard teams?.first(where: { $0.id == team.id })?.running == true else { return }
+        letGo(of: team)
         let restarted = await Self.result({ try await kitchen.stop(team); try await self.start(team, with: kitchen) })
         await refreshTeams()
         if case let .failure(error)? = restarted {
@@ -1025,6 +1039,8 @@ final class AppModel {
     private var lastCheck: Kitchen.Missing?
     /// What of that stops a team, as a signed-out Claude doesn't (`start`).
     var teamsMissing: Kitchen.Missing? { lastCheck == .claudeSignIn ? nil : lastCheck }
+
+    var claudeSignedOut: Bool { lastCheck == .claudeSignIn }
 
     /// What this Mac lacks for a team to start, if anything, checked again. A
     /// check that fails counts as not set up; one that's cancelled changes
@@ -1120,10 +1136,10 @@ final class AppModel {
     /// removes its lead's agent, if it has one, freeing its line. A start,
     /// stop or close of it already running is waited for.
     func closeTeam(_ team: Team, agent: AgentsList.Agent?) async {
-        if let setup = setup(for: team) { close(setup) }
         while teamsBusy.contains(team.id) { try? await Task.sleep(for: .milliseconds(100)) }
         guard teams?.contains(where: { $0.id == team.id }) != false else { return }
         await changeTeam(team, "close") { kitchen in
+            self.letGo(of: team)
             try await kitchen.close(team)
             if let agent { await removeAgent(agent) }
         }

@@ -337,7 +337,7 @@ struct PrivacyView: View {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(Self.rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Rectangle().fill(Brand.line).frame(height: 1).padding(.leading, 44) }
-                    statement(row.0, row.1, row.2)
+                    Self.statement(row.0, row.1, row.2)
                 }
             }
             .frame(maxWidth: 460)
@@ -361,7 +361,8 @@ struct PrivacyView: View {
         .accessibilityHidden(!signedIn)
     }
 
-    private func statement(_ icon: Phosphor, _ title: String, _ detail: String?) -> some View {
+    /// A promise, here and in New Team's "You’re almost set".
+    static func statement(_ icon: Phosphor, _ title: String, _ detail: String?) -> some View {
         HStack(alignment: .top, spacing: 16) {
             PhosphorIcon(icon, size: 16)
                 .frame(width: 28, height: 28)
