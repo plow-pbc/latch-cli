@@ -56,7 +56,7 @@ pub(crate) fn excerpt(text: &str) -> String {
     // The last group of each alternative is the value to hide.
     static RULES: std::sync::LazyLock<[Regex; 2]> = std::sync::LazyLock::new(|| {
         let word = r"(?:\w*pass[ -]?(?:word|phrase)s?|\w*passwd|\w*pwd|pw|(?:api|access|private|\w+_)[ _-]?keys?|\w*secret|\w*token)";
-        let label = r"(?:(?:the|an?|your|my|our|his|her|their|its|s|this|that|new|and|or|is|with|use|enter|to|for|by|of|on|at|from|in|door|gate|lock|lockbox|keypad|alarm|entry|access|garage|wi[ -]?fi|verification|security|log[ -]?in|sign[ -]?in|one[ -]time|confirmation|secret|pin|otp|cv[vc]2?|pass|key)[ \t-]+codes?|(?:pass|key)codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
+        let label = r"(?:(?:the|an?|your|my|our|his|her|their|its|s|this|that|new|and|or|is|with|use|enter|to|for|by|of|on|at|from|in|door|gate|lock|lockbox|keypad|alarm|entry|access|garage|wi[ -]?fi|verification|security|log[ -]?in|sign[ -]?in|one[ -]time|confirmation|recovery|backup|authentication|authenticator|unlock|safe|vault|2fa|two[ -]factor|secret|pin|otp|cv[vc]2?|pass|key)[ \t-]+codes?|(?:pass|key)codes?|keypad|lockbox|pin|otp|cvv2?|cvc2?)";
         let account = r"(?:routing|account|acct|iban|ssn|social security)";
         let amount = r"(?:\W*[a-z]{0,3}\p{Sc}\s?\d[\d.,]*[kmb]?|\d+(?:[.,]\d+)*[kmb]?[ \t-]?(?:\p{Sc}|%|percent|dollars?|euros?|pounds?|bucks|usd|eur|gbp|minutes?|hours?|days?|nights?|weeks?|months?|guests?|people|seats?))";
         let about = r"(?:\s+(?:number|no\.?))?(?:[ \t]+(?:for|to|on|at)(?:[ \t]+[\w'’-]+){1,5}?)?";
@@ -358,6 +358,9 @@ mod tests {
             "The secret code is ⟦0000⟧, Jo's code is ⟦1111⟧",
             "⟦0000⟧ is the new door code, 94110 is the zip code",
             "Zip code: 94110, wi-fi code: ⟦0000⟧",
+            "Recovery code: ⟦11112222⟧, backup code ⟦A0B0⟧, safe code ⟦0000⟧",
+            "Unlock code ⟦0000⟧, the vault code is ⟦1111⟧, 2FA code ⟦000000⟧",
+            "⟦000000⟧ is your two-factor code, authenticator code: ⟦111111⟧",
             // Card security, bank and identity numbers.
             "CVV: ⟦000⟧, max 500",
             "Routing number is ⟦000000000⟧ and account number ⟦0000000000⟧",
