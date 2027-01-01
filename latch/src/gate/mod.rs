@@ -768,7 +768,7 @@ fn next_step(reason: &str) -> String {
         "intent_required" => format!("Ask the owner in chat whether you should create this account, naming the site, then {HOW_TO_CITE}."),
         "conversation_unavailable" => "For browser actions, check what ran first. Read steps and trail if present. If unsure, stop. Review again for a fresh confirmation if one was used. Retry once with the same citation, sending only what remains. If it fails again, stop and report error.chat or error.stop.chat to the owner or host operator. Cite another message only if the owner asked for this exact step in it. Never drop the citation.".into(),
         "model_failed" | "judge_malformed" => "Retry later. If it keeps failing, tell the owner the host's decision model is failing (a host out of Plow credits fails until the owner adds them).".into(),
-        "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it.".into(),
+        "too_large" => "Send a smaller action (shorter stdin, fewer plan steps), or cite a later owner message with less after it. If neither is possible, stop and tell the owner.".into(),
         "device_rule_unreadable" | "audit_unwritable" => "Tell the owner the host's gatekeeper files can't be read or written; nothing judged runs there until they fix it.".into(),
         other => unreachable!("a refusal reason with no next step: {other}"),
     }
