@@ -290,6 +290,24 @@ final class TeamTerminalTests {
         app.endSetups()
     }
 
+    // The sheet says the team is ready once it is, though its folder wasn't
+    // there as the sheet first showed, and still waits for Continue.
+    @Test func whatToExpectSaysWhenTheTeamIsReady() async throws {
+        let app = try await samson(busy: true), sheet = newTeam(app)
+        let window = show(NSHostingView(rootView: TeamSheetView(flow: sheet).environment(app)))
+        await sheet.submit(app: app)
+        await waitUntil { self.said(in: window).contains("Setting up samson…") }
+        try Data().write(to: runner.folder.appending(path: "go"))
+        await waitUntil { self.lines("attached").count == 1 }
+        await app.refreshTeams()
+        #expect(app.setups.isEmpty && app.shownRow?.team?.state == "Running")
+        await waitUntil(within: .seconds(5)) { self.said(in: window).contains("samson is ready") }
+        #expect(!said(in: window).contains("Setting up samson…") && app.sheet == .team(sheet))
+        #expect(try window.performKeyEquivalent(with: returnKey(in: window)))
+        #expect(app.sheet == nil && app.shownRow?.team?.id == "k9")
+        app.attached.values.forEach { $0.hangUp() }
+    }
+
     // Continue shows Starting, with no terminal to type in, through its
     // lead's own start; then the team's terminal, with the keyboard, but
     // without the repeats of a Return held since Continue.

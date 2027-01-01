@@ -1000,8 +1000,9 @@ final class AppModel {
             var found = stat()
             return stat(path, &found) == 0 ? [Int64(found.st_dev), Int64(bitPattern: found.st_ino)] : nil
         }
-        guard let folder = file(folder) else { return nil }
-        return teams?.first { file($0.cwd) == folder }
+        // Read first, so that a view asking before there's a folder asks again.
+        guard let teams, let folder = file(folder) else { return nil }
+        return teams.first { file($0.cwd) == folder }
     }
 
     /// Gives a team's lead an agent on `line`. A team kitchen lists as
