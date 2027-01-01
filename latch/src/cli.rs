@@ -2049,13 +2049,12 @@ mod tests {
         assert_eq!(&sent.gog_args[..2], ["gmail", "send"]);
         let args = parse("latch google --account a@x -- gmail labels list --account b@x");
         assert_eq!(args.account, ["a@x"]);
-        assert_eq!(
-            args.gog_args,
-            ["gmail", "labels", "list", "--account", "b@x"]
-        );
+        assert_eq!(args.gog_args.join(" "), "gmail labels list --account b@x");
         let repeated = parse("latch google --account a@x --account b@x -- gmail search q");
         let same = parse("latch google --account a@x --account a@x -- gmail search q -a a@x");
+        let comma = parse("latch google --account a@x, -- gmail search q -a a@x,");
         for (args, expected, conflict) in [
+            (comma, "a@x", false),
             (args, "b@x", true),
             (repeated, "a@x,b@x", true),
             (same, "a@x", false),

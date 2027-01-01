@@ -68,12 +68,12 @@ latch differs.
 The owner can run `latch settings set --require-google-account on` on the host.
 It prints the saved settings and takes effect without a restart. Use `off` to
 restore the default. With this on, agents must choose among multiple connected
-accounts, including any needing a new sign-in. Conflicting flags are refused.
+accounts, including any needing a new sign-in. Update both client and host
+to check conflicting flags. Older clients send only their resolved selection.
 A single account remains implicit. Help and `accounts` need no selection.
 Gmail search and calendar calendars/events/freebusy/conflicts merge the
 requested accounts, or all connected accounts by default, running at most
-four at once. An account the owner
-connected without that kind of read (Plow's token answer gives each
+four at once. An account the owner connected without that kind of read (Plow's token answer gives each
 account's `capabilities`) is skipped with reason `no_access` instead of run.
 Free/busy without `--select` reports only the calendars asked for: Google
 can answer a person's calendar that is not shared with the account under

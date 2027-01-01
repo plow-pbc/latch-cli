@@ -34,8 +34,8 @@ Google call: `{"accounts": [...]}`.
 
 Name the intended account with `--account` on every command. Ask if it is unclear.
 On hosts with `require_google_account` on, agents must choose when several accounts
-are connected, including accounts needing a new sign-in. Repeated flags must agree
-on those hosts. One account stays implicit. Help and `accounts` need no selection.
+are connected, including accounts needing a new sign-in. Use one flag with a
+comma list for several accounts. Help and `accounts` need no selection.
 The setting defaults to off. Without a selection the reads below can then span
 all connected accounts. If lookup fails, latch returns that error.
 

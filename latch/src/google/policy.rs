@@ -331,6 +331,7 @@ pub fn allowed_help() -> &'static str {
 pub const CALENDAR_EVENTS_MAX: &str = "100";
 
 /// latch's own arguments, which may also be written among gog's.
+#[derive(Default)]
 pub struct Lifted {
     /// gog's arguments with latch's taken out.
     pub args: Vec<String>,
@@ -358,15 +359,29 @@ pub fn normalize(req: &mut super::Request) -> Result<(), Failure> {
     Ok(())
 }
 
+fn clean_list(list: &mut Vec<String>) -> Result<(), Failure> {
+    list.retain(|name| !name.is_empty());
+    if list.is_empty() {
+        let message = "--account needs a value: the account's email address";
+        return Err(Failure::new(code::usage, message.into()));
+    }
+    Ok(())
+}
+
 pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>, Failure> {
     normalize(req)?;
-    let flags = std::mem::take(&mut req.account_flags_v2);
-    if require && let Some(first) = flags.first() {
-        if flags.iter().any(|list| list != first) {
-            let message = "conflicting --account flags";
-            return Err(Failure::new(code::usage, message.into()));
+    let mut flags = std::mem::take(&mut req.account_flags_v2);
+    if require && !req.account.is_empty() {
+        let default = std::mem::take(&mut req.account);
+        req.account = flags.pop().unwrap_or(default);
+        clean_list(&mut req.account)?;
+        for mut list in flags {
+            clean_list(&mut list)?;
+            if list != req.account {
+                let message = "conflicting --account flags";
+                return Err(Failure::new(code::usage, message.into()));
+            }
         }
-        req.account = first.clone();
     }
     command_plan(&req.gog_args)
 }
@@ -377,11 +392,7 @@ pub fn selection(req: &mut super::Request, require: bool) -> Result<Option<Plan>
 /// `--account=v`, `-a v`, `-a=v` or `-av`. Words after a bare `--` are
 /// gog's positional values and stay as they are.
 pub fn lift(args: &[String]) -> Result<Lifted, Failure> {
-    let mut lifted = Lifted {
-        args: Vec::new(),
-        flags: Vec::new(),
-        confirm_conflict: false,
-    };
+    let mut lifted = Lifted::default();
     let mut i = 0;
     while i < args.len() {
         let arg = args[i].as_str();
@@ -398,17 +409,8 @@ pub fn lift(args: &[String]) -> Result<Lifted, Failure> {
                 .or_else(|| arg.strip_prefix("-a"))
         };
         if let Some(value) = value {
-            let accounts: Vec<String> = value
-                .split(',')
-                .filter(|account| !account.is_empty())
-                .map(str::to_owned)
-                .collect();
-            if accounts.is_empty() {
-                return Err(Failure::new(
-                    code::usage,
-                    "--account needs a value: the account's email address".into(),
-                ));
-            }
+            let mut accounts = value.split(',').map(str::to_owned).collect();
+            clean_list(&mut accounts)?;
             lifted.flags.push(accounts);
         } else if arg == "--confirm-conflict" {
             lifted.confirm_conflict = true;
