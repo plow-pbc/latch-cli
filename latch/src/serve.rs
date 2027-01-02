@@ -1917,7 +1917,7 @@ impl Host {
             Err(failure) if !crate::plow::refused(&failure) => Err(Denial {
                 report: code::caller_check_failed,
                 message: format!(
-                    "the host could not check the caller with Plow ({}), try again",
+                    "The host could not check the caller with Plow ({}). The request did not run. Please try again.",
                     failure.code
                 ),
                 code: failure.code,

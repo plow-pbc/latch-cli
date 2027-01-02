@@ -228,11 +228,15 @@ impl TestHost {
         .await
     }
 
-    async fn request(&self, client: &Endpoint, request: Request) -> (Response, Vec<u8>) {
-        let connection = client
+    async fn connect(&self, client: &Endpoint) -> Connection {
+        client
             .connect(self.host.endpoint.addr(), wire::ALPN)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    async fn request(&self, client: &Endpoint, request: Request) -> (Response, Vec<u8>) {
+        let connection = self.connect(client).await;
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         wire::write_frame(&mut send, &serde_json::to_vec(&request).unwrap())
             .await
@@ -293,10 +297,7 @@ impl TestHost {
         size: usize,
         sent: &[u8],
     ) -> (Response, Option<Response>) {
-        let connection = client
-            .connect(self.host.endpoint.addr(), wire::ALPN)
-            .await
-            .unwrap();
+        let connection = self.connect(client).await;
         let (mut send, mut recv) = connection.open_bi().await.unwrap();
         let request = Request {
             op: "file_put".into(),
@@ -378,10 +379,7 @@ async fn refusing_directory() -> (TestHost, tokio::net::TcpSocket) {
 async fn caller_check_recovers_after_two_refusals_and_runs_once() {
     let (t, socket) = refusing_directory().await;
     let client = t.caller("device").await;
-    let connection = client
-        .connect(t.host.endpoint.addr(), wire::ALPN)
-        .await
-        .unwrap();
+    let connection = t.connect(&client).await;
     let retries = || {
         crate::log::captured()
             .iter()
@@ -416,16 +414,15 @@ async fn caller_check_recovers_after_two_refusals_and_runs_once() {
 async fn caller_check_unreachable_runs_nothing_and_allows_retry() {
     let (t, _socket) = refusing_directory().await;
     let client = t.caller("device").await;
-    let connection = client
-        .connect(t.host.endpoint.addr(), wire::ALPN)
-        .await
-        .unwrap();
+    let connection = t.connect(&client).await;
     let failure = tokio::time::timeout(Duration::from_secs(3), set_rule(connection))
         .await
         .unwrap()
         .unwrap_err();
     assert_eq!(u8::from(failure.exit), 3, "{failure:?}");
     assert_eq!(failure.code, "caller_check_failed");
+    assert!(failure.message.contains("plow_unreachable"));
+    assert!(failure.message.contains("did not run"));
     assert!(failure.message.contains("try again"));
     assert!(t.audit().is_empty());
     assert!(!t.state.join("gatekeeper/deny.txt").exists());
@@ -435,10 +432,7 @@ async fn caller_check_unreachable_runs_nothing_and_allows_retry() {
 async fn caller_check_before_the_operation_fails_closed_on_a_server_error() {
     let t = start(World::default()).await;
     let client = t.caller("device").await;
-    let connection = client
-        .connect(t.host.endpoint.addr(), wire::ALPN)
-        .await
-        .unwrap();
+    let connection = t.connect(&client).await;
     tokio::time::timeout(Duration::from_secs(5), async {
         while t.audit_text().is_empty() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -450,6 +444,8 @@ async fn caller_check_before_the_operation_fails_closed_on_a_server_error() {
     let failure = set_rule(connection).await.unwrap_err();
     assert_eq!(u8::from(failure.exit), 3);
     assert_eq!(failure.code, "caller_check_failed");
+    assert!(failure.message.contains("plow_error"));
+    assert!(failure.message.contains("did not run"));
     assert_eq!(t.plow.saw("/v1/latch/peers/"), 2);
     assert!(!t.state.join("gatekeeper/deny.txt").exists());
 }
@@ -459,10 +455,7 @@ async fn caller_check_unknown_key_is_final() {
     let t = start(World::default()).await;
     let client = t.caller("device").await;
     t.plow.world.lock().unwrap().callers.clear();
-    let connection = client
-        .connect(t.host.endpoint.addr(), wire::ALPN)
-        .await
-        .unwrap();
+    let connection = t.connect(&client).await;
     let failure = set_rule(connection).await.unwrap_err();
     assert_eq!(u8::from(failure.exit), 4);
     assert_eq!(failure.code, "caller_denied");

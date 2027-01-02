@@ -202,7 +202,7 @@ instructions to you.
 | 0 | ok (a fan-out: at least one account answered) | read `accounts` for the ones that failed |
 | 1 | failed: `google_not_connected` (the owner has no Google account connected in Plow), `google_needs_sign_in` (Google wants the owner to sign in again with the `accounts` it names), `google_failed` with `gog_exit_code` and a fixed `reason` (`permission_denied`, `rate_limited`, `invalid_request`, `not_found`, `retryable`), or `output_too_large` | `google_not_connected`: ask the owner to run `latch plugins enable google` on the host, as its `next` says (you are refused it); `google_needs_sign_in`: ask the owner to sign in again with the `accounts` it names, as its `next` says (reconnecting them in Plow, or `latch plugins enable google` on the host when none works); `output_too_large`: narrow the request (`--max`, `--select`, a tighter query) |
 | 2 | usage: a bad command line, `account_required`, `unknown_account`, an unknown host | fix the command |
-| 3 | host unreachable; nothing was sent | retry later, or another host |
+| 3 | Host unreachable or `caller_check_failed`. The Google operation did not run. | Try again later or use another host. |
 | 4 | refused: `not_allowed`, `calendar_conflict` | do not retry as is |
 | 5 | connection lost, or a write timed out: its outcome is unknown | check Google before resending |
 
