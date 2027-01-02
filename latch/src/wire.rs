@@ -47,8 +47,10 @@ pub fn protocol() -> u32 {
 }
 
 /// The code a host closes a connection with when it refuses the caller.
-/// The client turns it into exit 4 (denied), with the close reason as message.
+/// Older clients show the reason as a denial. Keep this close code so they
+/// and proxies still carry the message when the check itself failed.
 pub const CLOSE_DENIED: u32 = 4;
+pub const CHECK_FAILED_PREFIX: &str = "caller_check_failed: ";
 
 /// The largest frame either side accepts. Big enough for any result the
 /// spec allows (gog JSON is capped at 1 MiB), small enough that a broken

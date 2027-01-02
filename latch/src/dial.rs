@@ -500,6 +500,9 @@ fn host_address(host: &Peer) -> Result<(EndpointId, RelayUrl), Failure> {
 /// us, or it dropped: before the request went out (exit 3) or after (exit 5).
 pub fn lost(connection: &Connection, sent: bool) -> Failure {
     if let Some(message) = connection.denied() {
+        if let Some(reason) = message.strip_prefix(wire::CHECK_FAILED_PREFIX) {
+            return Failure::new(code::caller_check_failed, reason.to_string());
+        }
         return Failure::new(code::caller_denied, message);
     }
     if sent {

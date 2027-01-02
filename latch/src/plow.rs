@@ -3,9 +3,8 @@
 //! offline, remove a machine or this one, and the two calls of a login by
 //! text. On a host, `chat` reads the Plow chat an agent cites.
 //!
-//! Each call is made once and never retried here, so latch never calls Plow
-//! in a loop. (The host's heartbeat, which does repeat, backs off on errors;
-//! a chat read pages back a bounded number of pages.)
+//! Only a caller lookup retries here, and only before a request goes out.
+//! The host's heartbeat backs off separately on errors.
 
 use std::time::Duration;
 
@@ -299,7 +298,7 @@ impl Plow {
                 .timeout(ANSWER_WITHIN)
                 // A redirect must not carry the credential to another server.
                 .redirect(reqwest::redirect::Policy::none())
-                // One attempt per command: latch never calls Plow in a loop.
+                // Keep retry decisions with the caller.
                 .retry(reqwest::retry::never()),
         )?;
         Ok(Plow {
@@ -449,9 +448,28 @@ impl Plow {
     /// Who `key` is: a live peer in this account, or a failure (404 for an
     /// unknown key, another account's key, or a revoked one).
     pub async fn lookup(&self, key: &str) -> Result<Identity, Failure> {
+        let within = Duration::from_secs(3);
+        tokio::time::timeout(within, self.lookup_with_retries(key))
+            .await
+            .map_err(|_| no_answer(&self.api_url, within))?
+    }
+
+    async fn lookup_with_retries(&self, key: &str) -> Result<Identity, Failure> {
         let url = format!("{}/v1/latch/peers/{key}", self.api_url);
-        let request = self.http.get(url);
-        let response = self.send(request).await?;
+        let mut waits = [100, 200, 400].into_iter();
+        let response = loop {
+            let result = self.authorized(self.http.get(&url)).send().await;
+            // A connect error precedes the request. A lost response does not.
+            if let Err(err) = &result
+                && err.is_connect()
+                && let Some(ms) = waits.next()
+            {
+                crate::log::log(&format!("retrying caller check for {key} in {ms} ms"));
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                continue;
+            }
+            break self.answer(result).await?;
+        };
         let identity: Identity = response.json().await.map_err(|_| bad_answer())?;
         // Trust the answer only if it is about the key we asked about.
         if identity.key != key {
@@ -630,12 +648,22 @@ impl Plow {
     /// The status says enough. With no credential (a login by text, or a
     /// cloud agent whose proxy adds its own) no `Authorization` is sent.
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, Failure> {
-        let request = if self.token.is_empty() {
+        self.answer(self.authorized(request).send().await).await
+    }
+
+    fn authorized(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if self.token.is_empty() {
             request
         } else {
             request.bearer_auth(&self.token)
-        };
-        let response = match request.send().await {
+        }
+    }
+
+    async fn answer(
+        &self,
+        result: reqwest::Result<reqwest::Response>,
+    ) -> Result<reqwest::Response, Failure> {
+        let response = match result {
             Ok(response) => response,
             Err(err) if err.is_timeout() => return Err(no_answer(&self.api_url, ANSWER_WITHIN)),
             Err(err) => {

@@ -248,6 +248,7 @@ codes! {
     blocked: Failed,
     browser_gone: Failed,
     calendar_conflict: Denied,
+    caller_check_failed: Unreachable,
     caller_denied: Denied,
     caller_gone: Unknown,
     card_incomplete: Failed,

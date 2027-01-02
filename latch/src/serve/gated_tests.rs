@@ -348,6 +348,128 @@ pub(super) fn refusal(response: &Response) -> (Exit, &str, &Value) {
     }
 }
 
+async fn set_rule(connection: Connection) -> Result<Value, Failure> {
+    let request = Request {
+        op: "rules".into(),
+        args: json!({"command":"set", "text":"Never send email."}),
+        intent: None,
+    };
+    crate::dial::one_exchange(&connection.into(), &request, Duration::from_secs(5)).await
+}
+
+// Reserve a port without listening. The kernel refuses each connection
+// until the test starts the directory on that same socket.
+async fn refusing_directory() -> (TestHost, tokio::net::TcpSocket) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let plow = FakePlow {
+        url: format!("http://{}", socket.local_addr().unwrap()),
+        world: Default::default(),
+        seen: Default::default(),
+    };
+    let provider = model::Plow::new(&plow.url, "made-up-login".into());
+    (
+        start_with(plow, Arc::new(provider), DenyExec::default()).await,
+        socket,
+    )
+}
+
+#[tokio::test]
+async fn caller_check_recovers_after_two_refusals_and_runs_once() {
+    let (t, socket) = refusing_directory().await;
+    let client = t.caller("device").await;
+    let connection = client
+        .connect(t.host.endpoint.addr(), wire::ALPN)
+        .await
+        .unwrap();
+    let retries = || {
+        crate::log::captured()
+            .iter()
+            .filter(|line| line.contains(&format!("retrying caller check for {}", client.id())))
+            .count()
+    };
+    let recover = async {
+        while retries() < 2 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let listener = socket.listen(8).unwrap().into_std().unwrap();
+        listener.set_nonblocking(false).unwrap();
+        fake::listen(&t.plow, listener);
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        tokio::join!(async { set_rule(connection).await.unwrap() }, recover);
+    })
+    .await
+    .unwrap();
+    assert_eq!(retries(), 2);
+    assert_eq!(t.plow.saw("/v1/latch/peers/"), 2);
+    assert_eq!(t.audit().len(), 1);
+    assert_eq!(
+        std::fs::read_to_string(t.state.join("gatekeeper/deny.txt"))
+            .unwrap()
+            .trim(),
+        "Never send email."
+    );
+}
+
+#[tokio::test]
+async fn caller_check_unreachable_runs_nothing_and_allows_retry() {
+    let (t, _socket) = refusing_directory().await;
+    let client = t.caller("device").await;
+    let connection = client
+        .connect(t.host.endpoint.addr(), wire::ALPN)
+        .await
+        .unwrap();
+    let failure = tokio::time::timeout(Duration::from_secs(3), set_rule(connection))
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_eq!(u8::from(failure.exit), 3, "{failure:?}");
+    assert_eq!(failure.code, "caller_check_failed");
+    assert!(failure.message.contains("try again"));
+    assert!(t.audit().is_empty());
+    assert!(!t.state.join("gatekeeper/deny.txt").exists());
+}
+
+#[tokio::test]
+async fn caller_check_before_the_operation_fails_closed_on_a_server_error() {
+    let t = start(World::default()).await;
+    let client = t.caller("device").await;
+    let connection = client
+        .connect(t.host.endpoint.addr(), wire::ALPN)
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while t.audit_text().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    t.plow.world.lock().unwrap().broken = Some(format!("/v1/latch/peers/{}", client.id()));
+    let failure = set_rule(connection).await.unwrap_err();
+    assert_eq!(u8::from(failure.exit), 3);
+    assert_eq!(failure.code, "caller_check_failed");
+    assert_eq!(t.plow.saw("/v1/latch/peers/"), 2);
+    assert!(!t.state.join("gatekeeper/deny.txt").exists());
+}
+
+#[tokio::test]
+async fn caller_check_unknown_key_is_final() {
+    let t = start(World::default()).await;
+    let client = t.caller("device").await;
+    t.plow.world.lock().unwrap().callers.clear();
+    let connection = client
+        .connect(t.host.endpoint.addr(), wire::ALPN)
+        .await
+        .unwrap();
+    let failure = set_rule(connection).await.unwrap_err();
+    assert_eq!(u8::from(failure.exit), 4);
+    assert_eq!(failure.code, "caller_denied");
+    assert_eq!(t.plow.saw("/v1/latch/peers/"), 1);
+    assert!(!t.state.join("gatekeeper/deny.txt").exists());
+}
+
 #[tokio::test]
 async fn an_operation_is_audited_before_dashboard_name_lookup() {
     use std::sync::atomic::{AtomicBool, Ordering};
