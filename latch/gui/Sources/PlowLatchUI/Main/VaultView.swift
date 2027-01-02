@@ -489,6 +489,7 @@ final class VaultEditor {
 /// New Item, or an item's Edit: a grouped form of its kind's fields.
 struct VaultItemSheet: View {
     var editor: VaultEditor
+    @FocusState private var focusedName: UUID?
     private var host: HostEntry { editor.host }
     @Environment(AppModel.self) private var app
 
@@ -536,21 +537,32 @@ struct VaultItemSheet: View {
                         }
                     }
                     if editor.canEditSecrets {
-                        Section("Custom secrets") {
+                        Section {
                             ForEach($editor.secrets) { $field in
                                 if field.saved {
                                     SecureField(field.name, text: $field.value, prompt: Text("Saved · type to replace"))
                                 } else {
                                     HStack {
-                                        TextField("Name (visible to agents)", text: $field.name)
-                                        SecureField("Value", text: $field.value)
+                                        TextField("Name", text: $field.name, prompt: Text("Name"))
+                                            .focused($focusedName, equals: field.id)
+                                        SecureField("Value", text: $field.value, prompt: Text("Value"))
                                         Button("Remove", systemImage: "minus.circle") {
                                             editor.secrets.removeAll { $0.id == field.id }
                                         }.labelStyle(.iconOnly)
                                     }
+                                    .labelsHidden()
+                                    .textFieldStyle(.roundedBorder)
                                 }
                             }
-                            Button("Add custom field", systemImage: "plus") { editor.secrets.append(.init()) }
+                            Button("Add custom field", systemImage: "plus") {
+                                let field = VaultEditor.Secret()
+                                editor.secrets.append(field)
+                                focusedName = field.id
+                            }
+                        } header: {
+                            Text("Custom secrets")
+                        } footer: {
+                            Text("Names are visible to agents. Values are hidden.")
                         }
                     }
                     Section(editor.kind == .note ? "Note" : "Notes") {
