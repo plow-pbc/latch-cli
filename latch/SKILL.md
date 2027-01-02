@@ -368,8 +368,8 @@ the one thing to do:
   the form. A redirect to another allowed domain needs a fresh fill.
 - Any other exit 4 (`denied_by_rule`, `exec_denied`, …) means no.
 
-Exit 3: the host was unreachable or could not judge; its message says what
-fixes it.
+Exit 3 means the host was unreachable or could not check the caller or judge
+the request. Read its message for what to do next.
 
 ## Browsing
 
@@ -460,7 +460,8 @@ message tells you to do.
 
 ## Retrying safely
 
-- Exit 3 or 5 from a command that changes something: part or all of it
+- Exit 3 `caller_check_failed` means the request did not run. Try again.
+- For other exits 3 or 5 from a command that changes something, part or all of it
   may have run. Check before resending. A browser plan says what ran: read
   its `steps` and `stop` (after exit 5, `latch browser --session ID do
   --history R`)

@@ -286,7 +286,13 @@ pub fn serve(world: World) -> FakePlow {
     let url = format!("http://{}", listener.local_addr().unwrap());
     let world = Arc::new(Mutex::new(world));
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let (shared, log) = (world.clone(), seen.clone());
+    let plow = FakePlow { url, world, seen };
+    listen(&plow, listener);
+    plow
+}
+
+pub fn listen(plow: &FakePlow, listener: TcpListener) {
+    let (shared, log) = (plow.world.clone(), plow.seen.clone());
     std::thread::spawn(move || {
         for socket in listener.incoming() {
             let mut socket = socket.unwrap();
@@ -321,7 +327,6 @@ pub fn serve(world: World) -> FakePlow {
             );
         }
     });
-    FakePlow { url, world, seen }
 }
 
 /// The citation tests' agents send: a message in the agent's own DM.

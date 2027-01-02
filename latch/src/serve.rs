@@ -1044,8 +1044,7 @@ const LINGER: Duration = Duration::from_secs(1);
 /// A latch client's connection: checked once on connect, then one
 /// operation per stream.
 async fn serve_caller(host: &Host, caller: &str, connection: &Connection) {
-    // First check: on connect. A refused caller's connection is closed with
-    // the "denied" code, which its client reports as exit 4.
+    // First check: on connect, before accepting any stream.
     let checking = Instant::now();
     let checked = host.check(caller).await;
     let timings = Some(audit::Timings {
@@ -1078,7 +1077,11 @@ async fn serve_caller(host: &Host, caller: &str, connection: &Connection) {
             record.timings = timings;
             let _ = host.append(record).await;
             host.show_refusal(caller, "connect", &denial);
-            Some(denial.message)
+            Some(if denial.report == code::caller_check_failed {
+                format!("{}{}", wire::CHECK_FAILED_PREFIX, denial.message)
+            } else {
+                denial.message
+            })
         }
     };
     if let Some(message) = refusal {
@@ -1204,7 +1207,7 @@ async fn serve_request(
             let _ = host.append(record).await;
             log(&format!("{op}: {caller}: denied: {}", denial.message));
             host.show_refusal(caller, op, &denial);
-            failed(code::caller_denied, denial.message)
+            failed(denial.report, denial.message)
         }
         // An import's preview saves nothing: neither audited nor on the board.
         Ok(identity) if op == "vault" && request.args["command"] == "preview" => {
@@ -1866,6 +1869,7 @@ async fn answer(send: &mut (impl tokio::io::AsyncWrite + Unpin), response: &Resp
 /// Why a caller was refused: a short code for the audit log, and a message
 /// for the caller and the host's log.
 struct Denial {
+    report: Code,
     code: String,
     message: String,
 }
@@ -1906,10 +1910,20 @@ impl Host {
         match self.plow.lookup(caller).await {
             Ok(identity) if identity.permissions.call => Ok(identity),
             Ok(_) => Err(Denial {
+                report: code::caller_denied,
                 code: "not_permitted".to_string(),
                 message: "Plow does not let this caller call hosts".to_string(),
             }),
+            Err(failure) if !crate::plow::refused(&failure) => Err(Denial {
+                report: code::caller_check_failed,
+                message: format!(
+                    "The host could not check the caller with Plow ({}). The request did not run. Please try again.",
+                    failure.code
+                ),
+                code: failure.code,
+            }),
             Err(failure) => Err(Denial {
+                report: code::caller_denied,
                 message: denial_message(&failure.code),
                 code: failure.code,
             }),
@@ -2007,7 +2021,6 @@ impl Host {
 fn denial_message(code: &str) -> String {
     let message = match code {
         "not_found" => "this key is not a live peer of the host's account",
-        "plow_unreachable" => "the host could not reach Plow to check the caller",
         _ => "the host could not check the caller with Plow",
     };
     format!("{message} ({code})")

@@ -32,7 +32,7 @@ impl Exit {
                 "The command line is wrong, or the host is unknown or ambiguous; fix the command."
             }
             Exit::Unreachable => {
-                "The host could not be reached, or could not judge the call. Its message says what fixes it: often a retry later. A browser plan may have run steps before it stopped: read its `steps` and `stop` and send only what is left."
+                "The host could not be reached, or could not check the caller or judge the call. Its message says what fixes it: often a retry later. A browser plan may have run steps before it stopped: read its `steps` and `stop` and send only what is left."
             }
             Exit::Denied => {
                 "Refused; don't retry, except: gatekeeper_denied with reason unconnected or exfiltration (the refusal names the check: ask the owner in chat, in your own words, what you will do, and cite their answer as its `next` says; never ask them to retype an exact approval phrase; refused again, stop and tell them); intent_required on a relay (check the handoff as its `next` says); gatekeeper_denied with reason intent_required on `vault create` (as its `next` says, ask the owner in chat whether you should create the account, then retry citing their reply); confirm_needed (if the task needs it, carry it out with `latch browser do --confirm C`); calendar_conflict (ask the owner; once they agree, resend with --confirm-conflict)."
@@ -248,6 +248,7 @@ codes! {
     blocked: Failed,
     browser_gone: Failed,
     calendar_conflict: Denied,
+    caller_check_failed: Unreachable,
     caller_denied: Denied,
     caller_gone: Unknown,
     card_incomplete: Failed,
