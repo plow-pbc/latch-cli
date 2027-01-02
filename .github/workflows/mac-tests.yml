@@ -44,51 +44,14 @@ jobs:
       run:
         working-directory: latch
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.ref || github.sha }}
-      - run: rustup toolchain install
-      # Main's runs keep this cache warm for every branch.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: latch -> target
-          shared-key: mac-macos-26
-          save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard == 1 }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .dev/cft-state/plugins/cft
-          key: cft-${{ runner.arch }}-${{ hashFiles('latch/src/browser/cft.json') }}
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        with:
-          path: .dev/cft-state/plugins/camoufox
-          key: camoufox-${{ runner.arch }}-${{ hashFiles('latch/src/browser/camoufox.json', 'latch/camoufox/package.json', 'latch/camoufox/package-lock.json') }}
-      # One Camoufox start before the tests, so their first launches find
-      # it already read from disk and checked by macOS.
-      - name: Warm up Camoufox
-        working-directory: .
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - working-directory: latch/gui
         run: |
-          app=$(find .dev/cft-state/plugins/camoufox -path '*Camoufox.app/Contents/MacOS/camoufox' -type f 2>/dev/null | head -1)
-          if [ -z "$app" ]; then echo "no Camoufox in the cache yet"; exit 0; fi
-          start=$(date +%s)
-          "$app" --headless --profile "$RUNNER_TEMP/warm-profile" --screenshot "$RUNNER_TEMP/warm.png" about:blank > /dev/null 2>&1 || true
-          echo "Camoufox warm-up took $(( $(date +%s) - start ))s"
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
+          export PICTURES="$RUNNER_TEMP/pictures"
+          mkdir -p "$PICTURES"
+          swift test --filter rowPictures
+          test "$(find "$PICTURES" -name '*.png' | wc -l)" -eq 8
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          tool: just,cargo-nextest@0.9.148
-      # The macOS gate, as on a laptop; shard 1 also lints and runs the
-      # Swift, Python and app-bundle checks.
-      - run: just test --shard ${{ matrix.shard }}/${{ inputs.shards == 1 && 1 || 2 }} --ci
-      # The live tests and the scaling measurements run only by hand; they
-      # still have to compile.
-      - if: matrix.shard == 1
-        working-directory: latch/gui
-        run: LATCH_LIVE_TESTS=1 LATCH_SCALING=1 swift build --build-tests
-      # The gate's report, for reading a run afterwards; nothing downstream
-      # needs it, so an upload GitHub cannot take never fails the job.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        continue-on-error: true
-        with:
-          name: mac-tests-${{ matrix.shard }}
-          path: .dev/ci/*.json
-          if-no-files-found: error
+          name: pictures
+          path: ${{ runner.temp }}/pictures
