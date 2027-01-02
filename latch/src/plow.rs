@@ -448,10 +448,9 @@ impl Plow {
     /// Who `key` is: a live peer in this account, or a failure (404 for an
     /// unknown key, another account's key, or a revoked one).
     pub async fn lookup(&self, key: &str) -> Result<Identity, Failure> {
-        let within = Duration::from_secs(3);
-        tokio::time::timeout(within, self.lookup_with_retries(key))
+        tokio::time::timeout(ANSWER_WITHIN, self.lookup_with_retries(key))
             .await
-            .map_err(|_| no_answer(&self.api_url, within))?
+            .map_err(|_| no_answer(&self.api_url, ANSWER_WITHIN))?
     }
 
     async fn lookup_with_retries(&self, key: &str) -> Result<Identity, Failure> {
@@ -758,6 +757,18 @@ fn bad_answer() -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn caller_check_waits_for_the_usual_answer_deadline() {
+        // A connection can open, but the directory never answers.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let plow = Plow::anonymous(&url).unwrap();
+        let started = tokio::time::Instant::now();
+        let failure = plow.lookup("caller").await.unwrap_err();
+        assert_eq!(failure.code, "plow_unreachable");
+        assert_eq!(started.elapsed().as_secs(), ANSWER_WITHIN.as_secs());
+    }
 
     #[test]
     fn retry_after_reads_seconds_and_http_dates() {

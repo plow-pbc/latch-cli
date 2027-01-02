@@ -68,7 +68,7 @@ impl Effect {
                 "Resending gives the same result: resend it after exit 3 or 5."
             }
             Effect::Once(_) => {
-                "Exit 3 or 5: part or all of it may have run; check before resending. A browser plan's `steps` and `stop` say what ran: send only what is left."
+                "Exit 3 `caller_check_failed`: it did not run; resend it. Any other exit 3 or 5: part or all of it may have run; check before resending. A browser plan's `steps` and `stop` say what ran: send only what is left."
             }
         }
     }

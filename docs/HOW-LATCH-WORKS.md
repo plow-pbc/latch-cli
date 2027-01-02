@@ -347,6 +347,7 @@ through the saved name.
 |---|---|---|
 | `host_offline` | 3 | Plow doesn't list the host as online. Nothing was sent. |
 | `host_unreachable` | 3 | No connection within 15 seconds, or it failed. Nothing was sent. |
+| `caller_check_failed` | 3 | The host could not ask Plow who is calling. The request did not run. Try again. |
 | `serve_required` | 3 | This machine's host isn't running. Start `latch serve`. |
 | `outcome_unknown`, `no_answer` | 5 | The request went out, but no answer came back. Check before you send it again. |
 | `protocol_mismatch` | 1 | The two machines run versions of Latch that speak different protocols. Nothing was sent. Update the older one. |

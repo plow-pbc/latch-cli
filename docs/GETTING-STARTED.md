@@ -20,7 +20,7 @@ When it fails, it prints one `{"error": …}` line on stderr instead.
 | 0 | Done. |
 | 1 | Failed. Read the error. |
 | 2 | The command is wrong, or the host is unknown or ambiguous. |
-| 3 | The host could not be reached, or could not judge the call. |
+| 3 | The host could not be reached, or could not check the caller or judge the call. |
 | 4 | Refused. |
 | 5 | The request was sent, but the answer was lost. Check what happened before you send it again. |
 
